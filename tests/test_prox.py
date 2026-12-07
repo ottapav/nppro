@@ -166,5 +166,39 @@ def test_prox_rho_must_be_positive() -> None:
     for bad in (0.0, -1e-4, float("inf")):
         with pytest.raises(ValueError, match="prox_rho"):
             Options(prox_rho=bad)
-    assert Options().proximal_weight(np.float64) == 1e-4
-    assert Options().proximal_weight(np.float32) == 1e-2
+
+
+# --------------------------------------------------------------- the two-stage weight
+def test_default_weights_start_small_and_retry_with_the_safe_one() -> None:
+    first, retry = Options().proximal_weights(np.float64)
+    assert first < retry and retry == 1e-4
+    first32, retry32 = Options().proximal_weights(np.float32)
+    assert first32 < retry32
+    assert Options(prox_rho=3e-5).proximal_weights(np.float64) == (3e-5, 3e-5)
+
+
+def test_the_number_of_passes_grows_like_the_inverse_weight() -> None:
+    # curvature 1e-7 along x2, so the proximal iteration contracts by ρ/(λ+ρ) per pass
+    problem = Problem(np.diag([1.0, 1e-7]), [-1.0, -5e-7], lb=-10.0, ub=10.0)
+    small = Solver(problem).solve().copy()
+    large = Solver(problem, Options(prox_rho=1e-4, max_iter=100000)).solve()
+    assert small.status is Status.OPTIMAL and large.status is Status.OPTIMAL
+    assert small.outer_iterations < 200 < 10 * small.outer_iterations < large.outer_iterations
+    np.testing.assert_allclose(small.x[0], 1.0, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("seed", "n", "m", "rank", "active"),
+    [(142, 34, 59, 6, 0.766562507401492), (166, 47, 39, 12, 0.5446171921794859)],
+)
+def test_a_numerical_error_at_the_small_weight_is_retried_with_the_safe_one(
+    seed: int, n: int, m: int, rank: int, active: float
+) -> None:
+    # cases of the stress benchmark (benchmarks/prox_rho.py) that the small weight alone fails
+    problem, planted = random_psd_qp(
+        n, m, rank=rank, seed=seed, active_fraction=active, equality_fraction=0.2
+    )
+    assert Solver(problem, Options(prox_rho=1e-6)).solve().status is Status.NUMERICAL_ERROR
+    result = Solver(problem).solve()
+    assert result.status is Status.OPTIMAL
+    assert result.obj == pytest.approx(planted.obj, abs=1e-6)

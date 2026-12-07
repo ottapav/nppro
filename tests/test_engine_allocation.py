@@ -10,7 +10,7 @@ import numba
 import numpy as np
 import pytest
 
-from nppro import Result, Solver, Status
+from nppro import Options, Result, Solver, Status
 from nppro._core import engine, start
 from nppro._core.workspace import Workspace
 from nppro.testing import (
@@ -152,10 +152,11 @@ def test_updating_and_resolving_allocates_the_same_every_time() -> None:
 
 def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
     n, m = 40, 20
-    measured_solve(Solver(random_psd_qp(n, m, rank=n // 2, seed=0)[0]))  # compile
+    opts = Options(prox_rho=1e-2)  # a large weight: the number of passes varies
+    measured_solve(Solver(random_psd_qp(n, m, rank=n // 2, seed=0)[0], opts))  # compile
     counts, passes = set(), []
     for seed in range(1, 12):
-        count, r = measured_solve(Solver(random_psd_qp(n, m, rank=n // 2, seed=seed)[0]))
+        count, r = measured_solve(Solver(random_psd_qp(n, m, rank=n // 2, seed=seed)[0], opts))
         assert r.status is Status.OPTIMAL
         counts.add(count)
         passes.append(r.outer_iterations)

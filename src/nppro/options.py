@@ -7,7 +7,9 @@ from nppro._typing import DType
 __all__ = ["Options"]
 
 _DEFAULT_TOL = {"float64": 1e-9, "float32": 1e-4}
-_DEFAULT_PROX = {"float64": 1e-4, "float32": 1e-2}
+# (first attempt, retry after a numerical error): the retry is the weight that never failed in
+# the stress benchmark, the first one is the fastest that fails rarely (benchmarks/prox_rho.py)
+_DEFAULT_PROX = {"float64": (1e-6, 1e-4), "float32": (1e-3, 1e-2)}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -32,8 +34,10 @@ class Options:
         ``max(1, max|H|)``. ``H`` is solved directly if ``H ⪰ ρ/100·I``
         and treated as semidefinite (solved by a proximal loop, ROADMAP §6.6) down to
         eigenvalues ``−ρ``; below that it is rejected as not convex. Smaller
-        values need fewer proximal passes but give a worse conditioned
-        subproblem. ``None`` chooses ``1e-4`` (float64) or ``1e-2`` (float32).
+        values need fewer proximal passes (their number grows like ``1/ρ``) but give a
+        worse conditioned subproblem. ``None`` starts with ``1e-6`` (float64) or
+        ``1e-3`` (float32) and, if that ends in a numerical error, restarts once with
+        ``1e-4`` or ``1e-2``. A given value is used for both attempts.
     gamma_x, gamma_y : float
         Proportionality parameters Γx, Γy of the proportioning test of the paper. Smaller values
         release constraints from the working set more eagerly.
@@ -89,10 +93,10 @@ class Options:
             return float(self.tol_dual)
         return _DEFAULT_TOL[dtype.__name__]
 
-    def proximal_weight(self, dtype: DType) -> float:
-        """Return ``prox_rho`` or the default for ``dtype`` (relative weight)."""
+    def proximal_weights(self, dtype: DType) -> tuple[float, float]:
+        """Return the relative proximal weights ``(first attempt, retry)`` for ``dtype``."""
         if self.prox_rho is not None:
-            return float(self.prox_rho)
+            return float(self.prox_rho), float(self.prox_rho)
         return _DEFAULT_PROX[dtype.__name__]
 
     def iteration_limit(self, n: int, m: int, proximal: bool = False) -> int:

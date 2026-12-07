@@ -76,6 +76,7 @@ def solve(
     H0: FloatArray,
     w: Workspace,
     rho: float,
+    rho_retry: float,
     tau_dep: float,
     tol_primal: float,
     tol_dual: float,
@@ -95,8 +96,10 @@ def solve(
     A ``NUMERICAL_ERROR`` (a failed check at the end, a broken factor) gets
     one restart from the last iterate: the working set is rebuilt from that
     point on fresh numbers, which repairs the drift that long LP steps leave
-    in rows the factor had judged dependent. The counters are those of the
-    last pass.
+    in rows the factor had judged dependent. The restart uses the proximal
+    weight ``rho_retry``, normally the larger and better conditioned one
+    (``rho`` is the first attempt's: few proximal passes, but a subproblem
+    that is closer to singular). The counters are those of the last pass.
     """
     status = _solve_once(
         H, H0, w, rho, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter, refactor_every
@@ -104,6 +107,7 @@ def solve(
     if status == engine.NUMERICAL_ERROR:
         face.invalidate(w)
         status = _solve_once(
-            H, H0, w, rho, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter, refactor_every
-        )
+            H, H0, w, rho_retry, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter,
+            refactor_every,
+        )  # fmt: skip
     return status

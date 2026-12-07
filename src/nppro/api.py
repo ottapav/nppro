@@ -99,6 +99,7 @@ class Solver:
         self._tol_d = self._opts.dual_tolerance(dt)
         self._tau = engine.TAU_DEP[dt.__name__]
         self._rho = 0.0
+        self._rho_retry = 0.0
         # output buffers (the result holds read-only views of them)
         self._ws_out = np.zeros(n + m, dtype=np.int8)
         self._cert_out = np.zeros(n + m, dtype=dt)
@@ -120,7 +121,7 @@ class Solver:
             self._lam_A_out = np.zeros(m, dtype=dt)
             self._remap()
         if problem.H is not None:
-            self._rho = self._proximal_weight()
+            self._rho, self._rho_retry = self._proximal_weights()
         self._max_iter = self._opts.iteration_limit(n, m_red, proximal=self._rho > 0.0)
 
     # ------------------------------------------------------------------ public
@@ -204,8 +205,8 @@ class Solver:
             return self._infeasible_data(perf_counter() - t0)
         o = self._opts
         code = core.solve(
-            self._H, self._H0, w, self._rho, self._tau, self._tol_p, self._tol_d,
-            o.gamma_x, o.gamma_y, self._max_iter, o.refactor_every,
+            self._H, self._H0, w, self._rho, self._rho_retry, self._tau, self._tol_p,
+            self._tol_d, o.gamma_x, o.gamma_y, self._max_iter, o.refactor_every,
         )  # fmt: skip
         return self._result(code, perf_counter() - t0)
 
@@ -252,16 +253,19 @@ class Solver:
             message=message,
         )
 
-    def _proximal_weight(self) -> float:
-        """Return 0 if ``H ⪰ ρ/100·I`` (solved directly), ``ρ`` if ``H ⪰ −ρI``, else raise.
+    def _proximal_weights(self) -> tuple[float, float]:
+        """Return ``(0, 0)`` if ``H ⪰ ρ/100·I`` (solved directly), else ``(ρ, ρ_retry)``.
 
-        Two Cholesky attempts on the workspace (ROADMAP D12): ``H − ρ/100·I``
+        The weights are ``Options.proximal_weights`` times ``max|H|``. Two Cholesky attempts
+        on the workspace, both with the larger (retry) weight ρ (ROADMAP D12): ``H − ρ/100·I``
         decides whether the problem is positive definite with a condition number the
         direct solve handles (no proximal term, a single pass); ``H + ρI`` whether it
-        is convex to within the tolerance.
+        is convex to within the tolerance. Raises ``ValueError`` if it is not.
         """
         w, n = self._w, self._n
-        rho = self._opts.proximal_weight(self._dtype) * float(np.max(np.abs(self._H)))
+        scale = float(np.max(np.abs(self._H)))
+        first, rho = (r * scale for r in self._opts.proximal_weights(self._dtype))
+        rho = max(first, rho)
         for i in range(n):
             w.perm[i] = i
         strict = kernels.chol_inplace(self._H, w.perm, n, -PD_MARGIN * rho, w.W) == 0
@@ -273,7 +277,7 @@ class Solver:
                 f"-{rho:.3g} (prox_rho times the largest entry of H); only convex "
                 "problems are supported"
             )
-        return 0.0 if strict else rho
+        return (0.0, 0.0) if strict else (first, rho)
 
     def _result(self, code: int, seconds: float) -> Result:
         w, n = self._w, self._n

@@ -471,8 +471,9 @@ multipliers ← those of the original problem (gradient H x + f)
   stays valid and each pass starts from the previous `x` and `ws`. Only `fk`
   changes. This is the `update(f=…)` warm start of MPC, applied inside one
   solve. The engine's gradient is the gradient of the shifted problem, `(H + ρI)x + fk`.
-- **ρ** is `prox_rho·max|H|`. The default `prox_rho` is `1e-4` (float64) and `1e-2` (float32),
-  chosen from `benchmarks/prox_rho.py` (1 500 float64 and 600 float32 random semidefinite QPs,
+- **ρ** is `prox_rho·max|H|`. The default is a two-stage weight (M7, below): `1e-6` first,
+  and `1e-4` on a restart after `NUMERICAL_ERROR` (float32: `1e-3`, then `1e-2`). The weights
+  were chosen from `benchmarks/prox_rho.py` (1 500 float64 and 600 float32 random semidefinite QPs,
   rank 0 to n−1, with a planted optimal value; `benchmarks/results/prox_rho_20261207.json`):
 
   | `prox_rho` | failures / 1 500 (f64) | mean passes | max passes |
@@ -486,8 +487,20 @@ multipliers ← those of the original problem (gradient H x + f)
 
   Below the plateau the conditioning `‖H‖/ρ` of the face factor breaks the row feasibility of
   the steps (`NUMERICAL_ERROR` at the exit check); above it, convergence takes more passes. In
-  float32 the plateau starts at `1e-2` (0 failures; `3e-3` has 4, `1e-3` has 30). The value `1e-6`
-  first planned in this roadmap was too small. M7 may refine it with real MPC data.
+  float32 the plateau starts at `1e-2` (0 failures; `3e-3` has 4, `1e-3` has 30). A single
+  weight therefore had to be the plateau value, and M7 showed what that costs on real data.
+- **Two-stage weight (M7).** The number of passes grows like `1/ρ`: a proximal pass contracts
+  the error along an eigen-direction of reduced curvature `λ` by `ρ/(λ+ρ)`. On the rank-deficient
+  MPC problems of the free-for-all test set (`QUADCMPC1/2/4`, n = 768/576/384, rank `P` = n/2.4)
+  the plateau value `1e-4` needs 93 533 / 77 143 / 3 676 iterations (135 s / 65 s / 1.3 s);
+  `1e-6` needs 1 071 / 862 / 95 (2.2 s / 1.0 s / 0.12 s); `1e-7` needs 280 / 191 / 82. On the
+  random stress set the small weight alone fails 9 of 800 (numerical errors), and `1e-7` 44.
+  The solver therefore starts small and, on a numerical error, restarts once from the last
+  iterate with the plateau weight (`solve.solve` already restarted once; it now changes `ρ`
+  on the way). Stress result: 0 failures in 1 500 (float64) and 600 (float32), mean passes
+  1.9 and 1.5 (single weight: 2.8 and 2.4). The convexity and positive-definiteness tests
+  of D12 use the larger weight, so the classification of `H` does not depend on the
+  first attempt.
 - **Unbounded detection.** A semidefinite QP can be unbounded. Then the passes
   drift along a ray and `Δ` becomes one. Instead of waiting for two equal `Δ`, every pass
   tests the normalized `Δ` with `certificate.ray_ok` (`HΔ ≈ 0`, `fᵀΔ < 0`, no move toward a
@@ -926,8 +939,8 @@ generators, 41 tests, CI.
   snap of `activate_blocking` use `(H + ρI)`; the face factor already did.
 - `Solver` setup: the two Cholesky attempts of D12 (`H ⪰ ρ/100·I` → direct, `H ⪰ −ρI` →
   proximal, else `ValueError`).
-- `Options.prox_rho` (relative to `max|H|`, dtype default `1e-4` / `1e-2`, chosen from data
-  in §6.6); `Result.outer_iterations`; a `cnt[OUTER_ITER]` counter (footprint `4·9` bytes of
+- `Options.prox_rho` (relative to `max|H|`; default two-stage `1e-6 → 1e-4` / `1e-3 → 1e-2`,
+  chosen from data in §6.6); `Result.outer_iterations`; a `cnt[OUTER_ITER]` counter (footprint `4·9` bytes of
   counters); the iteration budget of a semidefinite problem is four times larger.
 - `UNBOUNDED` for semidefinite QPs through `certificate.ray_ok(H, w, c, …)` on the
   normalized proximal step, tested every pass; `certificate.set_ray` stores it.
@@ -990,6 +1003,9 @@ O(n+m) with no allocation:
   `certificate_residuals` accepts on the original problem. 109 tests in `tests/test_presolve.py`.
 
 ### M7 – Performance tuning
+
+- **Done so far:** two-stage proximal weight (§6.6): 60× to 90× fewer iterations on the
+  semidefinite MPC problems, no loss of robustness on the stress set.
 
 - Cost model of `face.transition`, the `refactor_every` default, and
   validation of the LIFO ordering.
