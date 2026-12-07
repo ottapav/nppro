@@ -1,6 +1,6 @@
 """Problem data for NPPro.
 
-The solver handles the convex problem of thesis eq. (3.1)::
+The solver handles the convex problem of the NPPro paper (Otta et al., 2025)::
 
     minimize    ½ xᵀ H x + fᵀ x
     subject to  lb  ≤  x  ≤ ub        (box constraints)

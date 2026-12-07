@@ -5,7 +5,9 @@ active and with what multipliers, and only then derives ``f`` and the bounds so
 that ``(x*, lam_x, lam_A)`` satisfies the KKT conditions exactly (up to
 rounding). This gives a ground truth that does not depend on any solver.
 
-* QPs are strictly convex, so ``x*`` is the unique minimizer.
+* QPs are strictly convex, so ``x*`` is the unique minimizer. Semidefinite QPs
+  (:func:`random_psd_qp`) have a planted optimal *value*; ``x*`` is one minimizer
+  among many.
 * LPs have exactly ``n`` linearly independent active constraints with
   non-zero multipliers (a non-degenerate vertex), so ``x*`` is unique.
 * Infeasible problems carry a planted Farkas vector and unbounded LPs a
@@ -28,8 +30,10 @@ __all__ = [
     "add_implicit_equalities",
     "random_infeasible",
     "random_lp",
+    "random_psd_qp",
     "random_qp",
     "random_unbounded_lp",
+    "random_unbounded_psd_qp",
 ]
 
 type Seed = int | np.random.Generator | None
@@ -121,6 +125,63 @@ def random_qp(
     )
 
 
+def random_psd_qp(
+    n: int,
+    m: int,
+    *,
+    rank: int,
+    seed: Seed = None,
+    active_fraction: float = 0.3,
+    degenerate_fraction: float = 0.0,
+    equality_fraction: float = 0.0,
+    infinite_fraction: float = 0.3,
+    scale: float = 1.0,
+    dtype: DType = np.float64,
+) -> tuple[Problem, PlantedSolution]:
+    """Semidefinite QP with a planted optimal point.
+
+    ``H = B Bᵀ`` has the given rank (``rank = 0`` is an LP, ``rank = n`` a
+    positive definite QP) and eigenvalues between ``scale`` and ``10·scale``.
+    The planted point satisfies the KKT conditions, so it is *a* global
+    minimizer, and its objective value is the optimal value; the minimizer is
+    in general not unique, and neither are the multipliers. Compare
+    objectives and check KKT residuals, not ``x``.
+
+    Parameters
+    ----------
+    n, m : int
+        Number of variables and of affine constraints.
+    rank : int
+        Rank of ``H``, in ``0 … n``.
+    seed : int, numpy.random.Generator or None
+        Randomness source.
+    active_fraction, degenerate_fraction, equality_fraction, infinite_fraction : float
+        As in :func:`random_qp`.
+    scale : float
+        Smallest non-zero eigenvalue of ``H``.
+    dtype : numpy.float64 or numpy.float32
+        Precision of the returned problem.
+    """
+    _check_sizes(n, m)
+    if not 0 <= rank <= n:
+        raise ValueError(f"rank must be in [0, {n}], got {rank}")
+    rng = np.random.default_rng(seed)
+    H = _psd_matrix(rng, n, rank, scale)
+    n_active = min(n, round(active_fraction * (n + m)))
+    return _assemble(
+        rng,
+        n,
+        m,
+        H,
+        n_active,
+        degenerate_fraction,
+        equality_fraction,
+        infinite_fraction,
+        0.0,
+        dtype,
+    )
+
+
 def random_lp(
     n: int,
     m: int,
@@ -189,6 +250,15 @@ def _force_rows(
             A[j, i] = (1.0 if up else -1.0) * rng.uniform(0.3, 1.0)
         lo[n + j] = float(A[j] @ x)  # the maximum of the activity over the box
         hi[n + j] = np.inf
+
+
+def _psd_matrix(rng: np.random.Generator, n: int, rank: int, scale: float) -> FloatArray:
+    """Random symmetric ``H`` of the given rank, non-zero eigenvalues in ``[scale, 10·scale]``."""
+    Q, _ = np.linalg.qr(rng.standard_normal((n, n)))
+    eig = np.zeros(n)
+    eig[:rank] = rng.uniform(scale, 10.0 * scale, rank)
+    H = (Q * eig) @ Q.T
+    return np.asarray(0.5 * (H + H.T))
 
 
 def _check_sizes(n: int, m: int) -> None:
@@ -365,6 +435,55 @@ def random_unbounded_lp(
     f = rng.standard_normal(n)
     f -= d * (f @ d + rng.uniform(0.5, 1.5) * (d @ d)) / (d @ d)  # fᵀd = −(0.5..1.5)·|d|²
     problem = Problem(None, f, A, lb, ub, lbA, ubA, dtype=dtype)
+    return problem, PlantedCertificate(vector=d.astype(dtype), margin=float(-(f @ d)))
+
+
+def random_unbounded_psd_qp(
+    n: int,
+    m: int,
+    *,
+    rank: int,
+    seed: Seed = None,
+    scale: float = 1.0,
+    dtype: DType = np.float64,
+) -> tuple[Problem, PlantedCertificate]:
+    """Feasible semidefinite QP that is unbounded along a planted ray.
+
+    As :func:`random_unbounded_lp`, with a direction ``d`` in the null space of
+    ``H`` (so ``rank ≤ n − 1``): ``½(x₀+td)ᵀH(x₀+td) + fᵀ(x₀+td)`` falls
+    linearly because ``fᵀd < 0``.
+    """
+    _check_sizes(n, m)
+    if not 0 <= rank < n:
+        raise ValueError(f"rank must be in [0, {n - 1}], got {rank}")
+    rng = np.random.default_rng(seed)
+    x0 = rng.standard_normal(n)
+    d = rng.standard_normal(n)
+    d[rng.random(n) < 0.3] = 0.0
+    if not np.any(d):
+        d[0] = 1.0
+    # H on the orthogonal complement of d: Hd = 0
+    B = rng.standard_normal((n, rank))
+    B -= np.outer(d, d @ B) / (d @ d)
+    H = None
+    if rank > 0:
+        Qb, _ = np.linalg.qr(B)
+        H = (Qb * rng.uniform(scale, 10.0 * scale, rank)) @ Qb.T
+        H = 0.5 * (H + H.T)
+    A = rng.standard_normal((m, n)) / np.sqrt(n)
+    Ad = A @ d
+    lb = x0 - rng.uniform(0.1, 1.0, n)
+    ub = x0 + rng.uniform(0.1, 1.0, n)
+    lb[d < 0] = -np.inf
+    ub[d > 0] = np.inf
+    y0 = A @ x0
+    lbA = y0 - rng.uniform(0.1, 1.0, m)
+    ubA = y0 + rng.uniform(0.1, 1.0, m)
+    lbA[Ad < 0] = -np.inf
+    ubA[Ad > 0] = np.inf
+    f = rng.standard_normal(n)
+    f -= d * (f @ d + rng.uniform(0.5, 1.5) * (d @ d)) / (d @ d)
+    problem = Problem(H, f, A, lb, ub, lbA, ubA, dtype=dtype)
     return problem, PlantedCertificate(vector=d.astype(dtype), margin=float(-(f @ d)))
 
 

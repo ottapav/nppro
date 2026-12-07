@@ -120,7 +120,7 @@ def test_activate_blocking_fixes_the_argmin_and_ties_and_snaps() -> None:
     set_free(w, [0, 1, 2])
     w.d[:3] = [-1.0, 0.1, 0.1]  # var 0 at its lower bound blocks; vars 1, 2 move inward
     w.g[:n] = H @ w.x[:n]
-    count = rules.activate_blocking(H, w, 0, 1e-9, False)
+    count = rules.activate_blocking(H, w, 0.0, 0, 1e-9, False)
     assert count == 1
     assert w.ws[:3].tolist() == [LOWER, FREE, FREE]
 
@@ -132,7 +132,7 @@ def test_activate_blocking_snap_corrects_the_gradient() -> None:
     set_free(w, [0, 1])
     w.d[:2] = [-1.0, 0.0]
     w.g[:n] = H @ w.x[:n]
-    rules.activate_blocking(H, w, 0, 1e-9, False)
+    rules.activate_blocking(H, w, 0.0, 0, 1e-9, False)
     assert w.x[0] == 0.0
     np.testing.assert_allclose(w.g[:n], H @ w.x[:n], atol=1e-15)
 

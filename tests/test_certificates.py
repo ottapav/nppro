@@ -104,7 +104,7 @@ def test_a_certificate_that_fails_its_check_gives_numerical_error_not_a_false_st
     infeasible, _ = random_infeasible(8, 10, seed=1)
     unbounded, _ = random_unbounded_lp(8, 6, seed=1)
     monkeypatch.setattr(certificate, "farkas_ok", lambda w, tol: False)
-    monkeypatch.setattr(certificate, "ray_ok", lambda H, w, tp, td: False)
+    monkeypatch.setattr(certificate, "ray_ok", lambda H, w, c, tp, td: False)
     assert Solver(infeasible).solve().status is Status.NUMERICAL_ERROR
     assert Solver(unbounded).solve().status is Status.NUMERICAL_ERROR
 

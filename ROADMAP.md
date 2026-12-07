@@ -2,11 +2,18 @@
 
 Python implementation of **NPPro** (Newton Projection with Proportioning), an
 active-set solver for convex QP and LP with box and affine constraints,
-following Chapter 3 of P. Otta, *Multiple-Domain Optimal Control*, PhD thesis,
-CTU Prague, 2023.
+following
+P. Otta, O. Šantin and V. Havlena, *NPPro: a Newton projection with proportioning solver for
+quadratic programming with affine constraints*, Optimization Methods and Software 40(3), 525–556 (2025),
+[doi:10.1080/10556788.2024.2436180](https://doi.org/10.1080/10556788.2024.2436180).
+
+**Reference.** The paper is the primary reference. Equation and algorithm numbers written
+(3.x) or "Alg. n" in this document are those of the longer thesis version of the method
+(P. Otta, *Multiple-Domain Optimal Control*, PhD thesis, CTU Prague, 2023, Chapter 3);
+they have not yet been mapped to the paper's numbering.
 
 ```
-minimize    ½ xᵀ H x + fᵀ x                      (thesis eq. 3.1)
+minimize    ½ xᵀ H x + fᵀ x                      (eq. 3.1)
 subject to  lb  ≤  x  ≤ ub       box constraints   (n)
             lbA ≤ A x ≤ ubA      affine constraints (m)
 ```
@@ -17,7 +24,7 @@ as `lb == ub`.
 Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 4 Face factor (method–update synergy) · 5 Static memory ·
 6 Algorithm specification · 7 Implementation details · 8 Milestones ·
-9 Testing and benchmarking · 10 Thesis errata
+9 Testing and benchmarking · 10 Errata of the reference
 
 ---
 
@@ -46,7 +53,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | D9 | **One engine routine, no strategy classes, no mode switches.** `engine.run()` solves the user QP, the user LP and the Phase I LP. The only difference is the face metric (`H + ρI`, or identity when `H is None`). Both the step cap (`1` vs `∞`) and the release size (all vs one) are derived from it, not set by options | LP *is* the engine. Phase I is just one more call to it, so a phase layer or mode flag would duplicate it |
 | D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `Solver`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `certificate_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
 | D11 | **Presolve is a separate, explicit step.** `nppro.presolve()` returns a `PresolvedProblem` that the solver accepts in place of a `Problem`. The solver never presolves. At solve time only an O(n+m), allocation-free data map runs (new bounds in, multipliers out) | Presolve cost stays out of the solve call. It can run once at setup, or offline before deployment |
-| D12 | **Convexity checked once, semidefinite `H` through a proximal loop.** `Solver` setup tries a Cholesky of `H` in the workspace: success gives `ρ = 0`. Otherwise a Cholesky of `H + ρI` decides: success means semidefinite (proximal loop, §6.6), failure raises `ValueError` (not convex) | `H + ρI ≻ 0` holds on every face, so `reset`/`free_var` never meet an indefinite block. The proximal loop reuses the warm-start path and changes only `f`, so a semidefinite `H` costs no new engine code and no new factor |
+| D12 | **Convexity checked once, semidefinite `H` through a proximal loop.** `Solver` setup tries a Cholesky of `H − ρ/100·I` in the workspace: success means `H` is solved directly (`ρ = 0`, one pass). Otherwise a Cholesky of `H + ρI` decides: success means semidefinite (proximal loop, §6.6), failure raises `ValueError` (not convex). `ρ = prox_rho·max|H|` | `H + ρI ≻ 0` holds on every face, so `reset`/`free_var` never meet an indefinite block. The proximal loop reuses the warm-start path and changes only `f`, so a semidefinite `H` costs no new engine code and no new factor. The `ρ/100` margin keeps a positive definite `H` with condition number up to `100/prox_rho` on the direct path: with margin 1 the float32 stress set (condition numbers to 5·10³) was sent to the proximal loop and lost accuracy |
 | D13 | **Compiled core, Python shell.** Everything in `_core` is a plain `@njit` function over arrays (state is a `NamedTuple` of arrays). Python classes only own the arrays and make one compiled call per `solve()` | No per-iteration Python overhead, which dominates for the small n of MPC. The same code runs as plain Python with `NUMBA_DISABLE_JIT=1` for debugging and coverage |
 | D14 | **MIT license.** Runtime dependencies (numpy, numba) are permissive; copyleft packages (quadprog GPL-2.0, qpsolvers LGPL-3.0) are test and benchmark dependencies only and are never imported by the library | Maximum reuse in MPC and embedded settings. The original NPPro is listed as commercial in qpsolvers, so ownership of the thesis algorithm is to be confirmed with CTU before the first release |
 | D15 | **Certified statuses and cheap facial reduction.** `INFEASIBLE` and `UNBOUNDED` are returned only with a certificate that passed an O(nm) check (Farkas vector or recession ray), otherwise `NUMERICAL_ERROR`. Implicit equalities proved by a reducing certificate become `FIXED` before the engine runs. All certificates come from work already done (the start pass over `A`, the Phase I multipliers, the unbounded step); no extra LP is solved (§6.7) | A wrong `INFEASIBLE` or `UNBOUNDED` is worse than an honest failure, and the check costs one mat-vec. Implicit equalities are active at every feasible point, so treating them as inequalities only produces zero-length release/re-block cycles (E13 class) and unbounded multiplier sets |
@@ -72,8 +79,8 @@ src/nppro/
     start.py        box_start(), row_start(), Phase I setup / restore (§6.5) ✅ M4
     certificate.py  Farkas / ray checks, multiplier repair (§6.7)           ✅ M4
     solve.py        solve(): start, Phase I, main run, repair, one restart  ✅ M4
-    prox.py         the proximal loop of run() around solve.py
-                    (one pass when ρ = 0, §6.6)                             (M5)
+    prox.py         the proximal loop around engine.run() (§6.6); one pass
+                    when ρ = 0                                              ✅ M5
 tests/  benchmarks/  examples/
 ```
 
@@ -245,12 +252,12 @@ Let `n' = n + 1` (one extra slot for the Phase I slack κ) and `p = min(m, n')`
 | `perm, pos, rows, rpos` | `2n' + p + m` (int32) | factor position ↔ variable, X column ↔ row |
 
 ```
-bytes = s·(m n' + n'(n'+p) + p² + 12n' + 7m + 4p + n) + (n'+m) + 4(2n'+p+m) + 4·8
+bytes = s·(m n' + n'(n'+p) + p² + 12n' + 7m + 4p + n) + (n'+m) + 4(2n'+p+m) + 4·9
 ```
 
 For n = m = 1000: 32 MB in float64, 16 MB in float32 (`cert` adds 16 KB). `H` is the one array
 that is not copied: the solver reads the problem's read-only array. The last
-term is the counter array `cnt` (8 × int32, §7.2). `Workspace.nbytes(n, m,
+term is the counter array `cnt` (9 × int32, §7.2). `Workspace.nbytes(n, m,
 dtype)` returns this before anything is allocated (a test checks it equals the sum of the actual array sizes), and
 `Solver.memory_footprint` reports it after setup.
 
@@ -381,7 +388,8 @@ rule.
   zero-length steps: it also takes steps of rounding length. So the stall
   counter counts passes *without objective progress* (`rules.lp_progress`: the
   decrease `−step·fkᵀd` must exceed `tol_dual·max(1, |obj|)`), not only zero
-  steps. After `N_stall` of them the engine is in *Bland mode* until progress
+  steps. After `N_stall` of them the engine is in *Bland mode* (for an LP, and for a QP with
+  `ρ > 0`, §6.6) until progress
   resumes: the lowest-index violator is released (`release_one`), exact ties in
   `max_step_box` and `max_step_rows` go to the lowest index (variables before
   rows), and one constraint is activated per blocked step. Once, when the counter
@@ -429,7 +437,7 @@ The linear-system case (3.7) is dropped: it is an optimization of the same
 result, and it would be a second code path. M7 brings it back only if
 benchmarks show the Phase I LP matters.
 
-### 6.6 Proximal loop for semidefinite `H` (`prox.solve`)
+### 6.6 Proximal loop for semidefinite `H` (`prox.run`)
 
 For `H ⪰ 0` the loop solves a sequence of strictly convex QPs
 
@@ -440,42 +448,65 @@ minimize ½ xᵀ(H + ρI)x + (f − ρ·x_k)ᵀx      (same constraints)
 whose solutions converge to a solution of the original problem.
 
 ```
-feasible_start (once: the feasible set does not depend on f)
+feasible start (once: the feasible set does not depend on f)
 x_k ← x
 loop:
     fk ← f − ρ·x_k                         # O(n), in place
-    status ← run(H, ρ, fk, work, opts)     # warm: same factor, transition is a no-op
+    status ← engine.run(H, ρ, fk)          # warm: same factor, transition is a no-op
     if status ≠ OPTIMAL: return status
     Δ ← x − x_k
-    if ρ‖Δ‖∞ ≤ tol_dual·s:  return OPTIMAL  # = original dual residual (below)
-    if certificate.ray(Δ):  return UNBOUNDED   # §6.7
+    if ρ‖Δ‖∞ ≤ tol_dual·max(1, ‖f‖∞, ‖g‖∞):  break          # = original dual residual
+    if certificate.ray_ok(Δ/‖Δ‖∞):  return UNBOUNDED          # §6.7, every pass
     x_k ← x
+multipliers ← those of the original problem (gradient H x + f)
 ```
 
-- **One path for every QP.** With `ρ = 0`, `fk = f` and the first pass
-  returns at once, so a positive definite QP takes the same code path with no
-  branch.
+- **One path for every QP.** With `ρ = 0` (a positive definite `H`, or an LP), `prox.run` is one
+  call of `engine.run`, so `Result.outer_iterations == 1`.
 - **Exact stopping test.** At the subproblem optimum,
   `Hx + f + lam_x + Aᵀlam_A = −ρ(x − x_k)`. So `ρ‖Δ‖` *is* the dual residual
-  of the original problem, and the multipliers of the last pass are the
-  original multipliers.
+  of the original problem. The face multipliers of the last pass are the original `lam_A`, and
+  `lam_x` is recomputed from the gradient `Hx + f` at the end.
 - **Synergy.** `H + ρI` never changes between passes, so the face factor
   stays valid and each pass starts from the previous `x` and `ws`. Only `fk`
   changes. This is the `update(f=…)` warm start of MPC, applied inside one
-  solve.
-- **ρ** is `prox_rho·max(1, ‖H‖∞)` with `prox_rho` = 1e-6 (float64) or 1e-3
-  (float32). It bounds the condition number added on singular faces at about
-  `1/prox_rho`. A smaller ρ means fewer outer passes but worse conditioning;
-  M7 tunes it.
-- **Unbounded detection.** A semidefinite QP can be unbounded. Then the
-  passes drift along a ray, so `Δ` stops changing. After two nearly equal
-  `Δ`, `certificate.ray(Δ)` (§6.7) checks it with one mat-vec each with `H`
-  and `A`.
-- **Budget.** All passes share `max_iter`. `Result.outer_iterations` counts
-  passes.
+  solve. The engine's gradient is the gradient of the shifted problem, `(H + ρI)x + fk`.
+- **ρ** is `prox_rho·max|H|`. The default `prox_rho` is `1e-4` (float64) and `1e-2` (float32),
+  chosen from `benchmarks/prox_rho.py` (1 500 float64 and 600 float32 random semidefinite QPs,
+  rank 0 to n−1, with a planted optimal value; `benchmarks/results/prox_rho_20261207.json`):
+
+  | `prox_rho` | failures / 1 500 (f64) | mean passes | max passes |
+  |---|---|---|---|
+  | 1e-8 | 315 (266 numerical errors) | 1.8 | 2 |
+  | 1e-6 | 15 numerical errors | 1.9 | 4 |
+  | 1e-5 | 2 numerical errors | 2.0 | 12 |
+  | 3e-5 … 3e-4 | 0 | 2.3 … 3.4 | 29 … 258 |
+  | 1e-3 | 2 (iteration limit) | 4.3 | 123 |
+  | 1e-2 | 10 (iteration limit) | 9.8 | 507 |
+
+  Below the plateau the conditioning `‖H‖/ρ` of the face factor breaks the row feasibility of
+  the steps (`NUMERICAL_ERROR` at the exit check); above it, convergence takes more passes. In
+  float32 the plateau starts at `1e-2` (0 failures; `3e-3` has 4, `1e-3` has 30). The value `1e-6`
+  first planned in this roadmap was too small. M7 may refine it with real MPC data.
+- **Unbounded detection.** A semidefinite QP can be unbounded. Then the passes
+  drift along a ray and `Δ` becomes one. Instead of waiting for two equal `Δ`, every pass
+  tests the normalized `Δ` with `certificate.ray_ok` (`HΔ ≈ 0`, `fᵀΔ < 0`, no move toward a
+  finite bound; `O(n² + nm)`). The test is sound whenever it passes, so it cannot
+  misreport a bounded problem, and it needs no extra buffer.
+- **Budget.** All passes share `max_iter`, whose default is four times the one of a
+  positive definite problem (`4·(5(n+m)+50)`), because a pass costs two or three iterations
+  even when nothing changes. `Result.outer_iterations` counts the passes.
+- **Degeneracy.** A semidefinite QP behaves like an LP on faces where `H` is small, and its
+  Newton steps cycle at degenerate vertices as an LP's do. When `ρ > 0` the Bland rules of §6.4
+  (lowest-index ties, single activation) apply after `N_stall` stalled passes, as for an LP.
+  They stay off for `ρ = 0`: switching them on for positive definite QPs cost 7 of 400
+  float32 stress cases.
 - **Tolerance on convexity.** The setup test accepts eigenvalues of `H` down
   to `−ρ`. Within this band the problem is treated as semidefinite, and the
   documentation says so.
+- **Known limit.** Where the reduced Hessian of a face has an eigenvalue `λ ≪ ρ`, the passes
+  contract with rate `ρ/(ρ+λ)` and need many of them (the 89-pass and 164-pass cases of the
+  stress set; the latter hits the budget). Acceleration of the fixed-face passes is an M7 item.
 
 ### 6.7 Certificates and cheap facial reduction (`certificate.py`)
 
@@ -510,7 +541,7 @@ same index, so `cert` holds every kind.
 | Activity bounds `Lⱼ = Σᵢ min(aⱼᵢlbᵢ, aⱼᵢubᵢ)`, `Uⱼ` likewise, in the start pass that computes `y = Ax` | `Uⱼ < lbAⱼ`: Farkas with `y = −eⱼ`, `z = aⱼ`. `Uⱼ = lbAⱼ`: reducing, a *forcing row*: the row and every variable in it (at the bound that attains `Uⱼ`) are implicit equalities. Mirror cases with `Lⱼ` and `ubAⱼ` | two scalars per row in an existing loop |
 | Phase I ending with `κ* > tol_primal` | its multipliers `(lam_x[:n], lam_A)`: the κ column of the stationarity carries the objective, so `z + Aᵀy = 0` exactly and `σ = −κ* − z_κ⁺ < 0` by LP duality. A multiplier that violates its sign is first repaired (`certificate.repair`) | one check |
 | LP step without a breakpoint (M4) | `(d, Ad)` from the face solve | one check |
-| Proximal drift (M5) | `Δ` | one check |
+| Proximal drift (M5) | normalized `Δ` | one check per pass |
 
 **Correction (M4).** The first version of this section also took a reducing
 certificate from the Phase I multipliers when `κ* = 0`. They do not give one: with
@@ -697,7 +728,7 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 
 | Call | What happens | Allocates |
 |---|---|---|
-| `Solver(problem or presolved, options)` | validate, allocate `Workspace`, copy `f, lb, ub, lbA, ubA`, `A → A_ext[:, :n]`; run `reset` on the full face as the convexity check that sets `ρ` (D12), using `W` as scratch; load or compile the kernels (`cache=True`) and warm up on a one-variable problem | yes, once |
+| `Solver(problem or presolved, options)` | validate, allocate `Workspace`, copy `f, lb, ub, lbA, ubA`, `A → A_ext[:, :n]`; two Cholesky attempts on `H` as the convexity check that sets `ρ` (D12), using `W` as scratch; load or compile the kernels (`cache=True`) and warm up on a one-variable problem | yes, once |
 | `update(f=, lb=, ub=, lbA=, ubA=)` | shape and finiteness check, `np.copyto` into the owned buffers (through the presolve data map, if any); keeps `x`, `ws` and the factor | no |
 | `solve(x0=None)` | `x0` defaults to the previous `x`; `feasible_start` clips it and derives `ws(x_c)`; `engine.run` calls `face.transition` from the factor left by the last solve | no |
 | `memory_footprint` | `Workspace.nbytes(n, m, dtype)` | no |
@@ -705,7 +736,7 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 ### 7.7 Failure handling
 
 Invalid input raises `ValueError` (non-finite data, wrong shapes, `H` not
-convex: an eigenvalue below `−ρ`). Everything numerical returns a `Status`.
+convex: an eigenvalue below `−ρ`, with `ρ = prox_rho·max|H|`). Everything numerical returns a `Status`.
 
 | Situation | Result |
 |---|---|
@@ -713,7 +744,7 @@ convex: an eigenvalue below `−ρ`). Everything numerical returns a `Status`.
 | A row's activity range misses its bounds | `INFEASIBLE`, one-row Farkas certificate from the start pass (§6.7) |
 | Phase I ends with `κ* > tol_primal` | `INFEASIBLE` if its multipliers pass `farkas` (§6.7) |
 | LP step is infinite | `UNBOUNDED` if `(d, Ad)` passes `ray` (a QP step is capped at 1, so a QP never reaches this) |
-| Semidefinite QP drifts along a ray | `UNBOUNDED` if `Δ` passes `ray` (§6.6) |
+| Semidefinite QP drifts along a ray | `UNBOUNDED` if the normalized `Δ` passes `ray_ok` (§6.6) |
 | A certificate fails its check | `NUMERICAL_ERROR`; the message names the check |
 | `NUMERICAL_ERROR` after a long LP (a `DEPENDENT` row drifted: the exit check of §6.4 fails) | one restart from the current point with a fresh factor, then `NUMERICAL_ERROR`. The counters in `Result` are those of the last pass |
 | `max_iter` reached | `MAX_ITER`, with the last iterate. It is always feasible, because every step stays feasible |
@@ -848,7 +879,7 @@ generators, 41 tests, CI.
   `force_row`. The `cert` buffer in `Workspace` (footprint `12n' + 7m`),
   `Result.certificate`, public `certificate_residuals` (`certificates.py`).
 - `Solver(problem, options)`: allocates the workspace once, convexity check by Cholesky
-  (`ValueError` naming M5 and `solve_lp` if `H` is not positive definite), `solve(x0=None)`,
+  (`ValueError` if `H` is not positive definite; since M5 only if it is not convex), `solve(x0=None)`,
   `update(f, lb, ub, lbA, ubA)`, `memory_footprint`, warm start. Its results are read-only
   views of the solver's buffers; `solve_qp` and `solve_lp` return copies.
 - Anti-cycling for degenerate LPs: progress-based stall counter, Bland mode, one-time
@@ -888,27 +919,39 @@ generators, 41 tests, CI.
 - Not done here: LP/Phase I benchmark families against HiGHS (`benchmarks/run.py`) and the
   tag `v0.1.0` (the version is 0.1.0 and the release workflow publishes to PyPI, §7.8).
 
-### M5 – Semidefinite QP (proximal loop)
+### M5 – Semidefinite QP (proximal loop) ✅
 
-- `prox.py` (§6.6) becomes the solve driver for every QP; `ρ` enters the
-  kernels as a diagonal shift (§7.4).
-- Setup convexity check with the two Cholesky attempts (D12).
-- `Options.prox_rho` (relative, dtype default); `Result.outer_iterations`.
-- `UNBOUNDED` for semidefinite QPs through `certificate.ray` (M4) on the drift `Δ`.
-- Generators `random_psd_qp(rank=…)` (planted optimal objective and
-  multipliers; `x*` is not unique) and `random_unbounded_psd_qp`.
-- **Tests:**
-  - Positive definite QPs take exactly one pass, and their iteration counts
-    are unchanged from M4.
-  - Semidefinite QPs (rank 0 to n−1, including `H = 0` posed as a QP) match
-    the planted objective and pass the KKT oracle. `x` is not compared,
-    because it is not unique.
-  - Unbounded semidefinite QPs return `UNBOUNDED`, and the certificate holds.
-  - An indefinite `H` raises `ValueError`.
-  - MPC with zero weight on some inputs: warm-started passes allocate
-    nothing.
-- **Done when:** the outer-pass count on the benchmark set is reported, and
-  the `prox_rho` default is justified by data.
+- `_core/prox.py` (§6.6) is the main run of every solve; `solve.py` calls it after Phase I.
+  `ρ` enters the engine as the shift of the metric: `recompute_gradient`, `finalize` and the
+  snap of `activate_blocking` use `(H + ρI)`; the face factor already did.
+- `Solver` setup: the two Cholesky attempts of D12 (`H ⪰ ρ/100·I` → direct, `H ⪰ −ρI` →
+  proximal, else `ValueError`).
+- `Options.prox_rho` (relative to `max|H|`, dtype default `1e-4` / `1e-2`, chosen from data
+  in §6.6); `Result.outer_iterations`; a `cnt[OUTER_ITER]` counter (footprint `4·9` bytes of
+  counters); the iteration budget of a semidefinite problem is four times larger.
+- `UNBOUNDED` for semidefinite QPs through `certificate.ray_ok(H, w, c, …)` on the
+  normalized proximal step, tested every pass; `certificate.set_ray` stores it.
+- Bland rules also for QPs with `ρ > 0` (§6.6, Degeneracy).
+- Generators `random_psd_qp(rank=…)` (planted optimal value, `x*` not unique) and
+  `random_unbounded_psd_qp` (planted ray in the null space of `H`).
+- `benchmarks/prox_rho.py` and its result file.
+- **Tests** (`tests/test_prox.py`, allocation tests in `tests/test_engine_allocation.py`):
+  - positive definite QPs and LPs take exactly one pass; an infeasible problem none;
+  - 80 random semidefinite QPs (rank 0 to n−1, with Phase I, degenerate and equality
+    variants) reach the planted optimal value and pass the KKT oracle; `x` is not compared;
+  - 40 unbounded semidefinite QPs return `UNBOUNDED` with a ray that
+    `certificate_residuals` accepts; a ray blocked by curvature is not reported;
+  - the convexity band follows `prox_rho`; indefinite `H` raises `ValueError`;
+  - the iteration budget is shared by the passes; `update` + `solve` on a semidefinite solver;
+    float32; option validation;
+  - proximal passes allocate nothing beyond the first (the number of runtime allocations
+    does not depend on the number of passes).
+- **Result:** the stress set of §6.6 (3 000 float64 and 1 000 float32 semidefinite QPs, not the
+  test cases) ends `OPTIMAL` in all but one case (the 164-pass case that hits the budget); the
+  positive definite stress runs of M3 and M4 are unchanged (float32: 0 of 400 failures, mean 11.0
+  iterations, as before M5). Mean passes 2.4 (float64 `1e-4`), 2.4 (float32 `1e-2`).
+- **Not done:** the semidefinite MPC benchmark family against OSQP/HiGHS and an acceleration
+  of the passes on a fixed face (M7).
 
 ### M6 – Presolve as a separate step (Sec. 3.1)
 
@@ -957,7 +1000,7 @@ O(n+m) with no allocation:
 ### M8 – Robustness and external benchmarks
 
 - `qpsolvers` backend; `qpbenchmark` runs on the Maros–Mészáros subset
-  (n, m ≤ 1000). The thesis solves 15 of its 19 positive definite problems;
+  (n, m ≤ 1000). The reference implementation solves 15 of its 19 positive definite problems (figures from the thesis, to be checked against the paper);
   the semidefinite problems are new for this solver (M5). It also runs on the
   MPC set, where the thesis solves 58/64.
 - Optional Ruiz equilibration (structure-only, so static memory still holds).
@@ -993,7 +1036,7 @@ O(n+m) with no allocation:
 - **Benchmarks:** JSON with time, iterations, updates, refactorizations and
   residual, per phase.
 
-## 10. Thesis errata and ambiguities
+## 10. Errata and ambiguities of the reference (thesis numbering)
 
 | # | Location | Issue | Resolution |
 |---|---|---|---|

@@ -40,7 +40,8 @@ REFACTS: int = 4  # factor rebuilds (reset)
 SINCE_REFACT: int = 5  # updates since the last rebuild
 STALL: int = 6  # consecutive zero-length steps
 PHASE1_ITER: int = 7  # engine iterations spent in the Phase I run of the last solve
-N_COUNTERS: int = 8
+OUTER_ITER: int = 8  # proximal passes of the main run (1 without a proximal term)
+N_COUNTERS: int = 9
 
 
 def sizes(n: int, m: int) -> tuple[int, int]:
@@ -66,8 +67,8 @@ class Workspace(NamedTuple):
     hd: FloatArray
     w: FloatArray
     tmp: FloatArray
-    xk: FloatArray  # proximal centre (M5)
-    fk: FloatArray  # shifted objective (M5)
+    xk: FloatArray  # proximal centre
+    fk: FloatArray  # shifted objective f − ρ·xk (Phase I: e_κ)
     y: FloatArray  # (m,) A x
     dy: FloatArray  # (m,) A d
     r: FloatArray  # (m,) Phase I direction

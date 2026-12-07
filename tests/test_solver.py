@@ -112,14 +112,10 @@ def test_x0_changes_the_start_not_the_answer() -> None:
         np.testing.assert_allclose(r.x, reference.x, atol=1e-7)
 
 
-def test_a_semidefinite_or_indefinite_hessian_is_refused_with_a_pointer_to_the_alternatives() -> (
-    None
-):
-    for h in (np.zeros((2, 2)) + np.diag([1.0, 0.0]), -np.eye(2), [[1.0, 2.0], [2.0, 1.0]]):
-        with pytest.raises(ValueError, match="positive definite") as info:
+def test_an_indefinite_hessian_is_refused() -> None:
+    for h in (-np.eye(2), [[1.0, 2.0], [2.0, 1.0]], [[1.0, 0.0], [0.0, -1e-2]]):
+        with pytest.raises(ValueError, match="not positive semidefinite"):
             Solver(Problem(np.asarray(h), [0.0, 0.0]))
-        assert "M5" in str(info.value)
-        assert "solve_lp" in str(info.value)
 
 
 def test_a_zero_hessian_is_a_linear_program() -> None:

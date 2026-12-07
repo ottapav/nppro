@@ -21,7 +21,7 @@ at 0 with a zero column and takes no part.
 Each pass of the loop does exactly one of
 
 * an optimality exit (all residuals below tolerance, gradient verified exact),
-* a release (proportioning test, thesis eq. 3.35, or the LP rule), or
+* a release (the proportioning test of the paper, or the LP rule), or
 * a step, capped at the first breakpoint (box: exact, affine rows: Harris);
   if blocked, the blocking constraints join the working set.
 
@@ -64,14 +64,15 @@ TAU_DEP = {"float64": 1e-6, "float32": 3e-3}
 
 
 @jit
-def recompute_gradient(H: FloatArray, w: Workspace) -> None:
-    """``g ← H x + fk`` (``H`` has ``nh`` rows; the identity metric has none, so ``g = fk``)."""
+def recompute_gradient(H: FloatArray, w: Workspace, rho: float) -> None:
+    """``g ← (H + ρI) x + fk``. ``H`` has ``nh`` rows (none in the identity metric: ``g = fk``)."""
     nh = H.shape[0]
     for i in range(w.g.shape[0]):
         s = 0.0
         if i < nh:
             for j in range(nh):
                 s += H[i, j] * w.x[j]
+            s += rho * w.x[i]
         w.g[i] = s + w.fk[i]
 
 
@@ -93,13 +94,13 @@ def _update_gradient(H: FloatArray, w: Workspace, step: float) -> None:
 
 
 @jit
-def finalize(H: FloatArray, w: Workspace, optimal: bool) -> None:
+def finalize(H: FloatArray, w: Workspace, rho: float, optimal: bool) -> None:
     """Exact gradient and the output multipliers.
 
     ``lam_A`` is the face multiplier of the active rows (only trusted when the
     solve is optimal) and ``lam_x = −(g + Aᵀlam_A)`` on fixed variables.
     """
-    recompute_gradient(H, w)
+    recompute_gradient(H, w, rho)
     m = w.A.shape[0]
     for j in range(m):
         w.lam_A[j] = 0.0
@@ -145,7 +146,7 @@ def run(
     w.cnt[UPDATES] = 0
     w.cnt[REFACTS] = 0
     w.cnt[STALL] = 0
-    recompute_gradient(H, w)
+    recompute_gradient(H, w, rho)
     rules.row_activity(w, n1)
     fnorm = rules.norm_inf(w.fk, n1)
     g_exact = True
@@ -157,7 +158,7 @@ def run(
             if face.reset(H, w.A, w, rho, tau_dep) != face.OK:
                 status = NUMERICAL_ERROR
                 break
-            recompute_gradient(H, w)
+            recompute_gradient(H, w, rho)
             rules.row_activity(w, n1)
             g_exact = True
             at_min = False
@@ -184,7 +185,9 @@ def run(
 
         if phi <= thresh and beta_x <= thresh and beta_a <= thresh:
             if not g_exact:
-                recompute_gradient(H, w)  # verify with a fresh gradient before declaring victory
+                recompute_gradient(
+                    H, w, rho
+                )  # verify with a fresh gradient before declaring victory
                 g_exact = True
                 at_min = False
                 continue
@@ -196,7 +199,7 @@ def run(
             status = OPTIMAL
             break
 
-        # Release. QP: proportioning (3.35), one test per constraint family: release when the
+        # Release. QP: the proportioning test, one test per constraint family: release when the
         # free residual is small against the chopped one. A release right after a zero-length
         # step would only undo that step, so it waits until x has moved, unless the face is
         # already minimized. LP: only at a face minimizer, one constraint at a time.
@@ -222,7 +225,7 @@ def run(
             last_zero = False
             continue
 
-        bland = lp and w.cnt[STALL] >= N_STALL
+        bland = (lp or rho > 0.0) and w.cnt[STALL] >= N_STALL
         alpha, arg = rules.max_step_box(w, bland)
         alpha_rows, arg_row = rules.max_step_rows(w, tol_primal, noise, bland)
         if alpha_rows < alpha:
@@ -232,7 +235,9 @@ def run(
             arg_row = -1
         if lp:
             if alpha == INF:  # no breakpoint along a descent direction
-                ok = certificate.fill_ray(w) and certificate.ray_ok(H, w, tol_primal, tol_dual)
+                ok = certificate.fill_ray(w) and certificate.ray_ok(
+                    H, w, w.cert, tol_primal, tol_dual
+                )
                 status = UNBOUNDED if ok else NUMERICAL_ERROR
                 break
             step = alpha
@@ -246,7 +251,7 @@ def run(
         rules.step_rows(w, step)
         g_exact = lp
         if lp or alpha <= 1.0:
-            rules.activate_blocking(H, w, arg, tol_primal, bland)
+            rules.activate_blocking(H, w, rho, arg, tol_primal, bland)
             rules.activate_rows(w, arg_row, tol_primal, bland)
             last_zero = step == 0.0
             w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
@@ -257,5 +262,5 @@ def run(
             last_zero = False
             w.cnt[STALL] = 0
             at_min = True
-    finalize(H, w, status == OPTIMAL)
+    finalize(H, w, rho, status == OPTIMAL)
     return status

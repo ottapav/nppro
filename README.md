@@ -18,14 +18,19 @@ subject to  lb  ≤ x  ≤ ub
             lbA ≤ A x ≤ ubA
 ```
 
-The method follows Chapter 3 of P. Otta, *Multiple-Domain Optimal Control*,
-PhD thesis, CTU in Prague (2023).
+The method follows
+P. Otta, O. Šantin and V. Havlena, *NPPro: a Newton projection with proportioning solver for
+quadratic programming with affine constraints*, Optimization Methods and Software 40(3), 525–556 (2025),
+[doi:10.1080/10556788.2024.2436180](https://doi.org/10.1080/10556788.2024.2436180).
+The thesis P. Otta, *Multiple-Domain Optimal Control*, CTU in Prague (2023), Chapter 3, is the longer
+version of the same method.
 
-**Status:** early development (milestone M4). `solve_qp` and `solve_lp` solve strictly convex QPs
-and linear programs with box and affine constraints from any start: a Phase I LP, run by the same
-engine, finds a feasible point. `Solver` keeps the workspace for repeated solves (`update`,
-warm start, `memory_footprint`). `INFEASIBLE` and `UNBOUNDED` come with a certificate that
-`certificate_residuals` checks independently. Semidefinite `H` and presolve follow in M5-M6.
+**Status:** early development (milestone M5). `solve_qp` and `solve_lp` solve convex QPs
+(positive definite or semidefinite `H`) and linear programs with box and affine constraints from
+any start: a Phase I LP, run by the same engine, finds a feasible point, and a semidefinite `H` is
+handled by a proximal loop around the same engine. `Solver` keeps the workspace for repeated solves
+(`update`, warm start, `memory_footprint`). `INFEASIBLE` and `UNBOUNDED` come with a certificate
+that `certificate_residuals` checks independently. Presolve follows in M6.
 See [ROADMAP.md](ROADMAP.md).
 
 ```python

@@ -400,14 +400,16 @@ def activate_rows(w: Workspace, arg: int, tol: float, single: bool) -> int:
 
 
 @jit
-def activate_blocking(H: FloatArray, w: Workspace, arg: int, tol: float, single: bool) -> int:
+def activate_blocking(
+    H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, single: bool
+) -> int:
     """Fix the free variables that sit at a bound after a blocked step.
 
     The variable at position ``arg`` is always fixed; any other free variable
     that moved toward a bound and ended within ``tol·max(1, |bound|)`` of it is
     fixed too (ties), unless ``single`` (Bland's rule fixes exactly one).
     Each fixed variable is snapped to its bound, and the gradient is corrected
-    for the snap. Returns the number of fixed variables.
+    for the snap (the metric is ``H + ρI``). Returns the number of fixed variables.
     """
     count = 0
     for r in range(w.cnt[NF]):
@@ -438,6 +440,7 @@ def activate_blocking(H: FloatArray, w: Workspace, arg: int, tol: float, single:
                 if i < nh:
                     for j in range(nh):
                         w.g[j] += delta * H[j, i]
+                    w.g[i] += delta * rho
                 for j in range(w.A.shape[0]):
                     if w.ws[w.W.shape[0] + j] == FREE:
                         w.y[j] += delta * w.A[j, i]

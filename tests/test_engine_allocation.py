@@ -13,7 +13,14 @@ import pytest
 from nppro import Result, Solver, Status
 from nppro._core import engine, start
 from nppro._core.workspace import Workspace
-from nppro.testing import random_infeasible, random_lp, random_qp, random_unbounded_lp
+from nppro.testing import (
+    random_infeasible,
+    random_lp,
+    random_psd_qp,
+    random_qp,
+    random_unbounded_lp,
+    random_unbounded_psd_qp,
+)
 from planted import feasible_start
 
 _nrt = importlib.import_module("numba.core.runtime._nrt_python")
@@ -141,3 +148,24 @@ def test_updating_and_resolving_allocates_the_same_every_time() -> None:
         solver.update(f=problem.f * (1.0 + 0.1 * k))
         counts.add(measured_solve(solver)[0])
     assert len(counts) == 1
+
+
+def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
+    n, m = 40, 20
+    measured_solve(Solver(random_psd_qp(n, m, rank=n // 2, seed=0)[0]))  # compile
+    counts, passes = set(), []
+    for seed in range(1, 12):
+        count, r = measured_solve(Solver(random_psd_qp(n, m, rank=n // 2, seed=seed)[0]))
+        assert r.status is Status.OPTIMAL
+        counts.add(count)
+        passes.append(r.outer_iterations)
+    assert max(passes) > min(passes)  # a different number of proximal passes
+    assert len(counts) == 1, counts
+
+
+def test_the_unbounded_semidefinite_path_allocates_like_the_others() -> None:
+    n, m = 30, 15
+    optimal, _ = measured_solve(Solver(random_psd_qp(n, m, rank=10, seed=2)[0]))
+    unbounded, r = measured_solve(Solver(random_unbounded_psd_qp(n, m, rank=10, seed=2)[0]))
+    assert r.status is Status.UNBOUNDED
+    assert optimal == unbounded

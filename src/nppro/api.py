@@ -14,13 +14,16 @@ from numpy.typing import ArrayLike
 
 from nppro._core import engine, face, kernels
 from nppro._core import solve as core
-from nppro._core.workspace import ITER, PHASE1_ITER, REFACTS, UPDATES, Workspace
+from nppro._core.workspace import ITER, OUTER_ITER, PHASE1_ITER, REFACTS, UPDATES, Workspace
 from nppro._typing import DType, FloatArray
 from nppro.options import Options
 from nppro.problem import Problem
 from nppro.result import Result, Status
 
 __all__ = ["Solver", "solve_lp", "solve_qp"]
+
+# H is solved directly if H ⪰ PD_MARGIN·ρ·I; ρ is the proximal weight (ROADMAP §6.6).
+PD_MARGIN = 0.01
 
 _STATUS = {
     engine.OPTIMAL: (Status.OPTIMAL, "optimal"),
@@ -46,17 +49,19 @@ class Solver:
     Parameters
     ----------
     problem : Problem
-        The problem. ``H`` must be positive definite (or absent: a linear
-        program). The data ``f, lb, ub, lbA, ubA`` are copied into the
-        solver; ``H`` and ``A`` are fixed for its lifetime.
+        The problem. ``H`` must be positive semidefinite (or absent: a linear
+        program). A positive definite ``H`` is solved directly, a semidefinite
+        one by a proximal loop around the same engine (``Options.prox_rho``).
+        The data ``f, lb, ub, lbA, ubA`` are copied into the solver; ``H`` and
+        ``A`` are fixed for its lifetime.
     options : Options, optional
         Solver settings.
 
     Raises
     ------
     ValueError
-        If ``H`` is not positive definite to working precision (semidefinite
-        problems arrive with milestone M5).
+        If ``H`` is not convex: it has an eigenvalue below ``−ρ``, where ``ρ``
+        is the proximal weight (``Options.prox_rho`` times ``max|H|``).
 
     Examples
     --------
@@ -89,12 +94,13 @@ class Solver:
         self._tol_p = self._opts.primal_tolerance(dt)
         self._tol_d = self._opts.dual_tolerance(dt)
         self._tau = engine.TAU_DEP[dt.__name__]
-        self._max_iter = self._opts.iteration_limit(n, m)
+        self._rho = 0.0
         # output buffers (the result holds read-only views of them)
         self._ws_out = np.zeros(n + m, dtype=np.int8)
         self._cert_out = np.zeros(n + m, dtype=dt)
         if problem.H is not None:
-            self._check_positive_definite()
+            self._rho = self._proximal_weight()
+        self._max_iter = self._opts.iteration_limit(n, m, proximal=self._rho > 0.0)
 
     # ------------------------------------------------------------------ public
     @property
@@ -159,24 +165,34 @@ class Solver:
             w.x[:n] = start
         o = self._opts
         code = core.solve(
-            self._H, self._H0, w, 0.0, self._tau, self._tol_p, self._tol_d,
+            self._H, self._H0, w, self._rho, self._tau, self._tol_p, self._tol_d,
             o.gamma_x, o.gamma_y, self._max_iter, o.refactor_every,
         )  # fmt: skip
         return self._result(code, perf_counter() - t0)
 
     # ------------------------------------------------------------------ internals
-    def _check_positive_definite(self) -> None:
+    def _proximal_weight(self) -> float:
+        """Return 0 if ``H ⪰ ρ/100·I`` (solved directly), ``ρ`` if ``H ⪰ −ρI``, else raise.
+
+        Two Cholesky attempts on the workspace (ROADMAP D12): ``H − ρ/100·I``
+        decides whether the problem is positive definite with a condition number the
+        direct solve handles (no proximal term, a single pass); ``H + ρI`` whether it
+        is convex to within the tolerance.
+        """
         w, n = self._w, self._n
+        rho = self._opts.proximal_weight(self._dtype) * float(np.max(np.abs(self._H)))
         for i in range(n):
             w.perm[i] = i
-        info = kernels.chol_inplace(self._H, w.perm, n, 0.0, w.W)
+        strict = kernels.chol_inplace(self._H, w.perm, n, -PD_MARGIN * rho, w.W) == 0
+        convex = strict or kernels.chol_inplace(self._H, w.perm, n, rho, w.W) == 0
         face.invalidate(w)
-        if info != 0:
+        if not convex:
             raise ValueError(
-                "H is not positive definite to working precision (a Cholesky factorization "
-                f"failed at pivot {info}); semidefinite problems are supported from milestone M5, "
-                "and a linear program is solved with solve_lp"
+                "H is not positive semidefinite: it has an eigenvalue below "
+                f"-{rho:.3g} (prox_rho times the largest entry of H); only convex "
+                "problems are supported"
             )
+        return 0.0 if strict else rho
 
     def _result(self, code: int, seconds: float) -> Result:
         w, n = self._w, self._n
@@ -203,6 +219,7 @@ class Solver:
             lam_A=_readonly(w.lam_A),
             obj=self._objective(status),
             iterations=int(w.cnt[ITER]),
+            outer_iterations=int(w.cnt[OUTER_ITER]),
             updates=int(w.cnt[UPDATES]),
             refactorizations=int(w.cnt[REFACTS]),
             phase1_iterations=phase1,

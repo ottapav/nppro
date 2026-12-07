@@ -1,16 +1,17 @@
-"""One solve: feasible start, Phase I if needed, then the engine (ROADMAP §6.5, §6.6).
+"""One solve: feasible start, Phase I if needed, then the proximal loop (ROADMAP §6.5, §6.6).
 
 The driver adds no algorithm of its own. Phase I is an LP posed in the same
 workspace (κ as an extra variable) and run through :func:`engine.run` with the
-identity metric; its working set seeds the second run. Statuses that claim
+identity metric; its working set seeds the main run, which is the proximal loop of
+:mod:`nppro._core.prox` (one pass when ``ρ = 0``). Statuses that claim
 infeasibility or unboundedness carry a verified certificate (§6.7).
 """
 
 from __future__ import annotations
 
-from nppro._core import certificate, engine, face, start
+from nppro._core import certificate, engine, face, prox, start
 from nppro._core._jit import jit
-from nppro._core.workspace import ITER, PHASE1_ITER, Workspace
+from nppro._core.workspace import ITER, OUTER_ITER, PHASE1_ITER, Workspace
 from nppro._typing import FloatArray
 
 
@@ -32,6 +33,7 @@ def _solve_once(
     n = w.W.shape[0] - 1
     certificate.clear(w)
     w.cnt[PHASE1_ITER] = 0
+    w.cnt[OUTER_ITER] = 0
     for i in range(w.fk.shape[0]):
         w.fk[i] = w.f[i]
     if not start.box_start(w, n, tol_primal):
@@ -60,7 +62,7 @@ def _solve_once(
         if not feasible:
             return status
         face.invalidate(w)
-    status = engine.run(
+    status = prox.run(
         H, w, rho, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter, refactor_every
     )
     if status == engine.OPTIMAL and not certificate.is_zero(w):

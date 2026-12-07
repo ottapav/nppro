@@ -1,7 +1,7 @@
 """KKT residuals – the independent optimality oracle.
 
-For problem (3.1) and the multiplier convention of :class:`nppro.Result`,
-a point ``(x, lam_x, lam_A)`` is optimal iff (thesis eq. 3.11):
+For the problem of :class:`nppro.Problem` and the multiplier convention of
+:class:`nppro.Result`, a point ``(x, lam_x, lam_A)`` is optimal iff:
 
 * primal feasibility: ``lb ≤ x ≤ ub`` and ``lbA ≤ A x ≤ ubA``;
 * stationarity: ``H x + f + lam_x + Aᵀ lam_A = 0``;

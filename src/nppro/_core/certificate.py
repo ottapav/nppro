@@ -149,8 +149,21 @@ def fill_ray(w: Workspace) -> bool:
 
 
 @jit
-def ray_ok(H: FloatArray, w: Workspace, tol_primal: float, tol_dual: float) -> bool:
-    """Return True if the ray in ``w.cert`` proves that the objective is unbounded below.
+def set_ray(w: Workspace, v: FloatArray) -> None:
+    """Store the ray ``v[:n]`` (by variable) and its row activity ``A v`` as the certificate."""
+    n1 = w.W.shape[0]
+    for i in range(n1):
+        w.cert[i] = v[i]
+    for j in range(w.A.shape[0]):
+        s = 0.0
+        for i in range(n1 - 1):
+            s += w.A[j, i] * v[i]
+        w.cert[n1 + j] = s
+
+
+@jit
+def ray_ok(H: FloatArray, w: Workspace, c: FloatArray, tol_primal: float, tol_dual: float) -> bool:
+    """Return True if the ray ``c[:n]`` (max-norm 1) proves that the objective is unbounded below.
 
     The ray must be a direction of zero curvature (``H d ≈ 0``) along which the
     objective falls (``fᵀd < 0``), and must not leave the feasible set: no
@@ -165,13 +178,13 @@ def ray_ok(H: FloatArray, w: Workspace, tol_primal: float, tol_dual: float) -> b
     for i in range(nh):
         hd = 0.0
         for j in range(nh):
-            hd += H[i, j] * w.cert[j]
+            hd += H[i, j] * c[j]
         if abs(hd) > tol_dual * s:
             return False
     fd = 0.0
     for i in range(n):
-        fd += w.fk[i] * w.cert[i]
-        d = w.cert[i]
+        fd += w.fk[i] * c[i]
+        d = c[i]
         if d > tol_primal and w.ub[i] < INF:
             return False
         if d < -tol_primal and w.lb[i] > -INF:
@@ -182,7 +195,7 @@ def ray_ok(H: FloatArray, w: Workspace, tol_primal: float, tol_dual: float) -> b
         dy = 0.0
         size = 0.0
         for i in range(n):
-            t = w.A[j, i] * w.cert[i]
+            t = w.A[j, i] * c[i]
             dy += t
             size += abs(t)
         eps = tol_primal * max(1.0, size)

@@ -1,8 +1,10 @@
 """NPPro – Newton Projection with Proportioning for convex QP and LP.
 
 Solves ``min ½xᵀHx + fᵀx  s.t.  lb ≤ x ≤ ub,  lbA ≤ Ax ≤ ubA``
-following P. Otta, *Multiple-Domain Optimal Control*, PhD thesis, CTU Prague
-(2023), Chapter 3.
+following P. Otta, O. Šantin and V. Havlena, *NPPro: a Newton projection with
+proportioning solver for quadratic programming with affine constraints*,
+Optimization Methods and Software 40(3), 525–556 (2025),
+doi:10.1080/10556788.2024.2436180.
 """
 
 from nppro.api import Solver, solve_lp, solve_qp

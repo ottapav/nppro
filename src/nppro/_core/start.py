@@ -165,7 +165,7 @@ def row_start(w: Workspace, tol: float) -> int:
 
 @jit
 def phase1_setup(w: Workspace, tol: float) -> None:
-    """Turn the workspace into the Phase I LP (3.8): ``min κ`` with violation column ``r``.
+    """Turn the workspace into the Phase I feasibility LP ``min κ`` with violation column ``r``.
 
     ``r = clip(Ax, lbA, ubA) − Ax`` becomes the κ column of ``A``, so ``(x, κ=1)``
     is feasible; κ starts at its upper bound 1 and the objective is ``e_κ``

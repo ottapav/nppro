@@ -136,8 +136,8 @@ def test_equality_variable_is_pinned() -> None:
     assert r.working_set[0] == 2
 
 
-def test_not_positive_definite_is_rejected_at_setup() -> None:
-    with pytest.raises(ValueError, match="positive definite"):
+def test_an_indefinite_hessian_is_rejected_at_setup() -> None:
+    with pytest.raises(ValueError, match="not positive semidefinite"):
         solve_qp([[1.0, 2.0], [2.0, 1.0]], [1.0, 1.0])
 
 

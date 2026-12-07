@@ -1,0 +1,170 @@
+"""Semidefinite QPs through the proximal loop (ROADMAP §6.6)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from nppro import (
+    Options,
+    Problem,
+    Solver,
+    Status,
+    certificate_residuals,
+    kkt_residuals,
+    solve_lp,
+    solve_qp,
+)
+from nppro.testing import random_psd_qp, random_qp, random_unbounded_psd_qp
+
+
+def kkt_ok(problem: Problem, r: object, tol: float = 1e-6) -> bool:
+    k = kkt_residuals(problem, r.x, r.lam_x, r.lam_A)  # type: ignore[attr-defined]
+    return k.max <= tol * max(1.0, float(np.max(np.abs(problem.f))))
+
+
+def test_a_box_qp_with_a_free_linear_direction() -> None:
+    # min ½x₀² − x₀ + ½x₁ with x₁ ∈ [0, 3]: x = (1, 0), and H is singular
+    r = solve_qp(np.diag([1.0, 0.0]), [-1.0, 0.5], lb=[-5.0, 0.0], ub=[5.0, 3.0])
+    assert r.status is Status.OPTIMAL
+    np.testing.assert_allclose(r.x, [1.0, 0.0], atol=1e-7)
+    assert r.obj == pytest.approx(-0.5, abs=1e-9)
+    assert r.outer_iterations > 1
+    np.testing.assert_allclose(r.lam_x, [0.0, -0.5], atol=1e-7)  # lower bound of x₁
+
+
+def test_a_flat_direction_with_rows() -> None:
+    # H has rank one; min ½(x₀+x₁)² − (x₀+x₁) − 0.2·x₂  s.t.  x₀ − x₁ = 0.5, 0 ≤ x ≤ 2
+    h = np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 0.0]])
+    r = solve_qp(h, [-1.0, -1.0, -0.2], A=[[1.0, -1.0, 0.0]], lbA=0.5, ubA=0.5, lb=0.0, ub=2.0)
+    assert r.status is Status.OPTIMAL
+    assert r.x[0] - r.x[1] == pytest.approx(0.5, abs=1e-7)
+    assert r.x[0] + r.x[1] == pytest.approx(1.0, abs=1e-6)
+    assert r.x[2] == pytest.approx(2.0, abs=1e-7)
+
+
+@pytest.mark.parametrize("seed", range(80))
+def test_semidefinite_qps_reach_the_planted_optimal_value(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(2, 40)), int(rng.integers(0, 40))
+    rank = int(rng.integers(0, n))  # 0 (an LP) … n − 1
+    problem, planted = random_psd_qp(
+        n,
+        m,
+        rank=rank,
+        seed=seed,
+        active_fraction=float(rng.uniform(0.05, 0.9)),
+        degenerate_fraction=float(rng.choice([0.0, 0.3])),
+        equality_fraction=float(rng.choice([0.0, 0.2])),
+    )
+    r = Solver(problem).solve()
+    assert r.status is Status.OPTIMAL, (n, m, rank, r.message)
+    assert abs(r.obj - planted.obj) <= 1e-6 * (1.0 + abs(planted.obj))  # x is not unique
+    assert kkt_ok(problem, r)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_positive_definite_qps_take_one_pass(seed: int) -> None:
+    problem, _ = random_qp(25, 15, seed=seed)
+    r = Solver(problem).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.outer_iterations == 1
+
+
+def test_lps_take_one_pass_and_an_infeasible_problem_takes_none() -> None:
+    assert solve_lp([-1.0, -1.0], lb=0.0, ub=1.0).outer_iterations == 1
+    infeasible = solve_lp([1.0], A=[[1.0]], lbA=3.0, ub=1.0)
+    assert infeasible.status is Status.INFEASIBLE
+    assert infeasible.outer_iterations == 0
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_unbounded_semidefinite_qps_return_a_certified_ray(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(2, 30)), int(rng.integers(0, 30))
+    rank = int(rng.integers(0, n))
+    problem, planted = random_unbounded_psd_qp(n, m, rank=rank, seed=seed)
+    r = Solver(problem).solve()
+    assert r.status is Status.UNBOUNDED, (n, m, rank, r.message)
+    assert r.obj == -np.inf
+    res = certificate_residuals(problem, r)
+    assert res.kind == "unbounded"
+    assert res.is_valid(1e-6)
+    assert planted.margin > 0.0
+
+
+def test_a_ray_that_misses_the_curvature_is_not_certified() -> None:
+    # min ½x₀² − x₀ − x₁ over x₁ ≥ 0, x₀ free: x₁ → ∞ is a ray (H e₁ = 0) …
+    r = solve_qp(np.diag([1.0, 0.0]), [-1.0, -1.0], lb=[-np.inf, 0.0])
+    assert r.status is Status.UNBOUNDED
+    # … but with curvature in x₁ the problem is bounded
+    r = solve_qp(np.diag([1.0, 1e-3]), [-1.0, -1.0], lb=[-np.inf, 0.0])
+    assert r.status is Status.OPTIMAL
+    np.testing.assert_allclose(r.x, [1.0, 1e3], rtol=1e-6)
+
+
+def test_the_convexity_band_is_set_by_prox_rho() -> None:
+    h = np.diag([1.0, -1e-5])  # an eigenvalue below zero but above −ρ = −1e-4
+    solver = Solver(Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0))
+    assert solver.solve().status is Status.OPTIMAL
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        Solver(Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0), Options(prox_rho=1e-8))
+
+
+def test_a_larger_proximal_weight_gives_the_same_answer() -> None:
+    problem, planted = random_psd_qp(20, 10, rank=7, seed=3)
+    objs = []
+    for rho in (1e-5, 1e-4, 1e-3):
+        r = Solver(problem, Options(prox_rho=rho)).solve()
+        assert r.status is Status.OPTIMAL
+        objs.append(r.obj)
+    np.testing.assert_allclose(objs, planted.obj, rtol=1e-6, atol=1e-6)
+
+
+def test_the_iteration_budget_is_shared_by_all_passes() -> None:
+    problem, _ = random_psd_qp(30, 10, rank=10, seed=1, active_fraction=0.5)
+    r = Solver(problem, Options(max_iter=3)).solve()
+    assert r.status is Status.MAX_ITER
+    assert r.iterations <= 3
+    assert np.all(np.isfinite(r.x))
+
+
+def test_a_semidefinite_solver_is_reusable_with_updates() -> None:
+    problem, _ = random_psd_qp(15, 8, rank=5, seed=2)
+    assert problem.H is not None
+    solver = Solver(problem)
+    rng = np.random.default_rng(0)
+    for _ in range(4):
+        f = problem.f + 0.2 * rng.standard_normal(15)
+        fresh = Problem(problem.H, f, problem.A, problem.lb, problem.ub, problem.lbA, problem.ubA)
+        expected = solve_qp(
+            problem.H,
+            f,
+            problem.A,
+            problem.lb,
+            problem.ub,
+            problem.lbA,
+            problem.ubA,
+        )
+        r = solver.update(f=f).solve()
+        assert r.status is expected.status
+        if r.status is Status.OPTIMAL:
+            assert r.obj == pytest.approx(expected.obj, rel=1e-6, abs=1e-6)
+            assert kkt_ok(fresh, r)
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_float32_semidefinite_qps(seed: int) -> None:
+    n, m = 12 + seed % 10, 8
+    problem, planted = random_psd_qp(n, m, rank=n // 2, seed=seed, dtype=np.float32)
+    r = Solver(problem).solve()
+    assert r.status is Status.OPTIMAL, r.message
+    assert abs(r.obj - planted.obj) <= 1e-2 * (1.0 + abs(planted.obj))
+
+
+def test_prox_rho_must_be_positive() -> None:
+    for bad in (0.0, -1e-4, float("inf")):
+        with pytest.raises(ValueError, match="prox_rho"):
+            Options(prox_rho=bad)
+    assert Options().proximal_weight(np.float64) == 1e-4
+    assert Options().proximal_weight(np.float32) == 1e-2

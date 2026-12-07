@@ -20,7 +20,7 @@ class Status(enum.Enum):
     INFEASIBLE = "infeasible"
     """The constraints admit no point."""
     UNBOUNDED = "unbounded"
-    """The objective is unbounded below (LP only; a strictly convex QP is bounded)."""
+    """The objective is unbounded below (an LP or a semidefinite QP, never a strictly convex QP)."""
     MAX_ITER = "iteration limit reached"
     """``Options.max_iter`` was hit; ``Result.x`` is the last feasible iterate."""
     NUMERICAL_ERROR = "numerical error"
@@ -44,7 +44,11 @@ class Result:
     obj : float
         Objective value at ``x``.
     iterations : int
-        Number of active-set iterations (Newton solves) of the main run.
+        Number of active-set iterations (Newton solves) of the main run, summed
+        over its proximal passes.
+    outer_iterations : int
+        Proximal passes of the main run: 1 for a strictly convex QP or an LP,
+        more for a semidefinite ``H`` (ROADMAP §6.6).
     phase1_iterations : int
         Iterations of the Phase I run that found a feasible start (0 if the
         starting point was already feasible).
@@ -84,6 +88,7 @@ class Result:
     lam_A: FloatArray
     obj: float
     iterations: int = 0
+    outer_iterations: int = 0
     updates: int = 0
     refactorizations: int = 0
     phase1_iterations: int = 0

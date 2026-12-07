@@ -7,6 +7,7 @@ from nppro._typing import DType
 __all__ = ["Options"]
 
 _DEFAULT_TOL = {"float64": 1e-9, "float32": 1e-4}
+_DEFAULT_PROX = {"float64": 1e-4, "float32": 1e-2}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -16,17 +17,25 @@ class Options:
     Parameters
     ----------
     max_iter : int or None
-        Limit on active-set iterations (one Newton solve each). ``None``
-        chooses ``5 (n + m) + 50``.
+        Limit on active-set iterations (one Newton solve each), shared by all
+        proximal passes. ``None`` chooses ``5 (n + m) + 50``, and four times
+        that for a semidefinite ``H``, where every pass costs a few iterations.
     tol_primal : float or None
         Tolerance on constraint violation and on "at a bound". ``None``
         chooses ``1e-9`` (float64) or ``1e-4`` (float32).
     tol_dual : float or None
-        Tolerance on the optimality residuals (free and chopped residuals of
-        thesis eq. 3.32–3.33), relative to ``max(1, ‖f‖∞, ‖g‖∞)``. ``None``
+        Tolerance on the optimality residuals (the free and chopped residuals of
+        the paper), relative to ``max(1, ‖f‖∞, ‖g‖∞)``. ``None``
         chooses like ``tol_primal``.
+    prox_rho : float or None
+        Weight of the proximal term for a semidefinite ``H``, relative to
+        ``max(1, max|H|)``. ``H`` is solved directly if ``H ⪰ ρ/100·I``
+        and treated as semidefinite (solved by a proximal loop, ROADMAP §6.6) down to
+        eigenvalues ``−ρ``; below that it is rejected as not convex. Smaller
+        values need fewer proximal passes but give a worse conditioned
+        subproblem. ``None`` chooses ``1e-4`` (float64) or ``1e-2`` (float32).
     gamma_x, gamma_y : float
-        Proportionality parameters Γx, Γy of thesis eq. (3.35). Smaller values
+        Proportionality parameters Γx, Γy of the proportioning test of the paper. Smaller values
         release constraints from the working set more eagerly.
     refactor_every : int
         Rebuild the factor from scratch after this many updates, to limit
@@ -48,6 +57,7 @@ class Options:
     max_iter: int | None = None
     tol_primal: float | None = None
     tol_dual: float | None = None
+    prox_rho: float | None = None
     gamma_x: float = 1.0
     gamma_y: float = 1.0
     refactor_every: int = 100
@@ -60,9 +70,9 @@ class Options:
                 continue
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive int, got {value!r}")
-        for name in ("tol_primal", "tol_dual", "gamma_x", "gamma_y"):
+        for name in ("tol_primal", "tol_dual", "prox_rho", "gamma_x", "gamma_y"):
             value = getattr(self, name)
-            if value is None and name.startswith("tol_"):
+            if value is None and name in ("tol_primal", "tol_dual", "prox_rho"):
                 continue
             if not (isinstance(value, (int, float)) and 0.0 < value < float("inf")):
                 raise ValueError(f"{name} must be a positive finite number, got {value!r}")
@@ -79,6 +89,14 @@ class Options:
             return float(self.tol_dual)
         return _DEFAULT_TOL[dtype.__name__]
 
-    def iteration_limit(self, n: int, m: int) -> int:
-        """Return ``max_iter`` or the size-based default."""
-        return self.max_iter if self.max_iter is not None else 5 * (n + m) + 50
+    def proximal_weight(self, dtype: DType) -> float:
+        """Return ``prox_rho`` or the default for ``dtype`` (relative weight)."""
+        if self.prox_rho is not None:
+            return float(self.prox_rho)
+        return _DEFAULT_PROX[dtype.__name__]
+
+    def iteration_limit(self, n: int, m: int, proximal: bool = False) -> int:
+        """Return ``max_iter`` or the size-based default (four times larger if ``proximal``)."""
+        if self.max_iter is not None:
+            return self.max_iter
+        return (4 if proximal else 1) * (5 * (n + m) + 50)
