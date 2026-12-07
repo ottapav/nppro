@@ -498,7 +498,7 @@ multipliers ← those of the original problem (gradient H x + f)
   The solver therefore starts small and, on a numerical error, restarts once from the last
   iterate with the plateau weight (`solve.solve` already restarted once; it now changes `ρ`
   on the way). Stress result: 0 failures in 1 500 (float64) and 600 (float32), mean passes
-  1.9 and 1.5 (single weight: 2.8 and 2.4). The convexity and positive-definiteness tests
+  1.9 and 1.85 (single weight: 2.8 and 2.4). The convexity and positive-definiteness tests
   of D12 use the larger weight, so the classification of `H` does not depend on the
   first attempt.
 - **Unbounded detection.** A semidefinite QP can be unbounded. Then the passes
