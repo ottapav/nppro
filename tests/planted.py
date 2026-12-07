@@ -80,3 +80,58 @@ def add_redundant_rows(
         problem.H, problem.f, np.vstack(blocks), problem.lb, problem.ub,
         np.concatenate(lows), np.concatenate(highs),
     )  # fmt: skip
+
+
+def integer_lp(seed: int) -> Problem:
+    """Degenerate LP with small integer data: many tied vertices, a cycling trap.
+
+    Feasible by construction (the rows are built around an integer point), bounded by the box.
+    """
+    rng = np.random.default_rng(seed)
+    n = int(rng.integers(1, 25))
+    m = int(rng.integers(0, 30))
+    A = rng.integers(-3, 4, (m, n)).astype(float)
+    lb = rng.integers(-3, 1, n).astype(float)
+    ub = lb + rng.integers(0, 5, n)
+    x0 = np.clip(rng.integers(-2, 3, n), lb, ub).astype(float)
+    act = A @ x0
+    lbA = act - rng.integers(0, 3, m)
+    ubA = act + rng.integers(0, 3, m)
+    f = rng.integers(-3, 4, n).astype(float)
+    return Problem(None, f, A, lb, ub, lbA, ubA)
+
+
+def highs(problem: Problem) -> Any:
+    """Solve the LP of ``problem`` with HiGHS (the reference for the tests)."""
+    m = problem.m
+    ineq: list[Any] = []
+    rhs: list[float] = []
+    eq: list[Any] = []
+    eq_rhs: list[float] = []
+    if m:
+        assert problem.A is not None
+        a = np.asarray(problem.A, dtype=float)
+        for j in range(m):
+            if problem.lbA[j] == problem.ubA[j]:
+                eq.append(a[j])
+                eq_rhs.append(float(problem.lbA[j]))
+                continue
+            if np.isfinite(problem.ubA[j]):
+                ineq.append(a[j])
+                rhs.append(float(problem.ubA[j]))
+            if np.isfinite(problem.lbA[j]):
+                ineq.append(-a[j])
+                rhs.append(float(-problem.lbA[j]))
+    bounds = [
+        (None if np.isinf(lo) else float(lo), None if np.isinf(hi) else float(hi))
+        for lo, hi in zip(problem.lb, problem.ub, strict=True)
+    ]
+    return linprog(
+        np.asarray(problem.f, dtype=float),
+        A_ub=np.array(ineq) if ineq else None,
+        b_ub=rhs if ineq else None,
+        A_eq=np.array(eq) if eq else None,
+        b_eq=eq_rhs if eq else None,
+        bounds=bounds,
+        method="highs",
+    )

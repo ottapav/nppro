@@ -56,7 +56,8 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 ```
 src/nppro/
   __init__.py _typing.py problem.py options.py result.py kkt.py testing.py   ✅ M0
-  api.py            solve_qp ✅ M3 (from a feasible x0), solve_lp, Solver – the pipeline below  (M4)
+  api.py            Solver, solve_qp, solve_lp – the pipeline below           ✅ M4
+  certificates.py   certificate_residuals(): independent float64 check        ✅ M4
   presolve.py       presolve(), PresolvedProblem, PresolveOptions,
                     PresolveMap (data map + postsolve) (Sec. 3.1)          (M6)
   _core/
@@ -67,13 +68,12 @@ src/nppro/
     reference.py    ReferenceFace – dense numpy test oracle (§7.4)          (M1)
     rules.py        pure functions: breakpoints (3.22), residuals (3.32),
                     proportioning test (3.35), release selection (3.36)    ✅ M2 box, ✅ M3 affine
-    engine.py       run(): the active-set loop (§6.3)                       ✅ M3 (QP metric)
-    start.py        box_start(), row_start() ✅ M2–M3; feasible_start(): clip, else
-                    Phase I LP via run()                                    (M4)
-    certificate.py  Farkas / reducing / ray checks, accumulator,
-                    multiplier repair (§6.7)                                (M4)
-    prox.py         solve(): feasible_start, then the proximal loop of
-                    run() (one pass when ρ = 0, §6.6)                       (M5)
+    engine.py       run(): the active-set loop (§6.3): QP, LP, Phase I      ✅ M4
+    start.py        box_start(), row_start(), Phase I setup / restore (§6.5) ✅ M4
+    certificate.py  Farkas / ray checks, multiplier repair (§6.7)           ✅ M4
+    solve.py        solve(): start, Phase I, main run, repair, one restart  ✅ M4
+    prox.py         the proximal loop of run() around solve.py
+                    (one pass when ρ = 0, §6.6)                             (M5)
 tests/  benchmarks/  examples/
 ```
 
@@ -240,7 +240,7 @@ Let `n' = n + 1` (one extra slot for the Phase I slack κ) and `p = min(m, n')`
 | `y, dy, r` | `3 × m` | `Ax`, `A d`, Phase I direction `r` |
 | `lam, t, u, v` | `4 × p` | multipliers on factor rows; scratch for the rank-one up/downdates |
 | `lam_x, lam_A` | `n + m` | output multipliers |
-| `cert` | `n' + m` | certificate in the unified index (§6.7): Farkas or reducing multipliers `(z, y)`, or a ray `(d, A d)`; added in M4 |
+| `cert` | `n' + m` | certificate in the unified index (§6.7): Farkas or reducing multipliers `(z, y)`, or a ray `(d, A d)` |
 | `ws` | `n' + m` (int8) | working set |
 | `perm, pos, rows, rpos` | `2n' + p + m` (int32) | factor position ↔ variable, X column ↔ row |
 
@@ -248,8 +248,7 @@ Let `n' = n + 1` (one extra slot for the Phase I slack κ) and `p = min(m, n')`
 bytes = s·(m n' + n'(n'+p) + p² + 12n' + 7m + 4p + n) + (n'+m) + 4(2n'+p+m) + 4·8
 ```
 
-For n = m = 1000: 32 MB in float64, 16 MB in float32 (`cert` adds 16 KB).
-Until M4 the code has no `cert` buffer, so its formula has `11n' + 6m`. `H` is the one array
+For n = m = 1000: 32 MB in float64, 16 MB in float32 (`cert` adds 16 KB). `H` is the one array
 that is not copied: the solver reads the problem's read-only array. The last
 term is the counter array `cnt` (8 × int32, §7.2). `Workspace.nbytes(n, m,
 dtype)` returns this before anything is allocated (a test checks it equals the sum of the actual array sizes), and
@@ -372,11 +371,34 @@ rule.
   `|β|`, and release at most `max_release` of them. This is all of them in
   the H metric (the thesis rule) and one in the identity metric, because
   `φ = 0` at an LP vertex and releasing everything would break the
-  vertex-to-vertex progress. M4 checks the LP rule against HiGHS
-  iteration counts.
-- **Anti-cycling:** after `N_stall` consecutive zero-length steps (`cnt[STALL]`), selection switches to
-  the lowest index (Bland's rule) with `max_release = 1`. If an iteration
-  neither moves nor changes `ws` and `β = 0`, return `NUMERICAL_ERROR`.
+  vertex-to-vertex progress. M4 checks the LP rule against HiGHS objective
+  values (stress runs, §8 M4); iteration counts against HiGHS are for M7.
+- **Anti-cycling, QP:** after `N_stall` consecutive zero-length steps
+  (`cnt[STALL]`), selection switches to the lowest index (Bland's rule) with
+  `max_release = 1`. If an iteration neither moves nor changes `ws` and
+  `β = 0`, return `NUMERICAL_ERROR`.
+- **Anti-cycling, LP (as built in M4).** A degenerate LP does not stop at
+  zero-length steps: it also takes steps of rounding length. So the stall
+  counter counts passes *without objective progress* (`rules.lp_progress`: the
+  decrease `−step·fkᵀd` must exceed `tol_dual·max(1, |obj|)`), not only zero
+  steps. After `N_stall` of them the engine is in *Bland mode* until progress
+  resumes: the lowest-index violator is released (`release_one`), exact ties in
+  `max_step_box` and `max_step_rows` go to the lowest index (variables before
+  rows), and one constraint is activated per blocked step. Once, when the counter
+  reaches `N_stall`, `rules.activate_tied` activates every constraint that sits at
+  a bound; the face factor drops the dependent ones, so the working set becomes a
+  maximal independent subset of the tied constraints, that is a vertex, where
+  Bland's rule cannot cycle.
+- **Vertex rule.** If every free direction is spanned by active rows
+  (`NF == K`, null space of dimension 0), `φ` is set to 0. The residual of an empty
+  null space is rounding noise, and a direction built from it at a vertex ended in
+  `NUMERICAL_ERROR` before the rule.
+- **Dependent rows in LP.** Long LP steps let rows that are in the span of the
+  active ones (`DEPENDENT`) drift, because nothing in the ratio test sees them. Two
+  defences: a tighter `τ_dep` (§7.5), and an exit check that accepts a row violation
+  of at most `100·tol_primal` (`engine.ROW_VIOLATION`; the rounding error of `y` is
+  additive). A failed check restarts the solve once from the current point with a
+  fresh factor (`solve.solve`) before `NUMERICAL_ERROR` is returned.
 - On any release, `DEPENDENT` rows return to inactive. If they block again,
   the ordinary breakpoint step re-adds them through `add_row`, which repeats
   the rank test. There is no separate re-test pass.
@@ -390,15 +412,18 @@ x_c ← clip(x₀, lb, ub)                     # cases "no constraints" and "box
 one pass over A: y ← A x_c and the activity bounds of each row (§6.7)
     row range missed  → INFEASIBLE (one-row Farkas certificate)
     forcing row       → row and its variables FIXED (reducing certificate)
-r   ← clip(y, lbA, ubA) − y                # constraint violation, kept in workspace
+r   ← clip(y, lbA, ubA) − y                # violation; only above tol·max(1, |b|) enters κ's column
 if r = 0:  return x_c, ws(x_c)             # feasible (also the warm-start case)
 A_ext[:, κ] ← r;  x ← (x_c, 1);  ws ← ws(x_c) ∪ {κ: UPPER}
 run(H=None, f=e_κ, work)                    # LP (3.8), same workspace
 c ← (lam_x[:n], lam_A)                      # Phase I multipliers: z + Aᵀy = 0 exactly
 if κ* > tol_p:  return INFEASIBLE if certificate.farkas(c) else NUMERICAL_ERROR
-if c ≠ 0 and certificate.reducing(c):  FIXED on supp(c)   # free, opportunistic
 A_ext[:, κ] ← 0;  ws[κ] ← FIXED (κ = 0)     # the working set seeds the second run
 ```
+
+Phase I is one call of `engine.run` with the empty metric (`H` of shape `(0, 0)`), on `fk = e_κ`.
+A violation of rounding size is left out of κ's column: otherwise a speck makes κ
+the only thing the LP can move, and Phase I stalls at κ ≈ 1 on problems with forcing rows.
 
 The linear-system case (3.7) is dropped: it is an optimization of the same
 result, and it would be a second code path. M7 brings it back only if
@@ -483,10 +508,16 @@ same index, so `cert` holds every kind.
 | Source | Certificate | Extra cost |
 |---|---|---|
 | Activity bounds `Lⱼ = Σᵢ min(aⱼᵢlbᵢ, aⱼᵢubᵢ)`, `Uⱼ` likewise, in the start pass that computes `y = Ax` | `Uⱼ < lbAⱼ`: Farkas with `y = −eⱼ`, `z = aⱼ`. `Uⱼ = lbAⱼ`: reducing, a *forcing row*: the row and every variable in it (at the bound that attains `Uⱼ`) are implicit equalities. Mirror cases with `Lⱼ` and `ubAⱼ` | two scalars per row in an existing loop |
-| Phase I ending with `κ* > tol_primal` | its multipliers `(lam_x[:n], lam_A)`: the κ column of the stationarity carries the objective, so `z + Aᵀy = 0` exactly and `σ = −κ* − z_κ⁺ < 0` by LP duality | one check |
-| Phase I ending with `κ* = 0` and non-zero multipliers | the same vector, now with `σ = 0`: reducing | one check |
+| Phase I ending with `κ* > tol_primal` | its multipliers `(lam_x[:n], lam_A)`: the κ column of the stationarity carries the objective, so `z + Aᵀy = 0` exactly and `σ = −κ* − z_κ⁺ < 0` by LP duality. A multiplier that violates its sign is first repaired (`certificate.repair`) | one check |
 | LP step without a breakpoint (M4) | `(d, Ad)` from the face solve | one check |
 | Proximal drift (M5) | `Δ` | one check |
+
+**Correction (M4).** The first version of this section also took a reducing
+certificate from the Phase I multipliers when `κ* = 0`. They do not give one: with
+`κ* = 0` the multipliers belong to the Phase I LP, whose last working set says
+nothing about which constraints of the original problem are tight at *every*
+feasible point. The code was removed. Reducing certificates come from forcing
+rows only.
 
 **Using a reducing certificate.**
 
@@ -512,7 +543,8 @@ status is `NUMERICAL_ERROR`, and the message names the failed check.
 `Result.certificate` (length `n + m`) holds the Farkas vector, the ray
 `(d, Ad)`, or for `OPTIMAL` the accumulated reducing certificate (zero if
 none). `nppro.certificate_residuals(problem, result)` recomputes the check in
-float64 for users and tests.
+float64 for users and tests. The checker accepts an `INFEASIBLE` result only with a valid Farkas vector
+(or with inverted bounds, which are their own proof); an empty or zero certificate is not a proof.
 
 **Scope.** This is facial reduction from by-products only. Full facial
 reduction (auxiliary LPs repeated until the minimal face) is not planned; M8
@@ -531,6 +563,12 @@ arrays, which numba accepts and plain Python treats as ordinary tuples. With
 `NUMBA_DISABLE_JIT=1` the same code runs as Python, which makes debugging and
 line coverage possible. Python classes (`Workspace`, `Solver`) own the arrays,
 validate data and translate results.
+
+*Development caveat.* `cache=True` keys on the source of the cached function
+itself, not on the functions it calls in other modules. After editing a callee,
+clear the on-disk cache (`find . -name '*.nbi' -o -name '*.nbc' | xargs rm`)
+before running compiled code, or stale machine code masks the edit. A clean
+checkout (CI) is not affected, and `NUMBA_DISABLE_JIT=1` never is.
 
 ### 7.2 State
 
@@ -623,9 +661,9 @@ oracle, and the tests discard those cases: either answer is acceptable there.
   | Constant | float64 | float32 | Use |
   |---|---|---|---|
   | `tol_primal`, `tol_dual` | 1e-9 | 1e-4 | feasibility, optimality (scaled by `s`, §6.1) |
-  | `τ_dep` | 1e-4 | 3e-2 | dependence test (see below) |
+  | `τ_dep` | 1e-6 | 3e-3 | dependence test (see below); the M3 values 1e-4 / 3e-2 let LP rows drift (§6.4) |
   | `τ_tie` | `16·eps·max(1, ‖x‖∞)` | same | ties between blocking constraints |
-  | `N_stall` | 20 | 20 | zero-length steps before Bland's rule (§6.4) |
+  | `N_stall` | 20 | 20 | passes without progress before Bland's rule (§6.4) |
   | `refactor_every` | 100 | 100 | updates between refactorizations (§4.5) |
 
 - **Dependence test.** A row is dependent if `ρ² ≤ θ²·zᵀz` (`add_row`), or if
@@ -677,6 +715,7 @@ convex: an eigenvalue below `−ρ`). Everything numerical returns a `Status`.
 | LP step is infinite | `UNBOUNDED` if `(d, Ad)` passes `ray` (a QP step is capped at 1, so a QP never reaches this) |
 | Semidefinite QP drifts along a ray | `UNBOUNDED` if `Δ` passes `ray` (§6.6) |
 | A certificate fails its check | `NUMERICAL_ERROR`; the message names the check |
+| `NUMERICAL_ERROR` after a long LP (a `DEPENDENT` row drifted: the exit check of §6.4 fails) | one restart from the current point with a fresh factor, then `NUMERICAL_ERROR`. The counters in `Result` are those of the last pass |
 | `max_iter` reached | `MAX_ITER`, with the last iterate. It is always feasible, because every step stays feasible |
 | Downdate breakdown | `reset` once, then continue |
 | `reset` fails, or a stalled iteration with `β = 0` | `NUMERICAL_ERROR` with the last feasible iterate |
@@ -791,31 +830,59 @@ generators, 41 tests, CI.
   still faster on small problems (n ≤ 50 in the box families, n = 20 with rows).
   The box benchmarks are unchanged.
 
-### M4 – LP mode, Phase I, `Solver`
+### M4 – LP mode, Phase I, `Solver` ✅
 
-- LP through the same `engine.run` (identity metric), `UNBOUNDED`.
-- `start.py` (§6.5) using the κ column of `A_ext`.
-- `solve_lp`, `solve_qp` from any `x0`; `Solver(problem, options)` with the
-  `H ≻ 0` check (D12), `solve()`, `update(f, lb, ub, lbA, ubA)`,
-  `memory_footprint`, and warm start through `face.transition`.
-- `certificate.py` (§6.7): `farkas`, `reducing`, `ray`, the accumulator,
-  multiplier repair. Activity bounds and forcing rows in the `row_start`
-  pass; the Phase I multipliers as Farkas or reducing certificate. The `cert`
-  buffer in `Workspace` (footprint `12n' + 7m`), `Result.certificate`,
-  public `certificate_residuals`.
+- LP through the same `engine.run` (identity metric: `H` of shape `(0, 0)`), `UNBOUNDED`
+  with a ray. The engine works on `fk` and `n' = n + 1` variables (κ's slot); the step
+  is uncapped for an LP, and one constraint is released per pass (§6.4).
+- `solve.py`: the driver of every solve. It clears the certificate, takes the box start and
+  the row start (activity bounds, forcing rows), runs Phase I through the same engine when the
+  rows are violated (§6.5), restores the problem, runs the main engine, repairs the
+  multipliers of forced rows, and restarts once after a `NUMERICAL_ERROR` (§6.4).
+- `start.py`: `phase1_setup`, `phase1_feasible`, `phase1_restore`, the forcing-row pass.
+- `certificate.py` (§6.7): `farkas_ok`, `ray_ok`, `fill_multipliers`, `fill_ray`, `repair`,
+  `force_row`. The `cert` buffer in `Workspace` (footprint `12n' + 7m`),
+  `Result.certificate`, public `certificate_residuals` (`certificates.py`).
+- `Solver(problem, options)`: allocates the workspace once, convexity check by Cholesky
+  (`ValueError` naming M5 and `solve_lp` if `H` is not positive definite), `solve(x0=None)`,
+  `update(f, lb, ub, lbA, ubA)`, `memory_footprint`, warm start. Its results are read-only
+  views of the solver's buffers; `solve_qp` and `solve_lp` return copies.
+- Anti-cycling for degenerate LPs: progress-based stall counter, Bland mode, one-time
+  `activate_tied`, the `NF == K` rule, a tighter `τ_dep`, an additive row-violation check
+  and one restart (§6.4, §7.5).
 - Generators `random_infeasible` (planted Farkas vector), `random_unbounded_lp`
   (planted ray), and an `implicit_fraction` option of `random_qp`/`random_lp`
   that plants forcing rows.
-- **Tests:**
-  - LP vs HiGHS (optimal, infeasible, unbounded).
+- **Tests** (`test_solve_lp`, `test_phase1`, `test_certificates`, `test_solver`,
+  `test_rules`, `test_engine_allocation`):
+  - LP against HiGHS: random, with infinite bounds, small-integer degenerate LPs (cycling
+    traps), Phase I from infeasible starts; Bland mode forced on every pass (`N_STALL = 0`,
+    JIT off only).
   - Every `INFEASIBLE` and `UNBOUNDED` result carries a certificate that
-    `certificate_residuals` accepts. A corrupted certificate is rejected, and
-    the solve reports `NUMERICAL_ERROR`, not a false status.
-  - Planted implicit equalities are found and `FIXED`; repaired multipliers
-    pass `kkt_residuals` on the original problem; zero-length steps do not
-    increase compared with the same problem without the reduction.
-  - Warm-started MPC-like sequences need fewer iterations and allocate
-    nothing.
+    `certificate_residuals` accepts; planted Farkas vectors and rays are found; corrupted or
+    missing certificates are rejected by the checker, and a solve whose own check fails
+    reports `NUMERICAL_ERROR`, not a false status (JIT off only).
+  - Planted forcing rows are found and `FIXED`, and the repaired multipliers pass
+    `kkt_residuals` on the original problem.
+  - `Solver`: `update` equals a fresh solver, warm start is cheaper than a cold start,
+    `x0` validation, non-positive-definite `H`, read-only views, ownership of one-shot results,
+    status changes after an update, footprint equals `Workspace.nbytes`.
+  - The compiled `core.solve` allocates the same number of runtime blocks whatever the
+    amount of work: LP, Phase I, certificate paths, repeated `update`/`solve`.
+- **Result:** ruff, ruff format and mypy `--strict` clean; 335 tests pass compiled (62 skipped
+  by design), 385 pass with `NUMBA_DISABLE_JIT=1`, 96 % line coverage. Stress runs (scratch
+  scripts, not in the repository): more than 6 000 float64 LPs agree with HiGHS with no
+  failure; 4 000 planted infeasible and unbounded problems all end with a verified
+  certificate; 1 200 forcing-row problems are all solved; the QP stress runs of M3 are
+  unchanged. In float32 about 0.3 % of the LPs end in an honest `NUMERICAL_ERROR` or `MAX_ITER`,
+  and none gives a wrong answer.
+- **Known limitations** (candidates for M7/M8): the drift of `DEPENDENT` rows is handled at
+  exit and by one restart, not monitored inside the ratio test; float32 LPs are less
+  robust than float64; the noise threshold of the ratio test is a heuristic; Phase I
+  multipliers yield Farkas but never reducing certificates, so implicit equalities are
+  found from forcing rows only; if a restart happened, the counters in `Result` are those of the last pass.
+- Not done here: LP/Phase I benchmark families against HiGHS (`benchmarks/run.py`) and the
+  tag `v0.1.0`.
 
 ### M5 – Semidefinite QP (proximal loop)
 
@@ -932,7 +999,7 @@ O(n+m) with no allocation:
 | E4 | (3.32), (3.35b) | `φ_y ≡ 0` | Both tests use `‖φ‖` (§6.2) |
 | E5 | Alg. 2 vs Alg. 3 | **R̄₀ denotes two different factors**, which clash between the inner and outer loop | A single face factor with H-metric projection (§4) |
 | E6 | (3.31) | The `Hd` update is valid only for box-only steps | `(Hd)_F = −g_F − Āᵀλ` comes out of `solve` |
-| E7 | Phase II with H = 0 | Not specified | Same `engine.run`; the identity metric implies step cap ∞ and single release; Bland fallback |
+| E7 | Phase II with H = 0 | Not specified | Same `engine.run`; the identity metric implies step cap ∞ and single release; Bland fallback driven by progress, not by zero-length steps, with one-time activation of tied constraints (§6.4) |
 | E8 | Phase II | Dependent active rows are not discussed | `DEPENDENT` state, detected in `add_row` and at downdate breakdown |
 | E9 | (3.36) | Releasing everything can cycle | Stall rule (§6.4) |
 | E10 | Sec. 3.1 | Postsolve for implied bounds and fixed-variable elimination conflicts with static memory | Detection only; fixed variables stay in `ws` as `FIXED` |

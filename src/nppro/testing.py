@@ -8,6 +8,8 @@ rounding). This gives a ground truth that does not depend on any solver.
 * QPs are strictly convex, so ``x*`` is the unique minimizer.
 * LPs have exactly ``n`` linearly independent active constraints with
   non-zero multipliers (a non-degenerate vertex), so ``x*`` is unique.
+* Infeasible problems carry a planted Farkas vector and unbounded LPs a
+  planted ray (:class:`PlantedCertificate`).
 
 The generators are used by the test-suite and the benchmarks.
 """
@@ -15,11 +17,20 @@ The generators are used by the test-suite and the benchmarks.
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
 from nppro._typing import DType, FloatArray
 from nppro.problem import Problem
 
-__all__ = ["PlantedSolution", "random_lp", "random_qp"]
+__all__ = [
+    "PlantedCertificate",
+    "PlantedSolution",
+    "add_implicit_equalities",
+    "random_infeasible",
+    "random_lp",
+    "random_qp",
+    "random_unbounded_lp",
+]
 
 type Seed = int | np.random.Generator | None
 
@@ -34,6 +45,19 @@ class PlantedSolution:
     obj: float
 
 
+@dataclass(frozen=True, slots=True)
+class PlantedCertificate:
+    """Known certificate of a generated infeasible or unbounded problem.
+
+    ``vector`` is the Farkas vector ``(z, y)`` over the ``n`` variables and
+    the ``m`` rows (infeasible problems) or the ray ``d`` (unbounded LPs, then
+    of length ``n``). ``margin`` is ``−σ`` resp. ``−fᵀd`` (positive).
+    """
+
+    vector: FloatArray
+    margin: float
+
+
 def random_qp(
     n: int,
     m: int,
@@ -44,6 +68,7 @@ def random_qp(
     degenerate_fraction: float = 0.0,
     equality_fraction: float = 0.0,
     infinite_fraction: float = 0.3,
+    implicit_fraction: float = 0.0,
     dtype: DType = np.float64,
 ) -> tuple[Problem, PlantedSolution]:
     """Strictly convex QP with a planted solution.
@@ -65,6 +90,11 @@ def random_qp(
         Fraction of active constraints turned into equalities (``lb == ub``).
     infinite_fraction : float
         Probability that an unused bound side is infinite.
+    implicit_fraction : float
+        Fraction of the rows made *forcing*: a sparse row whose bound equals
+        the extreme of its activity over the box, so that its variables are
+        forced onto their bounds (implicit equalities). The planted solution
+        sits there and the row has multiplier zero.
     dtype : numpy.float64 or numpy.float32
         Precision of the returned problem.
     """
@@ -78,7 +108,16 @@ def random_qp(
 
     n_active = min(n, round(active_fraction * (n + m)))
     return _assemble(
-        rng, n, m, H, n_active, degenerate_fraction, equality_fraction, infinite_fraction, dtype
+        rng,
+        n,
+        m,
+        H,
+        n_active,
+        degenerate_fraction,
+        equality_fraction,
+        infinite_fraction,
+        implicit_fraction,
+        dtype,
     )
 
 
@@ -88,12 +127,14 @@ def random_lp(
     *,
     seed: Seed = None,
     infinite_fraction: float = 0.3,
+    implicit_fraction: float = 0.0,
     dtype: DType = np.float64,
 ) -> tuple[Problem, PlantedSolution]:
-    """LP with a unique, non-degenerate optimal vertex.
+    """LP with a unique optimal vertex.
 
     Exactly ``n`` of the ``n + m`` constraints are active at the solution,
-    all with non-zero multipliers.
+    all with non-zero multipliers, plus the forcing rows (``implicit_fraction``)
+    that have multiplier zero.
 
     Parameters
     ----------
@@ -103,15 +144,53 @@ def random_lp(
         Randomness source.
     infinite_fraction : float
         Probability that an unused bound side is infinite.
+    implicit_fraction : float
+        Fraction of the rows made forcing, as in :func:`random_qp`.
     dtype : numpy.float64 or numpy.float32
         Precision of the returned problem.
     """
     _check_sizes(n, m)
     rng = np.random.default_rng(seed)
-    return _assemble(rng, n, m, None, n, 0.0, 0.0, infinite_fraction, dtype)
+    return _assemble(rng, n, m, None, n, 0.0, 0.0, infinite_fraction, implicit_fraction, dtype)
 
 
 # ---------------------------------------------------------------------- internals
+def _force_rows(
+    rng: np.random.Generator,
+    A: FloatArray,
+    x: FloatArray,
+    lo: FloatArray,
+    hi: FloatArray,
+    active: NDArray[np.int_],
+    upper: NDArray[np.bool_],
+    fraction: float,
+) -> None:
+    """Turn inactive rows into forcing rows through variables that are active at ``x`` (in place).
+
+    A row over variables sitting on a bound, with each coefficient signed toward that bound and
+    its own bound set to the maximum of its activity, can only hold with all of them on it.
+    The row's multiplier is zero, so the planted ``f`` is untouched.
+    """
+    n = x.shape[0]
+    m = A.shape[0]
+    on_bound = [
+        (int(i), bool(up)) for i, up in zip(active, upper, strict=True) if i < n and lo[i] != hi[i]
+    ]
+    used = {int(i) - n for i in active if i >= n}
+    rows = [j for j in range(m) if j not in used]
+    count = min(round(fraction * m), len(rows)) if on_bound else 0
+    if count == 0:
+        return
+    for j in rng.choice(rows, size=count, replace=False):
+        size = int(rng.integers(1, min(3, len(on_bound)) + 1))
+        A[j, :] = 0.0
+        for q in rng.choice(len(on_bound), size=size, replace=False):
+            i, up = on_bound[q]
+            A[j, i] = (1.0 if up else -1.0) * rng.uniform(0.3, 1.0)
+        lo[n + j] = float(A[j] @ x)  # the maximum of the activity over the box
+        hi[n + j] = np.inf
+
+
 def _check_sizes(n: int, m: int) -> None:
     if n < 1 or m < 0:
         raise ValueError(f"need n >= 1 and m >= 0, got n={n}, m={m}")
@@ -126,6 +205,7 @@ def _assemble(
     degenerate_fraction: float,
     equality_fraction: float,
     infinite_fraction: float,
+    implicit_fraction: float,
     dtype: DType,
 ) -> tuple[Problem, PlantedSolution]:
     x = rng.standard_normal(n)
@@ -162,6 +242,8 @@ def _assemble(
     if H is not None:
         f -= H @ x
 
+    _force_rows(rng, A, x, lo, hi, active, upper, implicit_fraction)
+
     problem = Problem(H, f, A, lo[:n], hi[:n], lo[n:], hi[n:], dtype=dtype)
     solution = PlantedSolution(
         x=x.astype(dtype),
@@ -170,3 +252,143 @@ def _assemble(
         obj=problem.objective(x),
     )
     return problem, solution
+
+
+def random_infeasible(
+    n: int,
+    m: int,
+    *,
+    seed: Seed = None,
+    support: int | None = None,
+    margin: float = 0.2,
+    qp: bool = False,
+    dtype: DType = np.float64,
+) -> tuple[Problem, PlantedCertificate]:
+    """Problem whose infeasibility is proven by a planted Farkas vector.
+
+    A point ``x`` is drawn and ``k`` rows
+    get random multipliers ``y``, the variables get ``z = −Aᵀy``, and the
+    bounds the certificate rests on are moved until ``σ(z, y) = −margin``: no
+    ``x`` satisfies the support constraints together.
+
+    Parameters
+    ----------
+    n, m : int
+        Number of variables and of rows (``m >= 1``).
+    seed : int, numpy.random.Generator or None
+        Randomness source.
+    support : int, optional
+        Number of rows in the certificate (default ``min(m, 1 + n // 2)``).
+    margin : float
+        ``−σ`` of the planted certificate, in ``(0, 0.3]``.
+    qp : bool
+        Give the problem a random positive definite ``H``.
+    dtype : numpy.float64 or numpy.float32
+        Precision of the returned problem.
+    """
+    _check_sizes(n, m)
+    if m < 1:
+        raise ValueError("an infeasible problem needs at least one row")
+    if not 0.0 < margin <= 0.3:
+        raise ValueError(f"margin must lie in (0, 0.3], got {margin}")
+    rng = np.random.default_rng(seed)
+    x = rng.standard_normal(n)
+    A = rng.standard_normal((m, n)) / np.sqrt(n)
+    v = np.concatenate([x, A @ x])
+    k = support if support is not None else min(m, 1 + n // 2)
+    rows = rng.choice(m, size=k, replace=False)
+    y = np.zeros(m)
+    y[rows] = rng.choice([-1.0, 1.0], size=k) * rng.uniform(0.5, 1.5, size=k)
+    z = -A.T @ y
+    c = np.concatenate([z, y])
+    # The bound each weight of the certificate rests on is close to v, the other one far:
+    # moving the close ones by their mean distance plus margin/Σ|c| (< 0.6) gives σ = −margin
+    # and leaves every interval non-empty.
+    near = rng.uniform(0.1, 0.5, n + m)
+    far = rng.uniform(1.0, 2.0, n + m)
+    lo = v - np.where(c < 0, near, far)
+    hi = v + np.where(c > 0, near, far)
+    weight = float(np.sum(np.abs(c)))
+    shift = float(np.sum(np.abs(c) * near)) / weight + margin / weight
+    hi = np.where(c > 0, hi - shift, hi)
+    lo = np.where(c < 0, lo + shift, lo)
+    H = None
+    if qp:
+        Q, _ = np.linalg.qr(rng.standard_normal((n, n)))
+        H = (Q * rng.uniform(1.0, 10.0, n)) @ Q.T
+        H = 0.5 * (H + H.T)
+    problem = Problem(H, rng.standard_normal(n), A, lo[:n], hi[:n], lo[n:], hi[n:], dtype=dtype)
+    return problem, PlantedCertificate(vector=c.astype(dtype), margin=margin)
+
+
+def random_unbounded_lp(
+    n: int,
+    m: int,
+    *,
+    seed: Seed = None,
+    dtype: DType = np.float64,
+) -> tuple[Problem, PlantedCertificate]:
+    """Feasible LP that is unbounded along a planted ray.
+
+    A feasible point ``x₀`` and a direction ``d`` are drawn. Every bound that
+    ``d`` moves toward is made infinite, the others stay finite and ``f`` gets
+    ``fᵀd < 0``, so ``x₀ + t d`` is feasible for every ``t ≥ 0`` and the
+    objective falls without limit.
+
+    Parameters
+    ----------
+    n, m : int
+        Number of variables and of rows.
+    seed : int, numpy.random.Generator or None
+        Randomness source.
+    dtype : numpy.float64 or numpy.float32
+        Precision of the returned problem.
+    """
+    _check_sizes(n, m)
+    rng = np.random.default_rng(seed)
+    x0 = rng.standard_normal(n)
+    d = rng.standard_normal(n)
+    d[rng.random(n) < 0.3] = 0.0
+    if not np.any(d):
+        d[0] = 1.0
+    A = rng.standard_normal((m, n)) / np.sqrt(n)
+    Ad = A @ d
+    lb = x0 - rng.uniform(0.1, 1.0, n)
+    ub = x0 + rng.uniform(0.1, 1.0, n)
+    lb[d < 0] = -np.inf
+    ub[d > 0] = np.inf
+    y0 = A @ x0
+    lbA = y0 - rng.uniform(0.1, 1.0, m)
+    ubA = y0 + rng.uniform(0.1, 1.0, m)
+    lbA[Ad < 0] = -np.inf
+    ubA[Ad > 0] = np.inf
+    f = rng.standard_normal(n)
+    f -= d * (f @ d + rng.uniform(0.5, 1.5) * (d @ d)) / (d @ d)  # fᵀd = −(0.5..1.5)·|d|²
+    problem = Problem(None, f, A, lb, ub, lbA, ubA, dtype=dtype)
+    return problem, PlantedCertificate(vector=d.astype(dtype), margin=float(-(f @ d)))
+
+
+def add_implicit_equalities(
+    problem: Problem,
+    solution: PlantedSolution,
+    pairs: int,
+    *,
+    seed: Seed = None,
+) -> tuple[Problem, PlantedSolution]:
+    """Append ``pairs`` of opposing rows that together force ``aᵀx = aᵀx*``.
+
+    Each pair ``aᵀx ≤ v`` and ``−aᵀx ≤ −v`` (``v = aᵀx*``) is an implicit
+    equality that no single row shows. Both rows are active at ``x*`` with
+    multiplier zero, so the planted solution stays optimal.
+    """
+    rng = np.random.default_rng(seed)
+    n = problem.n
+    a = rng.standard_normal((pairs, n)) / np.sqrt(n)
+    v = a @ solution.x.astype(float)
+    old_A = np.zeros((0, n)) if problem.A is None else np.asarray(problem.A, float)
+    A = np.vstack([old_A, a, -a])
+    lbA = np.concatenate([problem.lbA, np.full(2 * pairs, -np.inf)])
+    ubA = np.concatenate([problem.ubA, v, -v])
+    out = Problem(problem.H, problem.f, A, problem.lb, problem.ub, lbA, ubA, dtype=problem.dtype)
+    lam_A: FloatArray = np.concatenate([solution.lam_A, np.zeros(2 * pairs)]).astype(problem.dtype)
+    return out, PlantedSolution(x=solution.x, lam_x=solution.lam_x, lam_A=lam_A, obj=solution.obj)

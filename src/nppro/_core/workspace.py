@@ -39,7 +39,7 @@ UPDATES: int = 3  # factor updates since the start of the solve
 REFACTS: int = 4  # factor rebuilds (reset)
 SINCE_REFACT: int = 5  # updates since the last rebuild
 STALL: int = 6  # consecutive zero-length steps
-LAST: int = 7  # last engine event (reserved)
+PHASE1_ITER: int = 7  # engine iterations spent in the Phase I run of the last solve
 N_COUNTERS: int = 8
 
 
@@ -88,6 +88,7 @@ class Workspace(NamedTuple):
     # outputs
     lam_x: FloatArray  # (n,)
     lam_A: FloatArray  # (m,)
+    cert: FloatArray  # (n'+m): certificate in the unified index (ROADMAP §6.7)
 
     @classmethod
     def allocate(cls, n: int, m: int, dtype: DType = np.float64) -> Self:
@@ -111,7 +112,7 @@ class Workspace(NamedTuple):
             rpos=np.full(m, -1, dtype=np.int32),
             ws=np.zeros(n1 + m, dtype=np.int8),
             cnt=np.zeros(N_COUNTERS, dtype=np.int32),
-            lam_x=z(n), lam_A=z(m),
+            lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
         )  # fmt: skip
 
     @staticmethod
@@ -119,7 +120,7 @@ class Workspace(NamedTuple):
         """Total size in bytes of a workspace for ``(n, m, dtype)`` (ROADMAP §5.1)."""
         s = np.dtype(dtype).itemsize
         n1, p = sizes(n, m)
-        floats = m * n1 + n1 * (n1 + p) + p * p + 11 * n1 + 6 * m + 4 * p + n
+        floats = m * n1 + n1 * (n1 + p) + p * p + 12 * n1 + 7 * m + 4 * p + n
         ints = (n1 + m) + 4 * (2 * n1 + p + m) + 4 * N_COUNTERS
         return s * floats + ints
 

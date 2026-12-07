@@ -313,6 +313,30 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
 
 
 @jit
+def _refine_projection(w: Workspace, nF: int, kk: int) -> None:
+    """Project ``d`` once more onto the null space of the active rows (identity metric).
+
+    The projection goes through the normal equations, so ``Ā d`` keeps an
+    error of ``eps·κ`` relative to ``|d|``. An LP step has no length cap, and
+    that error would accumulate as drift in the active rows over a long step.
+    One correction ``d ← d − X (XᵀX)⁻¹ Xᵀ d`` brings it to ``eps`` (the
+    "twice is enough" rule); ``λ`` takes the same correction.
+    """
+    W = w.W
+    d = w.d
+    t = w.dy  # scratch of size m ≥ kk, rebuilt by the ratio test
+    xt = w.w  # scratch of size ≥ nF; the right-hand side is no longer needed
+    k.gemv_xt(W, nF, kk, d, t)
+    k.trsv_upper_t(w.RS, kk, t)
+    k.trsv_upper(w.RS, kk, t)
+    k.gemv_x(W, nF, kk, t, xt)
+    for r in range(nF):
+        d[r] -= xt[r]
+    for q in range(kk):
+        w.lam[q] += t[q]
+
+
+@jit
 def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     """Newton direction on the face from the gradient ``w.g`` (by variable).
 
@@ -340,6 +364,8 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
         k.gemv_x(W, nF, kk, lam, d)
         for r in range(nF):
             d[r] = ww[r] - d[r]
+        if not hm:
+            _refine_projection(w, nF, kk)
     else:
         for r in range(nF):
             d[r] = ww[r]
@@ -356,6 +382,21 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     else:
         for r in range(nF):
             w.hd[r] = d[r]
+
+
+@jit
+def invalidate(w: Workspace) -> None:
+    """Forget the factor (empty face), e.g. after the metric or the columns of ``A`` changed.
+
+    The next :func:`transition` rebuilds it from ``ws``.
+    """
+    for i in range(w.pos.shape[0]):
+        w.pos[i] = -1
+    for j in range(w.rpos.shape[0]):
+        w.rpos[j] = -1
+    w.cnt[NF] = 0
+    w.cnt[K] = 0
+    w.cnt[SINCE_REFACT] = 0
 
 
 @jit

@@ -1,0 +1,196 @@
+"""Certificates of infeasibility, unboundedness and implicit equalities (ROADMAP §6.7)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numba
+import numpy as np
+import pytest
+
+from nppro import (
+    Problem,
+    Solver,
+    Status,
+    certificate_residuals,
+    kkt_residuals,
+    solve_lp,
+    solve_qp,
+)
+from nppro._core import certificate
+from nppro.testing import (
+    add_implicit_equalities,
+    random_infeasible,
+    random_lp,
+    random_qp,
+    random_unbounded_lp,
+)
+from planted import highs
+
+DISABLED = getattr(numba.config, "DISABLE_JIT", False)
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_planted_farkas_vectors_are_found_and_verified(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(1, 30)), int(rng.integers(1, 30))
+    problem, planted = random_infeasible(n, m, seed=seed, qp=bool(seed % 2))
+    r = Solver(problem).solve()
+    assert r.status is Status.INFEASIBLE
+    assert r.certificate is not None
+    res = certificate_residuals(problem, r)
+    assert res.kind == "infeasible"
+    assert res.is_valid(1e-6)
+    # the planted vector is a valid certificate too (the generator is honest)
+    own = replace(r, certificate=planted.vector)
+    assert certificate_residuals(problem, own).is_valid(1e-9)
+    assert planted.margin > 0.0
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_planted_rays_are_found_and_verified(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(1, 30)), int(rng.integers(0, 30))
+    problem, planted = random_unbounded_lp(n, m, seed=seed)
+    r = Solver(problem).solve()
+    assert r.status is Status.UNBOUNDED
+    assert r.certificate is not None
+    assert r.obj == -np.inf
+    res = certificate_residuals(problem, r)
+    assert res.kind == "unbounded"
+    assert res.is_valid(1e-6)
+    own = replace(r, certificate=np.concatenate([planted.vector, np.zeros(m)]))
+    assert certificate_residuals(problem, own).is_valid(1e-9)
+
+
+def test_a_one_row_proof_needs_no_iteration() -> None:
+    # x in [0, 1]², x₀ + x₁ ≥ 3: the activity range of the row ends at 2
+    problem = Problem(np.eye(2), [0.0, 0.0], [[1.0, 1.0]], 0.0, 1.0, 3.0, np.inf)
+    r = Solver(problem).solve()
+    assert r.status is Status.INFEASIBLE
+    assert r.iterations == 0
+    assert r.phase1_iterations == 0
+    assert certificate_residuals(problem, r).is_valid()
+
+
+def test_corrupted_certificates_are_rejected_by_the_checker() -> None:
+    problem, _ = random_infeasible(10, 12, seed=2)
+    r = Solver(problem).solve().copy()
+    assert certificate_residuals(problem, r).is_valid()
+    n = problem.n
+    assert r.certificate is not None
+    corrupted = (
+        np.zeros_like(r.certificate),
+        -r.certificate,  # σ turns positive
+        r.certificate + np.concatenate([np.zeros(n), np.ones(len(r.certificate) - n)]),
+    )
+    for c in corrupted:  # the last one is no longer stationary
+        bad = replace(r, certificate=c)
+        assert not certificate_residuals(problem, bad).is_valid()
+
+    ray_problem, _ = random_unbounded_lp(10, 8, seed=2)
+    u = Solver(ray_problem).solve().copy()
+    assert certificate_residuals(ray_problem, u).is_valid()
+    assert u.certificate is not None
+    for c in (-u.certificate, 0.0 * u.certificate):
+        bad = replace(u, certificate=c)
+        assert not certificate_residuals(ray_problem, bad).is_valid()
+
+
+@pytest.mark.skipif(not DISABLED, reason="patches a compiled function")
+def test_a_certificate_that_fails_its_check_gives_numerical_error_not_a_false_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    infeasible, _ = random_infeasible(8, 10, seed=1)
+    unbounded, _ = random_unbounded_lp(8, 6, seed=1)
+    monkeypatch.setattr(certificate, "farkas_ok", lambda w, tol: False)
+    monkeypatch.setattr(certificate, "ray_ok", lambda H, w, tp, td: False)
+    assert Solver(infeasible).solve().status is Status.NUMERICAL_ERROR
+    assert Solver(unbounded).solve().status is Status.NUMERICAL_ERROR
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_planted_forcing_rows_are_found_and_the_solution_is_unchanged(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(4, 30)), int(rng.integers(3, 30))
+    make = random_qp if seed % 2 else random_lp
+    problem, planted = make(n, m, seed=seed, implicit_fraction=0.4)
+    r = Solver(problem).solve()
+    assert r.status is Status.OPTIMAL, r.message
+    # repaired multipliers satisfy the KKT conditions of the original problem
+    k = kkt_residuals(problem, r.x, r.lam_x, r.lam_A)
+    assert k.max < 1e-6 * max(1.0, float(np.max(np.abs(problem.f)))), k
+    if problem.H is not None:
+        np.testing.assert_allclose(r.x, planted.x, atol=1e-6 * (1 + np.max(np.abs(planted.x))))
+    else:
+        assert abs(r.obj - planted.obj) < 1e-7 * (1 + abs(planted.obj))
+    if r.certificate is not None and np.any(r.certificate):
+        res = certificate_residuals(problem, r)
+        assert res.kind == "implicit_equalities"
+        assert res.is_valid(1e-6)
+        forced = np.flatnonzero(r.certificate[:n])
+        assert r.working_set is not None
+        assert np.all(r.working_set[forced] != 0)  # the forced variables sit on their bounds
+
+
+def test_forcing_rows_are_found_where_planted() -> None:
+    found = 0
+    for seed in range(40):
+        problem, _ = random_lp(12, 12, seed=seed, implicit_fraction=0.5)
+        r = Solver(problem).solve()
+        found += int(r.certificate is not None and bool(np.any(r.certificate)))
+    assert found >= 30
+
+
+def test_forcing_row_example() -> None:
+    # x₀ + x₁ ≥ 2 with x in [0, 1]² forces x = (1, 1); the third variable is free to choose
+    r = solve_lp(
+        [-1.0, -1.0, -1.0],
+        A=[[1.0, 1.0, 0.0], [0.0, 1.0, 1.0]],
+        lb=0.0,
+        ub=1.0,
+        lbA=[2.0, -10.0],
+        ubA=[9.0, 10.0],
+    )
+    assert r.status is Status.OPTIMAL
+    np.testing.assert_allclose(r.x, [1.0, 1.0, 1.0])
+    problem = Problem(None, [-1.0, -1.0, -1.0], [[1, 1, 0], [0, 1, 1]], 0.0, 1.0, [2, -10], [9, 10])
+    assert certificate_residuals(problem, r).kind == "implicit_equalities"
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_opposing_rows_keep_the_solution(seed: int) -> None:
+    # implicit equalities no cheap test sees: aᵀx ≤ v together with −aᵀx ≤ −v
+    base, planted = random_lp(15, 10, seed=seed) if seed % 2 else random_qp(15, 10, seed=seed)
+    problem, plant = add_implicit_equalities(base, planted, 4, seed=seed)
+    r = Solver(problem).solve()
+    assert r.status is Status.OPTIMAL, r.message
+    assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-6
+    if problem.H is not None:
+        np.testing.assert_allclose(r.x, plant.x, atol=1e-6 * (1 + np.max(np.abs(plant.x))))
+    else:
+        assert abs(r.obj - highs(problem).fun) < 1e-7 * (1 + abs(plant.obj))
+
+
+def test_optimal_results_without_reduction_carry_a_zero_certificate() -> None:
+    r = solve_qp(np.eye(2), [-1.0, -1.0], ub=0.5)
+    assert r.status is Status.OPTIMAL
+    assert r.certificate is not None
+    assert not np.any(r.certificate)
+
+
+def test_inverted_bounds_are_their_own_proof_and_an_unproved_infeasible_is_not() -> None:
+    inverted = Problem(None, [1.0, 1.0], [[1.0, 1.0]], [0.0, 2.0], [1.0, 1.0], 0.0, 1.0)
+    r = Solver(inverted).solve()
+    assert r.status is Status.INFEASIBLE
+    res = certificate_residuals(inverted, r)
+    assert res.kind == "inverted_bounds"
+    assert res.is_valid()
+
+    consistent = Problem(None, [1.0, 1.0], [[1.0, 1.0]], 0.0, 1.0, 0.0, 1.0)
+    optimal = Solver(consistent).solve()
+    assert certificate_residuals(consistent, optimal).is_valid()  # nothing claimed
+    forged = replace(optimal, status=Status.INFEASIBLE, certificate=None)
+    assert not certificate_residuals(consistent, forged).is_valid()
+    forged = replace(optimal, status=Status.INFEASIBLE, certificate=np.zeros(3))
+    assert not certificate_residuals(consistent, forged).is_valid()

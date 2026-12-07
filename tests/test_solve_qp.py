@@ -142,9 +142,11 @@ def test_inconsistent_rows_are_infeasible() -> None:
     assert r.status is Status.INFEASIBLE
 
 
-def test_start_violating_the_rows_is_announced() -> None:
-    with pytest.raises(NotImplementedError, match="Phase I"):
-        solve_qp(np.eye(2), [0.0, 0.0], A=[[1.0, 1.0]], lbA=1.0, x0=[0.0, 0.0])
+def test_start_violating_the_rows_runs_phase_one() -> None:
+    r = solve_qp(np.eye(2), [0.0, 0.0], A=[[1.0, 1.0]], lbA=1.0, x0=[0.0, 0.0])
+    assert r.status is Status.OPTIMAL, r.message
+    assert r.phase1_iterations >= 1
+    np.testing.assert_allclose(r.x, [0.5, 0.5], atol=1e-9)
 
 
 def test_start_is_clipped_then_checked_against_the_rows() -> None:

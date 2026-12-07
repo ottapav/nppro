@@ -136,10 +136,9 @@ def test_equality_variable_is_pinned() -> None:
     assert r.working_set[0] == 2
 
 
-def test_not_positive_definite_is_a_numerical_error_not_a_crash() -> None:
-    r = solve_qp([[1.0, 2.0], [2.0, 1.0]], [1.0, 1.0])
-    assert r.status is Status.NUMERICAL_ERROR
-    assert "positive definite" in r.message
+def test_not_positive_definite_is_rejected_at_setup() -> None:
+    with pytest.raises(ValueError, match="positive definite"):
+        solve_qp([[1.0, 2.0], [2.0, 1.0]], [1.0, 1.0])
 
 
 def test_iteration_limit_returns_a_feasible_iterate() -> None:
@@ -169,11 +168,6 @@ def test_result_arrays_are_independent_copies() -> None:
     assert r2.x.tolist() == [-1.0, -1.0]
     r1.x[0] = 99.0
     assert r1.lam_x[0] == 1.0
-
-
-def test_lp_is_announced_as_not_yet_supported() -> None:
-    with pytest.raises(NotImplementedError, match="M4"):
-        solve_qp(np.zeros((2, 2)), [1.0, 1.0], lb=0.0)
 
 
 @pytest.mark.parametrize("x0", [[0.0], [[0.0, 0.0]], [np.nan, 0.0]])

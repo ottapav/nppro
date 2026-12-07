@@ -10,9 +10,10 @@ import numba
 import numpy as np
 import pytest
 
+from nppro import Result, Solver, Status
 from nppro._core import engine, start
 from nppro._core.workspace import Workspace
-from nppro.testing import random_qp
+from nppro.testing import random_infeasible, random_lp, random_qp, random_unbounded_lp
 from planted import feasible_start
 
 _nrt = importlib.import_module("numba.core.runtime._nrt_python")
@@ -29,6 +30,7 @@ def prepared(n: int, seed: int, active: float, m: int = 0) -> tuple[Any, Workspa
     problem, planted = random_qp(n, m, seed=seed, active_fraction=active)
     w = Workspace.allocate(n, m)
     w.f[:n] = problem.f
+    w.fk[:n] = problem.f
     w.lb[:n] = problem.lb
     w.ub[:n] = problem.ub
     if m:
@@ -38,7 +40,7 @@ def prepared(n: int, seed: int, active: float, m: int = 0) -> tuple[Any, Workspa
         w.ubA[:] = problem.ubA
         w.x[:n] = feasible_start(problem, planted, np.random.default_rng(seed), "vertex")
     assert start.box_start(w, n, 1e-9)
-    assert start.row_start(w, n, 1e-9) == start.ROWS_OK
+    assert start.row_start(w, 1e-9) == start.ROWS_OK
     assert problem.H is not None
     return problem.H, w
 
@@ -85,3 +87,57 @@ def test_allocation_count_with_affine_rows_does_not_depend_on_the_work() -> None
     hard, hard_iters = allocations(*prepared(n, 2, 0.95, m))
     assert hard_iters > easy_iters + 5  # genuinely more work
     assert easy == hard
+
+
+def measured_solve(solver: Solver, x0: Any = None) -> tuple[int, Result]:
+    """Run ``Solver.solve`` and count the runtime allocations it caused (in ``core.solve``)."""
+    before = int(rtsys.get_allocation_stats().alloc)
+    result = solver.solve(x0)
+    return int(rtsys.get_allocation_stats().alloc) - before, result
+
+
+def test_lp_solve_allocation_count_does_not_depend_on_the_work() -> None:
+    n, m = 60, 40
+    measured_solve(Solver(random_lp(n, m, seed=0)[0]))  # compile
+    counts, iterations = set(), []
+    for seed in range(1, 8):
+        count, r = measured_solve(Solver(random_lp(n, m, seed=seed)[0]))
+        assert r.status is Status.OPTIMAL
+        counts.add(count)
+        iterations.append(r.iterations)
+    assert max(iterations) > min(iterations) + 5  # genuinely different amounts of work
+    assert len(counts) == 1, counts
+
+
+def test_phase1_allocation_count_does_not_depend_on_the_work() -> None:
+    n, m = 60, 40
+    problem, planted = random_lp(n, m, seed=3)
+    measured_solve(Solver(problem))  # compile
+    without, r_without = measured_solve(Solver(problem), planted.x)  # feasible start: no Phase I
+    with_p1, r_with = measured_solve(Solver(problem))  # from the origin
+    assert r_without.phase1_iterations == 0
+    assert r_with.phase1_iterations > 5
+    assert r_without.status is r_with.status is Status.OPTIMAL
+    assert without == with_p1
+
+
+def test_certificate_paths_allocate_like_any_other_solve() -> None:
+    n, m = 40, 30
+    measured_solve(Solver(random_lp(n, m, seed=0)[0]))  # compile
+    optimal, _ = measured_solve(Solver(random_lp(n, m, seed=4)[0]))
+    infeasible, r_inf = measured_solve(Solver(random_infeasible(n, m, seed=4)[0]))
+    unbounded, r_unb = measured_solve(Solver(random_unbounded_lp(n, m, seed=4)[0]))
+    assert r_inf.status is Status.INFEASIBLE
+    assert r_unb.status is Status.UNBOUNDED
+    assert optimal == infeasible == unbounded
+
+
+def test_updating_and_resolving_allocates_the_same_every_time() -> None:
+    problem, _ = random_qp(50, 20, seed=6)
+    solver = Solver(problem)
+    measured_solve(solver)  # compile
+    counts = set()
+    for k in range(5):
+        solver.update(f=problem.f * (1.0 + 0.1 * k))
+        counts.add(measured_solve(solver)[0])
+    assert len(counts) == 1

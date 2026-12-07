@@ -1,7 +1,8 @@
 """Solver result and status."""
 
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -43,7 +44,10 @@ class Result:
     obj : float
         Objective value at ``x``.
     iterations : int
-        Number of active-set iterations (Newton solves).
+        Number of active-set iterations (Newton solves) of the main run.
+    phase1_iterations : int
+        Iterations of the Phase I run that found a feasible start (0 if the
+        starting point was already feasible).
     updates : int
         Number of factor updates (add/remove of a variable or row).
     refactorizations : int
@@ -51,6 +55,13 @@ class Result:
     working_set : ndarray of int8, shape (n + m,), or None
         Final working set: variables first, then affine rows. Codes: 0 free,
         -1 at lower bound, +1 at upper bound, 2 equality, 3 dependent row.
+    certificate : ndarray of shape (n + m,), or None
+        Variables first, then rows. ``INFEASIBLE``: a Farkas vector
+        ``(z, y)`` with ``z + Aᵀy = 0`` and ``Σ ub·z⁺ − lb·z⁻ + … < 0``.
+        ``UNBOUNDED``: the ray ``(d, A d)``. ``OPTIMAL``: the accumulated
+        implicit-equality certificate (all zero if none was found). ``None``
+        when there is nothing to certify (inverted bounds, iteration limit,
+        numerical error). Check it with :func:`nppro.certificate_residuals`.
     solve_time : float
         Wall-clock time in seconds.
     message : str
@@ -61,6 +72,10 @@ class Result:
     Multipliers follow the convention ``H x + f + lam_x + Aᵀ lam_A = 0``,
     where a multiplier is non-negative at an active upper bound, non-positive
     at an active lower bound and zero for an inactive constraint.
+
+    A result returned by :meth:`Solver.solve` holds read-only views of the
+    solver's buffers, valid until the next solve; :meth:`copy` keeps them.
+    The one-shot functions return copies.
     """
 
     status: Status
@@ -71,9 +86,26 @@ class Result:
     iterations: int = 0
     updates: int = 0
     refactorizations: int = 0
+    phase1_iterations: int = 0
     working_set: NDArray[np.int8] | None = None
+    certificate: FloatArray | None = None
     solve_time: float = 0.0
     message: str = ""
+
+    def copy(self) -> Self:
+        """Return a result that owns copies of all its arrays."""
+
+        def own[T: np.ndarray | None](a: T) -> T:
+            return None if a is None else a.copy()  # type: ignore[return-value]
+
+        return replace(
+            self,
+            x=self.x.copy(),
+            lam_x=self.lam_x.copy(),
+            lam_A=self.lam_A.copy(),
+            working_set=own(self.working_set),
+            certificate=own(self.certificate),
+        )
 
     @property
     def ok(self) -> bool:

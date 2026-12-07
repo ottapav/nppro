@@ -1,8 +1,13 @@
-"""Feasible start (ROADMAP §6.5). M2: the box part; M3: classify the rows; M4: Phase I LP."""
+"""Feasible start (ROADMAP §6.5, §6.7): clip, classify, forcing rows, Phase I setup.
+
+The Phase I LP itself runs in :mod:`nppro._core.solve`, through the same engine
+as every other solve; this module only prepares and restores the workspace
+around it.
+"""
 
 from __future__ import annotations
 
-from nppro._core import rules
+from nppro._core import certificate, rules
 from nppro._core._jit import jit
 from nppro._core.workspace import FIXED, FREE, LOWER, UPPER, Workspace
 
@@ -47,27 +52,101 @@ def box_start(w: Workspace, n: int, tol: float) -> bool:
 
 
 ROWS_OK: int = 0
-ROWS_VIOLATED: int = 1  # x is outside some row bound: a Phase I is needed (M4)
+ROWS_VIOLATED: int = 1  # x is outside some row bound: a Phase I is needed
 ROWS_INCONSISTENT: int = 2  # some lbA > ubA: the problem is infeasible
+ROWS_INFEASIBLE: int = 3  # a row's activity range misses its bounds (certificate in w.cert)
 
 
 @jit
-def row_start(w: Workspace, n: int, tol: float) -> int:
-    """Compute ``y = A x`` and derive the row part of the working set from it.
+def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
+    """Find rows whose activity range ``[L, U]`` misses or touches their bounds.
 
-    A row within ``tol·max(1, |bound|)`` of a bound becomes active, an equality
-    (``lbA == ubA``) becomes ``FIXED``, the rest are inactive. Returns
-    ``ROWS_OK``, ``ROWS_VIOLATED`` when ``x`` lies outside a row bound by more
-    than that tolerance, or ``ROWS_INCONSISTENT`` when some ``lbA > ubA``.
+    ``U < lbA`` or ``L > ubA`` proves infeasibility (one-row Farkas
+    certificate, returned as ``ROWS_INFEASIBLE``). ``U = lbA`` or ``L = ubA``
+    within tolerance makes the row an implicit equality: it and its variables
+    are fixed (:func:`certificate.force_row`) and the certificates add up in
+    ``w.cert``. Returns ``ROWS_OK`` or ``ROWS_INFEASIBLE``.
+    """
+    n1 = n + 1
+    for j in range(w.A.shape[0]):
+        low = 0.0
+        high = 0.0
+        low_inf = False
+        high_inf = False
+        size = 0.0
+        for i in range(n):
+            a = w.A[j, i]
+            if a == 0.0:
+                continue
+            lo = w.lb[i]
+            hi = w.ub[i]
+            t_lo = a * lo if a > 0.0 else a * hi  # smallest contribution
+            t_hi = a * hi if a > 0.0 else a * lo  # largest contribution
+            if (a > 0.0 and lo == -INF) or (a < 0.0 and hi == INF):
+                low_inf = True
+            else:
+                low += t_lo
+                size += abs(t_lo)
+            if (a > 0.0 and hi == INF) or (a < 0.0 and lo == -INF):
+                high_inf = True
+            else:
+                high += t_hi
+                size += abs(t_hi)
+        lbA = w.lbA[j]
+        ubA = w.ubA[j]
+        if not high_inf and lbA > -INF:
+            slack = high - lbA
+            if slack < -tol * max(1.0, abs(lbA), size):
+                certificate.clear(w)
+                w.cert[n1 + j] = -1.0
+                for i in range(n):
+                    w.cert[i] = w.A[j, i]
+                return ROWS_INFEASIBLE
+            if slack <= tol * max(1.0, abs(lbA), size):
+                certificate.force_row(w, j, False)
+        if not low_inf and ubA < INF:
+            slack = ubA - low
+            if slack < -tol * max(1.0, abs(ubA), size):
+                certificate.clear(w)
+                w.cert[n1 + j] = 1.0
+                for i in range(n):
+                    w.cert[i] = -w.A[j, i]
+                return ROWS_INFEASIBLE
+            if slack <= tol * max(1.0, abs(ubA), size):
+                certificate.force_row(w, j, True)
+    return ROWS_OK
+
+
+@jit
+def row_start(w: Workspace, tol: float) -> int:
+    """Row part of the start: forcing rows, ``y = A x`` and the row working set.
+
+    Implicit equalities found from the activity ranges are fixed first and
+    their certificates accumulate in ``w.cert`` (which the caller cleared).
+    Then every other row within ``tol·max(1, |bound|)`` of a bound becomes
+    active, an equality (``lbA == ubA``) becomes ``FIXED``, the rest are
+    inactive. Returns ``ROWS_OK``, ``ROWS_VIOLATED`` when ``x`` lies outside a
+    row bound by more than that tolerance, ``ROWS_INCONSISTENT`` when some
+    ``lbA > ubA`` or ``ROWS_INFEASIBLE`` (see :func:`_forcing_rows`).
     """
     n1 = w.W.shape[0]
-    rules.row_activity(w, n)
+    n = n1 - 1
+    m = w.A.shape[0]
+    for j in range(m):
+        if w.lbA[j] > w.ubA[j]:
+            return ROWS_INCONSISTENT
+        w.ws[n1 + j] = FREE
+    if _forcing_rows(w, n, tol) == ROWS_INFEASIBLE:
+        return ROWS_INFEASIBLE
+    if not certificate.is_zero(w) and certificate.farkas_ok(w, tol):
+        return ROWS_INFEASIBLE  # forced variables contradict each other
+    rules.row_activity(w, n1)
     out = ROWS_OK
-    for j in range(w.A.shape[0]):
+    for j in range(m):
+        if w.ws[n1 + j] == FIXED:  # forced above
+            continue
         lo = w.lbA[j]
         hi = w.ubA[j]
-        if lo > hi:
-            return ROWS_INCONSISTENT
         yj = w.y[j]
         code = FREE
         below = lo > -INF and yj < lo - tol * max(1.0, abs(lo))
@@ -82,3 +161,70 @@ def row_start(w: Workspace, n: int, tol: float) -> int:
             code = UPPER
         w.ws[n1 + j] = code
     return out
+
+
+@jit
+def phase1_setup(w: Workspace, tol: float) -> None:
+    """Turn the workspace into the Phase I LP (3.8): ``min κ`` with violation column ``r``.
+
+    ``r = clip(Ax, lbA, ubA) − Ax`` becomes the κ column of ``A``, so ``(x, κ=1)``
+    is feasible; κ starts at its upper bound 1 and the objective is ``e_κ``
+    (in ``fk``). Only a violation beyond ``tol·max(1, |bound|)`` counts, the
+    rest is rounding (a row at its bound that misses it by ``1e-16`` would get a
+    column whose only free entry is that speck and a factor pivot to match).
+    Violated rows become active at the bound they miss.
+    """
+    n1 = w.W.shape[0]
+    n = n1 - 1
+    rules.row_activity(w, n1)  # κ = 0 here, so this is A x
+    for j in range(w.A.shape[0]):
+        yj = w.y[j]
+        lo = w.lbA[j]
+        hi = w.ubA[j]
+        r = 0.0
+        if lo > -INF and yj < lo - tol * max(1.0, abs(lo)):
+            r = lo - yj
+            w.ws[n1 + j] = FIXED if lo == hi else LOWER
+        elif hi < INF and yj > hi + tol * max(1.0, abs(hi)):
+            r = hi - yj
+            w.ws[n1 + j] = FIXED if lo == hi else UPPER
+        w.A[j, n] = r
+    w.x[n] = 1.0
+    w.lb[n] = 0.0
+    w.ub[n] = 1.0
+    w.ws[n] = UPPER
+    for i in range(n1):
+        w.fk[i] = 0.0
+    w.fk[n] = 1.0
+
+
+@jit
+def phase1_feasible(w: Workspace, tol: float) -> bool:
+    """Return True if the Phase I optimum ``κ*`` leaves the rows feasible within tolerance."""
+    n = w.W.shape[0] - 1
+    kappa = w.x[n]
+    worst = 0.0
+    for j in range(w.A.shape[0]):
+        r = w.A[j, n]
+        if r == 0.0:
+            continue
+        bound = w.lbA[j] if r > 0.0 else w.ubA[j]  # the bound the row missed
+        v = kappa * abs(r) / max(1.0, abs(bound))
+        if v > worst:
+            worst = v
+    return worst <= tol
+
+
+@jit
+def phase1_restore(w: Workspace) -> None:
+    """Undo :func:`phase1_setup`: κ back to ``FIXED`` at 0 with a zero column, ``fk ← f``."""
+    n1 = w.W.shape[0]
+    n = n1 - 1
+    for j in range(w.A.shape[0]):
+        w.A[j, n] = 0.0
+    w.x[n] = 0.0
+    w.lb[n] = 0.0
+    w.ub[n] = 0.0
+    w.ws[n] = FIXED
+    for i in range(n1):
+        w.fk[i] = w.f[i]

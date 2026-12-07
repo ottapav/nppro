@@ -13,10 +13,12 @@ subject to  lb  ≤ x  ≤ ub
 The method follows Chapter 3 of P. Otta, *Multiple-Domain Optimal Control*,
 PhD thesis, CTU in Prague (2023).
 
-**Status:** early development (milestone M3). `solve_qp` solves strictly convex QPs with box
-and affine constraints, starting from a feasible point (the origin by default). Linear programs,
-the Phase I that finds a feasible start, semidefinite `H`, presolve and `Solver` for repeated
-solves follow in M4-M6. See [ROADMAP.md](ROADMAP.md).
+**Status:** early development (milestone M4). `solve_qp` and `solve_lp` solve strictly convex QPs
+and linear programs with box and affine constraints from any start: a Phase I LP, run by the same
+engine, finds a feasible point. `Solver` keeps the workspace for repeated solves (`update`,
+warm start, `memory_footprint`). `INFEASIBLE` and `UNBOUNDED` come with a certificate that
+`certificate_residuals` checks independently. Semidefinite `H` and presolve follow in M5-M6.
+See [ROADMAP.md](ROADMAP.md).
 
 ```python
 import numpy as np
@@ -26,6 +28,19 @@ from nppro import solve_qp
 r = solve_qp(np.eye(2), [-2.0, -2.0], A=[[1.0, 1.0]], ubA=1.0)
 r.status, r.x, r.lam_A  # OPTIMAL, [0.5, 0.5], [1.5]
 ```
+
+Repeated solves with changing data reuse one workspace and start from the previous solution:
+
+```python
+from nppro import Problem, Solver
+
+solver = Solver(Problem(np.eye(2), [-2.0, -2.0], ub=1.0))
+solver.solve().x  # [1.0, 1.0]
+solver.update(ub=[0.5, 2.0]).solve().x  # [0.5, 2.0]
+```
+
+The arrays of a `Result` from `Solver.solve()` are read-only views of the solver's buffers and
+stay valid until the next `solve()`; call `Result.copy()` to keep them.
 
 ## Requirements
 

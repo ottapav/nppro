@@ -51,7 +51,7 @@ def test_max_step_box_picks_the_nearest_breakpoint() -> None:
     w = make(3, [0, -INF, 0], [10, INF, 4], [2, 5, 1])
     set_free(w, [0, 1, 2])
     w.d[:3] = [-1.0, -3.0, 2.0]  # hits lb of var 0 at 2, var 1 never, ub of var 2 at 1.5
-    alpha, arg = rules.max_step_box(w)
+    alpha, arg = rules.max_step_box(w, False)
     assert alpha == pytest.approx(1.5)
     assert arg == 2
 
@@ -60,14 +60,14 @@ def test_max_step_box_unbounded_and_zero_direction() -> None:
     w = make(2, [-INF, -INF], [INF, INF], [0, 0])
     set_free(w, [0, 1])
     w.d[:2] = [1.0, 0.0]
-    assert rules.max_step_box(w) == (INF, -1)
+    assert rules.max_step_box(w, False) == (INF, -1)
 
 
 def test_max_step_box_never_negative() -> None:
     w = make(1, [0.0], [1.0], [-1e-15])  # slightly outside by rounding
     set_free(w, [0])
     w.d[0] = -1.0
-    alpha, _ = rules.max_step_box(w)
+    alpha, _ = rules.max_step_box(w, False)
     assert alpha == 0.0
 
 
@@ -76,23 +76,33 @@ def test_chopped_residual_and_release() -> None:
     w.ws[:4] = [LOWER, UPPER, LOWER, UPPER]
     w.tmp[:4] = [-2.0, 3.0, 5.0, -4.0]  # wrong, wrong, right, right
     assert rules.chopped_residual_norm(w, 4) == 3.0
-    assert rules.release_box(w, 4, 1e-9, False) == 2
+    assert rules.release_box(w, 4, 1e-9) == 2
     assert w.ws[:4].tolist() == [FREE, FREE, LOWER, UPPER]
 
 
-def test_release_single_takes_the_lowest_index() -> None:
-    w = make(3, [0] * 3, [1] * 3, [0] * 3)
-    w.ws[:3] = [LOWER, LOWER, LOWER]
-    w.tmp[:3] = [1.0, -5.0, -7.0]
-    assert rules.release_box(w, 3, 1e-9, True) == 1
-    assert w.ws[:3].tolist() == [LOWER, FREE, LOWER]
+def test_release_one_takes_the_lowest_index_or_the_largest_violation() -> None:
+    for lowest, expected in ((True, [LOWER, FREE, LOWER]), (False, [LOWER, LOWER, FREE])):
+        w = make(3, [0] * 3, [1] * 3, [0] * 3)
+        w.ws[:3] = [LOWER, LOWER, LOWER]
+        w.ws[3] = FIXED  # the κ slot
+        w.tmp[:3] = [1.0, -5.0, -7.0]  # right, wrong, more wrong
+        assert rules.release_one(w, 4, 1e-9, lowest) == 1
+        assert w.ws[:3].tolist() == expected
+
+
+def test_release_one_ignores_violations_below_tolerance() -> None:
+    w = make(1, [0], [1], [0])
+    w.ws[0] = LOWER
+    w.ws[1] = FIXED
+    w.tmp[0] = -1e-12
+    assert rules.release_one(w, 2, 1e-9, False) == 0
 
 
 def test_release_ignores_violations_below_tolerance() -> None:
     w = make(1, [0], [1], [0])
     w.ws[0] = LOWER
     w.tmp[0] = -1e-12
-    assert rules.release_box(w, 1, 1e-9, False) == 0
+    assert rules.release_box(w, 1, 1e-9) == 0
 
 
 def test_fixed_variables_are_never_released() -> None:
@@ -100,7 +110,7 @@ def test_fixed_variables_are_never_released() -> None:
     start.box_start(w, 1, 1e-9)
     w.tmp[0] = -100.0
     assert rules.chopped_residual_norm(w, 1) == 0.0
-    assert rules.release_box(w, 1, 1e-9, False) == 0
+    assert rules.release_box(w, 1, 1e-9) == 0
 
 
 def test_activate_blocking_fixes_the_argmin_and_ties_and_snaps() -> None:
@@ -110,7 +120,7 @@ def test_activate_blocking_fixes_the_argmin_and_ties_and_snaps() -> None:
     set_free(w, [0, 1, 2])
     w.d[:3] = [-1.0, 0.1, 0.1]  # var 0 at its lower bound blocks; vars 1, 2 move inward
     w.g[:n] = H @ w.x[:n]
-    count = rules.activate_blocking(H, w, n, 0, 1e-9)
+    count = rules.activate_blocking(H, w, 0, 1e-9, False)
     assert count == 1
     assert w.ws[:3].tolist() == [LOWER, FREE, FREE]
 
@@ -122,6 +132,94 @@ def test_activate_blocking_snap_corrects_the_gradient() -> None:
     set_free(w, [0, 1])
     w.d[:2] = [-1.0, 0.0]
     w.g[:n] = H @ w.x[:n]
-    rules.activate_blocking(H, w, n, 0, 1e-9)
+    rules.activate_blocking(H, w, 0, 1e-9, False)
     assert w.x[0] == 0.0
     np.testing.assert_allclose(w.g[:n], H @ w.x[:n], atol=1e-15)
+
+
+def test_max_step_box_ties_go_to_the_lowest_index_under_blands_rule() -> None:
+    w = make(3, [0, 0, 0], [1, 1, 1], [0.5, 0.5, 0.5])
+    set_free(w, [2, 0, 1])  # factor order differs from index order
+    w.d[:3] = [1.0, 1.0, 1.0]  # all three reach their upper bound at 0.5
+    assert rules.max_step_box(w, False) == (0.5, 0)  # first in factor order: variable 2
+    alpha, arg = rules.max_step_box(w, True)
+    assert alpha == 0.5
+    assert w.perm[arg] == 0
+
+
+def test_max_step_box_lowest_never_prefers_a_later_breakpoint() -> None:
+    w = make(3, [0, 0, 0], [1, 1, 1], [0.5, 0.75, 0.5])
+    set_free(w, [1, 2, 0])
+    w.d[:3] = [1.0, 1.0, 1.0]  # variable 1 is later (0.25); 0 and 2 tie at 0.5
+    alpha, arg = rules.max_step_box(w, True)
+    assert alpha == 0.25
+    assert w.perm[arg] == 1
+
+
+def two_rows(lbA: list[float], ubA: list[float], coef: list[float]) -> Workspace:
+    w = Workspace.allocate(2, 2)
+    w.lb[:2], w.ub[:2] = -INF, INF
+    w.A[0, :2] = [coef[0], 0.0]
+    w.A[1, :2] = [0.0, coef[1]]
+    w.lbA[:], w.ubA[:] = lbA, ubA
+    set_free(w, [0, 1])
+    w.d[:2] = [1.0, 1.0]
+    return w
+
+
+def test_max_step_rows_ties_go_to_the_best_pivot_or_to_the_lowest_row() -> None:
+    # both rows are reached at step 1; row 1 moves three times faster
+    w = two_rows([-INF, -INF], [1.0, 3.0], [1.0, 3.0])
+    alpha, arg = rules.max_step_rows(w, 1e-9, 0.0, False)
+    assert (alpha, arg) == (1.0, 1)
+    alpha, arg = rules.max_step_rows(w, 1e-9, 0.0, True)
+    assert (alpha, arg) == (1.0, 0)
+
+
+def test_activate_rows_single_takes_only_the_blocking_row() -> None:
+    for single, expected in ((False, [UPPER, UPPER]), (True, [UPPER, FREE])):
+        w = two_rows([-INF, -INF], [1.0, 3.0], [1.0, 3.0])
+        w.y[:] = [1.0, 3.0 - 1e-12]  # both at their bound after the step
+        w.dy[:] = [1.0, 3.0]
+        assert rules.activate_rows(w, 0, 1e-9, single) == expected.count(UPPER)
+        assert w.ws[3:5].tolist() == expected
+
+
+def test_activate_tied_takes_everything_at_a_bound_and_snaps_it() -> None:
+    n = 3
+    w = Workspace.allocate(n, 1)
+    w.lb[:n], w.ub[:n] = 0.0, 1.0
+    w.x[:n] = [1e-12, 1.0, 0.5]
+    w.A[0, :n] = [1.0, 1.0, 1.0]
+    w.lbA[0], w.ubA[0] = 0.0, 1.5
+    w.y[0] = float(w.A[0, :n] @ w.x[:n])
+    set_free(w, [0, 1, 2])
+    assert rules.activate_tied(np.zeros((0, 0)), w, 1e-9) == 3
+    assert w.ws[:n].tolist() == [LOWER, UPPER, FREE]
+    assert w.ws[n + 1] == UPPER  # the row, tied through the snapped values
+    assert w.x[0] == 0.0
+    assert w.y[0] == pytest.approx(1.5, abs=1e-15)
+
+
+def test_activate_tied_leaves_constraints_off_their_bounds_alone() -> None:
+    w = Workspace.allocate(2, 1)
+    w.lb[:2], w.ub[:2] = 0.0, 1.0
+    w.x[:2] = [0.25, 0.75]
+    w.A[0, :2] = [1.0, 1.0]
+    w.lbA[0], w.ubA[0] = 0.0, 2.0
+    w.y[0] = 1.0
+    set_free(w, [0, 1])
+    assert rules.activate_tied(np.zeros((0, 0)), w, 1e-9) == 0
+    assert w.ws[:2].tolist() == [FREE, FREE]
+
+
+def test_lp_progress_counts_only_a_real_decrease_of_the_objective() -> None:
+    w = make(2, [-INF, -INF], [INF, INF], [1.0, 2.0])
+    w.fk[:3] = [1.0, 1.0, 0.0]
+    set_free(w, [0, 1])
+    w.d[:2] = [-1.0, -1.0]  # decrease of 2 per unit step, objective 3
+    assert rules.lp_progress(w, 3, 1.0, 1e-9)
+    assert not rules.lp_progress(w, 3, 0.0, 1e-9)  # a zero step
+    assert not rules.lp_progress(w, 3, 1e-12, 1e-9)  # a step of rounding-error length
+    w.d[:2] = [1.0, 1.0]
+    assert not rules.lp_progress(w, 3, 1.0, 1e-9)  # an increase is no progress either
