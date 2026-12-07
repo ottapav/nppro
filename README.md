@@ -13,7 +13,7 @@ subject to  lb  ≤ x  ≤ ub
 The method follows Chapter 3 of P. Otta, *Multiple-Domain Optimal Control*,
 PhD thesis, CTU in Prague (2023).
 
-**Status:** early development (Phase 0: problem definition, KKT oracle, test
+**Status:** early development (M0: problem definition, KKT oracle, test
 generators). The solver is not implemented yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Requirements
