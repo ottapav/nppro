@@ -171,9 +171,7 @@ def test_result_arrays_are_independent_copies() -> None:
     assert r1.lam_x[0] == 1.0
 
 
-def test_affine_constraints_and_lp_are_announced_as_not_yet_supported() -> None:
-    with pytest.raises(NotImplementedError, match="M3"):
-        solve_qp(np.eye(2), [0.0, 0.0], A=[[1.0, 1.0]], ubA=1.0)
+def test_lp_is_announced_as_not_yet_supported() -> None:
     with pytest.raises(NotImplementedError, match="M4"):
         solve_qp(np.zeros((2, 2)), [1.0, 1.0], lb=0.0)
 

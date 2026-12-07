@@ -55,7 +55,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 ```
 src/nppro/
   __init__.py _typing.py problem.py options.py result.py kkt.py testing.py   ✅ M0
-  api.py            solve_qp ✅ M2 (box), solve_lp, Solver – the pipeline below  (M3→M4)
+  api.py            solve_qp ✅ M3 (from a feasible x0), solve_lp, Solver – the pipeline below  (M4)
   presolve.py       presolve(), PresolvedProblem, PresolveOptions,
                     PresolveMap (data map + postsolve) (Sec. 3.1)          (M6)
   _core/
@@ -65,9 +65,9 @@ src/nppro/
                     transition; metric H or identity (§7.4)                 (M1)
     reference.py    ReferenceFace – dense numpy test oracle (§7.4)          (M1)
     rules.py        pure functions: breakpoints (3.22), residuals (3.32),
-                    proportioning test (3.35), release selection (3.36)    ✅ M2 (box part)
-    engine.py       run(): the active-set loop (§6.3)                       ✅ M2 (m = 0)
-    start.py        box_start() ✅ M2; feasible_start(): clip, else
+                    proportioning test (3.35), release selection (3.36)    ✅ M2 box, ✅ M3 affine
+    engine.py       run(): the active-set loop (§6.3)                       ✅ M3 (QP metric)
+    start.py        box_start(), row_start() ✅ M2–M3; feasible_start(): clip, else
                     Phase I LP via run()                                    (M4)
     prox.py         solve(): feasible_start, then the proximal loop of
                     run() (one pass when ρ = 0, §6.6)                       (M5)
@@ -288,7 +288,7 @@ The thesis' `φ_y` is identically zero, so both proportionality tests use
 
 ### 6.3 `engine.run` (Alg. 4 + Alg. 5, unified)
 
-Signature (M2): `run(H, w, ρ, τ_dep, tol_primal, tol_dual, γx, max_iter,
+Signature: `run(H, w, ρ, τ_dep, tol_primal, tol_dual, γx, γy, max_iter,
 refactor_every) → status`, where `H` is the `n × n` matrix (an empty one
 selects the identity metric) and `w` is the `Workspace` (bounds, `x`, `g`,
 `ws`, `cnt`, face buffers). The metric is `H + ρI` (`ρ = 0` for a positive
@@ -320,12 +320,27 @@ for it in 1 … max_iter:
 return MAX_ITER
 ```
 
-**Pass structure (M2).** Every pass of the loop does exactly one of three
-things: exit as optimal, release (proportioning), or take a Newton step capped
-at the first box breakpoint, after which the blockers join `ws`. `g` is
-updated incrementally with `Hd` and is recomputed exactly at `reset`, before
-`OPTIMAL` is returned (so the exit test uses an exact gradient) and when the
-drift check fails. Multipliers on active bounds are `λx = −g`.
+**Pass structure.** Every pass of the loop does exactly one of three things:
+exit as optimal, release (proportioning), or take a Newton step capped at the
+first breakpoint, after which the blockers join `ws`. The engine only edits
+`ws`; `transition` runs at the top of the next pass.
+
+- `g` is updated incrementally with `Hd` and recomputed exactly at `reset`,
+  before `OPTIMAL` is returned (so the exit test uses an exact gradient) and
+  when the drift check fails. `y` is kept for the *inactive* rows only
+  (`y += step·dy`); active rows sit at their bound by construction. It is
+  recomputed exactly at `reset` and before `OPTIMAL`.
+- The reduced gradient `ĝ = g + Āᵀλ` (`rules.reduced_gradient`, O(nK), a plain
+  copy of `g` when `K = 0`) gives `φ` on free variables and `λx = −ĝ` on fixed
+  ones. `λ_A` comes from the face solve. At a face minimizer the engine skips
+  the solve, and the `λ` of the last solve is still valid.
+- Box breakpoints are exact. Inactive rows use the Harris test of §7.5
+  (`rules.max_step_rows`, which also fills `dy`). The smaller of the two steps
+  wins, and ties keep both blockers. `activate_blocking` and `activate_rows`
+  then snap and activate everything within `tol_primal` of its bound.
+- Exit: `φ, β_x, β_A ≤ tol_dual·s`, `g` exact, and the exact row violation
+  (relative, `ROW_VIOLATION = 100` tolerances) acceptable, else
+  `NUMERICAL_ERROR`.
 
 Mapping to the thesis: a run of consecutive "blocked" iterations is the
 projected line search (Alg. 4), with H-metric projection. A release is
@@ -543,7 +558,8 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 - **Active set from a point:** `x_i ≤ lb_i + tol_primal·max(1, |lb_i|)` gives
   `LOWER`, the same for `UPPER`, and `lb = ub` gives `FIXED`. Affine rows use
   the same rule with `y_j`.
-- **Ratio test:** box breakpoints are exact. Inactive affine rows use a
+- **Ratio test (as built in M3):** rows whose `|dy|` is below `16·eps` times the
+  size of its terms do not move and are skipped. Box breakpoints are exact. Inactive affine rows use a
   two-pass Harris test with relaxation `tol_primal`: pass 1 finds the largest
   step that stays within the relaxed bounds, and pass 2 picks the candidate
   with the largest `|dy_j|` below it. The step is clamped to `≥ 0`.
@@ -654,13 +670,40 @@ generators, 41 tests, CI.
   n = 200, 51.6 vs 255 ms at n = 500, both with 70 % active). quadprog wins
   below n ≈ 50, where per-call overhead dominates.
 
-### M3 – Affine constraints
+### M3 – Affine constraints ✅
 
-- `add_row`/`remove_row` wired into the engine, affine breakpoints,
-  `DEPENDENT` handling, independent Γx/Γy tests.
-- Tests start from a known feasible point.
-- **Tests:** mixed constraints, equalities, degenerate multipliers,
-  duplicated rows, `m ≫ n`, the stall path.
+- `rules.py`: reduced gradient, chopped residual of rows (`β_A`), `release_rows`,
+  `release_dependent`, Harris `max_step_rows` (fills `dy`), `step_rows`,
+  `activate_rows`, `row_activity`, `row_violation`. `activate_blocking` keeps `y`
+  consistent with its snaps.
+- `engine.run`: independent Γx and Γy tests, rows in the same passes as bounds,
+  `DEPENDENT` rows return to inactive after every release, the exit check
+  of the row violation. `finalize` assembles `lam_A` and `lam_x = −(g + Aᵀlam_A)`.
+- `start.row_start`: `y = Ax` and the row part of `ws` (`FIXED` equalities,
+  active within tolerance); reports violated rows (`ROWS_VIOLATED`) or
+  inconsistent bounds (`ROWS_INCONSISTENT`).
+- `solve_qp(A=, lbA=, ubA=)` from a feasible `x0` (the default origin is checked).
+  An infeasible start raises `NotImplementedError` naming the Phase I of M4;
+  `lbA > ubA` returns `INFEASIBLE`. `Result.lam_A` and the row part of
+  `working_set` are filled.
+- **Tests** (`tests/test_solve_qp.py`, helpers in `tests/planted.py`):
+  - planted QPs with `m` up to 60, degenerate multipliers and equalities,
+    started at the solution, at a vertex of the feasible set (random LP via
+    HiGHS) and between the two; solution and multipliers match the plant;
+  - dependent active sets: scaled copies and sums of active rows, and a fan of
+    40 rows through one point in R³ (`≥ m − n` rows end as `DEPENDENT`);
+  - `m ≫ n`, `n ≫ m`, one-sided rows, float32, inconsistent rows, infeasible
+    start, iteration limit;
+  - the single-release path (`N_STALL = 0`, only under `NUMBA_DISABLE_JIT=1`);
+  - the engine allocates nothing with rows either (compiled-only test).
+- **Result:** 140 tests, 97 % line coverage with JIT off. Stress runs: 2 000
+  float64 cases (n ≤ 120, m ≤ 200), 400 float32 cases, and 1 200 cases with
+  redundant rows (85 % end with `DEPENDENT` rows), with no failure.
+  Benchmark (`benchmarks/results/qp_20261207.json`, constrained MPC from the
+  feasible origin): n = 200 with 400 state rows takes 17 ms against 37 ms for
+  quadprog, 86 ms for OSQP and 123 ms for HiGHS. quadprog is
+  still faster on small problems (n ≤ 50 in the box families, n = 20 with rows).
+  The box benchmarks are unchanged.
 
 ### M4 – LP mode, Phase I, `Solver`
 

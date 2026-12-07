@@ -74,7 +74,7 @@ def test_max_step_box_never_negative() -> None:
 def test_chopped_residual_and_release() -> None:
     w = make(4, [0] * 4, [1] * 4, [0, 1, 0, 1])
     w.ws[:4] = [LOWER, UPPER, LOWER, UPPER]
-    w.g[:4] = [-2.0, 3.0, 5.0, -4.0]  # wrong, wrong, right, right
+    w.tmp[:4] = [-2.0, 3.0, 5.0, -4.0]  # wrong, wrong, right, right
     assert rules.chopped_residual_norm(w, 4) == 3.0
     assert rules.release_box(w, 4, 1e-9, False) == 2
     assert w.ws[:4].tolist() == [FREE, FREE, LOWER, UPPER]
@@ -83,7 +83,7 @@ def test_chopped_residual_and_release() -> None:
 def test_release_single_takes_the_lowest_index() -> None:
     w = make(3, [0] * 3, [1] * 3, [0] * 3)
     w.ws[:3] = [LOWER, LOWER, LOWER]
-    w.g[:3] = [1.0, -5.0, -7.0]
+    w.tmp[:3] = [1.0, -5.0, -7.0]
     assert rules.release_box(w, 3, 1e-9, True) == 1
     assert w.ws[:3].tolist() == [LOWER, FREE, LOWER]
 
@@ -91,14 +91,14 @@ def test_release_single_takes_the_lowest_index() -> None:
 def test_release_ignores_violations_below_tolerance() -> None:
     w = make(1, [0], [1], [0])
     w.ws[0] = LOWER
-    w.g[0] = -1e-12
+    w.tmp[0] = -1e-12
     assert rules.release_box(w, 1, 1e-9, False) == 0
 
 
 def test_fixed_variables_are_never_released() -> None:
     w = make(1, [1], [1], [1])
     start.box_start(w, 1, 1e-9)
-    w.g[0] = -100.0
+    w.tmp[0] = -100.0
     assert rules.chopped_residual_norm(w, 1) == 0.0
     assert rules.release_box(w, 1, 1e-9, False) == 0
 
