@@ -9,6 +9,11 @@ For the problem of :class:`nppro.Problem` and the multiplier convention of
   multipliers only on finite lower bounds;
 * complementarity: a non-zero multiplier only on an active bound.
 
+The duality gap ``|xᵀHx + fᵀx + Σ (lam⁺·upper bound + lam⁻·lower bound)|`` (over the finite
+bounds of ``x`` and ``A x``) is reported as well: it is the measure of qpbenchmark and
+vanishes at a KKT point, but it is an absolute number in the units of the objective, so
+it is not part of :attr:`KKTResiduals.max`.
+
 The oracle is deliberately written without sharing any code with the solver.
 """
 
@@ -37,12 +42,16 @@ class KKTResiduals:
         Largest multiplier with a wrong sign, or on an infinite bound.
     complementarity : float
         Largest ``|multiplier| · distance-to-its-bound``.
+    gap : float
+        Duality gap ``|xᵀHx + fᵀx + Σ bound · multiplier|`` (see the module docstring); not
+        part of :attr:`max`.
     """
 
     primal: float
     stationarity: float
     dual_sign: float
     complementarity: float
+    gap: float = 0.0
 
     @property
     def max(self) -> float:
@@ -105,7 +114,12 @@ def kkt_residuals(
         _complementarity(y, la, problem.lbA, problem.ubA),
     )
 
-    return KKTResiduals(primal, stationarity, dual_sign, complementarity)
+    gap = float(x_ @ problem.f.astype(np.float64))
+    if problem.H is not None:
+        gap += float(x_ @ (problem.H.astype(np.float64) @ x_))
+    gap += _support(lx, problem.lb, problem.ub) + _support(la, problem.lbA, problem.ubA)
+
+    return KKTResiduals(primal, stationarity, dual_sign, complementarity, abs(gap))
 
 
 # ---------------------------------------------------------------------- internals
@@ -133,6 +147,13 @@ def _sign_violation(lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
     bad_pos = np.where(np.isfinite(hi), 0.0, np.maximum(lam, 0.0))
     bad_neg = np.where(np.isfinite(lo), 0.0, np.maximum(-lam, 0.0))
     return float(max(np.max(bad_pos), np.max(bad_neg)))
+
+
+def _support(lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
+    # Σ lam⁺·hi + lam⁻·lo over the finite bounds (an infinite bound has no term).
+    up = np.where(np.isfinite(hi), np.maximum(lam, 0.0) * np.where(np.isfinite(hi), hi, 0.0), 0.0)
+    low = np.where(np.isfinite(lo), np.minimum(lam, 0.0) * np.where(np.isfinite(lo), lo, 0.0), 0.0)
+    return float(np.sum(up) + np.sum(low))
 
 
 def _complementarity(v: FloatArray, lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:

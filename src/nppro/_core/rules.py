@@ -18,7 +18,6 @@ from __future__ import annotations
 from nppro._core._jit import jit
 from nppro._core.kernels import eps_of
 from nppro._core.workspace import (
-    DEPENDENT,
     FIXED,
     FREE,
     LOWER,
@@ -70,6 +69,73 @@ def free_residual_norm(w: Workspace) -> float:
         if a > out:
             out = a
     return out
+
+
+@jit
+def free_gap(w: Workspace, phi_floor: float) -> tuple[float, float]:
+    """Return ``(x_Fᵀφ, floor)``: the part of the duality gap that the free residual makes.
+
+    At a point that is feasible and complementary (fixed variables on their
+    bounds, active rows on theirs) the duality gap ``xᵀ(Hx + f) + Σ bound·λ`` reduces
+    to ``Σ_F x_i φ_i``. A small ``‖φ‖`` is not enough when ``x`` is large. ``floor`` is
+    ``Σ_F |x_i|·(γ_{nF}|φ_i| + floor_φ)`` with the rounding floor ``floor_φ`` of each
+    ``φ_i`` (:func:`residual_floor`, passed in): the gap cannot be resolved below it, and
+    the caller adds it to its threshold.
+    """
+    out = 0.0
+    size = 0.0
+    xsum = 0.0
+    for r in range(w.cnt[NF]):
+        i = w.perm[r]
+        out += w.x[i] * w.tmp[i]
+        size += abs(w.x[i] * w.tmp[i])
+        xsum += abs(w.x[i])
+    return out, gamma(w.cnt[NF], eps_of(w.x)) * size + xsum * phi_floor
+
+
+@jit
+def gamma(k: int, eps: float) -> float:
+    """``γ_k = k·eps / (1 − k·eps)``: the bound on the relative rounding error of a sum of ``k``."""
+    return k * eps / (1.0 - k * eps)
+
+
+@jit
+def matrix_row_norm(H: FloatArray, rho: float) -> float:
+    """``‖H + ρI‖∞``, the largest absolute row sum (0 for an empty ``H``)."""
+    out = 0.0
+    for i in range(H.shape[0]):
+        s = rho
+        for j in range(H.shape[0]):
+            s += abs(H[i, j])
+        out = max(out, s)
+    return out
+
+
+@jit
+def residual_floor(w: Workspace, n1: int, hnorm: float, anorm: float) -> float:
+    """Rigorous bound on the rounding error of the reduced gradient ``ĝ = (H+ρI)x + fk + Āᵀλ``.
+
+    Each component is a sum of at most ``n' + K + 1`` products, so its computed value is
+    within ``γ_{n'+K+1}·(‖H+ρI‖∞‖x‖∞ + ‖fk‖∞ + max|A|·‖λ‖₁)`` of the exact one
+    (``hnorm = ‖H+ρI‖∞``, ``anorm = max|A_ij|``). A free residual ``φ`` below this
+    cannot be told apart from zero: it passes any threshold.
+    """
+    lam1 = 0.0
+    for q in range(w.cnt[K]):
+        lam1 += abs(w.lam[q])
+    size = hnorm * norm_inf(w.x, n1) + norm_inf(w.fk, n1) + anorm * lam1
+    return gamma(n1 + w.cnt[K] + 1, eps_of(w.x)) * size
+
+
+@jit
+def objective_scale(w: Workspace, n: int) -> float:
+    """Return ``max(|fkᵀx|, |xᵀ(g − fk)|)``: the size of the terms of the duality gap."""
+    lin = 0.0
+    quad = 0.0
+    for i in range(n):
+        lin += w.fk[i] * w.x[i]
+        quad += (w.g[i] - w.fk[i]) * w.x[i]
+    return max(abs(lin), abs(quad))
 
 
 @jit
@@ -194,21 +260,118 @@ def release_one(w: Workspace, n1: int, tol: float, lowest: bool) -> int:
 
 
 @jit
-def release_dependent(w: Workspace, n: int) -> None:
-    """Return ``DEPENDENT`` rows to the inactive set after a release (ROADMAP §6.4).
+def _moves(code: int) -> bool:
+    """Rows whose value changes along a step: the inactive ones.
 
-    Whether a row lies in the span of the others depends on the face, which a
-    release has just changed. If the row blocks again, the ordinary ratio test
-    re-adds it and the rank test is repeated on the new face.
+    Active rows stay at their bounds, and so do ``DEPENDENT`` ones: they lie in the span
+    of the factor rows, so ``A_j d = 0`` (they are re-tested whenever the face grows,
+    ``face.transition``).
+    """
+    return code == FREE
+
+
+PERTURB: float = 100.0  # size of the bound perturbation, in units of tol·max(1, |bound|)
+_GOLDEN: float = 0.6180339887498949
+
+
+@jit
+def perturb_bounds(w: Workspace, tol: float, salt: int) -> None:
+    """Relax the bounds of the inactive constraints by small, distinct amounts (ROADMAP §6.4).
+
+    At a degenerate point many inactive constraints sit exactly at their bounds,
+    and every step is blocked at length zero. Each such bound moves outward by
+    ``PERTURB·tol·max(1, |bound|)·(1 + frac(0.618·(k + salt·(n' + m))))``, with ``k``
+    its unified index: distinct, deterministic, and different for every ``salt``
+    (the count of perturbations in the run). The constraints get distinct
+    positive slacks, so steps have positive length and ties are broken. The
+    current point stays feasible: active constraints, equalities and κ keep their
+    bounds. The bounds of the problem are
+    kept in ``lb0, ub0, lbA0, ubA0`` for :func:`unperturb_bounds`.
     """
     n1 = w.W.shape[0]
+    for i in range(n1):
+        w.lb0[i] = w.lb[i]
+        w.ub0[i] = w.ub[i]
     for j in range(w.A.shape[0]):
-        if w.ws[n1 + j] == DEPENDENT:
-            w.ws[n1 + j] = FREE
-            s = 0.0
-            for i in range(n):
-                s += w.A[j, i] * w.x[i]
-            w.y[j] = s
+        w.lbA0[j] = w.lbA[j]
+        w.ubA0[j] = w.ubA[j]
+    for i in range(n1 - 1):
+        if w.ws[i] != FREE or w.lb[i] == w.ub[i]:
+            continue
+        frac = ((i + salt * (n1 + w.A.shape[0])) * _GOLDEN) % 1.0
+        if w.lb[i] > -INF:
+            w.lb[i] -= PERTURB * tol * max(1.0, abs(w.lb[i])) * (1.0 + frac)
+        if w.ub[i] < INF:
+            w.ub[i] += PERTURB * tol * max(1.0, abs(w.ub[i])) * (1.0 + frac)
+    for j in range(w.A.shape[0]):
+        if w.ws[n1 + j] != FREE or w.lbA[j] == w.ubA[j]:
+            continue
+        frac = ((n1 + j + salt * (n1 + w.A.shape[0])) * _GOLDEN) % 1.0
+        if w.lbA[j] > -INF:
+            w.lbA[j] -= PERTURB * tol * max(1.0, abs(w.lbA[j])) * (1.0 + frac)
+        if w.ubA[j] < INF:
+            w.ubA[j] += PERTURB * tol * max(1.0, abs(w.ubA[j])) * (1.0 + frac)
+
+
+@jit
+def _shift_var(H: FloatArray, w: Workspace, rho: float, i: int, value: float) -> None:
+    """Set ``x_i = value`` and correct ``g`` (metric ``H + ρI``) and ``y`` of the inactive rows."""
+    delta = value - w.x[i]
+    if delta == 0.0:
+        return
+    w.x[i] = value
+    nh = H.shape[0]
+    if i < nh:
+        for j in range(nh):
+            w.g[j] += delta * H[j, i]
+        w.g[i] += delta * rho
+    n1 = w.W.shape[0]
+    for j in range(w.A.shape[0]):
+        if _moves(w.ws[n1 + j]):
+            w.y[j] += delta * w.A[j, i]
+
+
+@jit
+def unperturb_bounds(H: FloatArray, w: Workspace, rho: float) -> None:
+    """Put the bounds of the problem back after :func:`perturb_bounds`.
+
+    Active variables move onto their original bound, free variables beyond one
+    are moved onto it and become active (``g`` and ``y`` follow). Inactive rows
+    beyond a bound become active at it; active rows are left to
+    :func:`face.restore`, which projects ``x`` back onto them at the exit. The
+    corrections are of the size of the perturbation.
+    """
+    n1 = w.W.shape[0]
+    for i in range(n1):
+        w.lb[i] = w.lb0[i]
+        w.ub[i] = w.ub0[i]
+    for j in range(w.A.shape[0]):
+        w.lbA[j] = w.lbA0[j]
+        w.ubA[j] = w.ubA0[j]
+    for i in range(n1):
+        c = w.ws[i]
+        if c == LOWER:
+            _shift_var(H, w, rho, i, w.lb[i])
+        elif c == UPPER:
+            _shift_var(H, w, rho, i, w.ub[i])
+        elif c == FREE:
+            if w.x[i] < w.lb[i]:
+                _shift_var(H, w, rho, i, w.lb[i])
+                w.ws[i] = LOWER
+            elif w.x[i] > w.ub[i]:
+                _shift_var(H, w, rho, i, w.ub[i])
+                w.ws[i] = UPPER
+    for j in range(w.A.shape[0]):
+        if not _moves(w.ws[n1 + j]):
+            continue
+        lo = w.lbA[j]
+        hi = w.ubA[j]
+        if w.y[j] < lo:
+            w.y[j] = lo
+            w.ws[n1 + j] = FIXED if lo == hi else LOWER
+        elif w.y[j] > hi:
+            w.y[j] = hi
+            w.ws[n1 + j] = FIXED if lo == hi else UPPER
 
 
 @jit
@@ -304,7 +467,7 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
     alpha_max = INF
     for j in range(w.A.shape[0]):
         w.dy[j] = 0.0
-        if w.ws[n1 + j] != FREE:
+        if not _moves(w.ws[n1 + j]):
             continue
         s = 0.0
         sabs = 0.0
@@ -357,7 +520,7 @@ def step_rows(w: Workspace, step: float) -> None:
     """Advance ``y`` of the inactive rows along the step just taken (``y += step·dy``)."""
     n1 = w.W.shape[0]
     for j in range(w.A.shape[0]):
-        if w.ws[n1 + j] == FREE:
+        if _moves(w.ws[n1 + j]):
             w.y[j] += step * w.dy[j]
 
 
@@ -374,7 +537,7 @@ def activate_rows(w: Workspace, arg: int, tol: float, single: bool) -> int:
     n1 = w.W.shape[0]
     count = 0
     for j in range(w.A.shape[0]):
-        if w.ws[n1 + j] != FREE:
+        if not _moves(w.ws[n1 + j]):
             continue
         s = w.dy[j]
         if s == 0.0:
@@ -442,7 +605,7 @@ def activate_blocking(
                         w.g[j] += delta * H[j, i]
                     w.g[i] += delta * rho
                 for j in range(w.A.shape[0]):
-                    if w.ws[w.W.shape[0] + j] == FREE:
+                    if _moves(w.ws[w.W.shape[0] + j]):
                         w.y[j] += delta * w.A[j, i]
             w.ws[i] = code
             count += 1
@@ -483,7 +646,7 @@ def activate_tied(H: FloatArray, w: Workspace, tol: float) -> int:
                     for j in range(nh):
                         w.g[j] += delta * H[j, i]
                 for j in range(w.A.shape[0]):
-                    if w.ws[n1 + j] == FREE:
+                    if _moves(w.ws[n1 + j]):
                         w.y[j] += delta * w.A[j, i]
             w.ws[i] = code
             count += 1

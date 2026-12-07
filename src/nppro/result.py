@@ -23,6 +23,8 @@ class Status(enum.Enum):
     """The objective is unbounded below (an LP or a semidefinite QP, never a strictly convex QP)."""
     MAX_ITER = "iteration limit reached"
     """``Options.max_iter`` was hit; ``Result.x`` is the last feasible iterate."""
+    TIME_LIMIT = "time limit reached"
+    """``Options.time_limit`` was hit; ``Result.x`` is the last feasible iterate."""
     NUMERICAL_ERROR = "numerical error"
     """The linear algebra broke down; ``Result.x`` is the last good iterate."""
 
@@ -66,6 +68,11 @@ class Result:
         implicit-equality certificate (all zero if none was found). ``None``
         when there is nothing to certify (inverted bounds, iteration limit,
         numerical error). Check it with :func:`nppro.certificate_residuals`.
+    primal_residual, dual_residual, duality_gap : float
+        At ``x``, in the units of the problem (of the reduced problem for a presolved one):
+        the largest bound violation, ``‖H x + f + lam_x + Aᵀ lam_A‖∞`` and
+        ``|xᵀHx + fᵀx + Σ bound·multiplier|``, as benchmarks measure them. ``inf`` for
+        ``INFEASIBLE`` and ``UNBOUNDED``.
     solve_time : float
         Wall-clock time in seconds.
     message : str
@@ -94,6 +101,9 @@ class Result:
     phase1_iterations: int = 0
     working_set: NDArray[np.int8] | None = None
     certificate: FloatArray | None = None
+    primal_residual: float = float("inf")
+    dual_residual: float = float("inf")
+    duality_gap: float = float("inf")
     solve_time: float = 0.0
     message: str = ""
 

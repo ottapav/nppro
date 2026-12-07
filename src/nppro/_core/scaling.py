@@ -1,0 +1,176 @@
+"""Ruiz equilibration of the problem data (ROADMAP M7 item 5).
+
+The solver works on ``x = D x̃`` with the affine rows scaled by ``E`` and the
+objective by ``c``:
+
+    H̃ = c·D H D,   f̃ = c·D f,   Ã = E A D,
+    lb̃ = lb / D,   ub̃ = ub / D,   lbÃ = E lbA,   ubÃ = E ubA.
+
+``D`` and ``E`` equilibrate the KKT matrix ``[H Aᵀ; A 0]`` (the infinity norm of
+every row and column close to one, after Ruiz), ``c`` brings the cost to unit
+size. All factors are powers of two, so scaling and unscaling are exact in
+floating point: the scaled problem is the original one up to the choice of units,
+and nothing is lost in the round trip.
+
+At the solution, with the multipliers ``λ̃`` of the scaled problem,
+
+    x = D x̃,   lam_x = λ̃_x / (c D),   lam_A = E λ̃_A / c.
+
+Scaling happens once, at setup (numpy, allocating); :func:`apply_bounds` and
+the unscaling used by every solve are compiled and allocation-free.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from nppro._core._jit import jit
+from nppro._typing import FloatArray
+
+RUIZ_ITERATIONS = 15
+RUIZ_TOL = 0.1  # stop when every row/column norm of the KKT matrix is within 10 % of one
+COST_LIMITS = (1e-6, 1e6)  # range of the cost scaling c
+SCALE_LIMITS = (2.0**-40, 2.0**40)  # range of the entries of D and E
+
+
+@jit
+def _pow2(v: float, lo: float, hi: float) -> float:
+    """Nearest power of two to the positive ``v``, clipped to ``[lo, hi]`` (exact scaling)."""
+    p = float(2.0 ** np.round(np.log2(v)))
+    return lo if p < lo else (hi if p > hi else p)
+
+
+@jit
+def _compute(H: FloatArray, A: FloatArray, f: FloatArray, D: FloatArray, E: FloatArray) -> float:
+    """Ruiz iterations on ``[H Aᵀ; A 0]`` (``H`` empty for an LP) into ``D``, ``E``; return ``c``.
+
+    The scaled matrix is never formed: its entries are ``|H_ik| D_i D_k`` and
+    ``|A_jk| E_j D_k``, recomputed in every iteration.
+    """
+    n = D.shape[0]
+    m = E.shape[0]
+    nh = H.shape[0]
+    col = np.zeros(n)
+    row = np.zeros(m)
+    for i in range(n):
+        D[i] = 1.0
+    for j in range(m):
+        E[j] = 1.0
+    for _ in range(RUIZ_ITERATIONS):
+        for k in range(n):
+            col[k] = 0.0
+        for j in range(m):
+            row[j] = 0.0
+        for i in range(nh):
+            for k in range(nh):
+                col[k] = max(col[k], abs(H[i, k]) * D[i] * D[k])
+        for j in range(m):
+            for k in range(n):
+                a = abs(A[j, k]) * E[j] * D[k]
+                col[k] = max(col[k], a)
+                row[j] = max(row[j], a)
+        done = True
+        for k in range(n):
+            if col[k] > 0.0 and abs(col[k] - 1.0) > RUIZ_TOL:
+                done = False
+        for j in range(m):
+            if row[j] > 0.0 and abs(row[j] - 1.0) > RUIZ_TOL:
+                done = False
+        if done:
+            break
+        for k in range(n):
+            if col[k] > 0.0:
+                D[k] /= np.sqrt(col[k])
+        for j in range(m):
+            if row[j] > 0.0:
+                E[j] /= np.sqrt(row[j])
+    lo, hi = SCALE_LIMITS
+    for k in range(n):
+        D[k] = _pow2(D[k], lo, hi)
+    for j in range(m):
+        E[j] = _pow2(E[j], lo, hi)
+    # cost: the larger of the mean column norm of D H D and ‖D f‖∞ becomes about one
+    size = 0.0
+    for k in range(n):
+        size = max(size, abs(f[k]) * D[k])
+    if nh > 0:
+        mean = 0.0
+        for k in range(nh):
+            c = 0.0
+            for i in range(nh):
+                c = max(c, abs(H[i, k]) * D[i] * D[k])
+            mean += c
+        size = max(size, mean / nh)
+    if size == 0.0:
+        return 1.0
+    return _pow2(1.0 / size, COST_LIMITS[0], COST_LIMITS[1])
+
+
+def compute(
+    H: FloatArray | None, A: FloatArray, f: FloatArray
+) -> tuple[FloatArray, FloatArray, float]:
+    """Return ``(D, E, c)`` for the data ``H`` (``None`` for an LP), ``A`` and ``f``.
+
+    Ruiz iterations on ``[H Aᵀ; A 0]``: each one divides every row and column by
+    the square root of its infinity norm. Empty rows and columns keep the factor 1.
+    """
+    D = np.ones(f.shape[0])
+    E = np.ones(A.shape[0])
+    h = np.zeros((0, 0), dtype=A.dtype) if H is None else H
+    c = _compute(h, A, f, D, E)
+    return D, E, float(c)
+
+
+@jit
+def apply_bounds(
+    D: FloatArray,
+    E: FloatArray,
+    lb: FloatArray,
+    ub: FloatArray,
+    lbA: FloatArray,
+    ubA: FloatArray,
+) -> None:
+    """Scale bounds in place: ``lb /= D``, ``ub /= D``, ``lbA *= E``, ``ubA *= E``."""
+    for i in range(D.shape[0]):
+        lb[i] /= D[i]
+        ub[i] /= D[i]
+    for j in range(E.shape[0]):
+        lbA[j] *= E[j]
+        ubA[j] *= E[j]
+
+
+@jit
+def unscale(
+    D: FloatArray,
+    E: FloatArray,
+    c: float,
+    x: FloatArray,
+    lam_x: FloatArray,
+    lam_A: FloatArray,
+    out_x: FloatArray,
+    out_lam_x: FloatArray,
+    out_lam_A: FloatArray,
+) -> None:
+    """Primal and dual solution of the original problem from those of the scaled one."""
+    for i in range(D.shape[0]):
+        out_x[i] = D[i] * x[i]
+        out_lam_x[i] = lam_x[i] / (c * D[i])
+    for j in range(E.shape[0]):
+        out_lam_A[j] = E[j] * lam_A[j] / c
+
+
+@jit
+def unscale_certificate(
+    D: FloatArray, E: FloatArray, c: float, ray: bool, cert: FloatArray, out: FloatArray
+) -> None:
+    """Certificate in the unified index ``[n' | m]`` of the scaled problem → ``[n | m]``.
+
+    A ray ``(d̃, Ã d̃)`` becomes ``(D d̃, Ã d̃ / E)``; a dual vector (Farkas, the
+    implicit-equality certificate) scales like the multipliers.
+    """
+    n = D.shape[0]
+    for i in range(n):
+        out[i] = D[i] * cert[i] if ray else cert[i] / (c * D[i])
+    for j in range(E.shape[0]):
+        v = cert[n + 1 + j]
+        out[n + j] = v / E[j] if ray else E[j] * v / c

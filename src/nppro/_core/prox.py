@@ -21,25 +21,14 @@ whole solve: there is a single code path for every QP.
 
 from __future__ import annotations
 
-from nppro._core import certificate, engine, rules
+from nppro._core import certificate, engine, kernels, rules
 from nppro._core._jit import jit
-from nppro._core.workspace import ITER, OUTER_ITER, REFACTS, UPDATES, Workspace
+from nppro._core.workspace import ITER, OUTER_ITER, REFACTS, UPDATES, Params, Workspace
 from nppro._typing import FloatArray
 
 
 @jit
-def run(
-    H: FloatArray,
-    w: Workspace,
-    rho: float,
-    tau_dep: float,
-    tol_primal: float,
-    tol_dual: float,
-    gamma_x: float,
-    gamma_y: float,
-    max_iter: int,
-    refactor_every: int,
-) -> int:
+def run(H: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
     """Minimize ``½xᵀHx + fᵀx`` (``f`` in ``w.f``) from the feasible ``w.x`` and ``w.ws``.
 
     All passes share the budget ``max_iter``. On return ``w.cnt`` holds the
@@ -51,9 +40,7 @@ def run(
     n = n1 - 1
     if rho == 0.0:
         w.cnt[OUTER_ITER] = 1
-        return engine.run(
-            H, w, 0.0, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter, refactor_every
-        )
+        return engine.run(H, w, 0.0, p, max_iter)
     iters = 0
     updates = 0
     refacts = 0
@@ -62,11 +49,10 @@ def run(
         w.xk[i] = w.x[i]
         w.fk[i] = w.f[i] - rho * w.xk[i]
     passes = 0
+    hnorm = rules.matrix_row_norm(H, 0.0)
+    eps = kernels.eps_of(w.x)
     while iters < max_iter:
-        status = engine.run(
-            H, w, rho, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter - iters,
-            refactor_every,
-        )  # fmt: skip
+        status = engine.run(H, w, rho, p, max_iter - iters)
         passes += 1
         iters += w.cnt[ITER]
         updates += w.cnt[UPDATES]
@@ -74,18 +60,29 @@ def run(
         if status != engine.OPTIMAL:
             break
         step = 0.0
+        gap = 0.0  # the duality gap of the original problem is about ρ|(x − x_k)ᵀx|
+        xsum = 0.0
+        size = 0.0
         for i in range(n):
             w.tmp[i] = w.x[i] - w.xk[i]
             step = max(step, abs(w.tmp[i]))
-        scale = max(1.0, rules.norm_inf(w.f, n), rules.norm_inf(w.g, n))
-        if rho * step <= tol_dual * scale:
+            gap += w.tmp[i] * w.x[i]
+            xsum += abs(w.x[i])
+            size += abs(w.x[i] * w.g[i])
+        # ρ(x − x_k) is the dual residual of the original problem; below the rounding error of
+        # evaluating H x + f (a rigorous bound) and of the gap it cannot be resolved further
+        floor = rules.gamma(n + 1, eps) * (hnorm * rules.norm_inf(w.x, n) + rules.norm_inf(w.f, n))
+        floor_gap = rules.gamma(n, eps) * size + xsum * floor
+        thresh = engine.dual_threshold(p, max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n)))
+        thresh_gap = engine.dual_threshold(p, rules.objective_scale(w, n))
+        if rho * step <= max(thresh, floor) and rho * abs(gap) <= thresh_gap + floor_gap:
             break
         for i in range(n):
             w.tmp[i] /= step
         w.tmp[n] = 0.0
         for i in range(n1):
             w.fk[i] = w.f[i]
-        if certificate.ray_ok(H, w, w.tmp, tol_primal, tol_dual):
+        if certificate.ray_ok(H, w, w.tmp, p.tol_primal, p.tol_dual):
             certificate.set_ray(w, w.tmp)
             status = engine.UNBOUNDED
             break

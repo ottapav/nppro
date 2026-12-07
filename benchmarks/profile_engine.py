@@ -31,6 +31,7 @@ import numpy as np
 import nppro
 from nppro import Options, Problem, Solver
 from nppro._core import certificate, engine, face, rules, start
+from nppro._core import solve as core
 from nppro._core.workspace import (
     ITER,
     NF,
@@ -76,48 +77,40 @@ def calibrate(w: Any) -> float:
     return float(np.median(samples))
 
 
-def engine_replay(
-    clk: Clock,
-    H: Any,
-    w: Any,
-    rho: float,
-    tau: float,
-    tp: float,
-    td: float,
-    gx: float,
-    gy: float,
-    max_iter: int,
-    refactor_every: int,
-) -> int:
-    """``engine.run`` with timed helpers (same statements, same order)."""
+def engine_replay(clk: Clock, H: Any, w: Any, rho: float, p: Any, max_iter: int) -> int:
+    """``engine.run`` with timed helpers (same statements, same order; keep in step with it)."""
+    E = engine
     n1 = w.W.shape[0]
     m = w.A.shape[0]
     lp = H.shape[0] == 0
     for c in (ITER, UPDATES, REFACTS, STALL):
         w.cnt[c] = 0
-    clk("gradient", engine.recompute_gradient, H, w, rho)
+    clk("gradient", E.recompute_gradient, H, w, rho)
     clk("row_activity", rules.row_activity, w, n1)
     fnorm = rules.norm_inf(w.fk, n1)
-    g_exact, at_min, last_zero, status = True, False, False, engine.MAX_ITER
+    g_exact, at_min, last_zero, restored = True, False, False, False
+    restores = same_face = perturbations = 0
+    gap_floor = phi_floor = perturbed = False
+    status = E.MAX_ITER
     for _ in range(max_iter):
-        if w.cnt[SINCE_REFACT] >= refactor_every:
-            if clk("reset", face.reset, H, w.A, w, rho, tau) != face.OK:
-                status = engine.NUMERICAL_ERROR
+        if w.cnt[SINCE_REFACT] >= p.refactor_every:
+            if clk("reset", face.reset, H, w.A, w, rho, p.tau_dep) != face.OK:
+                status = E.NUMERICAL_ERROR
                 break
-            clk("gradient", engine.recompute_gradient, H, w, rho)
+            clk("gradient", E.recompute_gradient, H, w, rho)
             clk("row_activity", rules.row_activity, w, n1)
             g_exact, at_min = True, False
         before = w.cnt[REFACTS]
         t0 = pc()
-        code = face.transition(H, w.A, w, rho, tau)
-        rebuilt = w.cnt[REFACTS] != before  # transition fell back to a rebuild
+        code = face.transition(H, w.A, w, rho, p.tau_dep)
+        rebuilt = w.cnt[REFACTS] != before
         clk.add("transition (rebuild)" if rebuilt else "transition (updates)", pc() - t0)
         clk.calls["transitions"] += 1
         clk.calls["transition rebuilds"] += rebuilt
         clk.sizes[0] += w.cnt[NF]
         clk.sizes[1] += w.cnt[K]
         if code != face.OK:
-            status = engine.NUMERICAL_ERROR
+            status = E.NUMERICAL_ERROR
             break
         w.cnt[ITER] += 1
         if at_min:
@@ -130,27 +123,47 @@ def engine_replay(
         beta_x = clk("residuals", rules.chopped_residual_norm, w, n1)
         beta_a = clk("residuals", rules.chopped_residual_rows, w, n1)
         noise = clk("noise_level", face.noise_level, H, w)
-        thresh = td * max(1.0, fnorm, rules.norm_inf(w.g, n1))
-        if phi <= thresh and beta_x <= thresh and beta_a <= thresh:
+        thresh = E.dual_threshold(p, max(fnorm, rules.norm_inf(w.g, n1)))
+        phi_ok = phi <= thresh or phi_floor
+        if phi_ok and phi != 0.0 and not gap_floor:
+            gap, rounding = clk("residuals", rules.free_gap, w)
+            scale = clk("residuals", rules.objective_scale, w, n1)
+            phi_ok = abs(gap) <= E.dual_threshold(p, scale) + rounding
+        if phi_ok and beta_x <= thresh and beta_a <= thresh:
+            if perturbed:
+                clk("perturbation", rules.unperturb_bounds, H, w, rho)
+                perturbed, restored, g_exact, at_min = False, False, False, False
+                continue
+            if not restored and restores < E.N_RESTORE:
+                restored = True
+                if clk("restore", face.restore, H, w.A, w):
+                    restores += 1
+                    g_exact = False
             if not g_exact:
                 clk.calls["verifications"] += (
                     1  # fresh gradient, then one more iteration (and solve)
                 )
-                clk("gradient", engine.recompute_gradient, H, w, rho)
+                clk("gradient", E.recompute_gradient, H, w, rho)
+                clk("row_activity", rules.row_activity, w, n1)
                 g_exact, at_min = True, False
                 continue
             if m > 0:
                 clk("row_activity", rules.row_activity, w, n1)
-                if clk("row_violation", rules.row_violation, w, n1) > engine.ROW_VIOLATION * tp:
-                    status = engine.NUMERICAL_ERROR
+                if (
+                    clk("row_violation", rules.row_violation, w, n1)
+                    > E.ROW_VIOLATION * p.tol_primal
+                ):
+                    status = E.NUMERICAL_ERROR
                     break
-            status = engine.OPTIMAL
+            status = E.OPTIMAL
             break
         moved = not last_zero
-        release_x = beta_x > thresh and (phi <= thresh or (not lp and gx * phi < beta_x and moved))
-        release_a = beta_a > thresh and (phi <= thresh or (not lp and gy * phi < beta_a and moved))
+        release_x = beta_x > thresh and (phi_ok or (not lp and p.gamma_x * phi < beta_x and moved))
+        release_a = beta_a > thresh and (phi_ok or (not lp and p.gamma_y * phi < beta_a and moved))
         if release_x or release_a:
-            stalled = w.cnt[STALL] >= engine.N_STALL
+            stalled = w.cnt[STALL] >= E.N_STALL
+            same_face = 0
+            gap_floor = phi_floor = False
             if lp or stalled:
                 clk("release", rules.release_one, w, n1, thresh, stalled)
             else:
@@ -158,55 +171,77 @@ def engine_replay(
                     clk("release", rules.release_box, w, n1, thresh)
                 if release_a:
                     clk("release", rules.release_rows, w, n1, thresh)
-            if m > 0:
-                clk("release", rules.release_dependent, w, n1)
             at_min, last_zero = False, False
             continue
-        bland = (lp or rho > 0.0) and w.cnt[STALL] >= engine.N_STALL
+        bland = w.cnt[STALL] >= E.N_STALL
         alpha, arg = clk("ratio_test", rules.max_step_box, w, bland)
-        alpha_rows, arg_row = clk("ratio_test", rules.max_step_rows, w, tp, noise, bland)
+        alpha_rows, arg_row = clk("ratio_test", rules.max_step_rows, w, p.tol_primal, noise, bland)
         if alpha_rows < alpha:
             alpha, arg = alpha_rows, -1
         elif alpha < alpha_rows or bland:
             arg_row = -1
         if lp:
             if alpha == float("inf"):
-                ok = certificate.fill_ray(w) and certificate.ray_ok(H, w, w.cert, tp, td)
-                status = engine.UNBOUNDED if ok else engine.NUMERICAL_ERROR
+                ok = certificate.fill_ray(w) and certificate.ray_ok(
+                    H, w, w.cert, p.tol_primal, p.tol_dual
+                )
+                status = E.UNBOUNDED if ok else E.NUMERICAL_ERROR
                 break
             step = alpha
         else:
             step = 1.0 if alpha > 1.0 else alpha
         nF = w.cnt[NF]
-        progress = step > 0.0 if not lp else rules.lp_progress(w, n1, step, td)
+        progress = step > 0.0 if not lp else rules.lp_progress(w, n1, step, p.tol_dual)
         for r in range(nF):
             w.x[w.perm[r]] += step * w.d[r]
-        clk("step_update", engine._update_gradient, H, w, step)
+        clk("step_update", E._update_gradient, H, w, step)
         clk("step_update", rules.step_rows, w, step)
         g_exact = lp
+        restored = False
         if lp or alpha <= 1.0:
-            clk("activate", rules.activate_blocking, H, w, rho, arg, tp, bland)
-            clk("activate", rules.activate_rows, w, arg_row, tp, bland)
+            same_face = 0
+            gap_floor = phi_floor = False
+            clk("activate", rules.activate_blocking, H, w, rho, arg, p.tol_primal, bland)
+            clk("activate", rules.activate_rows, w, arg_row, p.tol_primal, bland)
             last_zero = step == 0.0
             w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
-            if lp and w.cnt[STALL] == engine.N_STALL:
-                clk("activate", rules.activate_tied, H, w, tp)
+            if w.cnt[STALL] == E.N_STALL and not perturbed and perturbations < E.N_PERTURB:
+                clk("perturbation", rules.perturb_bounds, w, p.tol_primal, perturbations)
+                perturbed = True
+                perturbations += 1
+                w.cnt[STALL] = 0
+            elif lp and w.cnt[STALL] == E.N_STALL:
+                clk("activate", rules.activate_tied, H, w, p.tol_primal)
             at_min = False
         else:
             last_zero = False
             w.cnt[STALL] = 0
             at_min = True
-    clk("finalize", engine.finalize, H, w, rho, status == engine.OPTIMAL)
+            same_face += 1
+            if same_face > E.N_SAME_FACE:
+                floor = noise * max(1.0, fnorm, rules.norm_inf(w.g, n1))
+                if phi > thresh and phi > floor:
+                    status = E.NUMERICAL_ERROR
+                    break
+                gap_floor = phi_floor = True
+    if perturbed:
+        clk("perturbation", rules.unperturb_bounds, H, w, rho)
+    clk("finalize", E.finalize, H, w, rho, status == E.OPTIMAL)
     return status
 
 
 def solver_replay(s: Solver, clk: Clock) -> dict[str, int]:
-    """One ``solve`` of ``s`` from the origin: ``_solve_once`` with the proximal loop, timed."""
-    w, H, H0, o = s._w, s._H, s._H0, s._opts
-    rho, tau, tp, td = s._rho, s._tau, s._tol_p, s._tol_d
+    """One compiled solve of ``s`` from the origin (``_solve_once`` with the proximal loop), timed.
+
+    The refinement re-solves of ``Solver.solve`` are not replayed: run the problem with options
+    that need none, or compare with the counters of the first compiled solve.
+    """
+    w, H, H0, p = s._w, s._H, s._H0, s._params
+    rho = s._rho
     n1 = w.W.shape[0]
     n = n1 - 1
     max_iter = s._max_iter
+    tp = p.tol_primal
     certificate.clear(w)
     w.cnt[PHASE1_ITER] = 0
     w.cnt[OUTER_ITER] = 0
@@ -217,9 +252,7 @@ def solver_replay(s: Solver, clk: Clock) -> dict[str, int]:
     if rows == start.ROWS_VIOLATED:
         start.phase1_setup(w, tp)
         face.invalidate(w)
-        status = engine_replay(
-            clk, H0, w, 0.0, tau, tp, td, o.gamma_x, o.gamma_y, max_iter, o.refactor_every
-        )
+        status = engine_replay(clk, H0, w, 0.0, p, max_iter)
         w.cnt[PHASE1_ITER] = w.cnt[ITER]
         assert status == engine.OPTIMAL
         assert start.phase1_feasible(w, tp)
@@ -228,31 +261,15 @@ def solver_replay(s: Solver, clk: Clock) -> dict[str, int]:
     p1 = int(w.cnt[PHASE1_ITER])
     iters = updates = refacts = passes = 0
     if rho == 0.0:
-        status = engine_replay(
-            clk, H, w, 0.0, tau, tp, td, o.gamma_x, o.gamma_y, max_iter, o.refactor_every
-        )
-        iters, updates, refacts, passes = (
-            int(w.cnt[c]) for c in (ITER, UPDATES, REFACTS, OUTER_ITER)
-        )
+        status = engine_replay(clk, H, w, 0.0, p, max_iter)
+        iters, updates, refacts = (int(w.cnt[c]) for c in (ITER, UPDATES, REFACTS))
         passes = 1
     else:
         for i in range(n1):
             w.xk[i] = w.x[i]
             w.fk[i] = w.f[i] - rho * w.xk[i]
         while iters < max_iter:
-            status = engine_replay(
-                clk,
-                H,
-                w,
-                rho,
-                tau,
-                tp,
-                td,
-                o.gamma_x,
-                o.gamma_y,
-                max_iter - iters,
-                o.refactor_every,
-            )
+            status = engine_replay(clk, H, w, rho, p, max_iter - iters)
             passes += 1
             iters += int(w.cnt[ITER])
             updates += int(w.cnt[UPDATES])
@@ -262,16 +279,18 @@ def solver_replay(s: Solver, clk: Clock) -> dict[str, int]:
             t0 = pc()
             tmp = w.x[:n] - w.xk[:n]
             step = float(np.max(np.abs(tmp)))
-            scale = max(1.0, rules.norm_inf(w.f, n), rules.norm_inf(w.g, n))
+            gap = float(tmp @ w.x[:n])
+            thresh = engine.dual_threshold(p, max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n)))
+            thresh_gap = engine.dual_threshold(p, rules.objective_scale(w, n))
             clk.t["(replay) outer loop"] += pc() - t0
-            if rho * step <= td * scale:
+            if rho * step <= thresh and rho * abs(gap) <= thresh_gap:
                 break
             t0 = pc()
             w.tmp[:n] = tmp / step
             w.tmp[n] = 0.0
             w.fk[:] = w.f
             clk.t["(replay) outer loop"] += pc() - t0
-            if clk("ray_test", certificate.ray_ok, H, w, w.tmp, tp, td):
+            if clk("ray_test", certificate.ray_ok, H, w, w.tmp, tp, p.tol_dual):
                 break
             t0 = pc()
             w.xk[:] = w.x
@@ -301,7 +320,7 @@ def profile(name: str, problem: Problem, options: Options, reps: int = 9) -> Non
     for _ in range(reps):
         s2 = Solver(problem, options)
         t0 = pc()
-        r = s2.solve()
+        s2.solve()
         real.append(pc() - t0)
     real_t = float(np.median(real))
     runs: list[Clock] = []
@@ -311,7 +330,10 @@ def profile(name: str, problem: Problem, options: Options, reps: int = 9) -> Non
         clk = Clock()
         clk.overhead = calibrate(s3._w)
         info = solver_replay(s3, clk)
-        assert (info["iters"], info["updates"]) == (r.iterations, r.updates), (info, r.iterations)
+        ref = Solver(problem, options)
+        core.solve(ref._H, ref._H0, ref._w, ref._rho, ref._rho_retry, ref._params, ref._max_iter)
+        expected = (int(ref._w.cnt[ITER]), int(ref._w.cnt[UPDATES]))
+        assert (info["iters"], info["updates"]) == expected, (info, expected)
         runs.append(clk)
     labels = sorted({k for c in runs for k in c.t})
     med = {k: float(np.median([c.t.get(k, 0.0) for c in runs])) for k in labels}

@@ -1,0 +1,67 @@
+HS76         n=4     m=3     OPTIMAL          it=7           0.68 ms  [++]  p 0.0e+00 d 3.3e-16 gap 4.4e-16
+CVXQP3_S     n=100   m=75    OPTIMAL          it=42         25.93 ms  [+-]  p 3.6e-15 d 3.6e-07 gap 2.3e-09
+HS51         n=5     m=3     OPTIMAL          it=6           0.64 ms  [++]  p 0.0e+00 d 1.5e-12 gap 1.5e-12
+HS118        n=15    m=29    OPTIMAL          it=14          0.99 ms  [++]  p 1.4e-14 d 8.9e-16 gap 6.8e-14
+PRIMAL3      n=745   m=111   OPTIMAL          it=103       193.48 ms  [+-]  p 3.3e-16 d 1.5e-07 gap 4.1e-08
+QPCBLEND     n=83    m=74    OPTIMAL          it=326        23.53 ms  [++]  p 3.5e-18 d 3.6e-15 gap 2.0e-17
+CVXQP1_S     n=100   m=50    OPTIMAL          it=17          3.82 ms  [+-]  p 2.7e-15 d 1.1e-09 gap 1.1e-09
+QE226        n=282   m=223   OPTIMAL          it=276       877.38 ms  [+-]  p 2.5e-14 d 8.1e-08 gap 3.8e-09
+PRIMAL1      n=325   m=85    OPTIMAL          it=69         17.64 ms  [+-]  p 4.2e-17 d 3.7e-08 gap 5.4e-09
+QCAPRI       n=353   m=271   NUMERICAL_ERROR  it=1491     2865.33 ms  [--]  
+LOTSCHD      n=12    m=7     OPTIMAL          it=9           0.79 ms  [++]  p 3.6e-15 d 3.6e-15 gap 9.1e-13
+PRIMALC5     n=287   m=8     OPTIMAL          it=11          6.24 ms  [+-]  p 1.1e-13 d 4.4e-09 gap 1.3e-08
+QBORE3D      n=315   m=233   OPTIMAL          it=435       857.47 ms  [++]  p 4.5e-13 d 9.1e-13 gap 9.1e-13
+DUAL4        n=75    m=1     OPTIMAL          it=13          1.09 ms  [++]  p 6.7e-16 d 6.5e-14 gap 2.2e-16
+GENHS28      n=10    m=8     OPTIMAL          it=6           0.75 ms  [++]  p 4.4e-16 d 1.0e-11 gap 2.2e-12
+ZECEVIC2     n=2     m=2     OPTIMAL          it=6           0.54 ms  [+-]  p 0.0e+00 d 7.5e-07 gap 1.9e-07
+HS268        n=5     m=5     OPTIMAL          it=5           0.72 ms  [++]  p 3.6e-15 d 8.1e-12 gap 2.6e-12
+DPKLO1       n=133   m=77    OPTIMAL          it=6           2.92 ms  [++]  p 7.1e-15 d 2.9e-11 gap 1.5e-10
+DUAL1        n=85    m=1     OPTIMAL          it=43          1.59 ms  [++]  p 3.3e-16 d 1.0e-14 gap 8.3e-17
+QFORPLAN     n=421   m=162   NUMERICAL_ERROR  it=1613     2028.14 ms  [--]  
+QSCTAP1      n=480   m=300   OPTIMAL          it=686      2561.22 ms  [++]  p 1.4e-14 d 5.7e-14 gap 0.0e+00
+QGROW7       n=301   m=140   OPTIMAL          it=2029     1074.60 ms  [+-]  p 1.3e-09 d 2.8e-14 gap 0.0e+00
+CVXQP2_S     n=100   m=25    OPTIMAL          it=18          1.95 ms  [+-]  p 1.8e-15 d 1.9e-09 gap 1.0e-08
+DUALC2       n=7     m=229   OPTIMAL          it=15          2.30 ms  [++]  p 0.0e+00 d 2.7e-12 gap 0.0e+00
+DUALC8       n=8     m=503   OPTIMAL          it=14          4.88 ms  [++]  p 0.0e+00 d 5.8e-11 gap 2.2e-11
+QRECIPE      n=180   m=91    OPTIMAL          it=25          5.11 ms  [++]  p 2.3e-13 d 2.2e-16 gap 0.0e+00
+DUALC5       n=8     m=278   OPTIMAL          it=5           2.44 ms  [++]  p 4.4e-16 d 1.0e-12 gap 1.1e-13
+HS52         n=5     m=3     OPTIMAL          it=6           0.59 ms  [++]  p 5.6e-17 d 2.4e-12 gap 1.1e-12
+QADLITTL     n=97    m=56    OPTIMAL          it=38          9.88 ms  [+-]  p 2.3e-13 d 1.5e-08 gap 1.4e-08
+QSCSD1       n=760   m=77    OPTIMAL          it=2011     1607.60 ms  [+-]  p 6.3e-08 d 5.4e-07 gap 5.7e-07
+QSTAIR       n=467   m=356   NUMERICAL_ERROR  it=34       4725.11 ms  [--]  
+PRIMAL2      n=649   m=96    OPTIMAL          it=99         97.98 ms  [+-]  p 2.8e-17 d 3.6e-08 gap 5.8e-09
+QSHARE2B     n=79    m=96    OPTIMAL          it=174        13.68 ms  [++]  p 2.3e-13 d 3.6e-12 gap 4.4e-11
+QSCFXM1      n=457   m=330   TIMEOUT          it=15940   66960.62 ms  [--]  
+TAME         n=2     m=1     OPTIMAL          it=4           0.63 ms  [+-]  p 0.0e+00 d 1.0e-06 gap 5.0e-13
+PRIMALC1     n=230   m=9     OPTIMAL          it=17          3.34 ms  [++]  p 1.7e-12 d 2.3e-13 gap 1.3e-11
+QPTEST       n=2     m=2     OPTIMAL          it=4           0.42 ms  [++]  p 0.0e+00 d 1.8e-15 gap 1.8e-15
+HS53         n=5     m=3     OPTIMAL          it=6           0.48 ms  [++]  p 2.2e-16 d 1.4e-12 gap 1.8e-12
+QBRANDY      n=249   m=220   OPTIMAL          it=911      3104.58 ms  [+-]  p 5.7e-13 d 5.5e-11 gap 1.1e-09
+QPCBOEI2     n=143   m=185   OPTIMAL          it=94         45.11 ms  [+-]  p 8.5e-13 d 5.8e-11 gap 1.5e-08
+DUALC1       n=9     m=215   OPTIMAL          it=13          1.83 ms  [++]  p 2.2e-16 d 5.5e-12 gap 5.5e-12
+QGROW15      n=645   m=300   OPTIMAL          it=1768    26572.20 ms  [+-]  p 4.7e-10 d 2.8e-14 gap 1.5e-08
+QPCBOEI1     n=384   m=440   OPTIMAL          it=245       570.12 ms  [+-]  p 1.2e-13 d 7.3e-11 gap 2.9e-09
+HS35MOD      n=3     m=1     OPTIMAL          it=4           0.41 ms  [++]  p 0.0e+00 d 0.0e+00 gap 0.0e+00
+QBEACONF     n=262   m=173   OPTIMAL          it=39         17.64 ms  [++]  p 3.3e-11 d 2.3e-13 gap 5.8e-11
+VALUES       n=202   m=1     OPTIMAL          it=31          3.77 ms  [+-]  p 4.5e-16 d 2.0e-07 gap 1.9e-07
+S268         n=5     m=5     OPTIMAL          it=5           0.47 ms  [++]  p 3.6e-15 d 8.1e-12 gap 2.6e-12
+HS21         n=2     m=1     OPTIMAL          it=1           0.40 ms  [++]  p 0.0e+00 d 0.0e+00 gap 0.0e+00
+QSCAGR25     n=500   m=471   TIMEOUT          it=19620   60232.07 ms  [--]  
+QAFIRO       n=32    m=27    OPTIMAL          it=16          0.83 ms  [++]  p 7.1e-15 d 3.0e-11 gap 4.8e-10
+HS35         n=3     m=1     OPTIMAL          it=5           0.37 ms  [++]  p 0.0e+00 d 9.7e-16 gap 2.9e-15
+QSCAGR7      n=140   m=129   OPTIMAL          it=132        45.36 ms  [++]  p 9.1e-13 d 7.3e-12 gap 0.0e+00
+QPCSTAIR     n=467   m=356   OPTIMAL          it=136      1358.25 ms  [++]  p 3.0e-14 d 1.5e-11 gap 0.0e+00
+QSHARE1B     n=225   m=117   OPTIMAL          it=1724      168.11 ms  [+-]  p 1.0e-10 d 8.5e-11 gap 2.3e-08
+QSC205       n=203   m=205   OPTIMAL          it=173        43.90 ms  [+-]  p 5.6e-17 d 5.9e-10 gap 4.2e-09
+QISRAEL      n=142   m=174   OPTIMAL          it=368        18.04 ms  [+-]  p 1.1e-12 d 2.1e-08 gap 1.3e-07
+PRIMALC2     n=231   m=7     OPTIMAL          it=13          2.89 ms  [++]  p 1.8e-12 d 6.6e-12 gap 3.1e-10
+DUAL2        n=96    m=1     OPTIMAL          it=17          0.93 ms  [++]  p 0.0e+00 d 4.1e-14 gap 1.1e-16
+DUAL3        n=111   m=1     OPTIMAL          it=27          1.18 ms  [++]  p 2.2e-16 d 2.5e-14 gap 1.7e-16
+PRIMALC8     n=520   m=8     OPTIMAL          it=17         19.75 ms  [++]  p 6.4e-12 d 4.0e-13 gap 1.1e-10
+QSCORPIO     n=358   m=388   OPTIMAL          it=5        3431.06 ms  [++]  p 4.4e-16 d 3.9e-13 gap 2.1e-13
+QBANDM       n=472   m=305   TIMEOUT          it=-                    [--]  
+
+maros_meszaros_dense: 62 problems, options {'tol_primal': 1e-06, 'tol_dual': 1e-06, 'tol_rel': 0.0}
+  solved at 1e-06: 56/62 (90 %), geometric mean time of the solved 10.38 ms
+  solved at 1e-09: 35/62 (56 %), geometric mean time of the solved 3.87 ms
+  statuses: {'OPTIMAL': 56, 'NUMERICAL_ERROR': 3, 'TIMEOUT': 3}

@@ -10,26 +10,17 @@ infeasibility or unboundedness carry a verified certificate (§6.7).
 from __future__ import annotations
 
 from nppro._core import certificate, engine, face, prox, start
-from nppro._core._jit import jit
-from nppro._core.workspace import ITER, OUTER_ITER, PHASE1_ITER, Workspace
+from nppro._core._jit import TRACE, jit
+from nppro._core.workspace import ITER, OUTER_ITER, PHASE1_ITER, Params, Workspace
 from nppro._typing import FloatArray
 
 
 @jit
 def _solve_once(
-    H: FloatArray,
-    H0: FloatArray,
-    w: Workspace,
-    rho: float,
-    tau_dep: float,
-    tol_primal: float,
-    tol_dual: float,
-    gamma_x: float,
-    gamma_y: float,
-    max_iter: int,
-    refactor_every: int,
+    H: FloatArray, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int
 ) -> int:
     """One pass of :func:`solve`."""
+    tol_primal = p.tol_primal
     n = w.W.shape[0] - 1
     certificate.clear(w)
     w.cnt[PHASE1_ITER] = 0
@@ -46,11 +37,11 @@ def _solve_once(
     if rows == start.ROWS_VIOLATED:
         start.phase1_setup(w, tol_primal)
         face.invalidate(w)
-        status = engine.run(
-            H0, w, 0.0, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter, refactor_every
-        )
+        status = engine.run(H0, w, 0.0, p, max_iter)
         w.cnt[PHASE1_ITER] = w.cnt[ITER]
         feasible = status == engine.OPTIMAL and start.phase1_feasible(w, tol_primal)
+        if TRACE:
+            print("phase I:", status, "feasible", feasible)
         if status == engine.OPTIMAL and not feasible:
             certificate.fill_multipliers(w)
             status = (
@@ -62,9 +53,7 @@ def _solve_once(
         if not feasible:
             return status
         face.invalidate(w)
-    status = prox.run(
-        H, w, rho, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter, refactor_every
-    )
+    status = prox.run(H, w, rho, p, max_iter)
     if status == engine.OPTIMAL and not certificate.is_zero(w):
         certificate.repair(w)
     return status
@@ -77,13 +66,8 @@ def solve(
     w: Workspace,
     rho: float,
     rho_retry: float,
-    tau_dep: float,
-    tol_primal: float,
-    tol_dual: float,
-    gamma_x: float,
-    gamma_y: float,
+    p: Params,
     max_iter: int,
-    refactor_every: int,
 ) -> int:
     """Solve the problem held in ``w`` from the point ``w.x`` (clipped, then made feasible).
 
@@ -101,13 +85,10 @@ def solve(
     (``rho`` is the first attempt's: few proximal passes, but a subproblem
     that is closer to singular). The counters are those of the last pass.
     """
-    status = _solve_once(
-        H, H0, w, rho, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter, refactor_every
-    )
+    status = _solve_once(H, H0, w, rho, p, max_iter)
+    if TRACE:
+        print("first attempt:", status)
     if status == engine.NUMERICAL_ERROR:
         face.invalidate(w)
-        status = _solve_once(
-            H, H0, w, rho_retry, tau_dep, tol_primal, tol_dual, gamma_x, gamma_y, max_iter,
-            refactor_every,
-        )  # fmt: skip
+        status = _solve_once(H, H0, w, rho_retry, p, max_iter)
     return status

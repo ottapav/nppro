@@ -300,12 +300,11 @@ The thesis' `φ_y` is identically zero, so both proportionality tests use
 
 ### 6.3 `engine.run` (Alg. 4 + Alg. 5, unified)
 
-Signature: `run(H, w, ρ, τ_dep, tol_primal, tol_dual, γx, γy, max_iter,
-refactor_every) → status`, where `H` is the `n × n` matrix (an empty one
-selects the identity metric) and `w` is the `Workspace` (bounds, `x`, `g`,
-`ws`, `cnt`, face buffers). The metric is `H + ρI` (`ρ = 0` for a positive
-definite `H`). The thresholds are plain numbers so the call needs no Python
-object. `x` must be feasible.
+Signature: `run(H, w, ρ, p, max_iter) → status`, where `H` is the `n × n` matrix (an empty
+one selects the identity metric), `w` is the `Workspace` (bounds, `x`, `g`, `ws`, `cnt`, face
+buffers) and `p` the `Params` named tuple of scalars (`τ_dep`, `tol_primal`, `tol_dual`,
+`tol_rel`, `γx`, `γy`, `refactor_every`, `deadline`; M7). The metric is `H + ρI` (`ρ = 0` for a
+positive definite `H`). `x` must be feasible.
 The engine does not know whether it is running Phase I, an LP or a QP.
 
 ```
@@ -353,9 +352,25 @@ first breakpoint, after which the blockers join `ws`. The engine only edits
   (`rules.max_step_rows`, which also fills `dy`). The smaller of the two steps
   wins, and ties keep both blockers. `activate_blocking` and `activate_rows`
   then snap and activate everything within `tol_primal` of its bound.
-- Exit: `φ, β_x, β_A ≤ tol_dual·s`, `g` exact, and the exact row violation
-  (relative, `ROW_VIOLATION = 100` tolerances) acceptable, else
-  `NUMERICAL_ERROR`.
+- Exit (M7): `φ, β_x, β_A ≤ tol_dual + tol_rel·s` (`s = max(‖f‖∞, ‖g‖∞)`), the part of the
+  duality gap that `φ` makes, `|x_Fᵀφ|`, below `tol_dual + tol_rel·max(|fᵀx|, |xᵀHx|)` plus
+  its rounding floor `16·eps·Σ_F|x_i g_i|` (`rules.free_gap`; a small `φ` is not enough when
+  `x` is large), the active rows restored onto their bounds (`face.restore`: one solve with
+  the factor, the correction of least `H̄`-norm; at most twice per run), `g` exact, and the
+  exact row violation (relative, `ROW_VIOLATION = 100` tolerances) acceptable, else
+  `NUMERICAL_ERROR`. A run on perturbed bounds (§6.4) first restores the true ones.
+- **Progress invariant (M7).** A full Newton step on an unchanged face must end the run at
+  the next verification. After `N_SAME_FACE = 4` of them the face solve has reached its
+  accuracy: if `φ` is below the noise level of the face (`face.noise_level` times the size of
+  `g`, the tolerance was below what the working precision resolves) the gap and `φ` tests are
+  waived and the point is accepted, with its true residuals reported by the API; otherwise
+  `NUMERICAL_ERROR`. Before M7 such a run took the same step until the budget (DPKLO1: 4400
+  iterations without one factor update).
+- **Wall-clock limit (M7).** With `deadline` finite, the clock (`_jit.clock`, object mode,
+  0.3 µs) is read every `TIME_CHECK = 16` iterations; status `TIME_LIMIT`.
+- **Trace.** `NPPRO_TRACE=1` compiles a log of every iteration in (and turns the on-disk
+  cache off); the JIT-off run takes the same path up to rounding and can be patched from
+  Python.
 
 Mapping to the thesis: a run of consecutive "blocked" iterations is the
 projected line search (Alg. 4), with H-metric projection. A release is
@@ -407,9 +422,23 @@ rule.
   of at most `100·tol_primal` (`engine.ROW_VIOLATION`; the rounding error of `y` is
   additive). A failed check restarts the solve once from the current point with a
   fresh factor (`solve.solve`) before `NUMERICAL_ERROR` is returned.
-- On any release, `DEPENDENT` rows return to inactive. If they block again,
-  the ordinary breakpoint step re-adds them through `add_row`, which repeats
-  the rank test. There is no separate re-test pass.
+- **`DEPENDENT` rows stay active (M7).** A row in the span of the factor rows on the face is
+  kept active (`ws = DEPENDENT`): every direction of the face leaves it at its bound. When the
+  face grows (a variable freed, a row removed), `face.transition` re-tests the `DEPENDENT` rows
+  and puts back into the factor, with the code of the bound they sit at, as many as the
+  growth can make independent (one per change; `face.reset` re-tests all). Before M7 every
+  release returned them to inactive, and the ratio test re-added them at length zero: on
+  equality-heavy problems each release cost a rebuild and Phase I crawled (CVXQP1_S: 3200
+  Phase I iterations, 912 rebuilds; now 53 and 3).
+- **Bound perturbation (M7).** At a stall (`N_STALL` zero-length or progress-free steps) the
+  bounds of the *inactive* constraints are moved outward by distinct deterministic amounts,
+  `100·tol_primal·max(1, |b|)·(1 + frac(0.618·(k + salt)))` (`rules.perturb_bounds`; actives,
+  equalities and κ keep theirs, so the point stays feasible). Ties disappear and steps get a
+  positive length. Optimal on the perturbed bounds, the engine puts the true ones back
+  (`rules.unperturb_bounds`: actives move onto them, anything beyond one is activated at it,
+  `g` and `y` follow) and continues. At most `N_PERTURB = 3` per run, then Bland's rule, which
+  now also applies to a stalled strictly convex QP. QPCBLEND and QADLITTL cycled at a
+  degenerate point before.
 
 ### 6.5 `feasible_start` (Phase I, 3.6–3.8)
 
@@ -432,11 +461,15 @@ A_ext[:, κ] ← 0;  ws[κ] ← FIXED (κ = 0)     # the working set seeds the s
 Phase I is one call of `engine.run` with the empty metric (`H` of shape `(0, 0)`), on `fk = e_κ`.
 A violation of rounding size is left out of κ's column: otherwise a speck makes κ
 the only thing the LP can move, and Phase I stalls at κ ≈ 1 on problems with forcing rows.
+**The κ column is normalized (M7):** `r / ‖r‖∞`, with κ starting at `‖r‖∞`. A raw violation
+of 1e4 next to unit entries made the Schur factor so ill-conditioned that its rank test,
+whose floor grows with that conditioning, declared clearly independent rows dependent; those
+then drifted by hundreds on long LP steps (QPCBOEI2, QSCAGR7).
 
 The linear-system case (3.7) is dropped: it is an optimization of the same
-result, and it would be a second code path. M7 brings it back only if
-benchmarks show the Phase I LP matters. They do (§8, review of 2026-12-07, class 1): it
-returns as the equality-first start of M7 item 4.
+result, and it would be a second code path. The review of 2026-12-07 found Phase I behind
+most benchmark failures, but the causes were the dependent-row churn, the κ column and
+scaling (M7), not the LP itself; the equality-first start stays a speed item (M8).
 
 ### 6.6 Proximal loop for semidefinite `H` (`prox.run`)
 
@@ -742,10 +775,10 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 
 | Call | What happens | Allocates |
 |---|---|---|
-| `Solver(problem or presolved, options)` | validate, allocate `Workspace`, copy `f, lb, ub, lbA, ubA`, `A → A_ext[:, :n]`; two Cholesky attempts on `H` as the convexity check that sets `ρ` (D12), using `W` as scratch; load or compile the kernels (`cache=True`) and warm up on a one-variable problem | yes, once |
-| `update(f=, lb=, ub=, lbA=, ubA=)` | shape and finiteness check, `np.copyto` into the owned buffers (through the presolve data map, if any); keeps `x`, `ws` and the factor | no |
-| `solve(x0=None)` | `x0` defaults to the previous `x`; `feasible_start` clips it and derives `ws(x_c)`; `engine.run` calls `face.transition` from the factor left by the last solve | no |
-| `memory_footprint` | `Workspace.nbytes(n, m, dtype)` | no |
+| `Solver(problem or presolved, options)` | validate; scaling `D, E, c` (§7.9); allocate `Workspace`; scaled copies `H̃ = c·DHD` (always a copy, so the caller's array may change), `f̃`, `Ã → A_ext[:, :n]`, scaled bounds; two Cholesky attempts on `H̃` as the convexity check that sets `ρ` (D12), using `W` as scratch | yes, once |
+| `update(f=, lb=, ub=, lbA=, ubA=)` | shape and finiteness check, copy into the owned buffers and scale (through the presolve data map, if any); keeps `x`, `ws` and the factor | no arrays (numpy temporaries of the inputs) |
+| `solve(x0=None)` | `x0 / D` (default: the previous `x`); `core.solve`; for `OPTIMAL` the residuals in the units of the problem (`measure.residuals`) and, if they miss the tolerances, refinement re-solves (§7.9); unscale `x`, multipliers, certificate | no |
+| `memory_footprint` | `Solver.nbytes(n, m, dtype, qp=, m_reduced=)`: workspace, `H̃`, `D`, `E`, output buffers, presolve state | no |
 
 ### 7.7 Failure handling
 
@@ -762,6 +795,8 @@ convex: an eigenvalue below `−ρ`, with `ρ = prox_rho·max|H|`). Everything n
 | A certificate fails its check | `NUMERICAL_ERROR`; the message names the check |
 | `NUMERICAL_ERROR` after a long LP (a `DEPENDENT` row drifted: the exit check of §6.4 fails) | one restart from the current point with a fresh factor, then `NUMERICAL_ERROR`. The counters in `Result` are those of the last pass |
 | `max_iter` reached | `MAX_ITER`, with the last iterate. It is always feasible, because every step stays feasible |
+| `time_limit` reached | `TIME_LIMIT`, with the last iterate (the clock is read every 16 iterations) |
+| The tolerance is below the rounding floor of the problem | `OPTIMAL` at the floor (§6.3, progress invariant); `Result` reports the true residuals |
 | Downdate breakdown | `reset` once, then continue |
 | `reset` fails, or a stalled iteration with `β = 0` | `NUMERICAL_ERROR` with the last feasible iterate |
 
@@ -777,6 +812,34 @@ convex: an eigenvalue below `−ρ`, with `ρ = prox_rho·max|H|`). Everything n
   release runs `.github/workflows/release.yml`, which builds and uploads to PyPI through trusted
   publishing (configure the publisher on PyPI once; no token is stored). CI builds the wheel and
   installs it in a clean environment on every push.
+
+### 7.9 Scaling, tolerances and the residuals of the problem (M7)
+
+- **Scaling** (`_core/scaling.py`, `Options.scaling=True`): Ruiz equilibration of the KKT
+  matrix `[H Aᵀ; A 0]` (at most 15 iterations, until every row and column norm is within 10 %
+  of one) gives `D` (variables) and `E` (rows); `c` scales the cost to unit size. All three are
+  powers of two, so scaling and unscaling are exact. The solver works on `x̃ = x/D` with
+  `H̃ = c·DHD`, `f̃ = c·Df`, `Ã = EAD`, `lb̃ = lb/D`, `lbÃ = E·lbA`; it returns `x = D x̃`,
+  `lam_x = λ̃_x/(cD)`, `lam_A = E λ̃_A/c`, rays `(D d̃, Ãd̃/E)` and dual certificates like the
+  multipliers. The convexity band (`−ρ`) refers to `H̃`. Scaling fixed QISRAEL, QSHARE2B and,
+  with the κ normalization of §6.5, QPCBOEI2 and QSCAGR7; it also cut QUADCMPC4 from 95
+  iterations in 17 proximal passes to 18 in 5.
+- **Tolerances.** `tol_primal` is relative to `max(1, |bound|)`; the solver's internal
+  decisions never use more than the dtype default (a looser user value only loosens the final
+  checks). `tol_dual` is absolute and `tol_rel` (default: `tol_dual`) relative: a dual quantity
+  passes at `tol_dual + tol_rel·scale`. `tol_rel=0` gives the absolute measures of benchmarks.
+  The engine's absolute threshold is `tol_dual · min(1, c·min D)`, since a scaled
+  stationarity residual `r̃_i` is `r̃_i/(c D_i)` in the units of the problem.
+- **Residuals of the problem** (`_core/measure.py`): primal violation, `‖Hx + f + lam_x +
+  Aᵀlam_A‖∞` and the duality gap `|xᵀHx + fᵀx + Σ bound·multiplier|`, computed from the
+  workspace without allocating, reported by `Result.primal_residual`, `dual_residual`,
+  `duality_gap`; the KKT oracle (`kkt_residuals`) also reports the gap.
+- **Refinement** (`Solver._refine`): an `OPTIMAL` result whose residuals miss the tolerances is
+  re-solved from its point and working set with the dual tolerances divided by four times the
+  miss (at least ten), at most twice, only while each attempt halves the miss, with a budget
+  of `20 + (n + m)/4` iterations (from an optimum more means cycling); a refinement that does
+  not end optimal is undone by one more solve with the original tolerances. The counters of
+  `Result` add up all solves.
 
 ## 8. Implementation milestones
 
@@ -1096,49 +1159,62 @@ coverage run, static memory tested. The findings:
   test on every solve (9 µs); `Problem` validates with a dozen reductions over tiny arrays.
 - No wall-clock limit: a benchmark run depends on `max_iter` alone.
 
-### M7 – Reliability: solve the test sets
+### M7 – Reliability: solve the test sets ✅ (except the items marked open)
 
-Priority over speed: a fast failure counts as a failure. In order:
+**Guiding rule (from here on): prefer exact approaches to heuristics and approximations.**
+Decisions rest on quantities with a meaning (rounding-error bounds, residuals of the problem,
+rank tests), not on counters or tuned factors. Where M7 still uses a heuristic device, it is
+named below as such.
 
-1. **Regression set** `tests/data/benchmarks/`: the failing and borderline problems with n ≤ 150
-   (CVXQP1_S, CVXQP2_S, CVXQP3_S, QPCBLEND, DPKLO1, QSHARE2B, QSCAGR7, QADLITTL, DUALC2, DUALC8,
-   LOTSCHD, HS53, QAFIRO, GNAR, LIPMWALK, WHLIPBAL samples) as npz with the reference objective
-   from two interior-point solvers; a test per problem asserting `OPTIMAL` and the three absolute
-   residuals. Marked `xfail` until fixed, so progress shows in CI. The larger ones run in the
-   benchmark job (item 9).
-2. **Progress invariant and stagnation** (class 2): the face solve gets iterative refinement in
-   both metrics (one correction with the exact residual on the same factor); a full Newton step
-   that does not decrease the free residual by a fixed factor triggers one refinement, then a
-   rebuild, then an exit with the best point and `NUMERICAL_ERROR` — never a repeat of the same
-   step. A test with a planted accuracy floor.
-3. **Stopping test** (class 3): residuals as the benchmark measures them, with
-   `tol_abs + tol_rel·scale` (both options, documented; qpsolvers maps `eps_abs`/`eps_rel`), the
-   duality gap added to the exit test of the engine and to the proximal stop
-   (`ρ|(x − x_k)ᵀx|`), and `Result` reporting the three residuals so callers and tests use the same
-   numbers. QUADCMPC1–4 then pass at 1e-9.
-4. **Phase I** (class 1), each step measured on the regression set before the next:
-   1. diagnose the rebuild churn and the early `NUMERICAL_ERROR`s;
-   2. equality-first start: project the start onto the equality rows (one factorization in the
-      identity metric) before the row test, so a violated equality does not need Phase I at all
-      (also the cost of GNAR, DOCSLS and LIPMWALK, see M8);
-   3. if 1–2 leave failures: a strictly convex Phase I (least distance to the start with the
-      relaxation variable κ, in the QP mode of the engine: several releases per iteration, no
-      Bland), with the LP kept only to certify infeasibility.
-5. **Scaling** (moved here from the old M8): Ruiz equilibration of `[H Aᵀ; A 0]` and of `f`,
-   structure-only, in the workspace (static memory holds), with unscaled residuals at exit. It
-   applies to every phase. Classes 1 and 3 have `|A|` up to 3e3 and `|H|` up to 3e14.
-6. **Main-run failures** (class 4): re-run after 2–5; the remaining cases are diagnosed one
-   by one.
-7. **Time limit**: `Options.time_limit`, checked once per iteration through a clock called from
-   compiled code (`clock_gettime` via ctypes, no object mode), status `TIME_LIMIT`; the benchmark
-   settings pass it.
-8. **Engine counters** in `w.cnt` (exit verifications, rebuilds by cause, Phase I rebuilds),
-   reported by `Result`, tested.
-9. **Benchmark job**: `benchmarks/testsets.py` on the three test sets as a non-blocking CI job
-   with the JSON summary as an artifact; a drop in the solved count fails the job.
-- **Done when:** Maros–Mészáros dense ≥ 95 % solved at 1e-6 and at 1e-9; MPC and free-for-all
-  100 % at 1e-6 and ≥ 95 % at 1e-9 (ICULS1 may stay out, see class 3); no regression on the
-  stress sets of M4–M6; every fix has a regression test.
+**Results** (`benchmarks/results/testsets_m7/`, nppro called with the benchmark's absolute
+tolerances, `tol_rel = 0`; solved = `OPTIMAL` and primal residual, stationarity and gap below
+the tolerance):
+
+| Test set | Before M7, 1e-6 / 1e-9 | Settings 1e-6: solved at 1e-6 | Settings 1e-9: solved at 1e-9 |
+|---|---|---|---|
+| Maros–Mészáros dense (62) | 30 / 26 | 56 (90 %) | 49 (79 %) |
+| MPC (64) | 64 / 60 | 64 | 64 |
+| free-for-all dense (22) | 20 / 16 | — | 20 (ICULS0/1 hit the budget; fixed afterwards by the floor of item 3) |
+
+Regression set (`tests/data/benchmarks/`, 42 problems): 42 pass at 1e-6, 38 at 1e-9; the four
+others are below the rounding floor of their scale (strict `xfail`).
+
+**Done:**
+1. *Regression set* of real problems with reference values (`benchmarks/make_regression_set.py`,
+   `tests/test_regression_set.py`); the benchmark measures in the oracle (`kkt_residuals.gap`).
+2. *Progress and accuracy.* `face.solve` refines the projection in both metrics ("twice is
+   enough"; DPKLO1: from 4400 iterations without an update to 6). Acceptance of `φ` and of the
+   gap at a **rigorous rounding bound** (`rules.residual_floor`, `γ_k = k·eps/(1−k·eps)` times
+   the size of the terms); a run whose Newton steps cannot reach it ends `NUMERICAL_ERROR` after
+   `N_SAME_FACE` full steps on one face (a safety net, not an acceptance rule).
+3. *Stopping test* (§6.3, §7.9): `tol_dual + tol_rel·scale`, the duality gap in the engine exit
+   and in the proximal stop, active-row restoration, residuals of the problem in `Result`,
+   refinement re-solves. The proximal loop also stops at the rigorous floor of `ρ‖x − x_k‖`.
+4. *Phase I.* The causes were not the LP: dependent-row churn (`DEPENDENT` rows now stay active
+   and are re-tested when the face grows, §6.4) and the unnormalized κ column (§6.5). Phase I
+   iterations: CVXQP1_S 3200 → 53. The equality-first start moves to M8 as a speed item.
+5. *Scaling* (§7.9): Ruiz equilibration by powers of two, exact; tolerances converted.
+6. *Degenerate cycling*: bound perturbation at a stall (§6.4), Bland's rule for every stalled
+   run. **Heuristic** (the amounts are deterministic but arbitrary); the exact alternative is a
+   lexicographic ratio test, kept as an open item.
+7. *Time limit*: `Options.time_limit`, status `TIME_LIMIT`.
+8. *Diagnostics*: `NPPRO_TRACE=1` (compiled iteration log). Counters by cause: open.
+9. *Benchmark job*: `benchmarks/testsets.py` (direct or through qpsolvers, process isolation,
+   time limit, `--min-solved`), non-blocking CI job `benchmarks` with JSON artifacts.
+
+**Open (moved on):**
+- Six Maros–Mészáros problems fail at 1e-6: QCAPRI, QFORPLAN, QSCFXM1 (`NUMERICAL_ERROR`) and
+  QSTAIR, QSCAGR25, QBANDM (time); at 1e-9 also QGROW7 and QSCSD1. All are low-rank
+  semidefinite, almost LPs (n = 300–760). They pass Phase I and fail in the first proximal pass:
+  about ten factor changes per iteration (mass release and activation with the tiny curvature
+  `ρ ≈ 1e-6` relative) and, on QSCSD1, degenerate stalls that outlast the perturbations. Tried
+  without success: larger weights (1e-4 to 1e-2), more and larger perturbations, single
+  releases in proximal passes. Next: an exact anti-degeneracy rule (lexicographic ratio test)
+  and an exact treatment of the zero-curvature subspace (the LP part) instead of the proximal
+  term on it.
+- The scaled problem needs more iterations on well-scaled random LPs (2200–2500 → 2600–3500 at
+  n = 300, m = 200); the budget was raised to `10(n+m)+100`.
+- Engine counters by cause; the CI job's thresholds after its first run on GitHub.
 
 ### M8 – Speed as the benchmark measures it
 

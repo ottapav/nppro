@@ -260,12 +260,16 @@ def test_transition_equals_reset_on_the_target_face(hmetric: bool) -> None:
         assert other.reset() == face.OK
         g = rng.standard_normal(n + 1)
         assert h.free_set() == other.free_set()
-        assert h.row_set() == other.row_set()
+        # the same active rows; which of them are DEPENDENT may differ (another basis of
+        # the same span), and then only λ differs
+        active = h.w.ws[n + 1 :] != FREE
+        assert np.array_equal(active, other.w.ws[n + 1 :] != FREE)
         d1, hd1, lam1 = h.solve(g)
         d2, hd2, lam2 = other.solve(g)
         assert_close(d1, d2, 1e-8, "d")
         assert_close(hd1, hd2, 1e-8, "hd")
-        assert_close(lam1, lam2, 1e-8, "lam")
+        if h.row_set() == other.row_set():
+            assert_close(lam1, lam2, 1e-8, "lam")
 
 
 # =========================================================================== state machine
@@ -390,3 +394,45 @@ FaceMachine.TestCase.settings = settings(
     suppress_health_check=[HealthCheck.too_slow],
 )
 TestFaceMachine = FaceMachine.TestCase
+
+
+def test_a_dependent_row_rejoins_the_factor_when_the_face_grows() -> None:
+    # with variable 2 fixed the two rows coincide on the free set; freeing it separates them
+    n = 3
+    A = np.array([[1.0, 1.0, 0.0, 0.0], [1.0, 1.0, 1.0, 0.0]])
+    h = Harness.build(np.eye(n), A, np.float64)
+    n1 = n + 1
+    h.w.ws[:n1] = [FREE, FREE, LOWER, FIXED]
+    h.w.ws[n1:] = [UPPER, UPPER]
+    h.w.y[:] = [1.0, 1.0]
+    h.w.ubA[:] = [1.0, 1.0]
+    h.w.lbA[:] = [-np.inf, 0.0]
+    assert h.reset() == face.OK
+    assert h.row_set() == {0}
+    assert h.w.ws[n1 + 1] == DEPENDENT  # active, but in the span of row 0
+    h.w.ws[2] = FREE
+    assert h.transition() == face.OK
+    assert h.row_set() == {0, 1}
+    assert h.w.ws[n1 + 1] == UPPER  # back with the code of the bound it sits at
+
+
+def test_restore_moves_x_back_onto_the_active_rows() -> None:
+    rng = np.random.default_rng(3)
+    n, m = 6, 3
+    for hmetric in (True, False):
+        H = random_psd_inverse_pair(rng, n, 10.0) if hmetric else None
+        A = np.hstack([rng.standard_normal((m, n)), np.zeros((m, 1))])
+        h = Harness.build(H, A, np.float64)
+        n1 = n + 1
+        w = h.w
+        w.lb[:n1] = -10.0
+        w.ub[:n1] = 10.0
+        w.lb[n] = w.ub[n] = 0.0
+        w.ws[:n] = FREE
+        w.ws[n1:] = FIXED
+        w.x[:n] = rng.standard_normal(n)
+        w.lbA[:] = w.ubA[:] = A @ w.x + 1e-7 * rng.standard_normal(m)  # off by 1e-7
+        assert h.reset() == face.OK
+        assert face.restore(h.H, A, w)
+        np.testing.assert_allclose(A @ w.x, w.lbA, atol=1e-14)
+        assert not face.restore(h.H, A, w)  # on the bounds now: nothing to do

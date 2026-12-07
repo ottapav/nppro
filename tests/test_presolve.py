@@ -24,7 +24,6 @@ from nppro import (
 )
 from nppro._core import premap
 from nppro._core.premap import EMPTY, KEPT, SINGLE
-from nppro._core.workspace import Workspace
 from nppro.presolve import _PROBE_SEED
 from nppro.testing import (
     PlantedSolution,
@@ -403,9 +402,7 @@ def test_memory_footprint_of_a_presolved_solver_is_known_and_constant() -> None:
     problem, _ = add_reducible_rows(problem, planted, np.random.default_rng(2))
     pre = presolve(problem)
     solver = Solver(pre, Options())
-    expected = Workspace.nbytes(11, pre.m_reduced, np.float64) + premap.state_nbytes(
-        11, problem.m, pre.m_reduced, np.float64
-    )
+    expected = Solver.nbytes(11, problem.m, np.float64, m_reduced=pre.m_reduced)
     assert solver.memory_footprint == expected
     solver.solve()
     solver.update(f=np.ones(11), ub=3.0)

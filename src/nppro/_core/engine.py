@@ -33,7 +33,7 @@ active rows come straight from the face solve.
 from __future__ import annotations
 
 from nppro._core import certificate, face, rules
-from nppro._core._jit import jit
+from nppro._core._jit import TRACE, clock, jit
 from nppro._core.workspace import (
     FREE,
     ITER,
@@ -43,6 +43,7 @@ from nppro._core.workspace import (
     STALL,
     UPDATES,
     K,
+    Params,
     Workspace,
 )
 from nppro._typing import FloatArray
@@ -55,8 +56,13 @@ MAX_ITER: int = 1
 NUMERICAL_ERROR: int = 2
 INFEASIBLE: int = 3
 UNBOUNDED: int = 4
+TIME_LIMIT: int = 5
+TIME_CHECK: int = 16  # iterations between two reads of the clock (when a deadline is set)
 
 N_STALL: int = 20  # zero-length steps before the single-release (Bland) rule
+N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up (stagnation)
+N_PERTURB: int = 3  # bound perturbations per run (a new one at each stall)
+N_RESTORE: int = 2  # restorations of the active rows per run (each is followed by a verification)
 ROW_VIOLATION: float = 100.0  # accepted row violation at exit, in units of tol_primal
 
 # Rank-test thresholds τ_dep per dtype (ROADMAP §7.5).
@@ -120,17 +126,18 @@ def finalize(H: FloatArray, w: Workspace, rho: float, optimal: bool) -> None:
 
 
 @jit
+def dual_threshold(p: Params, scale: float) -> float:
+    """``tol_dual + tol_rel·scale``: the threshold of a dual quantity of size ``scale``."""
+    return p.tol_dual + p.tol_rel * scale
+
+
+@jit
 def run(
     H: FloatArray,
     w: Workspace,
     rho: float,
-    tau_dep: float,
-    tol_primal: float,
-    tol_dual: float,
-    gamma_x: float,
-    gamma_y: float,
+    p: Params,
     max_iter: int,
-    refactor_every: int,
 ) -> int:
     """Minimize ``½xᵀHx + fkᵀx`` (or ``fkᵀx`` if ``H`` has no rows) from the feasible ``x``, ``ws``.
 
@@ -138,7 +145,18 @@ def run(
     iterate (box-feasible, rows feasible to the Harris tolerance) and
     ``lam_x``, ``lam_A`` hold the multipliers. For ``UNBOUNDED`` the ray is in
     ``w.cert``.
+
+    The exit needs, besides the residuals of the paper below the dual threshold,
+    the part of the duality gap that the free residual makes, ``|x_Fᵀφ|``, below
+    the threshold of the gap, and the active rows restored onto their bounds
+    (:func:`face.restore`) before the final check with a fresh gradient.
     """
+    tau_dep = p.tau_dep
+    tol_primal = p.tol_primal
+    tol_dual = p.tol_dual
+    gamma_x = p.gamma_x
+    gamma_y = p.gamma_y
+    refactor_every = p.refactor_every
     n1 = w.W.shape[0]
     m = w.A.shape[0]
     lp = H.shape[0] == 0
@@ -152,10 +170,22 @@ def run(
     g_exact = True
     at_min = False  # x is the minimizer on the current face: no solve needed
     last_zero = False  # the previous step was blocked at length zero
+    restored = False  # the active rows were put back onto their bounds since the last step
+    restores = 0
+    same_face = 0  # full Newton steps without a change of the working set
+    hnorm = rules.matrix_row_norm(H, rho)  # for the rounding floor of the residuals
+    anorm = rules.norm_inf(w.A.ravel(), w.A.size) if m > 0 else 0.0
+    perturbed = False  # the engine works on perturbed bounds (rules.perturb_bounds)
+    perturbations = 0
     status = MAX_ITER
     for _ in range(max_iter):
+        if p.deadline < INF and w.cnt[ITER] % TIME_CHECK == 0 and clock() > p.deadline:
+            status = TIME_LIMIT
+            break
         if w.cnt[SINCE_REFACT] >= refactor_every:
             if face.reset(H, w.A, w, rho, tau_dep) != face.OK:
+                if TRACE:
+                    print("  engine: reset failed")
                 status = NUMERICAL_ERROR
                 break
             recompute_gradient(H, w, rho)
@@ -163,6 +193,8 @@ def run(
             g_exact = True
             at_min = False
         if face.transition(H, w.A, w, rho, tau_dep) != face.OK:
+            if TRACE:
+                print("  engine: transition failed")
             status = NUMERICAL_ERROR
             break
         w.cnt[ITER] += 1
@@ -181,37 +213,60 @@ def run(
         beta_x = rules.chopped_residual_norm(w, n1)
         beta_a = rules.chopped_residual_rows(w, n1)
         noise = face.noise_level(H, w)
-        thresh = tol_dual * max(1.0, fnorm, rules.norm_inf(w.g, n1))
+        thresh = dual_threshold(p, max(fnorm, rules.norm_inf(w.g, n1)))
+        # The face is minimized when φ and its part of the duality gap are small, or below
+        # what the working precision resolves (rigorous rounding bounds, rules.residual_floor).
+        floor = rules.residual_floor(w, n1, hnorm, anorm)
+        phi_ok = phi <= max(thresh, floor)
+        if phi_ok and phi != 0.0:
+            gap, rounding = rules.free_gap(w, floor)
+            phi_ok = abs(gap) <= dual_threshold(p, rules.objective_scale(w, n1)) + rounding
 
-        if phi <= thresh and beta_x <= thresh and beta_a <= thresh:
+        if TRACE:
+            print(w.cnt[ITER], "nF", w.cnt[NF], "K", w.cnt[K], "phi", phi, "bx", beta_x,
+                  "ba", beta_a, "thr", thresh, "phi_ok", phi_ok, "kappa", w.x[n1 - 1])  # fmt: skip
+        if phi_ok and beta_x <= thresh and beta_a <= thresh:
+            if perturbed:  # optimal on the perturbed bounds: back to the true ones, continue
+                rules.unperturb_bounds(H, w, rho)
+                perturbed = False
+                restored = False
+                g_exact = False
+                at_min = False
+                continue
+            if not restored and restores < N_RESTORE:
+                restored = True
+                if face.restore(H, w.A, w):  # the active rows back onto their bounds
+                    restores += 1
+                    g_exact = False
             if not g_exact:
                 recompute_gradient(
                     H, w, rho
                 )  # verify with a fresh gradient before declaring victory
+                rules.row_activity(w, n1)
                 g_exact = True
                 at_min = False
                 continue
             if m > 0:
                 rules.row_activity(w, n1)
                 if rules.row_violation(w, n1) > ROW_VIOLATION * tol_primal:
+                    if TRACE:
+                        print("  engine: row violation at exit", rules.row_violation(w, n1))
                     status = NUMERICAL_ERROR
                     break
             status = OPTIMAL
             break
-
         # Release. QP: the proportioning test, one test per constraint family: release when the
         # free residual is small against the chopped one. A release right after a zero-length
         # step would only undo that step, so it waits until x has moved, unless the face is
         # already minimized. LP: only at a face minimizer, one constraint at a time.
         moved = not last_zero
-        release_x = beta_x > thresh and (
-            phi <= thresh or (not lp and gamma_x * phi < beta_x and moved)
-        )
-        release_a = beta_a > thresh and (
-            phi <= thresh or (not lp and gamma_y * phi < beta_a and moved)
-        )
+        release_x = beta_x > thresh and (phi_ok or (not lp and gamma_x * phi < beta_x and moved))
+        release_a = beta_a > thresh and (phi_ok or (not lp and gamma_y * phi < beta_a and moved))
         if release_x or release_a:
+            if TRACE:
+                print("  release", release_x, release_a)
             stalled = w.cnt[STALL] >= N_STALL
+            same_face = 0
             if lp or stalled:
                 rules.release_one(w, n1, thresh, stalled)
             else:
@@ -219,13 +274,11 @@ def run(
                     rules.release_box(w, n1, thresh)
                 if release_a:
                     rules.release_rows(w, n1, thresh)
-            if m > 0:
-                rules.release_dependent(w, n1)
             at_min = False
             last_zero = False
             continue
 
-        bland = (lp or rho > 0.0) and w.cnt[STALL] >= N_STALL
+        bland = w.cnt[STALL] >= N_STALL
         alpha, arg = rules.max_step_box(w, bland)
         alpha_rows, arg_row = rules.max_step_rows(w, tol_primal, noise, bland)
         if alpha_rows < alpha:
@@ -243,6 +296,8 @@ def run(
             step = alpha
         else:
             step = 1.0 if alpha > 1.0 else alpha
+        if TRACE:
+            print("  step", step, "alpha", alpha, "box", arg, "row", arg_row, "stall", w.cnt[STALL])
         nF = w.cnt[NF]
         progress = step > 0.0 if not lp else rules.lp_progress(w, n1, step, tol_dual)
         for r in range(nF):
@@ -250,17 +305,35 @@ def run(
         _update_gradient(H, w, step)
         rules.step_rows(w, step)
         g_exact = lp
+        restored = False
         if lp or alpha <= 1.0:
+            same_face = 0
             rules.activate_blocking(H, w, rho, arg, tol_primal, bland)
             rules.activate_rows(w, arg_row, tol_primal, bland)
             last_zero = step == 0.0
             w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
-            if lp and w.cnt[STALL] == N_STALL:
+            if w.cnt[STALL] == N_STALL and not perturbed and perturbations < N_PERTURB:
+                # a degenerate point: break the ties by perturbing the inactive bounds
+                rules.perturb_bounds(w, tol_primal, perturbations)
+                perturbed = True
+                perturbations += 1
+                w.cnt[STALL] = 0
+            elif lp and w.cnt[STALL] == N_STALL:
                 rules.activate_tied(H, w, tol_primal)  # a degenerate vertex: pivot by Bland's rule
             at_min = False
         else:
             last_zero = False
             w.cnt[STALL] = 0
             at_min = True
+            same_face += 1
+            if same_face > N_SAME_FACE:
+                # Newton steps on an unchanged face that do not end the run: the face solve
+                # fails to reach the rounding floor of the residuals (accepted above)
+                if TRACE:
+                    print("  engine: stagnation")
+                status = NUMERICAL_ERROR
+                break
+    if perturbed:
+        rules.unperturb_bounds(H, w, rho)
     finalize(H, w, rho, status == OPTIMAL)
     return status

@@ -15,7 +15,8 @@ def test_memory_footprint_is_known_before_solving_and_does_not_change() -> None:
         problem, _ = make(12, 7, seed=3, dtype=dtype)
         solver = Solver(problem)
         before = solver.memory_footprint
-        assert before == Workspace.nbytes(12, 7, dtype)
+        assert before == Solver.nbytes(12, 7, dtype, qp=problem.H is not None)
+        assert before > Workspace.nbytes(12, 7, dtype)
         solver.solve()
         solver.update(f=np.ones(12), ub=2.0)
         solver.solve()

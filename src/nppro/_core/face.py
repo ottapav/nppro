@@ -15,6 +15,12 @@ The working set ``w.ws`` is the single source of truth about which face is
 wanted. The four update operations change the factor only; :func:`reset` and
 :func:`transition` read ``ws`` (and write ``DEPENDENT`` into it).
 
+A ``DEPENDENT`` row is active: it lies in the span of the factor rows on the
+current face, so every direction of the face keeps it at its bound. It is not in
+the factor and has no multiplier. When the face grows (a variable freed, a row
+removed) it may become independent; :func:`transition` and :func:`reset` re-test
+it and put it into the factor with its active code again.
+
 All functions return a status code and never allocate.
 """
 
@@ -90,6 +96,37 @@ def _add_row(A: FloatArray, w: Workspace, j: int, tau: float, hm: bool) -> int:
     w.rpos[j] = kk
     w.cnt[K] = kk + 1
     return OK
+
+
+@jit
+def _active_code(w: Workspace, j: int) -> int:
+    """Working-set code of a row that rejoins the factor: the bound it sits at."""
+    lo = w.lbA[j]
+    hi = w.ubA[j]
+    if lo == hi:
+        return FIXED
+    y = w.y[j]
+    return LOWER if abs(y - lo) <= abs(hi - y) else UPPER
+
+
+@jit
+def _retest_dependent(H: FloatArray, A: FloatArray, w: Workspace, tau: float, budget: int) -> None:
+    """Put up to ``budget`` ``DEPENDENT`` rows that are independent on this face into the factor.
+
+    Freeing a variable or removing a row raises the rank of the active rows on the face
+    by at most one, so ``budget`` is the number of such changes just made.
+    """
+    hm = H.shape[0] > 0
+    n1 = w.W.shape[0]
+    for j in range(A.shape[0]):
+        if budget <= 0:
+            return
+        if w.ws[n1 + j] != WS_DEPENDENT:
+            continue
+        if _add_row(A, w, j, tau, hm) == OK:
+            w.ws[n1 + j] = _active_code(w, j)
+            _count(w)
+            budget -= 1
 
 
 @jit
@@ -231,7 +268,8 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
 
     Free variables are those with ``ws == FREE``; active rows are added in index
     order and written back as ``DEPENDENT`` if they turn out dependent. Rows
-    already marked ``DEPENDENT`` are skipped. Returns ``OK``, ``BREAKDOWN``
+    already marked ``DEPENDENT`` are tested again and rejoin with their active
+    code if they are independent on this face. Returns ``OK``, ``BREAKDOWN``
     (``H[F,F] + ρI`` is not positive definite) or ``INVALID`` (κ free with the
     ``H`` metric).
     """
@@ -256,12 +294,15 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
     if hm and k.chol_inplace(H, w.perm, nF, rho, w.W) != 0:
         return BREAKDOWN
     for j in range(A.shape[0]):
-        if row_active(w.ws[n1 + j]):
+        c = w.ws[n1 + j]
+        if row_active(c) or c == WS_DEPENDENT:
             code = _add_row(A, w, j, tau, hm)
             if code == DEPENDENT:
                 w.ws[n1 + j] = WS_DEPENDENT
             elif code != OK:
                 return code
+            elif c == WS_DEPENDENT:
+                w.ws[n1 + j] = _active_code(w, j)
     w.cnt[REFACTS] += 1
     w.cnt[SINCE_REFACT] = 0
     return OK
@@ -292,16 +333,20 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
         limit = 1
     if changes > limit:
         return reset(H, A, w, rho, tau)
+    grown = 0  # variables freed and rows removed: each may make one DEPENDENT row independent
     for q in range(w.cnt[K] - 1, -1, -1):
         j = w.rows[q]
         if not row_active(w.ws[n1 + j]):
             remove_row(H, w, j)
+            grown += 1
     for i in range(n1):
         if w.ws[i] != FREE and w.pos[i] >= 0 and fix_var(H, w, i, tau) != OK:
             return reset(H, A, w, rho, tau)
     for i in range(n1):
-        if w.ws[i] == FREE and w.pos[i] < 0 and free_var(H, A, w, i, rho) != OK:
-            return reset(H, A, w, rho, tau)
+        if w.ws[i] == FREE and w.pos[i] < 0:
+            if free_var(H, A, w, i, rho) != OK:
+                return reset(H, A, w, rho, tau)
+            grown += 1
     for j in range(m):
         if row_active(w.ws[n1 + j]) and w.rpos[j] < 0:
             code = add_row(H, A, w, j, tau)
@@ -309,6 +354,8 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
                 w.ws[n1 + j] = WS_DEPENDENT
             elif code != OK:
                 return reset(H, A, w, rho, tau)
+    if grown > 0:
+        _retest_dependent(H, A, w, tau, grown)
     return OK
 
 
@@ -364,8 +411,7 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
         k.gemv_x(W, nF, kk, lam, d)
         for r in range(nF):
             d[r] = ww[r] - d[r]
-        if not hm:
-            _refine_projection(w, nF, kk)
+        _refine_projection(w, nF, kk)
     else:
         for r in range(nF):
             d[r] = ww[r]
@@ -382,6 +428,57 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     else:
         for r in range(nF):
             w.hd[r] = d[r]
+
+
+@jit
+def restore(H: FloatArray, A: FloatArray, w: Workspace) -> bool:
+    """Move ``x`` back onto the bounds of the active rows of the factor (no allocation).
+
+    Rows activated within the Harris tolerance, and the rounding of long steps,
+    leave ``Ā x`` off the bounds ``b̄``. The correction ``δ`` of least ``H̄``-norm with
+    ``Ā δ = b̄ − Ā x`` is ``δ = H̄⁻¹Āᵀ(Ā H̄⁻¹Āᵀ)⁻¹(b̄ − Ā x) = R⁻¹ X (R_SᵀR_S)⁻¹(b̄ − Ā x)``,
+    one solve with the factor. Free variables are clipped into their box
+    afterwards (the correction is of the size of the tolerance). ``w.y`` is not
+    updated: the caller recomputes it. Returns ``False``, and leaves ``x`` alone,
+    if every row is already on its bound to within the rounding of ``A_j x``.
+    """
+    nF = w.cnt[NF]
+    kk = w.cnt[K]
+    if kk == 0:
+        return False
+    n1 = w.W.shape[0]
+    eps = k.eps_of(w.W)
+    t = w.t
+    off = False
+    for q in range(kk):
+        j = w.rows[q]
+        b = w.ubA[j] if w.ws[n1 + j] == UPPER else w.lbA[j]
+        s = 0.0
+        size = abs(b)
+        for i in range(n1):
+            a = A[j, i] * w.x[i]
+            s += a
+            size += abs(a)
+        t[q] = b - s
+        if abs(t[q]) > 4.0 * eps * size:
+            off = True
+    if not off:
+        return False
+    k.trsv_upper_t(w.RS, kk, t)
+    k.trsv_upper(w.RS, kk, t)
+    v = w.w
+    k.gemv_x(w.W, nF, kk, t, v)
+    if H.shape[0] > 0:
+        k.trsv_upper(w.W, nF, v)
+    for r in range(nF):
+        i = w.perm[r]
+        xi = w.x[i] + v[r]
+        if xi < w.lb[i]:
+            xi = w.lb[i]
+        elif xi > w.ub[i]:
+            xi = w.ub[i]
+        w.x[i] = xi
+    return True
 
 
 @jit

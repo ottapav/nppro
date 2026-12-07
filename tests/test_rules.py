@@ -223,3 +223,62 @@ def test_lp_progress_counts_only_a_real_decrease_of_the_objective() -> None:
     assert not rules.lp_progress(w, 3, 1e-12, 1e-9)  # a step of rounding-error length
     w.d[:2] = [1.0, 1.0]
     assert not rules.lp_progress(w, 3, 1.0, 1e-9)  # an increase is no progress either
+
+
+def test_perturbation_relaxes_only_inactive_bounds_and_is_undone_exactly() -> None:
+    from nppro._core.workspace import FIXED as WS_FIXED
+
+    w = Workspace.allocate(3, 2)
+    w.lb[:4] = [0.0, -1.0, 2.0, 0.0]
+    w.ub[:4] = [1.0, 1.0, 2.0, 0.0]
+    w.lbA[:] = [0.0, 1.0]
+    w.ubA[:] = [5.0, 1.0]
+    w.ws[:4] = [FREE, LOWER, WS_FIXED, WS_FIXED]
+    w.ws[4:] = [FREE, WS_FIXED]
+    w.x[:4] = [0.5, -1.0, 2.0, 0.0]
+    bounds = (w.lb.copy(), w.ub.copy(), w.lbA.copy(), w.ubA.copy())
+    rules.perturb_bounds(w, 1e-9, 0)
+    assert w.lb[0] < 0.0 and w.ub[0] > 1.0  # free variable: relaxed
+    assert w.lb[1] == -1.0 and w.ub[1] == 1.0  # active: kept
+    assert w.lb[2] == w.ub[2] == 2.0  # equality: kept
+    assert w.lb[3] == w.ub[3] == 0.0  # κ: kept
+    assert w.lbA[0] < 0.0 and w.ubA[0] > 5.0
+    assert w.lbA[1] == w.ubA[1] == 1.0
+    first = w.lb[0]
+    rules.unperturb_bounds(np.zeros((0, 0)), w, 0.0)
+    for a, b in zip((w.lb, w.ub, w.lbA, w.ubA), bounds, strict=True):
+        np.testing.assert_array_equal(a, b)
+    rules.perturb_bounds(w, 1e-9, 1)
+    assert w.lb[0] != first  # another salt, other amounts
+
+
+def test_unperturb_activates_what_ended_beyond_a_true_bound() -> None:
+    w = Workspace.allocate(2, 1)
+    w.lb[:3] = [0.0, 0.0, 0.0]
+    w.ub[:3] = [1.0, 1.0, 0.0]
+    w.lbA[:] = [-np.inf]
+    w.ubA[:] = [1.0]
+    w.A[0, :2] = [1.0, 1.0]
+    w.ws[:3] = [FREE, FREE, FIXED]
+    w.ws[3] = FREE
+    rules.perturb_bounds(w, 1e-3, 0)
+    w.x[:2] = [w.lb[0], 0.5]  # the first variable sits on its perturbed (lower) bound
+    rules.row_activity(w, 3)
+    rules.unperturb_bounds(np.zeros((0, 0)), w, 0.0)
+    assert w.x[0] == 0.0
+    assert w.ws[0] == LOWER
+
+
+def test_phase1_column_is_normalized() -> None:
+    w = Workspace.allocate(2, 2)
+    w.lb[:3] = -INF
+    w.ub[:3] = INF
+    w.A[:, :2] = [[1.0, 0.0], [0.0, 1.0]]
+    w.lbA[:] = [5000.0, -INF]
+    w.ubA[:] = [INF, -2.0]
+    start.box_start(w, 2, 1e-9)
+    assert start.row_start(w, 1e-9) == start.ROWS_VIOLATED
+    start.phase1_setup(w, 1e-9)
+    assert np.max(np.abs(w.A[:, 2])) == 1.0
+    assert w.x[2] == w.ub[2] == 5000.0
+    np.testing.assert_allclose(w.A[:, :3] @ w.x[:3], [5000.0, -2.0])  # feasible at the start

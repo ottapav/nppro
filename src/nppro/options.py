@@ -20,15 +20,23 @@ class Options:
     ----------
     max_iter : int or None
         Limit on active-set iterations (one Newton solve each), shared by all
-        proximal passes. ``None`` chooses ``5 (n + m) + 50``, and four times
+        proximal passes. ``None`` chooses ``10 (n + m) + 100``, and four times
         that for a semidefinite ``H``, where every pass costs a few iterations.
     tol_primal : float or None
-        Tolerance on constraint violation and on "at a bound". ``None``
-        chooses ``1e-9`` (float64) or ``1e-4`` (float32).
+        Tolerance on constraint violation and on "at a bound", relative to
+        ``max(1, |bound|)``. ``None`` chooses ``1e-9`` (float64) or ``1e-4`` (float32).
+        The decisions inside the solver (which constraints sit at a bound, ties, the
+        Harris ratio test) never use more than that default: a looser value only
+        loosens the final acceptance checks.
     tol_dual : float or None
-        Tolerance on the optimality residuals (the free and chopped residuals of
-        the paper), relative to ``max(1, ‖f‖∞, ‖g‖∞)``. ``None``
-        chooses like ``tol_primal``.
+        Absolute tolerance on the dual residuals: the free and chopped residuals of
+        the paper (stationarity and the sign of the multipliers) and the duality gap.
+        ``None`` chooses like ``tol_primal``.
+    tol_rel : float or None
+        Relative part of the dual tolerance. A residual passes when it is at most
+        ``tol_dual + tol_rel·scale``, with ``scale = max(‖f‖∞, ‖g‖∞)`` for the residuals
+        and ``max(|fᵀx|, |xᵀHx|)`` for the duality gap. ``None`` takes ``tol_dual``. Set
+        ``tol_rel=0`` for absolute tolerances, as benchmarks measure them.
     prox_rho : float or None
         Weight of the proximal term for a semidefinite ``H``, relative to
         ``max(1, max|H|)``. ``H`` is solved directly if ``H ⪰ ρ/100·I``
@@ -38,9 +46,16 @@ class Options:
         worse conditioned subproblem. ``None`` starts with ``1e-6`` (float64) or
         ``1e-3`` (float32) and, if that ends in a numerical error, restarts once with
         ``1e-4`` or ``1e-2``. A given value is used for both attempts.
+    scaling : bool
+        Equilibrate the problem (Ruiz scaling by powers of two, exact) before solving. The
+        result is always in the units of the problem.
     gamma_x, gamma_y : float
         Proportionality parameters Γx, Γy of the proportioning test of the paper. Smaller values
         release constraints from the working set more eagerly.
+    time_limit : float or None
+        Wall-clock limit of a solve in seconds (``None``: no limit). The solver reads the
+        clock every 16 iterations, so it stops within that many iterations of the limit,
+        with status ``TIME_LIMIT``.
     refactor_every : int
         Rebuild the factor from scratch after this many updates, to limit
         accumulated rounding error.
@@ -61,9 +76,12 @@ class Options:
     max_iter: int | None = None
     tol_primal: float | None = None
     tol_dual: float | None = None
+    tol_rel: float | None = None
     prox_rho: float | None = None
+    scaling: bool = True
     gamma_x: float = 1.0
     gamma_y: float = 1.0
+    time_limit: float | None = None
     refactor_every: int = 100
     verbose: bool = False
 
@@ -74,9 +92,16 @@ class Options:
                 continue
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive int, got {value!r}")
-        for name in ("tol_primal", "tol_dual", "prox_rho", "gamma_x", "gamma_y"):
+        rel = self.tol_rel
+        if rel is not None and not (
+            isinstance(rel, (int, float))
+            and not isinstance(rel, bool)
+            and 0.0 <= rel < float("inf")
+        ):
+            raise ValueError(f"tol_rel must be a non-negative finite number, got {rel!r}")
+        for name in ("tol_primal", "tol_dual", "prox_rho", "time_limit", "gamma_x", "gamma_y"):
             value = getattr(self, name)
-            if value is None and name in ("tol_primal", "tol_dual", "prox_rho"):
+            if value is None and name in ("tol_primal", "tol_dual", "prox_rho", "time_limit"):
                 continue
             if not (isinstance(value, (int, float)) and 0.0 < value < float("inf")):
                 raise ValueError(f"{name} must be a positive finite number, got {value!r}")
@@ -87,11 +112,21 @@ class Options:
             return float(self.tol_primal)
         return _DEFAULT_TOL[dtype.__name__]
 
+    def internal_primal_tolerance(self, dtype: DType) -> float:
+        """Return the primal tolerance of the solver's decisions: at most the default."""
+        return min(self.primal_tolerance(dtype), _DEFAULT_TOL[dtype.__name__])
+
     def dual_tolerance(self, dtype: DType) -> float:
         """Return ``tol_dual`` or the default for ``dtype``."""
         if self.tol_dual is not None:
             return float(self.tol_dual)
         return _DEFAULT_TOL[dtype.__name__]
+
+    def relative_tolerance(self, dtype: DType) -> float:
+        """Return ``tol_rel``, or the dual tolerance for ``dtype`` if it is ``None``."""
+        if self.tol_rel is not None:
+            return float(self.tol_rel)
+        return self.dual_tolerance(dtype)
 
     def proximal_weights(self, dtype: DType) -> tuple[float, float]:
         """Return the relative proximal weights ``(first attempt, retry)`` for ``dtype``."""
@@ -103,4 +138,4 @@ class Options:
         """Return ``max_iter`` or the size-based default (four times larger if ``proximal``)."""
         if self.max_iter is not None:
             return self.max_iter
-        return (4 if proximal else 1) * (5 * (n + m) + 50)
+        return (4 if proximal else 1) * (10 * (n + m) + 100)

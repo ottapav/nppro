@@ -11,7 +11,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import nppro
-from nppro import Options, Status, kkt_residuals, solve_qp
+from nppro import Options, Solver, Status, kkt_residuals, solve_qp
 from nppro._core import engine
 from nppro._core.workspace import DEPENDENT, FIXED, LOWER, UPPER
 from nppro.testing import random_qp
@@ -192,3 +192,12 @@ def test_single_release_rule_reaches_the_same_solutions(monkeypatch: pytest.Monk
         r = solve(problem, feasible_start(problem, planted, rng, "vertex"))
         assert r.status is Status.OPTIMAL, r.message
         assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-5
+
+
+def test_an_unreachable_tolerance_ends_at_the_rounding_floor_not_at_the_budget() -> None:
+    # the progress invariant: Newton steps that no longer shrink the residual stop the run
+    problem, planted = random_qp(30, 15, seed=4)
+    r = Solver(problem, Options(tol_dual=1e-300, tol_rel=0.0, max_iter=10_000)).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.iterations < 200
+    assert r.obj == pytest.approx(planted.obj, rel=1e-9, abs=1e-9)

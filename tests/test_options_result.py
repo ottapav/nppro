@@ -59,5 +59,19 @@ def test_tolerance_defaults_depend_on_dtype() -> None:
 
 
 def test_iteration_limit_default_and_explicit() -> None:
-    assert Options().iteration_limit(10, 5) == 125
+    assert Options().iteration_limit(10, 5) == 250
+    assert Options().iteration_limit(10, 5, proximal=True) == 1000
     assert Options(max_iter=7).iteration_limit(10, 5) == 7
+
+
+def test_time_limit_is_validated_and_stops_the_solve() -> None:
+    import pytest
+
+    from nppro import Solver, Status
+    from nppro.testing import random_lp
+
+    with pytest.raises(ValueError, match="time_limit"):
+        Options(time_limit=0.0)
+    problem, _ = random_lp(60, 40, seed=1)
+    assert Solver(problem, Options(time_limit=1e-12)).solve().status is Status.TIME_LIMIT
+    assert Solver(problem, Options(time_limit=60.0)).solve().status is Status.OPTIMAL

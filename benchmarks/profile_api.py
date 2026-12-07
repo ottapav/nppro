@@ -46,32 +46,29 @@ def load(name: str) -> Problem:
 
 
 def call(s: Solver) -> int:
-    o = s._opts
-    return core.solve(
-        s._H, s._H0, s._w, s._rho, s._rho_retry, s._tau, s._tol_p, s._tol_d,
-        o.gamma_x, o.gamma_y, s._max_iter, o.refactor_every,
-    )  # fmt: skip
+    return core.solve(s._H, s._H0, s._w, s._rho, s._rho_retry, s._params, s._max_iter)
 
 
 @numba.njit
-def _start_only(H0, w, tau, tp, td, gx, gy, max_iter, refactor_every):
+def _start_only(H0, w, p, max_iter):
     """The start of ``solve._solve_once``: box start, row start, Phase I (a copy of its lines)."""
     n = w.W.shape[0] - 1
     certificate.clear(w)
     for i in range(w.fk.shape[0]):
         w.fk[i] = w.f[i]
+    tp = p.tol_primal
     start.box_start(w, n, tp)
     if start.row_start(w, tp) == start.ROWS_VIOLATED:
         start.phase1_setup(w, tp)
         face.invalidate(w)
-        engine.run(H0, w, 0.0, tau, tp, td, gx, gy, max_iter, refactor_every)
+        engine.run(H0, w, 0.0, p, max_iter)
         start.phase1_restore(w)
         face.invalidate(w)
     return 0
 
 
 @numba.njit
-def _noop(H0, w, tau, tp, td, gx, gy, max_iter, refactor_every):
+def _noop(H0, w, p, max_iter):
     return 0
 
 
@@ -89,8 +86,7 @@ def layers(name: str, problem: Problem) -> None:
     Solver(problem, opts).solve()  # compile
 
     def short(s: Solver, fn) -> int:
-        return fn(s._H0, s._w, s._tau, s._tol_p, s._tol_d, opts.gamma_x, opts.gamma_y,
-                  s._max_iter, opts.refactor_every)  # fmt: skip
+        return fn(s._H0, s._w, s._params, s._max_iter)
 
     for fn in (_start_only, _noop):
         short(Solver(problem, opts), fn)

@@ -50,6 +50,24 @@ def sizes(n: int, m: int) -> tuple[int, int]:
     return n1, min(m, n1)
 
 
+class Params(NamedTuple):
+    """Scalar settings of a solve, passed to the compiled routines as one argument.
+
+    ``tol_dual`` and ``tol_rel`` give the dual thresholds ``tol_dual + tol_rel·scale``
+    (the scale of the quantity tested: ``max(‖f‖∞, ‖g‖∞)`` for residuals,
+    ``max(|fᵀx|, |xᵀHx|)`` for the duality gap).
+    """
+
+    tau_dep: float  # rank-test threshold of the face factor (ROADMAP §7.5)
+    tol_primal: float  # "at a bound" and row-violation tolerance, relative to max(1, |bound|)
+    tol_dual: float  # absolute part of the dual thresholds
+    tol_rel: float  # relative part of the dual thresholds
+    gamma_x: float  # proportioning parameters of the paper
+    gamma_y: float
+    refactor_every: int  # updates between rebuilds of the factor
+    deadline: float = float("inf")  # time.perf_counter() value at which the solve stops
+
+
 class Workspace(NamedTuple):
     """All solver buffers. Create with :meth:`allocate`, never build by hand."""
 
@@ -60,6 +78,11 @@ class Workspace(NamedTuple):
     lbA: FloatArray
     ubA: FloatArray
     A: FloatArray  # (m, n'): reduced A plus the κ column
+    # the bounds of the problem while the engine works on perturbed ones (rules.perturb_bounds)
+    lb0: FloatArray
+    ub0: FloatArray
+    lbA0: FloatArray
+    ubA0: FloatArray
     # iterate and step data (n' vectors, position-indexed where noted above)
     x: FloatArray
     g: FloatArray
@@ -104,6 +127,7 @@ class Workspace(NamedTuple):
 
         return cls(
             f=z(n1), lb=z(n1), ub=z(n1), lbA=z(m), ubA=z(m), A=z(m, n1),
+            lb0=z(n1), ub0=z(n1), lbA0=z(m), ubA0=z(m),
             x=z(n1), g=z(n1), d=z(n1), hd=z(n1), w=z(n1), tmp=z(n1), xk=z(n1), fk=z(n1),
             y=z(m), dy=z(m), r=z(m),
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
@@ -121,7 +145,7 @@ class Workspace(NamedTuple):
         """Total size in bytes of a workspace for ``(n, m, dtype)`` (ROADMAP §5.1)."""
         s = np.dtype(dtype).itemsize
         n1, p = sizes(n, m)
-        floats = m * n1 + n1 * (n1 + p) + p * p + 12 * n1 + 7 * m + 4 * p + n
+        floats = m * n1 + n1 * (n1 + p) + p * p + 14 * n1 + 9 * m + 4 * p + n
         ints = (n1 + m) + 4 * (2 * n1 + p + m) + 4 * N_COUNTERS
         return s * floats + ints
 

@@ -167,9 +167,12 @@ def row_start(w: Workspace, tol: float) -> int:
 def phase1_setup(w: Workspace, tol: float) -> None:
     """Turn the workspace into the Phase I feasibility LP ``min κ`` with violation column ``r``.
 
-    ``r = clip(Ax, lbA, ubA) − Ax`` becomes the κ column of ``A``, so ``(x, κ=1)``
-    is feasible; κ starts at its upper bound 1 and the objective is ``e_κ``
-    (in ``fk``). Only a violation beyond ``tol·max(1, |bound|)`` counts, the
+    ``r = clip(Ax, lbA, ubA) − Ax`` divided by ``s = ‖r‖∞`` becomes the κ column of
+    ``A``, so ``(x, κ=s)`` is feasible; κ starts at its upper bound ``s`` and the
+    objective is ``e_κ`` (in ``fk``). The normalization keeps the κ column of the size
+    of the other entries of the (scaled) rows: a raw violation of 1e4 next to unit
+    entries would make the Schur factor so ill-conditioned that its rank test calls
+    independent rows dependent. Only a violation beyond ``tol·max(1, |bound|)`` counts, the
     rest is rounding (a row at its bound that misses it by ``1e-16`` would get a
     column whose only free entry is that speck and a factor pivot to match).
     Violated rows become active at the bound they miss.
@@ -189,9 +192,17 @@ def phase1_setup(w: Workspace, tol: float) -> None:
             r = hi - yj
             w.ws[n1 + j] = FIXED if lo == hi else UPPER
         w.A[j, n] = r
-    w.x[n] = 1.0
+    size = 0.0
+    for j in range(w.A.shape[0]):
+        size = max(size, abs(w.A[j, n]))
+    if size > 0.0:
+        for j in range(w.A.shape[0]):
+            w.A[j, n] /= size
+    else:
+        size = 1.0
+    w.x[n] = size
     w.lb[n] = 0.0
-    w.ub[n] = 1.0
+    w.ub[n] = size
     w.ws[n] = UPPER
     for i in range(n1):
         w.fk[i] = 0.0

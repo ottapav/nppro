@@ -5,6 +5,13 @@ cannot stop the run. The result counts as *solved* at a tolerance ``tol`` when n
 ``OPTIMAL`` and the absolute primal residual, dual residual and duality gap computed by
 qpsolvers (the measures of qpbenchmark) are all below ``tol``.
 
+nppro is called directly (``nppro.Problem`` from the qpbenchmark problem, ``Solver``, setup
+and solve timed together, as the benchmark times a solver call) and judged with
+:func:`nppro.kkt_residuals`, whose primal residual, stationarity and duality gap are the
+measures of qpsolvers. ``--qpsolvers`` goes through ``qpsolvers.solve_problem`` instead (with a
+qpsolvers that has the Python nppro interface). The wall-clock limit is also passed to the
+solver as ``Options.time_limit``.
+
 Usage::
 
     python benchmarks/testsets.py maros_meszaros_dense /path/to/maros_meszaros_qpbenchmark
@@ -12,7 +19,8 @@ Usage::
     python benchmarks/testsets.py free_for_all_dense /path/to/free_for_all_qpbenchmark \\
         --tol 1e-9 --out results/ffa.json
 
-``--tol`` sets ``tol_primal`` and ``tol_dual`` of nppro (default: nppro's defaults). The table
+``--tol`` sets ``tol_primal`` and ``tol_dual`` of nppro, with ``tol_rel=0`` (absolute, as the
+benchmark measures; default: nppro's defaults). The table
 reports the residuals against 1e-6 (mid accuracy) and 1e-9 (high accuracy) either way.
 """
 
@@ -41,35 +49,69 @@ TEST_SETS = {
 LEVELS = (1e-6, 1e-9)
 
 
-def _child(path: str, kwargs: dict[str, Any], conn: Any) -> None:
-    import qpsolvers  # imported in the child process only
+def _to_nppro(p: Any) -> Any:
+    """qpbenchmark problem (P q G h A b lb ub) → :class:`nppro.Problem`."""
+    import nppro
+
+    n = p.P.shape[0]
+    rows, lo, hi = [], [], []
+    if p.G is not None:
+        rows.append(np.asarray(p.G))
+        lo.append(np.full(p.h.size, -np.inf))
+        hi.append(np.asarray(p.h, dtype=float))
+    if p.A is not None:
+        rows.append(np.asarray(p.A))
+        lo.append(np.asarray(p.b, dtype=float))
+        hi.append(np.asarray(p.b, dtype=float))
+    return nppro.Problem(
+        np.asarray(p.P, dtype=float), np.asarray(p.q, dtype=float),
+        np.vstack(rows) if rows else None,
+        None if p.lb is None else np.asarray(p.lb, dtype=float),
+        None if p.ub is None else np.asarray(p.ub, dtype=float),
+        np.concatenate(lo) if lo else None, np.concatenate(hi) if hi else None,
+    ) if n else None  # fmt: skip
+
+
+def _child(path: str, kwargs: dict[str, Any], via_qpsolvers: bool, conn: Any) -> None:
+    """Solve one problem (twice: the first call compiles) and send the measures back."""
     from qpbenchmark import Problem
 
     problem = Problem.load(path)
-    qpsolvers.solve_problem(problem, "nppro", **kwargs)  # compile (cached on disk afterwards)
+    if via_qpsolvers:
+        import qpsolvers
+
+        qpsolvers.solve_problem(problem, "nppro", **kwargs)
+        t0 = time.perf_counter()
+        sol = qpsolvers.solve_problem(problem, "nppro", **kwargs)
+        wall = time.perf_counter() - t0
+        out = {"status": sol.extras.get("status", "?"), "iter": int(sol.extras.get("iter", -1)),
+               "time": wall, "found": bool(sol.found)}  # fmt: skip
+        if sol.found:
+            out |= {"primal": float(sol.primal_residual()), "dual": float(sol.dual_residual()),
+                    "gap": float(sol.duality_gap())}  # fmt: skip
+        conn.send(out)
+        return
+    import nppro
+
+    options = nppro.Options(**kwargs)
+    nppro.Solver(_to_nppro(problem), options).solve()
     t0 = time.perf_counter()
-    sol = qpsolvers.solve_problem(problem, "nppro", **kwargs)
+    r = nppro.Solver(_to_nppro(problem), options).solve()  # setup + solve, like the benchmark
     wall = time.perf_counter() - t0
-    out = {
-        "status": sol.extras.get("status", "?"),
-        "iter": int(sol.extras.get("iter", -1)),
-        "time": wall,
-        "solve_time": float(sol.solve_time),
-        "found": bool(sol.found),
-    }
-    if sol.found:
-        out |= {
-            "primal": float(sol.primal_residual()),
-            "dual": float(sol.dual_residual()),
-            "gap": float(sol.duality_gap()),
-        }
+    out = {"status": r.status.name, "iter": r.iterations, "time": wall,
+           "found": r.status is nppro.Status.OPTIMAL}  # fmt: skip
+    if out["found"]:
+        k = nppro.kkt_residuals(_to_nppro(problem), r.x, r.lam_x, r.lam_A)  # qpbenchmark's measures
+        out |= {"primal": k.primal, "dual": k.stationarity, "gap": k.gap}
     conn.send(out)
 
 
-def run_one(path: str, kwargs: dict[str, Any], timeout: float) -> dict[str, Any]:
+def run_one(
+    path: str, kwargs: dict[str, Any], timeout: float, via_qpsolvers: bool
+) -> dict[str, Any]:
     ctx = mp.get_context("spawn")
     parent, child = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_child, args=(path, kwargs, child))
+    proc = ctx.Process(target=_child, args=(path, kwargs, via_qpsolvers, child))
     proc.start()
     # compile + one solve: allow twice the limit plus the compile time of a fresh process
     proc.join(2 * timeout + 30)
@@ -86,7 +128,7 @@ def run_one(path: str, kwargs: dict[str, Any], timeout: float) -> dict[str, Any]
     return res
 
 
-def solved(r: dict[str, Any], tol: float) -> bool:
+def solved_at(r: dict[str, Any], tol: float) -> bool:
     return bool(r.get("found")) and max(r["primal"], r["dual"], r["gap"]) < tol
 
 
@@ -99,12 +141,17 @@ def main() -> None:
     ap.add_argument("--only", nargs="*", default=None)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--cache", type=Path, default=Path("/tmp/nppro_testsets"))
+    ap.add_argument("--qpsolvers", action="store_true", help="solve through qpsolvers")
+    ap.add_argument("--min-solved", type=int, default=None,
+                    help="exit with an error if fewer problems are solved at 1e-6")  # fmt: skip
     args = ap.parse_args()
 
     sys.path.insert(0, str(args.repo.resolve()))
     module, cls = TEST_SETS[args.test_set]
     test_set = getattr(importlib.import_module(module), cls)()
-    kwargs = {} if args.tol is None else {"tol_primal": args.tol, "tol_dual": args.tol}
+    kwargs = (
+        {} if args.tol is None else {"tol_primal": args.tol, "tol_dual": args.tol, "tol_rel": 0.0}
+    )
     cache = args.cache / args.test_set
     cache.mkdir(parents=True, exist_ok=True)
 
@@ -117,9 +164,10 @@ def main() -> None:
             problem.save(str(path))
         n = problem.P.shape[0]
         m = sum(0 if M is None else M.shape[0] for M in (problem.G, problem.A))
-        r = run_one(str(path), kwargs, args.timeout) | {"name": problem.name, "n": n, "m": m}
+        r = run_one(str(path), kwargs, args.timeout, args.qpsolvers)
+        r |= {"name": problem.name, "n": n, "m": m}
         rows.append(r)
-        marks = "".join("+" if solved(r, t) else "-" for t in LEVELS)
+        marks = "".join("+" if solved_at(r, t) else "-" for t in LEVELS)
         res = f"p {r['primal']:.1e} d {r['dual']:.1e} gap {r['gap']:.1e}" if r.get("found") else ""
         t = f"{r['time'] * 1e3:10.2f} ms" if "time" in r else " " * 13
         print(
@@ -130,7 +178,7 @@ def main() -> None:
     total = len(rows)
     print(f"\n{args.test_set}: {total} problems, options {kwargs or 'default'}")
     for tol in LEVELS:
-        ok = [r for r in rows if solved(r, tol)]
+        ok = [r for r in rows if solved_at(r, tol)]
         times = [r["time"] for r in ok]
         gm = float(np.exp(np.mean(np.log(np.maximum(times, 1e-6))))) if times else float("nan")
         print(
@@ -141,6 +189,7 @@ def main() -> None:
     for r in rows:
         statuses[r["status"]] = statuses.get(r["status"], 0) + 1
     print(f"  statuses: {statuses}")
+    solved = sum(solved_at(r, 1e-6) for r in rows)
     if args.out:
         args.out.write_text(
             json.dumps(
@@ -155,6 +204,8 @@ def main() -> None:
                 indent=1,
             )
         )
+    if args.min_solved is not None and solved < args.min_solved:
+        raise SystemExit(f"{solved} problems solved at 1e-6, expected at least {args.min_solved}")
 
 
 if __name__ == "__main__":

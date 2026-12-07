@@ -104,11 +104,13 @@ def test_a_ray_that_misses_the_curvature_is_not_certified() -> None:
 
 
 def test_the_convexity_band_is_set_by_prox_rho() -> None:
+    # the band is set on the matrix the engine sees: unscaled here (scaling equilibrates the
+    # diagonal and would turn −1e-5 into −1)
     h = np.diag([1.0, -1e-5])  # an eigenvalue below zero but above −ρ = −1e-4
-    solver = Solver(Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0))
+    solver = Solver(Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0), Options(scaling=False))
     assert solver.solve().status is Status.OPTIMAL
     with pytest.raises(ValueError, match="not positive semidefinite"):
-        Solver(Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0), Options(prox_rho=1e-8))
+        Solver(Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0), Options(prox_rho=1e-8, scaling=False))
 
 
 def test_a_larger_proximal_weight_gives_the_same_answer() -> None:
@@ -179,9 +181,10 @@ def test_default_weights_start_small_and_retry_with_the_safe_one() -> None:
 
 def test_the_number_of_passes_grows_like_the_inverse_weight() -> None:
     # curvature 1e-7 along x2, so the proximal iteration contracts by ρ/(λ+ρ) per pass
+    # unscaled: scaling would equilibrate the curvature 1e-7 to 1 and need no passes at all
     problem = Problem(np.diag([1.0, 1e-7]), [-1.0, -5e-7], lb=-10.0, ub=10.0)
-    small = Solver(problem).solve().copy()
-    large = Solver(problem, Options(prox_rho=1e-4, max_iter=100000)).solve()
+    small = Solver(problem, Options(scaling=False)).solve().copy()
+    large = Solver(problem, Options(prox_rho=1e-4, max_iter=100000, scaling=False)).solve()
     assert small.status is Status.OPTIMAL and large.status is Status.OPTIMAL
     assert small.outer_iterations < 200 < 10 * small.outer_iterations < large.outer_iterations
     np.testing.assert_allclose(small.x[0], 1.0, atol=1e-6)

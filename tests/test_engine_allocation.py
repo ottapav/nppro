@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 
 from nppro import Options, Result, Solver, Status
-from nppro._core import engine, start
-from nppro._core.workspace import Workspace
+from nppro._core import engine, measure, start
+from nppro._core import solve as core
+from nppro._core.workspace import OUTER_ITER, Params, Workspace
 from nppro.testing import (
     random_infeasible,
     random_lp,
@@ -53,7 +54,11 @@ def prepared(n: int, seed: int, active: float, m: int = 0) -> tuple[Any, Workspa
 
 
 def run(h: Any, w: Workspace) -> int:
-    return int(engine.run(h, w, 0.0, 1e-4, 1e-9, 1e-9, 1.0, 1.0, 10_000, 100))
+    params = Params(
+        tau_dep=1e-4, tol_primal=1e-9, tol_dual=1e-9, tol_rel=1e-9,
+        gamma_x=1.0, gamma_y=1.0, refactor_every=100,
+    )  # fmt: skip
+    return int(engine.run(h, w, 0.0, params, 10_000))
 
 
 def allocations(h: Any, w: Workspace) -> tuple[int, int]:
@@ -136,7 +141,15 @@ def test_certificate_paths_allocate_like_any_other_solve() -> None:
     unbounded, r_unb = measured_solve(Solver(random_unbounded_lp(n, m, seed=4)[0]))
     assert r_inf.status is Status.INFEASIBLE
     assert r_unb.status is Status.UNBOUNDED
-    assert optimal == infeasible == unbounded
+    assert infeasible == unbounded
+    # an optimal result is checked once more in the units of the problem (measure.residuals):
+    # one compiled call with the workspace, which costs its argument headers and nothing else
+    solver = Solver(random_lp(n, m, seed=4)[0])
+    solver.solve()
+    before = int(rtsys.get_allocation_stats().alloc)
+    measure.residuals(solver._w, solver._D, solver._E, solver._c)
+    check = int(rtsys.get_allocation_stats().alloc) - before
+    assert optimal == infeasible + check
 
 
 def test_updating_and_resolving_allocates_the_same_every_time() -> None:
@@ -156,10 +169,13 @@ def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
     measured_solve(Solver(random_psd_qp(n, m, rank=n // 2, seed=0)[0], opts))  # compile
     counts, passes = set(), []
     for seed in range(1, 12):
-        count, r = measured_solve(Solver(random_psd_qp(n, m, rank=n // 2, seed=seed)[0], opts))
-        assert r.status is Status.OPTIMAL
-        counts.add(count)
-        passes.append(r.outer_iterations)
+        # the compiled solve alone: Solver.solve may add a refinement solve (a fixed cost)
+        s = Solver(random_psd_qp(n, m, rank=n // 2, seed=seed)[0], opts)
+        before = int(rtsys.get_allocation_stats().alloc)
+        code = core.solve(s._H, s._H0, s._w, s._rho, s._rho_retry, s._params, s._max_iter)
+        counts.add(int(rtsys.get_allocation_stats().alloc) - before)
+        assert code == engine.OPTIMAL
+        passes.append(int(s._w.cnt[OUTER_ITER]))
     assert max(passes) > min(passes)  # a different number of proximal passes
     assert len(counts) == 1, counts
 
@@ -167,6 +183,9 @@ def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
 def test_the_unbounded_semidefinite_path_allocates_like_the_others() -> None:
     n, m = 30, 15
     optimal, _ = measured_solve(Solver(random_psd_qp(n, m, rank=10, seed=2)[0]))
-    unbounded, r = measured_solve(Solver(random_unbounded_psd_qp(n, m, rank=10, seed=2)[0]))
+    solver = Solver(random_unbounded_psd_qp(n, m, rank=10, seed=2)[0])
+    unbounded, r = measured_solve(solver)
     assert r.status is Status.UNBOUNDED
-    assert optimal == unbounded
+    before = int(rtsys.get_allocation_stats().alloc)
+    measure.residuals(solver._w, solver._D, solver._E, solver._c)  # the check of an optimum
+    assert optimal == unbounded + int(rtsys.get_allocation_stats().alloc) - before
