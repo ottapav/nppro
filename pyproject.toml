@@ -4,9 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nppro"
-version = "0.0.1"
 description = "NPPro: Newton Projection with Proportioning solver for convex QP and LP with box and affine constraints"
 readme = "README.md"
+dynamic = ["version"]
 requires-python = ">=3.15"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -23,6 +23,12 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.urls]
+Homepage = "https://github.com/ottapav/nppro"
+Source = "https://github.com/ottapav/nppro"
+Issues = "https://github.com/ottapav/nppro/issues"
+Roadmap = "https://github.com/ottapav/nppro/blob/main/ROADMAP.md"
+
 [dependency-groups]
 test = [
     "pytest>=8",
@@ -37,8 +43,14 @@ bench = [{ include-group = "test" }, "osqp>=1.0"]
 lint = ["ruff>=0.12", "mypy>=1.17"]
 dev = [{ include-group = "bench" }, { include-group = "lint" }]
 
+[tool.hatch.version]
+path = "src/nppro/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/nppro"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/nppro", "tests", "benchmarks/*.py", "README.md", "ROADMAP.md", "LICENSE"]
 
 # --------------------------------------------------------------------------- pytest
 [tool.pytest.ini_options]

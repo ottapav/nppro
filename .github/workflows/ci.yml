@@ -22,9 +22,24 @@ jobs:
         run: uv run ruff check src tests && uv run ruff format --check src tests
       - name: Type check
         run: uv run mypy
-      - name: Test (compiled: behaviour, allocation, speed)
+      - name: "Test (compiled - behaviour, allocation, speed)"
         run: uv run pytest
-      - name: Test (JIT disabled: line coverage of the compiled core)
+      - name: "Test (JIT disabled - line coverage of the compiled core)"
         env:
           NUMBA_DISABLE_JIT: "1"
         run: uv run pytest --cov=nppro --cov-report=term-missing
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Install the wheel in a clean environment and run a solve
+        run: |
+          uv venv --python 3.15 /tmp/clean
+          uv pip install --python /tmp/clean dist/*.whl
+          cd /tmp && /tmp/clean/bin/python -I -c "import nppro; print(nppro.solve_lp([-1.0, -1.0], lb=0.0, ub=1.0).x)"

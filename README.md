@@ -1,5 +1,12 @@
 # NPPro
 
+[![CI](https://github.com/ottapav/nppro/actions/workflows/ci.yml/badge.svg)](https://github.com/ottapav/nppro/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/nppro.svg)](https://pypi.org/project/nppro/)
+[![Python](https://img.shields.io/pypi/pyversions/nppro.svg)](https://pypi.org/project/nppro/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
+[![Typed: mypy strict](https://img.shields.io/badge/typed-mypy%20strict-2a6db2.svg)](https://mypy-lang.org/)
+
 Python implementation of **NPPro** (Newton Projection with Proportioning), an
 active-set solver for convex quadratic and linear programs with box and
 affine constraints:
@@ -42,9 +49,15 @@ solver.update(ub=[0.5, 2.0]).solve().x  # [0.5, 2.0]
 The arrays of a `Result` from `Solver.solve()` are read-only views of the solver's buffers and
 stay valid until the next `solve()`; call `Result.copy()` to keep them.
 
-## Requirements
+## Installation
 
-Python 3.15 or newer, numpy and numba (the first call of each kernel is compiled and cached).
+```bash
+pip install nppro                                   # from PyPI
+pip install git+https://github.com/ottapav/nppro    # latest development version
+```
+
+Python 3.15 or newer; numpy and numba are installed with it. The first call of each kernel is
+compiled and cached on disk, so the first solve in a fresh environment takes a few seconds.
 
 ## Development
 

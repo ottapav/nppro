@@ -728,6 +728,10 @@ convex: an eigenvalue below `−ρ`). Everything numerical returns a `Status`.
 - Conventional commit messages. `CHANGELOG.md` is updated in every PR.
 - Tags: `v0.1.0` after M4 (QP and LP behind the public API), `v0.2.0` after M6
   (semidefinite QP and separate presolve), `v1.0.0` after M8 (benchmarked and robust).
+- Releases: the version lives in `src/nppro/__init__.py` (hatch reads it). Publishing a GitHub
+  release runs `.github/workflows/release.yml`, which builds and uploads to PyPI through trusted
+  publishing (configure the publisher on PyPI once; no token is stored). CI builds the wheel and
+  installs it in a clean environment on every push.
 
 ## 8. Implementation milestones
 
@@ -882,7 +886,7 @@ generators, 41 tests, CI.
   multipliers yield Farkas but never reducing certificates, so implicit equalities are
   found from forcing rows only; if a restart happened, the counters in `Result` are those of the last pass.
 - Not done here: LP/Phase I benchmark families against HiGHS (`benchmarks/run.py`) and the
-  tag `v0.1.0`.
+  tag `v0.1.0` (the version is 0.1.0 and the release workflow publishes to PyPI, §7.8).
 
 ### M5 – Semidefinite QP (proximal loop)
 
