@@ -953,7 +953,7 @@ generators, 41 tests, CI.
 - **Not done:** the semidefinite MPC benchmark family against OSQP/HiGHS and an acceleration
   of the passes on a fixed face (M7).
 
-### M6 – Presolve as a separate step (Sec. 3.1)
+### M6 – Presolve as a separate step (Sec. 3.1) ✅
 
 Presolve is split into a structural part, which runs once in
 `nppro.presolve()`, and a data map, which runs in `solve()`/`update()` at
@@ -982,6 +982,12 @@ O(n+m) with no allocation:
   - `solve()` on a `PresolvedProblem` is allocation-free, and its time
     differs from `Solver(p)` only by the O(n+m) map.
   - `save`/`load` round trip.
+- **Done:** `src/nppro/presolve.py` (structure, `PresolvedProblem`, `.npz`) and
+  `src/nppro/_core/premap.py` (compiled data map, Farkas of the map, postsolve of
+  multipliers, rays and working set). Variables are never removed; only rows are dropped or
+  merged, so `x` keeps its meaning. `Solver` accepts a `PresolvedProblem`, takes original-size
+  `update()` data and returns original-size multipliers and certificates, which
+  `certificate_residuals` accepts on the original problem. 109 tests in `tests/test_presolve.py`.
 
 ### M7 – Performance tuning
 

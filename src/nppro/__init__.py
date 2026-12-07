@@ -11,6 +11,7 @@ from nppro.api import Solver, solve_lp, solve_qp
 from nppro.certificates import CertificateResiduals, certificate_residuals
 from nppro.kkt import KKTResiduals, kkt_residuals
 from nppro.options import Options
+from nppro.presolve import PresolvedProblem, PresolveOptions, PresolveStats, presolve
 from nppro.problem import Problem
 from nppro.result import Result, Status
 
@@ -18,12 +19,16 @@ __all__ = [
     "CertificateResiduals",
     "KKTResiduals",
     "Options",
+    "PresolveOptions",
+    "PresolveStats",
+    "PresolvedProblem",
     "Problem",
     "Result",
     "Solver",
     "Status",
     "certificate_residuals",
     "kkt_residuals",
+    "presolve",
     "solve_lp",
     "solve_qp",
 ]

@@ -12,11 +12,13 @@ from time import perf_counter
 import numpy as np
 from numpy.typing import ArrayLike
 
-from nppro._core import engine, face, kernels
+from nppro._core import engine, face, kernels, premap
 from nppro._core import solve as core
 from nppro._core.workspace import ITER, OUTER_ITER, PHASE1_ITER, REFACTS, UPDATES, Workspace
 from nppro._typing import DType, FloatArray
 from nppro.options import Options
+from nppro.presolve import PresolvedProblem
+from nppro.presolve import presolve as _presolve
 from nppro.problem import Problem
 from nppro.result import Result, Status
 
@@ -48,12 +50,14 @@ class Solver:
 
     Parameters
     ----------
-    problem : Problem
+    problem : Problem or PresolvedProblem
         The problem. ``H`` must be positive semidefinite (or absent: a linear
         program). A positive definite ``H`` is solved directly, a semidefinite
         one by a proximal loop around the same engine (``Options.prox_rho``).
         The data ``f, lb, ub, lbA, ubA`` are copied into the solver; ``H`` and
-        ``A`` are fixed for its lifetime.
+        ``A`` are fixed for its lifetime. For a :class:`~nppro.PresolvedProblem`
+        the workspace has the size of the reduced problem; data, solution,
+        multipliers and certificates stay those of the original one.
     options : Options, optional
         Solver settings.
 
@@ -74,23 +78,23 @@ class Solver:
     [0.5, 2.0]
     """
 
-    def __init__(self, problem: Problem, options: Options | None = None) -> None:
+    def __init__(self, problem: Problem | PresolvedProblem, options: Options | None = None) -> None:
         self._opts = options or Options()
         n, m, dt = problem.n, problem.m, problem.dtype
         self._n, self._m, self._dtype = n, m, dt
         self._H0 = np.zeros((0, 0), dtype=dt)
         self._H0.flags.writeable = False
         self._H: FloatArray = self._H0 if problem.H is None else problem.H
-        self._w = Workspace.allocate(n, m, dt)
+        self._pm: premap.PresolveMap | None = None
+        if isinstance(problem, PresolvedProblem):
+            self._pm = problem.map
+            A, m_red = problem.A_reduced, problem.m_reduced
+        else:
+            A, m_red = problem.A, m
+        self._w = Workspace.allocate(n, m_red, dt)
         w = self._w
         w.f[:n] = problem.f
-        w.lb[:n] = problem.lb
-        w.ub[:n] = problem.ub
-        if m > 0:
-            assert problem.A is not None
-            w.A[:, :n] = problem.A
-            w.lbA[:] = problem.lbA
-            w.ubA[:] = problem.ubA
+        w.A[:, :n] = A
         self._tol_p = self._opts.primal_tolerance(dt)
         self._tol_d = self._opts.dual_tolerance(dt)
         self._tau = engine.TAU_DEP[dt.__name__]
@@ -98,15 +102,39 @@ class Solver:
         # output buffers (the result holds read-only views of them)
         self._ws_out = np.zeros(n + m, dtype=np.int8)
         self._cert_out = np.zeros(n + m, dtype=dt)
+        self._lam_x_out = w.lam_x
+        self._lam_A_out = w.lam_A
+        self._outcome = (premap.OK, 0)  # of the data map; always OK without presolve
+        if self._pm is None:
+            w.lb[:n], w.ub[:n] = problem.lb, problem.ub
+            w.lbA[:], w.ubA[:] = problem.lbA, problem.ubA
+        else:  # the solver keeps the original bounds and maps them into the workspace
+            self._data = (
+                problem.lb.copy(),
+                problem.ub.copy(),
+                problem.lbA.copy(),
+                problem.ubA.copy(),
+            )
+            self._state = premap.MapState.allocate(n, m_red)
+            self._lam_x_out = np.zeros(n, dtype=dt)
+            self._lam_A_out = np.zeros(m, dtype=dt)
+            self._remap()
         if problem.H is not None:
             self._rho = self._proximal_weight()
-        self._max_iter = self._opts.iteration_limit(n, m, proximal=self._rho > 0.0)
+        self._max_iter = self._opts.iteration_limit(n, m_red, proximal=self._rho > 0.0)
 
     # ------------------------------------------------------------------ public
     @property
     def memory_footprint(self) -> int:
-        """Bytes held by the static workspace (known before solving, ROADMAP §5.1)."""
-        return self._w.total_bytes()
+        """Bytes held by the static workspace (known before solving, ROADMAP §5.1).
+
+        For a presolved problem this includes the buffers of the data map; the
+        :class:`~nppro.PresolvedProblem` itself is shared and not counted.
+        """
+        extra = 0
+        if self._pm is not None:
+            extra = premap.state_nbytes(self._n, self._m, self._w.lbA.size, self._dtype)
+        return self._w.total_bytes() + extra
 
     def update(
         self,
@@ -123,12 +151,18 @@ class Solver:
         is a warm start. ``H`` and ``A`` cannot change.
         """
         w, n, m, dt = self._w, self._n, self._m, self._dtype
-        for name, value, target, size in (
-            ("f", f, w.f, n),
-            ("lb", lb, w.lb, n),
-            ("ub", ub, w.ub, n),
-            ("lbA", lbA, w.lbA, m),
-            ("ubA", ubA, w.ubA, m),
+        if self._pm is None:
+            targets = {"f": w.f, "lb": w.lb, "ub": w.ub, "lbA": w.lbA, "ubA": w.ubA}
+        else:  # bounds are kept at the size of the original problem
+            targets = {"f": w.f, "lb": self._data[0], "ub": self._data[1]}
+            targets |= {"lbA": self._data[2], "ubA": self._data[3]}
+        remap = False
+        for name, value, size in (
+            ("f", f, n),
+            ("lb", lb, n),
+            ("ub", ub, n),
+            ("lbA", lbA, m),
+            ("ubA", ubA, m),
         ):
             if value is None:
                 continue
@@ -141,7 +175,10 @@ class Solver:
                 raise ValueError("f must be finite")
             if np.any(np.isnan(arr)):
                 raise ValueError(f"{name} must not contain NaN")
-            target[:size] = arr
+            targets[name][:size] = arr
+            remap = remap or name != "f"
+        if remap and self._pm is not None:
+            self._remap()
         return self
 
     def solve(self, x0: ArrayLike | None = None) -> Result:
@@ -163,6 +200,8 @@ class Solver:
             if start.shape != (n,) or not np.all(np.isfinite(start)):
                 raise ValueError(f"x0 must be a finite array of shape ({n},)")
             w.x[:n] = start
+        if self._outcome[0] != premap.OK:
+            return self._infeasible_data(perf_counter() - t0)
         o = self._opts
         code = core.solve(
             self._H, self._H0, w, self._rho, self._tau, self._tol_p, self._tol_d,
@@ -171,6 +210,48 @@ class Solver:
         return self._result(code, perf_counter() - t0)
 
     # ------------------------------------------------------------------ internals
+    def _remap(self) -> None:
+        """Map the original bounds into the workspace (O(n + m), no allocation)."""
+        assert self._pm is not None
+        w, n = self._w, self._n
+        lb, ub, lbA, ubA = self._data
+        self._outcome = premap.apply(
+            self._pm, self._state, lb, ub, lbA, ubA, w.lb[:n], w.ub[:n], w.lbA, w.ubA, self._tol_p
+        )
+
+    def _infeasible_data(self, seconds: float) -> Result:
+        """Return the result for bounds the data map found contradictory (no engine run)."""
+        assert self._pm is not None
+        n, w = self._n, self._w
+        outcome, index = self._outcome
+        self._lam_x_out[:] = 0.0
+        self._lam_A_out[:] = 0.0
+        self._ws_out[:] = 0
+        proved = premap.farkas(
+            self._pm, self._state, self._data[2], outcome, index, n, self._cert_out
+        )
+        message = (
+            "the affine constraints admit no point"
+            if proved
+            else "the bounds are inconsistent (lb > ub or lbA > ubA)"
+        )
+        return Result(
+            status=Status.INFEASIBLE,
+            x=_readonly(w.x[:n]),
+            lam_x=_readonly(self._lam_x_out),
+            lam_A=_readonly(self._lam_A_out),
+            obj=math.inf,
+            iterations=0,
+            outer_iterations=0,
+            updates=0,
+            refactorizations=0,
+            phase1_iterations=0,
+            working_set=_readonly(self._ws_out),
+            certificate=_readonly(self._cert_out) if proved else None,
+            solve_time=seconds,
+            message=message,
+        )
+
     def _proximal_weight(self) -> float:
         """Return 0 if ``H ⪰ ρ/100·I`` (solved directly), ``ρ`` if ``H ⪰ −ρI``, else raise.
 
@@ -202,21 +283,24 @@ class Solver:
         )
         if status is Status.INFEASIBLE and not has_cert:
             message = "the bounds are inconsistent (lb > ub or lbA > ubA)"
-        self._ws_out[:n] = w.ws[:n]
-        self._ws_out[n:] = w.ws[n + 1 :]
-        certificate = None
-        if has_cert or (status is Status.OPTIMAL):
-            self._cert_out[:n] = w.cert[:n]
-            self._cert_out[n:] = w.cert[n + 1 :]
-            certificate = _readonly(self._cert_out)
+        wants_cert = has_cert or status is Status.OPTIMAL
+        if self._pm is None:
+            self._ws_out[:n] = w.ws[:n]
+            self._ws_out[n:] = w.ws[n + 1 :]
+            if wants_cert:
+                self._cert_out[:n] = w.cert[:n]
+                self._cert_out[n:] = w.cert[n + 1 :]
+        else:
+            self._postsolve(status, wants_cert)
+        certificate = _readonly(self._cert_out) if wants_cert else None
         phase1 = int(w.cnt[PHASE1_ITER])
         if status is Status.INFEASIBLE and phase1 > 0:
             w.cnt[ITER] = 0
         return Result(
             status=status,
             x=_readonly(w.x[:n]),
-            lam_x=_readonly(w.lam_x),
-            lam_A=_readonly(w.lam_A),
+            lam_x=_readonly(self._lam_x_out),
+            lam_A=_readonly(self._lam_A_out),
             obj=self._objective(status),
             iterations=int(w.cnt[ITER]),
             outer_iterations=int(w.cnt[OUTER_ITER]),
@@ -228,6 +312,22 @@ class Solver:
             solve_time=seconds,
             message=message,
         )
+
+    def _postsolve(self, status: Status, wants_cert: bool) -> None:
+        """Map multipliers, working set and certificate back to the original problem."""
+        assert self._pm is not None
+        pm, ms, w, n = self._pm, self._state, self._w, self._n
+        lb, ub, lbA, ubA = self._data
+        premap.postsolve_ws(pm, ms, lb, ub, lbA, ubA, w.ws, n + 1, self._ws_out)
+        premap.postsolve_dual(pm, ms, w.lam_x, w.lam_A, self._lam_x_out, self._lam_A_out)
+        if not wants_cert:
+            return
+        z, y = w.cert[:n], w.cert[n + 1 :]
+        out_z, out_y = self._cert_out[:n], self._cert_out[n:]
+        if status is Status.UNBOUNDED:
+            premap.postsolve_ray(pm, z, y, out_z, out_y)
+        else:
+            premap.postsolve_dual(pm, ms, z, y, out_z, out_y)
 
     def _objective(self, status: Status) -> float:
         if status is Status.INFEASIBLE:
@@ -258,9 +358,10 @@ def solve_qp(
     *,
     x0: ArrayLike | None = None,
     options: Options | None = None,
+    presolve: bool = False,
     dtype: DType = np.float64,
 ) -> Result:
-    """Solve ``min ½ xᵀHx + fᵀx  s.t.  lb ≤ x ≤ ub,  lbA ≤ A x ≤ ubA`` with ``H ≻ 0``.
+    """Solve ``min ½ xᵀHx + fᵀx  s.t.  lb ≤ x ≤ ub,  lbA ≤ A x ≤ ubA`` with ``H ⪰ 0``.
 
     Parameters
     ----------
@@ -275,6 +376,10 @@ def solve_qp(
         it violates the affine constraints, a Phase I finds a feasible start.
     options
         :class:`~nppro.Options`.
+    presolve
+        Reduce the rows of ``A`` first (:func:`nppro.presolve`, all reductions). The result
+        still refers to the original problem. For repeated solves call
+        :func:`nppro.presolve` once and use :class:`~nppro.Solver`.
     dtype
         ``numpy.float64`` (default) or ``numpy.float32``.
 
@@ -301,7 +406,7 @@ def solve_qp(
     ('OPTIMAL', [0.5, 0.5])
     """
     problem = Problem(H, f, A, lb, ub, lbA, ubA, dtype=dtype)
-    return Solver(problem, options).solve(x0).copy()
+    return Solver(_presolve(problem) if presolve else problem, options).solve(x0).copy()
 
 
 def solve_lp(
@@ -314,6 +419,7 @@ def solve_lp(
     *,
     x0: ArrayLike | None = None,
     options: Options | None = None,
+    presolve: bool = False,
     dtype: DType = np.float64,
 ) -> Result:
     """Solve the linear program ``min fᵀx  s.t.  lb ≤ x ≤ ub,  lbA ≤ A x ≤ ubA``.
@@ -329,4 +435,4 @@ def solve_lp(
     ('OPTIMAL', [3.0, 0.0])
     """
     problem = Problem(None, f, A, lb, ub, lbA, ubA, dtype=dtype)
-    return Solver(problem, options).solve(x0).copy()
+    return Solver(_presolve(problem) if presolve else problem, options).solve(x0).copy()

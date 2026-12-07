@@ -1,0 +1,435 @@
+"""Presolve as a separate, explicit step (ROADMAP D11, M6).
+
+:func:`presolve` analyses the structure of ``A`` once and returns a
+:class:`PresolvedProblem`, which :class:`~nppro.Solver` accepts in place of a
+:class:`~nppro.Problem`. The solver itself never presolves. At solve time only an
+``O(n + m)`` allocation-free data map runs (new bounds in, multipliers and
+certificates out, :mod:`nppro._core.premap`), so the cost of the analysis stays out
+of the solve call and can even be paid offline (:meth:`PresolvedProblem.save`).
+
+Variables are never removed, so ``x`` keeps its size and meaning. Only rows of ``A``
+disappear or merge:
+
+* an *empty* row (no non-zero) is checked against ``lbA ≤ 0 ≤ ubA`` and dropped;
+* a *singleton* row ``a·x_k`` is merged into the box bounds of ``x_k``;
+* *parallel* rows (multiples of one another) share one row of the reduced ``A``
+  whose bounds are the intersection of the scaled bounds of its members;
+* every remaining row is *normalized* to unit length.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from nppro._core import premap
+from nppro._core.premap import EMPTY, KEPT, SINGLE, MapState, PresolveMap
+from nppro._typing import DType, FloatArray
+from nppro.problem import Problem
+from nppro.result import Status
+
+if TYPE_CHECKING:
+    from os import PathLike
+
+__all__ = ["PresolveOptions", "PresolveStats", "PresolvedProblem", "presolve"]
+
+_FORMAT = 1
+_PROBE_SEED = 0x9E3779B9
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PresolveOptions:
+    """Switches of the reductions done by :func:`presolve`.
+
+    Parameters
+    ----------
+    empty_rows : bool
+        Drop rows without non-zero entries (checked against ``lbA ≤ 0 ≤ ubA`` per solve).
+    singleton_rows : bool
+        Turn rows with one non-zero entry into bounds on the variable.
+    normalize_rows : bool
+        Scale every kept row of ``A`` to unit Euclidean length.
+    parallel_rows : bool
+        Merge rows that are multiples of each other into one row with the intersection
+        of their bounds. Crossing bounds are reported as ``INFEASIBLE`` with a Farkas
+        certificate over two rows; equal bounds make an equality.
+    parallel_tol : float or None
+        Largest entrywise difference of two unit row directions that still counts as
+        parallel. ``None`` chooses ``64·eps`` of the problem's dtype.
+
+    Raises
+    ------
+    ValueError
+        If ``parallel_tol`` is not positive.
+
+    Examples
+    --------
+    >>> PresolveOptions(parallel_rows=False).parallel_rows
+    False
+    """
+
+    empty_rows: bool = True
+    singleton_rows: bool = True
+    normalize_rows: bool = True
+    parallel_rows: bool = True
+    parallel_tol: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.parallel_tol is not None and not self.parallel_tol > 0.0:
+            raise ValueError(f"parallel_tol must be positive, got {self.parallel_tol!r}")
+
+    def direction_tolerance(self, dtype: DType) -> float:
+        """Return the effective ``parallel_tol`` for ``dtype``."""
+        if self.parallel_tol is not None:
+            return self.parallel_tol
+        return 64.0 * float(np.finfo(dtype).eps)
+
+
+@dataclass(frozen=True, slots=True)
+class PresolveStats:
+    """What :func:`presolve` did.
+
+    Attributes
+    ----------
+    rows : int
+        Rows of the original ``A``.
+    empty : int
+        Rows without non-zero entries.
+    singleton : int
+        Rows turned into variable bounds.
+    merged : int
+        Rows merged into a parallel row (all but one row of each group).
+    reduced_rows : int
+        Rows of the reduced ``A``.
+    """
+
+    rows: int
+    empty: int
+    singleton: int
+    merged: int
+    reduced_rows: int
+
+
+class PresolvedProblem:
+    """A problem whose rows of ``A`` were reduced once, ready for :class:`~nppro.Solver`.
+
+    Created by :func:`presolve` or :meth:`load`; immutable. It keeps the *original* bounds
+    (the solver starts from them and :meth:`Solver.update <nppro.Solver.update>` takes
+    original-size data), the reduced matrix and the :class:`~nppro._core.premap.PresolveMap`
+    that relates the two. Solutions, multipliers and certificates always refer to the
+    original problem.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from nppro import Problem, presolve
+    >>> A = [[1.0, 0.0], [1.0, 1.0], [2.0, 2.0]]
+    >>> p = Problem(np.eye(2), [-1.0, -1.0], A=A, ubA=[0.5, 1.0, 4.0])
+    >>> pre = presolve(p)
+    >>> pre.m, pre.m_reduced
+    (3, 1)
+    """
+
+    __slots__ = (
+        "A_reduced", "H", "_reduced", "dtype", "f", "lb", "lbA", "map", "stats", "ub", "ubA",
+    )  # fmt: skip
+
+    H: FloatArray | None
+    f: FloatArray
+    lb: FloatArray
+    ub: FloatArray
+    lbA: FloatArray
+    ubA: FloatArray
+    A_reduced: FloatArray
+    map: PresolveMap
+    stats: PresolveStats
+    dtype: DType
+
+    def __init__(
+        self,
+        H: FloatArray | None,
+        f: FloatArray,
+        lb: FloatArray,
+        ub: FloatArray,
+        lbA: FloatArray,
+        ubA: FloatArray,
+        A_reduced: FloatArray,
+        pmap: PresolveMap,
+        stats: PresolveStats,
+    ) -> None:
+        self.dtype = f.dtype.type
+        self.H, self.f, self.lb, self.ub = H, f, lb, ub
+        self.lbA, self.ubA, self.A_reduced = lbA, ubA, A_reduced
+        self.map, self.stats = pmap, stats
+        self._reduced: Problem | None = None
+        for a in (H, f, lb, ub, lbA, ubA, A_reduced, *pmap):
+            if a is not None:
+                a.flags.writeable = False
+
+    # ------------------------------------------------------------------ properties
+    @property
+    def n(self) -> int:
+        """Number of variables (unchanged by presolve)."""
+        return int(self.f.size)
+
+    @property
+    def m(self) -> int:
+        """Rows of the original ``A``."""
+        return int(self.lbA.size)
+
+    @property
+    def m_reduced(self) -> int:
+        """Rows of the reduced ``A``."""
+        return int(self.A_reduced.shape[0])
+
+    @property
+    def is_lp(self) -> bool:
+        """``True`` if the problem has no quadratic term."""
+        return self.H is None
+
+    @property
+    def nbytes(self) -> int:
+        """Bytes held by the arrays of this object."""
+        arrays = (self.H, self.f, self.lb, self.ub, self.lbA, self.ubA, self.A_reduced, *self.map)
+        return sum(int(a.nbytes) for a in arrays if a is not None)
+
+    @property
+    def status(self) -> Status | None:
+        """``Status.INFEASIBLE`` if the stored bounds conflict (the reductions alone prove it).
+
+        ``None`` otherwise: the problem may still turn out infeasible in the solver.
+        """
+        return None if self._data_map()[0] == premap.OK else Status.INFEASIBLE
+
+    @property
+    def reduced(self) -> Problem:
+        """The reduced problem (same ``H``, ``f``, reduced rows, merged bounds).
+
+        Raises
+        ------
+        ValueError
+            If :attr:`status` is ``INFEASIBLE``: there is no reduced problem.
+        """
+        if self._reduced is None:
+            outcome, _, lb, ub, lbA, ubA = self._data_map()
+            if outcome != premap.OK:
+                raise ValueError("the presolved problem is infeasible; it has no reduced problem")
+            self._reduced = Problem(
+                self.H, self.f, self.A_reduced, lb, ub, lbA, ubA, dtype=self.dtype
+            )
+        return self._reduced
+
+    def __repr__(self) -> str:
+        kind = "LP" if self.is_lp else "QP"
+        s = self.stats
+        return (
+            f"PresolvedProblem({kind}, n={self.n}, m={s.rows} -> {s.reduced_rows}, "
+            f"empty={s.empty}, singleton={s.singleton}, merged={s.merged}, "
+            f"dtype={self.dtype.__name__})"
+        )
+
+    # ------------------------------------------------------------------ persistence
+    def save(self, path: str | PathLike[str]) -> None:
+        """Write the presolved problem to an ``.npz`` file (read back by :meth:`load`)."""
+        arrays: dict[str, Any] = {
+            "format": np.array(_FORMAT),
+            "f": self.f, "lb": self.lb, "ub": self.ub, "lbA": self.lbA, "ubA": self.ubA,
+            "A_reduced": self.A_reduced,
+            "kind": self.map.kind, "target": self.map.target, "scale": self.map.scale,
+            "stats": np.array(
+                [self.stats.rows, self.stats.empty, self.stats.singleton, self.stats.merged]
+            ),
+        }  # fmt: skip
+        if self.H is not None:
+            arrays["H"] = self.H
+        with Path(path).open("wb") as fh:
+            np.savez_compressed(fh, **arrays)
+
+    @classmethod
+    def load(cls, path: str | PathLike[str]) -> PresolvedProblem:
+        """Read a problem written by :meth:`save`.
+
+        Raises
+        ------
+        ValueError
+            If the file was not written by :meth:`save` or by another format version.
+        """
+        with np.load(Path(path), allow_pickle=False) as data:
+            if "format" not in data or int(data["format"]) != _FORMAT:
+                raise ValueError(f"{path!s} is not a presolved problem of format {_FORMAT}")
+            arrays = {k: np.array(data[k]) for k in data.files}
+        rows, empty, singleton, merged = (int(v) for v in arrays["stats"])
+        reduced_rows = int(arrays["A_reduced"].shape[0])
+        return cls(
+            arrays.get("H"), arrays["f"], arrays["lb"], arrays["ub"], arrays["lbA"], arrays["ubA"],
+            arrays["A_reduced"],
+            PresolveMap(arrays["kind"], arrays["target"], arrays["scale"]),
+            PresolveStats(rows, empty, singleton, merged, reduced_rows),
+        )  # fmt: skip
+
+    # ------------------------------------------------------------------ internals
+    def _data_map(self) -> tuple[int, int, FloatArray, FloatArray, FloatArray, FloatArray]:
+        """Run the data map once on the stored bounds: ``(outcome, index, lb, ub, lbA, ubA)``."""
+        n, mr, dt = self.n, self.m_reduced, self.dtype
+        lb, ub = np.empty(n, dtype=dt), np.empty(n, dtype=dt)
+        lbA, ubA = np.empty(mr, dtype=dt), np.empty(mr, dtype=dt)
+        tol = float(np.sqrt(np.finfo(dt).eps))
+        outcome, index = premap.apply(
+            self.map, MapState.allocate(n, mr), self.lb.copy(), self.ub.copy(),
+            self.lbA.copy(), self.ubA.copy(), lb, ub, lbA, ubA, tol,
+        )  # fmt: skip
+        return outcome, index, lb, ub, lbA, ubA
+
+
+def presolve(problem: Problem, options: PresolveOptions | None = None) -> PresolvedProblem:
+    """Analyse the structure of ``A`` and return a problem for :class:`~nppro.Solver`.
+
+    This is the only place where ``A`` is inspected as a whole; the solver afterwards
+    maps new bounds through the result in ``O(n + m)`` and never allocates.
+
+    Parameters
+    ----------
+    problem : Problem
+        The problem to reduce.
+    options : PresolveOptions, optional
+        Which reductions to apply (all by default).
+
+    Returns
+    -------
+    PresolvedProblem
+        Pass it to :class:`~nppro.Solver`. Its ``stats`` say what was reduced.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from nppro import Problem, Solver, presolve
+    >>> A = [[1.0, 0.0], [1.0, 1.0], [2.0, 2.0]]
+    >>> p = Problem(np.eye(2), [-1.0, -1.0], A=A, ubA=[0.5, 1.0, 4.0])
+    >>> pre = presolve(p)
+    >>> pre.stats.singleton, pre.stats.merged
+    (1, 1)
+    >>> np.round(Solver(pre).solve().x, 6).tolist()
+    [0.5, 0.5]
+    """
+    opts = options or PresolveOptions()
+    m, dt = problem.m, problem.dtype
+    A = np.asarray(problem.A, dtype=np.float64)
+
+    kind = np.full(m, KEPT, dtype=np.int8)
+    target = np.zeros(m, dtype=np.int32)
+    scale = np.ones(m, dtype=np.float64)
+
+    nonzero = A != 0.0
+    count = nonzero.sum(axis=1)
+    if opts.empty_rows:
+        kind[count == 0] = EMPTY
+    if opts.singleton_rows:
+        single = np.flatnonzero((count == 1) & (kind == KEPT))
+        kind[single] = SINGLE
+        cols = nonzero[single].argmax(axis=1)
+        target[single] = cols
+        scale[single] = A[single, cols]
+
+    kept = np.flatnonzero(kind == KEPT)
+    rows, scales, groups = _group_rows(A[kept], opts, dt)
+    target[kept] = groups
+    scale[kept] = scales
+
+    stats = PresolveStats(
+        rows=m,
+        empty=int(np.sum(kind == EMPTY)),
+        singleton=int(np.sum(kind == SINGLE)),
+        merged=int(kept.size - rows.shape[0]),
+        reduced_rows=int(rows.shape[0]),
+    )
+    return PresolvedProblem(
+        None if problem.H is None else problem.H.copy(),
+        problem.f.copy(), problem.lb.copy(), problem.ub.copy(),
+        problem.lbA.copy(), problem.ubA.copy(),
+        np.ascontiguousarray(rows, dtype=dt),
+        PresolveMap(kind, target, scale.astype(dt)),
+        stats,
+    )  # fmt: skip
+
+
+# ---------------------------------------------------------------------- internals
+def _group_rows(
+    rows: FloatArray, opts: PresolveOptions, dtype: DType
+) -> tuple[FloatArray, FloatArray, np.ndarray[Any, np.dtype[np.int32]]]:
+    """Normalize and group the rows that stay. Returns ``(reduced rows, scales, group)``.
+
+    Row ``i`` equals ``scales[i] · reduced[group[i]]`` up to ``parallel_tol`` (relative).
+    """
+    count = rows.shape[0]
+    group = np.arange(count, dtype=np.int32)
+    scales = np.ones(count, dtype=np.float64)
+    if count == 0:
+        return rows.reshape(0, rows.shape[1]), scales, group
+    if not (opts.parallel_rows or opts.normalize_rows):
+        return rows, scales, group
+
+    # unit directions with a sign fixed by the largest entry: A_i = scales_i · direction_i
+    peak = np.abs(rows).max(axis=1)
+    safe = np.where(peak > 0.0, peak, 1.0)  # a zero row (empty_rows off) keeps scale 1
+    shaped = rows / safe[:, None]  # entries in [-1, 1]: no overflow in the norm
+    norms = np.where(peak > 0.0, safe * np.linalg.norm(shaped, axis=1), 1.0)
+    sign = np.sign(rows[np.arange(count), np.abs(rows).argmax(axis=1)])
+    sign[sign == 0.0] = 1.0
+    direction = rows / (sign * norms)[:, None]
+    scales = sign * norms
+
+    if opts.parallel_rows:
+        group = _parallel_groups(direction, opts.direction_tolerance(dtype))
+    firsts = np.unique(group)  # one representative per group (the lowest row index)
+    remap = np.empty(count, dtype=np.int32)
+    remap[firsts] = np.arange(firsts.size, dtype=np.int32)
+    reduced_group = remap[group]
+
+    if opts.normalize_rows:
+        return direction[firsts], scales, reduced_group
+    # keep the original representative; every row is a multiple of it
+    return rows[firsts], scales / scales[group], reduced_group
+
+
+def _parallel_groups(direction: FloatArray, tol: float) -> np.ndarray[Any, np.dtype[np.int32]]:
+    """Group rows whose directions agree within ``tol``; return each row's representative.
+
+    Rows are sorted by their projection on a fixed random vector. Parallel rows have the
+    same projection, so candidates are neighbours in the order, and each one is then verified
+    entrywise. The grouping can miss parallel rows (never the reverse), which only costs
+    the reduction.
+    """
+    count, n = direction.shape
+    group = np.arange(count, dtype=np.int32)
+    if count < 2:
+        return group
+    probe = np.random.default_rng(_PROBE_SEED).standard_normal(n)
+    key = direction @ probe
+    order = np.argsort(key, kind="stable")
+    window = tol * float(np.abs(probe).sum())
+    start = 0
+    while start < count:
+        end = start + 1
+        while end < count and key[order[end]] - key[order[end - 1]] <= window:
+            end += 1
+        if end - start > 1:
+            _verify_cluster(direction, order[start:end], group, tol)
+        start = end
+    return group
+
+
+def _verify_cluster(
+    direction: FloatArray, members: np.ndarray[Any, np.dtype[np.intp]], group: Any, tol: float
+) -> None:
+    """Assign each member the first earlier member (by row index) it is parallel to."""
+    reps: list[int] = []
+    for i in sorted(int(v) for v in members):
+        for r in reps:
+            if float(np.max(np.abs(direction[i] - direction[r]))) <= tol:
+                group[i] = r
+                break
+        else:
+            reps.append(i)

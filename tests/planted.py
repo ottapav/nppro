@@ -82,6 +82,116 @@ def add_redundant_rows(
     )  # fmt: skip
 
 
+def add_reducible_rows(
+    problem: Problem,
+    planted: PlantedSolution,
+    rng: np.random.Generator,
+    *,
+    empty: int = 2,
+    singleton: int = 3,
+    parallel: int = 3,
+) -> tuple[Problem, PlantedSolution]:
+    """Insert rows that presolve reduces; the planted solution stays optimal.
+
+    ``empty`` zero rows, ``singleton`` rows ``a·x_k`` and ``parallel`` multiples (of either
+    sign) of rows already present, all satisfied at the planted solution with zero multiplier
+    (a copy of an active row is active too). The rows end up in random order.
+    """
+    n = problem.n
+    xs = np.asarray(planted.x, dtype=float)
+    blocks = [np.asarray(problem.A, dtype=float)]
+    lows, highs = [np.asarray(problem.lbA, float)], [np.asarray(problem.ubA, float)]
+
+    def push(row: Any, lo: float, hi: float) -> None:
+        blocks.append(np.asarray(row, dtype=float)[None, :])
+        lows.append(np.array([lo]))
+        highs.append(np.array([hi]))
+
+    for _ in range(empty):
+        push(
+            np.zeros(n),
+            -float(rng.choice([0.0, 1.0, np.inf])),
+            float(rng.choice([0.0, 1.0, np.inf])),
+        )
+    for _ in range(singleton):
+        k = int(rng.integers(n))
+        a = float(rng.choice([-1.0, 1.0]) * rng.uniform(0.3, 3.0))
+        row = np.zeros(n)
+        row[k] = a
+        act = a * xs[k]
+        push(row, act - (rng.uniform(0.1, 1.0) if rng.random() < 0.6 else np.inf),
+             act + (rng.uniform(0.1, 1.0) if rng.random() < 0.6 else np.inf))  # fmt: skip
+    for _ in range(parallel):
+        pool = np.vstack(blocks)
+        lo_all, hi_all = np.concatenate(lows), np.concatenate(highs)
+        j = int(rng.integers(pool.shape[0]))
+        c = float(rng.choice([-1.0, 1.0]) * rng.choice([0.3, 1.0, 2.5, 40.0]))
+        lo, hi = (c * lo_all[j], c * hi_all[j]) if c > 0 else (c * hi_all[j], c * lo_all[j])
+        if rng.random() < 0.5:  # a looser copy
+            lo, hi = lo - 0.3 * abs(c), hi + 0.3 * abs(c)
+        push(c * pool[j], lo, hi)
+
+    A, lo, hi = np.vstack(blocks), np.concatenate(lows), np.concatenate(highs)
+    lam_A = np.concatenate([planted.lam_A, np.zeros(A.shape[0] - problem.m)])
+    order = rng.permutation(A.shape[0])
+    out = Problem(
+        problem.H, problem.f, A[order], problem.lb, problem.ub, lo[order], hi[order],
+        dtype=problem.dtype,
+    )  # fmt: skip
+    return out, PlantedSolution(
+        x=planted.x, lam_x=planted.lam_x, lam_A=lam_A[order].astype(problem.dtype), obj=planted.obj
+    )
+
+
+def move_bounds_to_rows(
+    problem: Problem, planted: PlantedSolution, rng: np.random.Generator, fraction: float
+) -> tuple[Problem, PlantedSolution]:
+    """Turn finite box bounds into singleton rows ``a·x_k ≤ a·ub_k`` (the same constraint).
+
+    Each finite bound moves with probability ``fraction``, with a random scale ``a`` of either
+    sign. A multiplier on a moved bound moves with it (divided by ``a``), so the planted
+    point is still a KKT point and the rows are the *binding* constraints.
+    """
+    n = problem.n
+    lb, ub = np.asarray(problem.lb, float).copy(), np.asarray(problem.ub, float).copy()
+    lam_x = np.asarray(planted.lam_x, float).copy()
+    rows, lows, highs, lams = [], [], [], []
+    for k in range(n):
+        for upper in (True, False):
+            bound = ub[k] if upper else lb[k]
+            if not np.isfinite(bound) or rng.random() >= fraction:
+                continue
+            a = float(rng.choice([-1.0, 1.0]) * rng.uniform(0.3, 3.0))
+            row = np.zeros(n)
+            row[k] = a
+            at_most = (a > 0) == upper  # the row bounds a·x from above
+            rows.append(row)
+            lows.append(-np.inf if at_most else a * bound)
+            highs.append(a * bound if at_most else np.inf)
+            moves = lam_x[k] > 0 if upper else lam_x[k] < 0
+            lams.append(lam_x[k] / a if moves else 0.0)
+            if moves:
+                lam_x[k] = 0.0
+            if upper:
+                ub[k] = np.inf
+            else:
+                lb[k] = -np.inf
+    A = np.vstack([np.asarray(problem.A, float), *rows]) if rows else np.asarray(problem.A, float)
+    lo = np.concatenate([problem.lbA, lows])
+    hi = np.concatenate([problem.ubA, highs])
+    lam_A = np.concatenate([planted.lam_A, lams])
+    order = rng.permutation(A.shape[0])
+    out = Problem(
+        problem.H, problem.f, A[order], lb, ub, lo[order], hi[order], dtype=problem.dtype
+    )  # fmt: skip
+    return out, PlantedSolution(
+        x=planted.x,
+        lam_x=lam_x.astype(problem.dtype),
+        lam_A=lam_A[order].astype(problem.dtype),
+        obj=planted.obj,
+    )
+
+
 def integer_lp(seed: int) -> Problem:
     """Degenerate LP with small integer data: many tied vertices, a cycling trap.
 
