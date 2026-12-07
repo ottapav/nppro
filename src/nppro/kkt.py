@@ -1,0 +1,144 @@
+"""KKT residuals – the independent optimality oracle.
+
+For problem (3.1) and the multiplier convention of :class:`nppro.Result`,
+a point ``(x, lam_x, lam_A)`` is optimal iff (thesis eq. 3.11):
+
+* primal feasibility: ``lb ≤ x ≤ ub`` and ``lbA ≤ A x ≤ ubA``;
+* stationarity: ``H x + f + lam_x + Aᵀ lam_A = 0``;
+* dual sign: positive multipliers only on finite upper bounds, negative
+  multipliers only on finite lower bounds;
+* complementarity: a non-zero multiplier only on an active bound.
+
+The oracle is deliberately written without sharing any code with the solver.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from nppro._typing import FloatArray
+from nppro.problem import Problem
+
+__all__ = ["KKTResiduals", "kkt_residuals"]
+
+
+@dataclass(frozen=True, slots=True)
+class KKTResiduals:
+    """Infinity-norm KKT residuals.
+
+    Attributes
+    ----------
+    primal : float
+        Largest bound violation of ``x`` and ``A x``.
+    stationarity : float
+        ``‖H x + f + lam_x + Aᵀ lam_A‖∞``.
+    dual_sign : float
+        Largest multiplier with a wrong sign, or on an infinite bound.
+    complementarity : float
+        Largest ``|multiplier| · distance-to-its-bound``.
+    """
+
+    primal: float
+    stationarity: float
+    dual_sign: float
+    complementarity: float
+
+    @property
+    def max(self) -> float:
+        """Largest of the four residuals."""
+        return max(self.primal, self.stationarity, self.dual_sign, self.complementarity)
+
+    def is_optimal(self, tol: float) -> bool:
+        """Return ``True`` if every residual is at most ``tol``."""
+        return self.max <= tol
+
+
+def kkt_residuals(
+    problem: Problem, x: ArrayLike, lam_x: ArrayLike, lam_A: ArrayLike | None = None
+) -> KKTResiduals:
+    """Compute the KKT residuals of a candidate primal–dual point.
+
+    Parameters
+    ----------
+    problem : Problem
+        The problem.
+    x : array_like of shape (n,)
+        Primal point.
+    lam_x : array_like of shape (n,)
+        Box multipliers.
+    lam_A : array_like of shape (m,), optional
+        Affine multipliers. May be omitted when ``m == 0``.
+
+    Returns
+    -------
+    KKTResiduals
+        The residuals, computed in float64 regardless of ``problem.dtype``.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> p = Problem([[1.0]], [-1.0], ub=0.5)   # min ½x² − x  s.t. x ≤ 0.5
+    >>> kkt_residuals(p, [0.5], [0.5]).max
+    0.0
+    """
+    n, m = problem.n, problem.m
+    x_ = _vec(x, n, "x")
+    lx = _vec(lam_x, n, "lam_x")
+    la = np.zeros(m) if lam_A is None and m == 0 else _vec(lam_A, m, "lam_A")
+
+    A = problem.A.astype(np.float64)
+    y = A @ x_
+
+    primal = max(_violation(x_, problem.lb, problem.ub), _violation(y, problem.lbA, problem.ubA))
+
+    grad = problem.f.astype(np.float64) + lx + A.T @ la
+    if problem.H is not None:
+        grad += problem.H.astype(np.float64) @ x_
+    stationarity = _norm_inf(grad)
+
+    dual_sign = max(
+        _sign_violation(lx, problem.lb, problem.ub), _sign_violation(la, problem.lbA, problem.ubA)
+    )
+    complementarity = max(
+        _complementarity(x_, lx, problem.lb, problem.ub),
+        _complementarity(y, la, problem.lbA, problem.ubA),
+    )
+
+    return KKTResiduals(primal, stationarity, dual_sign, complementarity)
+
+
+# ---------------------------------------------------------------------- internals
+def _vec(value: ArrayLike | None, size: int, name: str) -> FloatArray:
+    arr = np.asarray(value, dtype=np.float64)
+    if arr.shape != (size,):
+        raise ValueError(f"{name} must have shape ({size},), got {arr.shape}")
+    return arr
+
+
+def _norm_inf(v: FloatArray) -> float:
+    return float(np.max(np.abs(v))) if v.size else 0.0
+
+
+def _violation(v: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
+    if v.size == 0:
+        return 0.0
+    return float(max(np.max(lo - v), np.max(v - hi), 0.0))
+
+
+def _sign_violation(lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
+    # Positive multipliers need a finite upper bound, negative ones a finite lower bound.
+    if lam.size == 0:
+        return 0.0
+    bad_pos = np.where(np.isfinite(hi), 0.0, np.maximum(lam, 0.0))
+    bad_neg = np.where(np.isfinite(lo), 0.0, np.maximum(-lam, 0.0))
+    return float(max(np.max(bad_pos), np.max(bad_neg)))
+
+
+def _complementarity(v: FloatArray, lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
+    if lam.size == 0:
+        return 0.0
+    with np.errstate(invalid="ignore"):
+        upper = np.where(np.isfinite(hi), np.maximum(lam, 0.0) * np.abs(hi - v), 0.0)
+        lower = np.where(np.isfinite(lo), np.maximum(-lam, 0.0) * np.abs(v - lo), 0.0)
+    return float(max(np.max(upper), np.max(lower)))
