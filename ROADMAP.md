@@ -26,7 +26,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | Requirement | How it is designed in | How it is checked |
 |---|---|---|
 | **Efficient** | One face factor serves every step of the method (§4); each active-set change is an O(n²) or cheaper update; JIT-compiled kernels work in place on the workspace | Benchmarks from M2 on (time, iterations, updates vs refactorizations) against quadprog, HiGHS and OSQP |
-| **Static memory** | All arrays are allocated once in `Solver` setup, sized by a closed-form footprint (§5); `solve()` allocates no arrays | A `tracemalloc` test checks that peak allocation in `solve()` stays below a constant independent of n |
+| **Static memory** | All arrays are allocated once in `Solver` setup, sized by a closed-form footprint (§5); `solve()` allocates no arrays | A test counts runtime allocations inside a compiled loop of operations (independent of the amount of work) and bounds the Python-side peak with `tracemalloc` |
 | **Reliable** | Never raises on numerical trouble: returns a `Status` and the best feasible iterate. Deterministic. Finite iteration cap. Dependent-row detection. Refactorization on drift. Stall fallback | Every `OPTIMAL` result in tests passes the KKT oracle; Hypothesis property tests; the update path is checked against a reference factor; coverage ≥ 90 % |
 | **Easy to use** | `solve_qp` / `solve_lp` one-liners; separate `presolve()` whose result goes straight into the solver; `Solver` for repeated (MPC) solves with warm start; documented multiplier signs; `qpsolvers` backend | Doctests; typed public API |
 | **Modular, maintainable, testable** | Layers with one-directional imports. One engine routine for QP, LP and Phase I. One factor class with five operations. Small kernel set reused by all operations | Unit tests per layer; `ruff` + `mypy --strict` in CI |
@@ -79,13 +79,13 @@ import nppro
 
 # once – at setup or offline (O(nnz), allocates)
 pre = nppro.presolve(problem, nppro.PresolveOptions())
-pre.status, pre.stats              # e.g. INFEASIBLE found statically; rows removed
-pre.save("mpc_problem.npz")        # optional: ship the presolved problem
+pre.status, pre.stats  # e.g. INFEASIBLE found statically; rows removed
+pre.save("mpc_problem.npz")  # optional: ship the presolved problem
 
 # setup – allocates the workspace for the reduced sizes
-solver = nppro.Solver(pre, nppro.Options())     # or Solver(problem): no presolve
-res = solver.solve()                            # result in ORIGINAL variables
-res = solver.update(f=f_k, lb=lb_k, ubA=ubA_k).solve()   # original-space data
+solver = nppro.Solver(pre, nppro.Options())  # or Solver(problem): no presolve
+res = solver.solve()  # result in ORIGINAL variables
+res = solver.update(f=f_k, lb=lb_k, ubA=ubA_k).solve()  # original-space data
 
 # one-shot convenience (setup and solve together; presolve is opt-in)
 res = nppro.solve_qp(H, f, A=A, lb=lb, ub=ub, lbA=lbA, ubA=ubA, presolve=False)
@@ -136,11 +136,11 @@ structural link the thesis exploits with its "reduction / augmentation" and
 | Operation | Method event | What happens | Cost |
 |---|---|---|---|
 | `solve(g_F)` | Newton direction, projected direction, multipliers | `w = R⁻ᵀ(−g_F)`; `R_SᵀR_S λ = Xᵀw`; `d = R⁻¹(w − Xλ)`; `(Hd)_F = −g_F − Āᵀλ` | O(n_F² + n_F k + k²) |
-| `fix_var(i)` | box constraint becomes active (step) | Delete column `p = pos[i]` of `R`. Givens rotations on rows `p…n_F−1` of `W` restore triangularity of `R` and transform `X` with them. The dropped last row `x_drop` of `X` gives the downdate `R_S ← downdate(R_S, x_drop)` | O((n_F−p)(n_F−p+k) + k²) |
+| `fix_var(i)` | box constraint becomes active (step) | Delete column `p = pos[i]` of `R` (the columns to its right shift left in **all** rows). Givens rotations on rows `p…n_F−1` of `W` restore triangularity of `R` and transform `X` with them. The dropped last row `x_drop` of `X` gives the downdate `R_S ← downdate(R_S, x_drop)`; if that fails the remaining rows became dependent (`BREAKDOWN`) | O(n_F² + (n_F−p)·k + k²) |
 | `free_var(i)` | box constraint released (proportioning) | Append at position n_F: `Rᵀu = H[F,i]`, `v = √(H_ii − uᵀu)`, new `X` row `x = (A[W_A,i] − Xᵀu)/v`, then `R_S ← update(R_S, x)` | O(n_F² + n_F k + k²) |
-| `add_row(j)` | affine constraint becomes active (step) | `z = R⁻ᵀ A[j,F]` becomes a new column of `X`; `R_S` is bordered: `R_Sᵀt = Xᵀz`, `ρ² = zᵀz − tᵀt`. If `ρ² ≤ τ_dep²·zᵀz` the row is **dependent**: mark it `DEPENDENT` and leave the factor unchanged | O(n_F² + n_F k + k²) |
+| `add_row(j)` | affine constraint becomes active (step) | `z = R⁻ᵀ A[j,F]` becomes a new column of `X`; `R_S` is bordered: `R_Sᵀt = Xᵀz`, `ρ² = zᵀz − tᵀt`. If `ρ² ≤ θ²·zᵀz` the row is **dependent** (threshold `θ²` in §7.5): the factor stays unchanged and the caller marks it `DEPENDENT` | O(n_F² + n_F k + k²) |
 | `remove_row(j)` | affine constraint released | Delete column `q` of `X` and of `R_S`; Givens restore `R_S` | O(n_F k + k²) |
-| `reset(ws)` | start, refactorization | In-place Cholesky of `H[F,F]` into `R`, then `X = R⁻ᵀĀᵀ` and `R_S = chol(XᵀX)` | O(n_F³/3 + n_F² k + n_F k² ) |
+| `reset(ws)` | start, refactorization | In-place Cholesky of `H[F,F] + ρI` into `R`, then the active rows are added one by one in index order (`X = R⁻ᵀĀᵀ`, `R_S` bordered), which also finds dependent rows | O(n_F³/3 + n_F² k + n_F k² ) |
 
 **Identity metric (LP mode, Phase I).** With `H = 0`, the factor runs with
 `R ≡ I` (not stored): `X = Āᵀ`, `fix_var` just drops row `p` of `X`,
@@ -189,12 +189,13 @@ there is no option for it.
 
 | Kernel | Used by |
 |---|---|
-| `trsv_upper(W, nF, x)` / `trsv_upper_T(...)` – in place on a strided block | `solve`, `free_var`, `add_row`, `R_S` solves |
-| `givens_rows(W, r, c0, c1)` – rotate rows r, r+1 over a column range | `fix_var` (R and X together), `remove_row` (R_S), `R_S` update |
-| `delete_column(T, p, n)` – shift columns left, then `givens_rows` sweep | `fix_var` (R), `remove_row` (X, R_S) |
-| `rank1_update(R_S, k, x)` / `rank1_downdate(...)` (LINPACK `dchud`/`dchdd` style, breakdown flag) | `free_var`, `fix_var` |
-| `cholesky_inplace(W, nF)` | `reset`, refactorization |
-| `gemv_block(...)` – `Xᵀw`, `Xλ`, `A[:,F] d` on index maps | `solve`, steps |
+| `trsv_upper(M, n, b)` / `trsv_upper_t(M, n, b)` – in place; `M` is `R` (a block of `W`) or `R_S` | `solve`, `free_var`, `add_row`, `R_S` solves |
+| `delete_col_triu(M, p, n)` – delete a column of an upper-triangular block, shifting columns left | `fix_var` (R), `remove_row` (R_S) |
+| `givens_sweep(M, p, rend, ncols, X, xc0, xc1)` – rotate rows `r, r+1` for `r = p…rend−1` to remove the sub-diagonal and apply the same rotation to a second block | `fix_var` (R and X together), `remove_row` (R_S) |
+| `chud(RS, K, v)` / `chdd(RS, K, x, c, s, tol²) → int` (LINPACK `dchud`/`dchdd` scheme, breakdown flag) | `free_var`, `fix_var` |
+| `chol_inplace(H, perm, nF, ρ, W) → int` | `reset` |
+| `gemv_xt` / `gemv_x` – `Xᵀw` and `Xλ` on the `X` block of `W` | `solve`, `add_row`, `free_var` |
+| `dep_tol2(RS, K, τ, eps)`, `eps_of(a)` – dependence threshold, machine epsilon | `add_row`, `fix_var` |
 
 All kernels use `@njit(cache=True)`, take buffers plus active sizes, and never
 allocate. The float32 and float64 specializations compile once per dtype.
@@ -231,19 +232,19 @@ Let `n' = n + 1` (one extra slot for the Phase I slack κ) and `p = min(m, n')`
 | `x, g, d, hd, w, tmp` | `6 × n'` | iterate, gradient, direction, `Hd`, solve work |
 | `xk, fk` | `2 × n'` | proximal centre and shifted objective `f − ρ·xk` (§6.6); `fk` also holds `e_κ` in Phase I |
 | `y, dy, r` | `3 × m` | `Ax`, `A d`, Phase I direction `r` |
-| `lam, t` | `2 × p` | multipliers on factor rows, solve work |
+| `lam, t, u, v` | `4 × p` | multipliers on factor rows; scratch for the rank-one up/downdates |
 | `lam_x, lam_A` | `n + m` | output multipliers |
 | `ws` | `n' + m` (int8) | working set |
-| `perm, pos, rows` | `2n' + p` (int32) | factor position ↔ variable, X column → row |
+| `perm, pos, rows, rpos` | `2n' + p + m` (int32) | factor position ↔ variable, X column ↔ row |
 
 ```
-bytes = s·(m n' + n'(n'+p) + p² + 11n' + 6m + 2p + n) + (n'+m) + 4(2n'+p) + 4·8
+bytes = s·(m n' + n'(n'+p) + p² + 11n' + 6m + 4p + n) + (n'+m) + 4(2n'+p+m) + 4·8
 ```
 
 For n = m = 1000: 32 MB in float64, 16 MB in float32. `H` is the one array
 that is not copied: the solver reads the problem's read-only array. The last
 term is the counter array `cnt` (8 × int32, §7.2). `Workspace.nbytes(n, m,
-dtype)` returns this before anything is allocated, and
+dtype)` returns this before anything is allocated (a test checks it equals the sum of the actual array sizes), and
 `Solver.memory_footprint` reports it after setup.
 
 ### 5.2 Rules
@@ -265,7 +266,7 @@ dtype)` returns this before anything is allocated, and
 - Warm start: `update()` never touches `H` or `A`, so the previous final face
   factor stays valid. The next solve starts with `face.transition(ws)` from
   it, which in MPC usually costs a few updates instead of a factorization.
-- Kernels are verified allocation-free in tests (`tracemalloc`, see §9).
+- Kernels are verified allocation-free in tests (NRT allocation counter and `tracemalloc`, see §9).
 
 ## 6. Algorithm specification
 
@@ -431,15 +432,17 @@ class Workspace(NamedTuple):       # Workspace.allocate(n, m, dtype); n' = n+1, 
     x, g, d, hd, w, tmp: (n',)     y, dy, r: (m,)
     xk, fk: (n',)                  # proximal centre, shifted objective
     W: (n', n'+p)                  # R = W[:nF, :nF],  X = W[:nF, n':n'+K]
-    RS: (p, p)                     lam, t: (p,)
+    RS: (p, p)                     lam, t, u, v: (p,)
     perm: int32 (n',)              # factor position → variable
     pos:  int32 (n',)              # variable → factor position, −1 if not free
     rows: int32 (p,)               # X column → affine row
+    rpos: int32 (m,)               # affine row → X column, −1 if not in the factor
     ws: int8 (n'+m)
     cnt: int32 (8)                 # NF, K, ITER, UPDATES, REFACTS, SINCE_REFACT, STALL, LAST
     lam_x: (n,)                    lam_A: (m,)
 ```
 
+`d, hd, w, tmp, lam, t, u, v` are indexed by factor position, not by variable.
 `H` (n × n, read-only, or a 0 × 0 array in the LP metric) is passed as a
 separate argument. `X` starts at the fixed column `n'`, so growing `R` never
 collides with it. `nF = cnt[NF]` and `K = cnt[K]` are the active sizes. All
@@ -451,46 +454,57 @@ All arrays are views, all sizes are passed in, and nothing is allocated.
 
 | Kernel | Effect |
 |---|---|
-| `trsv_upper(W, nF, b)` | `b ← R⁻¹ b` (dot form, along rows) |
-| `trsv_upper_T(W, nF, b)` | `b ← R⁻ᵀ b` (axpy form: after `b_i` is final, subtract `R[i, i+1:]·b_i` from the rest, so it also streams along rows) |
-| `gemv_Xt(W, nF, K, w, out)` / `gemv_X(W, nF, K, lam, out)` | `out = Xᵀw` / `out = Xλ` |
-| `chol_inplace(H, perm, nF, W) → int` | `R ← chol(H[F,F])`; returns `0` or the failing pivot + 1 |
-| `givens_sweep(W, r0, r1, c0, c1)` | rotate rows `r0…r1` to restore triangular form over columns `c0…c1` |
-| `delete_col(W, p, nF, c1)` | shift columns left from `p` in rows `p…nF−1` |
-| `chud(RS, K, v, tmp)` / `chdd(RS, K, v, tmp) → int` | rank-one update / downdate of `R_S`; downdate returns non-zero on breakdown |
+| `trsv_upper(M, n, b)` | `b ← M⁻¹ b` (dot form, along rows) |
+| `trsv_upper_t(M, n, b)` | `b ← M⁻ᵀ b` (axpy form: after `b_i` is final, subtract `M[i, i+1:]·b_i` from the rest, so it also streams along rows) |
+| `gemv_xt(W, nF, K, w, out)` / `gemv_x(W, nF, K, lam, out)` | `out = Xᵀw` / `out = Xλ` |
+| `chol_inplace(H, perm, nF, ρ, W) → int` | `R ← chol(H[F,F] + ρI)`; returns `0` or the failing pivot + 1 |
+| `delete_col_triu(M, p, n)` | delete column `p` of the upper-triangular `M[:n,:n]` in **all** rows |
+| `givens_sweep(M, p, rend, ncols, X, xc0, xc1)` | zero the sub-diagonal `(r+1, r)` for `r = p…rend−1`, rotating `X[:, xc0:xc1]` along |
+| `chud(RS, K, v)` | rank-one update (destroys `v`) |
+| `chdd(RS, K, x, c, s, tol²) → int` | rank-one downdate; returns `1` and leaves `RS` unchanged if `1 − ‖RS⁻ᵀx‖² ≤ tol²` |
 
 ### 7.4 Face operations – contracts
 
-Functions in `face.py`, all with the `Workspace` as the last mutable argument.
-Return codes: `OK = 0`, `DEPENDENT = 1`, `BREAKDOWN = 2`. A `BREAKDOWN` makes the
-engine call `reset`. If `reset` fails as well (the Cholesky of `H[F,F]` breaks in float32),
-the run ends with `NUMERICAL_ERROR`.
+Functions in `face.py`. `H` is passed first (a `0 × 0` array selects the identity
+metric), then `A`, then the workspace `w`. Return codes: `OK = 0`,
+`DEPENDENT = 1`, `BREAKDOWN = 2`, `INVALID = 3` (the request does not match the
+factor state, or κ is free with the `H` metric). A `BREAKDOWN` makes the engine
+call `reset`; if `reset` fails as well (the Cholesky of `H[F,F] + ρI` breaks, which can
+only happen through rounding), the run ends with `NUMERICAL_ERROR`.
+
+The four update operations change the factor only. The working set `ws` is the
+single source of truth for the wanted face: only `reset` and `transition` read
+it, and they write `DEPENDENT` into it. The engine updates `ws` itself.
 
 | Function | Reads | Writes |
 |---|---|---|
-| `reset(H, A, w) → code` | `ws` | `W`, `RS`, `perm`, `pos`, `rows`, `cnt` |
-| `solve(H, A, w)` | `g` (at free positions), `W`, `RS` | `d`, `hd`, `lam` |
-| `fix_var(w, i) → code` | `pos[i]` | `W`, `RS`, `perm`, `pos`, `cnt` |
-| `free_var(H, A, w, i) → code` | `H[F,i]`, `A[W_A,i]` | same, appended at position `nF` |
-| `add_row(A, w, j, τ_dep) → code` | `A[j,F]` | `W` (new X column), `RS`, `rows`, `cnt`; `DEPENDENT` leaves them unchanged |
-| `remove_row(w, j) → code` | `rows` | `W`, `RS`, `rows`, `cnt` |
-| `transition(H, A, w, target) → code` | `ws`, `target` | the factor for the face `target` |
+| `reset(H, A, w, ρ, τ) → code` | `ws` | `W`, `RS`, `perm`, `pos`, `rows`, `rpos`, `cnt`; `DEPENDENT` marks in `ws` |
+| `solve(H, A, w)` | `g` (by variable), `W`, `RS` | `d`, `hd`, `lam` (by factor position) |
+| `fix_var(H, w, i, τ) → code` | `pos[i]` | `W`, `RS`, `perm`, `pos`, `cnt`; `BREAKDOWN` if rows became dependent |
+| `free_var(H, A, w, i, ρ) → code` | `H[F,i]`, `A[rows,i]` | same, appended at position `nF`; `BREAKDOWN` on a non-positive pivot (factor unchanged) |
+| `add_row(H, A, w, j, τ) → code` | `A[j,F]` | `W` (new X column), `RS`, `rows`, `rpos`, `cnt`; `DEPENDENT` leaves them unchanged |
+| `remove_row(H, w, j) → code` | `rpos` | `W`, `RS`, `rows`, `rpos`, `cnt` |
+| `transition(H, A, w, ρ, τ) → code` | `ws` and the factor's own face | the factor for the face in `ws` |
 
 Functions that read `H` also take the scalar `ρ` and use `H + ρI`: it
 adds `ρ` to the diagonal in `chol_inplace` and to `H_ii` in `free_var`, so no
 shifted copy of `H` exists. `H.shape[0] == 0` selects the identity metric: `R ≡ I` is not stored and
 the `R`-related steps are skipped. This is the only metric switch.
 
-`transition` counts the changes `c` between the current face and the target. It
+`transition` counts the changes `c` between the factor's face and `ws`. It
 applies them one by one when `c ≤ max(1, (nF + K)/4)`, and calls `reset`
-otherwise (the initial rule, tuned in M7). Every change is a single call to
-the matching operation above, and `solve` is never re-run inside it.
+otherwise (the initial rule, tuned in M7). Changes are applied in the order rows out, variables fixed,
+variables freed, rows in, so dependency is judged on the final face. Every
+change is a single call to the matching operation above, and `solve` is never
+re-run inside it.
 
-**Reference oracle.** `ReferenceFace` offers the same operations on dense
-numpy arrays and rebuilds `chol(H[F,F])`, `X` and `R_S` from scratch after each one.
+**Reference oracle.** `ReferenceFace(H, A, ρ, τ)` offers the same operations on dense
+numpy arrays: it stores only the face and solves the KKT system from scratch on every `solve`.
 The tests drive both with one random operation sequence and compare what the
 engine can observe, namely `d`, `hd`, `lam` and the return codes, not the
-internal storage.
+internal storage. Dependence decisions that fall in a gray zone (too large to
+be rounding noise, too small to be clearly independent) are flagged by the
+oracle, and the tests discard those cases: either answer is acceptable there.
 
 ### 7.5 Engine details
 
@@ -499,11 +513,19 @@ internal storage.
   | Constant | float64 | float32 | Use |
   |---|---|---|---|
   | `tol_primal`, `tol_dual` | 1e-9 | 1e-4 | feasibility, optimality (scaled by `s`, §6.1) |
-  | `τ_dep` | 1.5e-8 | 3.5e-4 | dependent-row test in `add_row` (`√eps`) |
+  | `τ_dep` | 1e-4 | 3e-2 | dependence test (see below) |
   | `τ_tie` | `16·eps·max(1, ‖x‖∞)` | same | ties between blocking constraints |
   | `N_stall` | 20 | 20 | zero-length steps before Bland's rule (§6.4) |
   | `refactor_every` | 100 | 100 | updates between refactorizations (§4.5) |
 
+- **Dependence test.** A row is dependent if `ρ² ≤ θ²·zᵀz` (`add_row`), or if
+  `1 − ‖R_S⁻ᵀx‖² ≤ θ²` (`fix_var`), with `θ² = max(τ_dep², 16·eps·κ²)` and
+  `κ = max R_S,ii / min R_S,ii`. The Schur complement squares the
+  conditioning of the active rows, and a rank-one downdate loses digits when
+  `R_S` shrinks. A fixed `τ_dep` alone let rounding noise pass for independence
+  (found by the state-machine test), so the threshold grows with the estimated
+  conditioning. A missed dependency is caught later by the final KKT check and
+  the refactorization (§4.5), where `reset` re-tests rows on fresh numbers.
 - **Active set from a point:** `x_i ≤ lb_i + tol_primal·max(1, |lb_i|)` gives
   `LOWER`, the same for `UPPER`, and `lb = ub` gives `FIXED`. Affine rows use
   the same rule with `y_j`.
@@ -565,7 +587,7 @@ optional.
 `Problem`, `Options`, `Result`/`Status`, KKT oracle, planted QP/LP
 generators, 41 tests, CI.
 
-### M1 – Workspace, kernels, face factor
+### M1 – Workspace, kernels, face factor ✅
 
 - Runtime dependency `numba`; scipy moves to the test group (D1).
 - `workspace.py`: the buffers of §5.1, `nbytes()`, views by active size.
@@ -578,10 +600,16 @@ generators, 41 tests, CI.
 - **Tests:**
   - Hypothesis state machine: random sequences of the five operations, with
     `solve` results equal to the reference after every step, in float64 and
-    float32, with cond up to 1e10.
+    float32, in both metrics, with cond up to 1e3 (the gray-zone rule of §7.4
+    handles near-dependent rows).
   - Dependent rows detected; downdate breakdown triggers a refactorization.
-  - Zero array allocation in every kernel and operation (`tracemalloc`).
-  - The whole suite also runs once with `NUMBA_DISABLE_JIT=1` (coverage).
+  - `transition` equals `reset` on the target face.
+  - Zero allocation inside compiled code: the runtime allocation count of a
+    compiled driver loop is independent of the number of operations.
+  - The whole suite also runs once with `NUMBA_DISABLE_JIT=1` (96 % line
+    coverage of the compiled core).
+- **Result:** 91 tests, `mypy --strict` and ruff clean. A deep run of the state
+  machine (1500 sequences × 40 steps) finds no mismatch.
 
 ### M2 – Box-QP engine and first public API
 
@@ -702,11 +730,13 @@ O(n+m) with no allocation:
 
 - **Oracle:** every `OPTIMAL` result passes `kkt_residuals`. QP solutions must
   also match the planted `x*`.
-- **Factor equivalence:** `FaceFactor` vs `ReferenceFaceFactor` after every
+- **Factor equivalence:** the face operations vs `ReferenceFace` after every
   operation (Hypothesis state machine).
-- **Static memory:** after setup, `tracemalloc` peak during `solve()` stays
-  below a fixed small bound, independent of n (checked for n = 50 and
-  n = 500).
+- **Static memory:** the number of runtime allocations inside a compiled
+  driver loop is the same for 1, 10 and 50 repetitions (crossing from Python
+  costs a fixed number of small argument headers per call), and the
+  `tracemalloc` peak of the Python side is below 64 KB and does not grow with
+  n (n = 20 vs 200). The engine tests repeat this for `solve()` from M2 on.
 - **Property tests:** sizes, conditioning, degeneracy, equality share,
   infinite-bound share, dtype.
 - **Two CI runs:** compiled (behaviour, allocation, speed) and
@@ -730,3 +760,5 @@ O(n+m) with no allocation:
 | E8 | Phase II | Dependent active rows are not discussed | `DEPENDENT` state, detected in `add_row` and at downdate breakdown |
 | E9 | (3.36) | Releasing everything can cycle | Stall rule (§6.4) |
 | E10 | Sec. 3.1 | Postsolve for implied bounds and fixed-variable elimination conflicts with static memory | Detection only; fixed variables stay in `ws` as `FIXED` |
+| E11 | Sec. 3.2 (row downdate) | Deleting a column of `R` shifts the entries of *all* rows, not only those below it | `delete_col_triu` (§7.3) |
+| E12 | Sec. 3.2 | No numerical test for dependent rows | Conditioning-aware threshold (§7.5) |

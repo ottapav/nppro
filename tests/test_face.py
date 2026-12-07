@@ -1,0 +1,392 @@
+"""Face factor vs the dense reference: operation by operation (ROADMAP §7.4, §9)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pytest
+from hypothesis import HealthCheck, assume, settings
+from hypothesis import strategies as st
+from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule
+
+from nppro._core import face
+from nppro._core.reference import ReferenceFace
+from nppro._core.workspace import (
+    DEPENDENT,
+    FIXED,
+    FREE,
+    LOWER,
+    NF,
+    UPPER,
+    K,
+    Workspace,
+)
+
+TAU: dict[Any, float] = {np.float64: 1e-4, np.float32: 3e-2}
+TOL: dict[Any, float] = {np.float64: 1e-7, np.float32: 3e-2}
+
+
+def random_psd_inverse_pair(rng: np.random.Generator, n: int, cond: float) -> np.ndarray:
+    """SPD matrix with eigenvalues log-uniform in ``[1, cond]``."""
+    q, _ = np.linalg.qr(rng.standard_normal((n, n)))
+    ev = np.exp(rng.uniform(0.0, np.log(cond), n))
+    return np.asarray((q * ev) @ q.T)
+
+
+def random_rows(rng: np.random.Generator, m: int, n1: int, p_dep: float) -> np.ndarray:
+    """Random constraint matrix; some rows are exact combinations of earlier rows."""
+    a = rng.standard_normal((m, n1))
+    for j in range(1, m):
+        if rng.random() < p_dep:
+            c = rng.standard_normal(j)
+            a[j] = c @ a[:j] if rng.random() < 0.5 else a[rng.integers(j)] * rng.uniform(-2, 2)
+    return a
+
+
+@dataclass
+class Harness:
+    """The compiled face on a workspace, with ``ws`` kept in step with the factor."""
+
+    w: Workspace
+    H: np.ndarray
+    A: np.ndarray
+    rho: float
+    tau: float
+    hmetric: bool
+
+    @classmethod
+    def build(
+        cls,
+        H: np.ndarray | None,
+        A: np.ndarray,
+        dtype: Any[np.float64] | type[np.float32],
+        rho: float = 0.0,
+    ) -> Harness:
+        m, n1 = A.shape
+        w = Workspace.allocate(n1 - 1, m, dtype)
+        w.A[:] = A
+        hm = H is not None
+        h = np.zeros((0, 0), dtype=dtype) if H is None else np.asarray(H, dtype=dtype)
+        if hm:
+            w.ws[n1 - 1] = FIXED  # κ never free with the H metric
+        return cls(w, h, w.A, rho, TAU[dtype], hm)
+
+    # ---- operations (ws follows the factor)
+    def reset(self) -> int:
+        return int(face.reset(self.H, self.A, self.w, self.rho, self.tau))
+
+    def fix(self, i: int) -> int:
+        self.w.ws[i] = LOWER
+        return int(face.fix_var(self.H, self.w, i, self.tau))
+
+    def free(self, i: int) -> int:
+        self.w.ws[i] = FREE
+        return int(face.free_var(self.H, self.A, self.w, i, self.rho))
+
+    def add(self, j: int) -> int:
+        n1 = self.w.W.shape[0]
+        code = int(face.add_row(self.H, self.A, self.w, j, self.tau))
+        self.w.ws[n1 + j] = DEPENDENT if code == face.DEPENDENT else UPPER
+        return code
+
+    def remove(self, j: int) -> int:
+        self.w.ws[self.w.W.shape[0] + j] = FREE
+        return int(face.remove_row(self.H, self.w, j))
+
+    def transition(self) -> int:
+        return int(face.transition(self.H, self.A, self.w, self.rho, self.tau))
+
+    def solve(self, g: np.ndarray) -> tuple[dict[int, float], dict[int, float], dict[int, float]]:
+        w = self.w
+        w.g[:] = g
+        face.solve(self.H, self.A, w)
+        nf, kk = int(w.cnt[NF]), int(w.cnt[K])
+        return (
+            {int(w.perm[r]): float(w.d[r]) for r in range(nf)},
+            {int(w.perm[r]): float(w.hd[r]) for r in range(nf)},
+            {int(w.rows[q]): float(w.lam[q]) for q in range(kk)},
+        )
+
+    # ---- views of the factor and of ws
+    def free_set(self) -> set[int]:
+        return {int(self.w.perm[r]) for r in range(int(self.w.cnt[NF]))}
+
+    def row_set(self) -> set[int]:
+        return {int(self.w.rows[q]) for q in range(int(self.w.cnt[K]))}
+
+    def ws_free(self) -> set[int]:
+        n1 = self.w.W.shape[0]
+        return {i for i in range(n1) if self.w.ws[i] == FREE}
+
+    def ws_rows(self) -> set[int]:
+        n1 = self.w.W.shape[0]
+        m = self.A.shape[0]
+        return {j for j in range(m) if self.w.ws[n1 + j] in (LOWER, UPPER, FIXED)}
+
+
+def assert_close(a: dict[int, float], b: dict[int, float], tol: float, what: str) -> None:
+    assert a.keys() == b.keys(), f"{what}: keys differ"
+    scale = 1.0 + max((abs(v) for v in b.values()), default=0.0)
+    for key, val in b.items():
+        assert abs(a[key] - val) <= tol * scale, f"{what}[{key}]: {a[key]} vs {val}"
+
+
+def compare_solve(h: Harness, ref: ReferenceFace, g: np.ndarray, tol: float) -> None:
+    d, hd, lam = h.solve(g)
+    rd, rhd, rlam = ref.solve(g)
+    assert_close(d, rd, tol, "d")
+    assert_close(hd, rhd, tol, "hd")
+    assert_close(lam, rlam, tol, "lam")
+
+
+# =========================================================================== deterministic tests
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("hmetric", [True, False])
+def test_reset_and_solve_match_reference(dtype: Any, hmetric: bool) -> None:
+    rng = np.random.default_rng(7)
+    n, m = 6, 4
+    H = random_psd_inverse_pair(rng, n, 50.0) if hmetric else None
+    A = random_rows(rng, m, n + 1, 0.0)
+    h = Harness.build(H, A, dtype)
+    h.w.ws[[1, 3]] = LOWER
+    h.w.ws[7 + 0] = UPPER
+    h.w.ws[7 + 2] = UPPER
+    assert h.reset() == face.OK
+    ref = ReferenceFace(H, A, 0.0, h.tau)
+    ref.reset(sorted(h.ws_free()), sorted(h.ws_rows()))
+    assert h.free_set() == set(ref.free)
+    assert h.row_set() == set(ref.rows)
+    compare_solve(h, ref, rng.standard_normal(n + 1), TOL[dtype])
+
+
+def test_direction_satisfies_the_face_equations() -> None:
+    """Independent of the reference: Ā d = 0 and hd = (H+ρI)[F,F] d = −g_F − Āᵀλ."""
+    rng = np.random.default_rng(3)
+    n, m = 7, 3
+    H = random_psd_inverse_pair(rng, n, 100.0)
+    A = random_rows(rng, m, n + 1, 0.0)
+    h = Harness.build(H, A, np.float64, rho=0.5)
+    h.w.ws[[0, 4]] = LOWER
+    h.w.ws[8:11] = UPPER
+    assert h.reset() == face.OK
+    g = rng.standard_normal(n + 1)
+    d, hd, lam = h.solve(g)
+    free = sorted(d)
+    dv = np.array([d[i] for i in free])
+    hdv = np.array([hd[i] for i in free])
+    hbar = H[np.ix_(free, free)] + 0.5 * np.eye(len(free))
+    ab = A[np.ix_(sorted(lam), free)]
+    lamv = np.array([lam[j] for j in sorted(lam)])
+    np.testing.assert_allclose(ab @ dv, 0.0, atol=1e-10)
+    np.testing.assert_allclose(hbar @ dv, hdv, atol=1e-9)
+    np.testing.assert_allclose(hdv, -g[free] - ab.T @ lamv, atol=1e-9)
+
+
+def test_dependent_row_is_flagged_and_leaves_factor_unchanged() -> None:
+    rng = np.random.default_rng(5)
+    n = 5
+    H = random_psd_inverse_pair(rng, n, 10.0)
+    A = rng.standard_normal((3, n + 1))
+    A[2] = 2.0 * A[0] - A[1]
+    h = Harness.build(H, A, np.float64)
+    assert h.reset() == face.OK
+    assert h.add(0) == face.OK
+    assert h.add(1) == face.OK
+    before = h.w.RS[:2, :2].copy()
+    assert h.add(2) == face.DEPENDENT
+    assert int(h.w.cnt[K]) == 2
+    np.testing.assert_array_equal(h.w.RS[:2, :2], before)
+    assert h.w.ws[n + 1 + 2] == DEPENDENT
+
+
+def test_fix_var_breakdown_when_rows_become_dependent() -> None:
+    # two rows that coincide on the free set once variable 2 is fixed
+    n = 3
+    H = np.eye(n)
+    A = np.array([[1.0, 0.0, 1.0, 0.0], [1.0, 0.0, 5.0, 0.0]])
+    h = Harness.build(H, A, np.float64)
+    assert h.reset() == face.OK
+    assert h.add(0) == face.OK
+    assert h.add(1) == face.OK
+    assert h.fix(2) == face.BREAKDOWN
+    assert h.reset() == face.OK
+    assert int(h.w.cnt[K]) == 1  # the second row is now dependent
+    assert h.w.ws[n + 1 + 1] == DEPENDENT
+
+
+def test_free_var_rejects_non_pd_pivot() -> None:
+    H = np.array([[1.0, 1.0], [1.0, 1.0]])  # singular
+    A = np.zeros((0, 3))
+    h = Harness.build(H, A, np.float64)
+    h.w.ws[0] = LOWER
+    h.w.ws[1] = LOWER
+    assert h.reset() == face.OK
+    assert h.free(0) == face.OK
+    assert h.free(1) == face.BREAKDOWN
+
+
+def test_reset_rejects_free_kappa_with_h_metric() -> None:
+    H = np.eye(2)
+    h = Harness.build(H, np.zeros((0, 3)), np.float64)
+    h.w.ws[2] = FREE
+    assert h.reset() == face.INVALID
+
+
+@pytest.mark.parametrize("hmetric", [True, False])
+def test_transition_equals_reset_on_the_target_face(hmetric: bool) -> None:
+    rng = np.random.default_rng(11)
+    n, m = 8, 5
+    H = random_psd_inverse_pair(rng, n, 20.0) if hmetric else None
+    A = random_rows(rng, m, n + 1, 0.2)
+    h = Harness.build(H, A, np.float64)
+    h.w.ws[[2, 5]] = LOWER
+    h.w.ws[n + 1 + np.array([0, 3])] = UPPER
+    assert h.reset() == face.OK
+    for _ in range(20):
+        ws = h.w.ws
+        # random target: flip a few entries (keep κ fixed with the H metric)
+        for _i in range(rng.integers(1, 4)):
+            i = int(rng.integers(0, n + (0 if hmetric else 1)))
+            ws[i] = FREE if ws[i] != FREE else LOWER
+        for _j in range(rng.integers(0, 3)):
+            j = n + 1 + int(rng.integers(0, m))
+            ws[j] = FREE if ws[j] in (LOWER, UPPER, FIXED, DEPENDENT) else UPPER
+        assert h.transition() == face.OK
+        # a second harness resets from scratch on the same ws
+        other = Harness.build(H, A, np.float64)
+        other.w.ws[:] = h.w.ws
+        assert other.reset() == face.OK
+        g = rng.standard_normal(n + 1)
+        assert h.free_set() == other.free_set()
+        assert h.row_set() == other.row_set()
+        d1, hd1, lam1 = h.solve(g)
+        d2, hd2, lam2 = other.solve(g)
+        assert_close(d1, d2, 1e-8, "d")
+        assert_close(hd1, hd2, 1e-8, "hd")
+        assert_close(lam1, lam2, 1e-8, "lam")
+
+
+# =========================================================================== state machine
+class FaceMachine(RuleBasedStateMachine):
+    """Random sequences of the five operations; ``solve`` must equal the reference."""
+
+    @initialize(
+        seed=st.integers(0, 2**32 - 1),
+        n=st.integers(2, 9),
+        m=st.integers(0, 7),
+        hmetric=st.booleans(),
+        f32=st.booleans(),
+        log_cond=st.floats(0.0, 3.0),
+        rho=st.sampled_from([0.0, 0.0, 0.3]),
+    )
+    def setup(
+        self, seed: int, n: int, m: int, hmetric: bool, f32: bool, log_cond: float, rho: float
+    ) -> None:
+        rng = np.random.default_rng(seed)
+        self.dtype = np.float32 if f32 else np.float64
+        self.tol = TOL[self.dtype]
+        self.n1 = n + 1
+        self.m = m
+        H = random_psd_inverse_pair(rng, n, 10.0**log_cond) if hmetric else None
+        A = random_rows(rng, m, n + 1, 0.3)
+        self.rng = rng
+        self.h = Harness.build(H, A, self.dtype, rho=rho)
+        # the reference sees the same (rounded) data
+        self.ref = ReferenceFace(
+            None if H is None else self.h.H.astype(np.float64),
+            self.h.A.astype(np.float64),
+            rho if hmetric else 0.0,
+            self.h.tau,
+            gray=(1e-14, 0.1 if f32 else 1e-3),
+        )
+        assert self.h.reset() == face.OK
+        self.sync_ref()
+
+    def sync_ref(self) -> None:
+        """Rebuild the reference from the (just reset) working set."""
+        self.ref.ambiguous = False
+        dep = self.ref.reset(sorted(self.h.ws_free()), sorted(self.h.ws_rows()))
+        n1 = self.n1
+        assume(not self.ref.ambiguous)
+        flagged = {j for j in range(self.m) if self.h.w.ws[n1 + j] == DEPENDENT}
+        assert set(dep) <= flagged  # rows already marked stay marked
+
+    def recover(self, code: int) -> None:
+        if code == face.BREAKDOWN:
+            # an update broke down: both sides rebuild from the working set
+            assert self.h.reset() == face.OK
+            self.sync_ref()
+
+    @rule(data=st.data())
+    def fix_var(self, data: st.DataObject) -> None:
+        cands = sorted(self.h.free_set())
+        if not cands:
+            return
+        i = data.draw(st.sampled_from(cands))
+        code = self.h.fix(i)
+        self.ref.ambiguous = False
+        rcode = self.ref.fix_var(i)
+        assume(not self.ref.ambiguous)
+        assert code == rcode
+        self.recover(code)
+
+    @rule(data=st.data())
+    def free_var(self, data: st.DataObject) -> None:
+        top = self.n1 if not self.h.hmetric else self.n1 - 1
+        cands = [i for i in range(top) if i not in self.h.free_set()]
+        if not cands:
+            return
+        i = data.draw(st.sampled_from(cands))
+        code = self.h.free(i)
+        assert code == face.OK == self.ref.free_var(i)
+        # DEPENDENT rows may become independent after growing the face; the engine
+        # returns them to "inactive" on release, which is what we do here.
+        n1 = self.n1
+        for j in range(self.m):
+            if self.h.w.ws[n1 + j] == DEPENDENT:
+                self.h.w.ws[n1 + j] = FREE
+
+    @rule(data=st.data())
+    def add_row(self, data: st.DataObject) -> None:
+        cands = [j for j in range(self.m) if self.h.w.ws[self.n1 + j] == FREE]
+        if not cands:
+            return
+        j = data.draw(st.sampled_from(cands))
+        code = self.h.add(j)
+        self.ref.ambiguous = False
+        rcode = self.ref.add_row(j)
+        assume(not self.ref.ambiguous)
+        assert code == rcode
+
+    @rule(data=st.data())
+    def remove_row(self, data: st.DataObject) -> None:
+        cands = sorted(self.h.row_set())
+        if not cands:
+            return
+        j = data.draw(st.sampled_from(cands))
+        assert self.h.remove(j) == face.OK == self.ref.remove_row(j)
+
+    @rule()
+    def refactor(self) -> None:
+        assert self.h.reset() == face.OK
+        self.sync_ref()
+
+    @invariant()
+    def factor_matches_reference(self) -> None:
+        if not hasattr(self, "h"):
+            return
+        assert self.h.free_set() == set(self.ref.free) == self.h.ws_free()
+        assert self.h.row_set() == set(self.ref.rows) == self.h.ws_rows()
+        g = self.rng.standard_normal(self.n1).astype(self.dtype)
+        compare_solve(self.h, self.ref, g, self.tol)
+
+
+FaceMachine.TestCase.settings = settings(
+    max_examples=60,
+    stateful_step_count=30,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+TestFaceMachine = FaceMachine.TestCase

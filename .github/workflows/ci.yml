@@ -22,5 +22,9 @@ jobs:
         run: uv run ruff check src tests && uv run ruff format --check src tests
       - name: Type check
         run: uv run mypy
-      - name: Test
+      - name: Test (compiled: behaviour, allocation, speed)
         run: uv run pytest
+      - name: Test (JIT disabled: line coverage of the compiled core)
+        env:
+          NUMBA_DISABLE_JIT: "1"
+        run: uv run pytest --cov=nppro --cov-report=term-missing

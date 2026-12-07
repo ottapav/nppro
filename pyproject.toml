@@ -9,7 +9,7 @@ description = "NPPro: Newton Projection with Proportioning solver for convex QP 
 readme = "README.md"
 requires-python = ">=3.15"
 authors = [{ name = "Pavel Otta" }]
-dependencies = ["numpy>=2.3"]
+dependencies = ["numpy>=2.3", "numba>=0.68"]
 keywords = ["quadratic programming", "linear programming", "optimization", "active set", "MPC"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
@@ -88,5 +88,5 @@ warn_unreachable = true
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["qpsolvers.*", "quadprog.*", "highspy.*", "scipy.*"]
+module = ["qpsolvers.*", "quadprog.*", "highspy.*", "scipy.*", "numba", "numba.*"]
 ignore_missing_imports = true

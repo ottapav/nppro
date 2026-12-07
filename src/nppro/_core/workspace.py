@@ -1,0 +1,128 @@
+"""Static workspace: every buffer the solver touches, allocated once (ROADMAP §5, §7.2).
+
+The workspace is a ``NamedTuple`` of arrays, so it can be passed to compiled
+functions as one argument. Sizes follow from ``(n, m, dtype)`` alone, and
+:meth:`Workspace.nbytes` gives the total before anything is allocated.
+
+Conventions
+-----------
+* ``n' = n + 1``: the last variable is the Phase I slack κ.
+* ``p = min(m, n')`` bounds the number of independent active affine rows.
+* The vectors ``d, hd, w, tmp, lam, t, u, v`` are indexed by *factor position*
+  (``d[r]`` belongs to variable ``perm[r]``, ``lam[q]`` to row ``rows[q]``),
+  not by variable.
+* The face factor ``[R | X]`` lives in ``W``: ``R = W[:nF, :nF]`` and
+  ``X = W[:nF, n':n'+K]``.
+"""
+
+from __future__ import annotations
+
+from typing import NamedTuple, Self
+
+import numpy as np
+from numpy.typing import NDArray
+
+from nppro._typing import DType, FloatArray
+
+# Working-set codes (int8, one entry per variable and per affine row).
+FREE: int = 0
+LOWER: int = -1
+UPPER: int = 1
+FIXED: int = 2  # equality: active and never released
+DEPENDENT: int = 3  # active affine row that lies in the span of the factor rows
+
+# Indices into the integer counter array ``cnt``.
+NF: int = 0  # number of free variables (rows/columns of R)
+K: int = 1  # number of independent active affine rows (columns of X)
+ITER: int = 2  # engine iterations (solves)
+UPDATES: int = 3  # factor updates since the start of the solve
+REFACTS: int = 4  # factor rebuilds (reset)
+SINCE_REFACT: int = 5  # updates since the last rebuild
+STALL: int = 6  # consecutive zero-length steps
+LAST: int = 7  # last engine event (reserved)
+N_COUNTERS: int = 8
+
+
+def sizes(n: int, m: int) -> tuple[int, int]:
+    """Return ``(n', p)`` for a problem with ``n`` variables and ``m`` affine rows."""
+    n1 = n + 1
+    return n1, min(m, n1)
+
+
+class Workspace(NamedTuple):
+    """All solver buffers. Create with :meth:`allocate`, never build by hand."""
+
+    # problem data owned by the solver (κ slot included)
+    f: FloatArray
+    lb: FloatArray
+    ub: FloatArray
+    lbA: FloatArray
+    ubA: FloatArray
+    A: FloatArray  # (m, n'): reduced A plus the κ column
+    # iterate and step data (n' vectors, position-indexed where noted above)
+    x: FloatArray
+    g: FloatArray
+    d: FloatArray
+    hd: FloatArray
+    w: FloatArray
+    tmp: FloatArray
+    xk: FloatArray  # proximal centre (M5)
+    fk: FloatArray  # shifted objective (M5)
+    y: FloatArray  # (m,) A x
+    dy: FloatArray  # (m,) A d
+    r: FloatArray  # (m,) Phase I direction
+    # face factor
+    W: FloatArray  # (n', n'+p): [R | X]
+    RS: FloatArray  # (p, p): Schur factor
+    lam: FloatArray  # (p,) multipliers of the factor rows
+    t: FloatArray  # (p,) scratch
+    u: FloatArray  # (p,) scratch
+    v: FloatArray  # (p,) scratch
+    # bookkeeping
+    perm: NDArray[np.int32]  # factor position -> variable
+    pos: NDArray[np.int32]  # variable -> factor position (-1 if not free)
+    rows: NDArray[np.int32]  # X column -> affine row
+    rpos: NDArray[np.int32]  # affine row -> X column (-1 if not in the factor)
+    ws: NDArray[np.int8]  # (n'+m) working set
+    cnt: NDArray[np.int32]  # counters, see the index constants
+    # outputs
+    lam_x: FloatArray  # (n,)
+    lam_A: FloatArray  # (m,)
+
+    @classmethod
+    def allocate(cls, n: int, m: int, dtype: DType = np.float64) -> Self:
+        """Allocate and zero all buffers for ``n`` variables and ``m`` affine rows."""
+        if n < 0 or m < 0:
+            msg = f"n and m must be non-negative, got n={n}, m={m}"
+            raise ValueError(msg)
+        n1, p = sizes(n, m)
+
+        def z(*shape: int) -> FloatArray:
+            return np.zeros(shape, dtype=dtype)
+
+        return cls(
+            f=z(n1), lb=z(n1), ub=z(n1), lbA=z(m), ubA=z(m), A=z(m, n1),
+            x=z(n1), g=z(n1), d=z(n1), hd=z(n1), w=z(n1), tmp=z(n1), xk=z(n1), fk=z(n1),
+            y=z(m), dy=z(m), r=z(m),
+            W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
+            perm=np.zeros(n1, dtype=np.int32),
+            pos=np.full(n1, -1, dtype=np.int32),
+            rows=np.zeros(p, dtype=np.int32),
+            rpos=np.full(m, -1, dtype=np.int32),
+            ws=np.zeros(n1 + m, dtype=np.int8),
+            cnt=np.zeros(N_COUNTERS, dtype=np.int32),
+            lam_x=z(n), lam_A=z(m),
+        )  # fmt: skip
+
+    @staticmethod
+    def nbytes(n: int, m: int, dtype: DType = np.float64) -> int:
+        """Total size in bytes of a workspace for ``(n, m, dtype)`` (ROADMAP §5.1)."""
+        s = np.dtype(dtype).itemsize
+        n1, p = sizes(n, m)
+        floats = m * n1 + n1 * (n1 + p) + p * p + 11 * n1 + 6 * m + 4 * p + n
+        ints = (n1 + m) + 4 * (2 * n1 + p + m) + 4 * N_COUNTERS
+        return s * floats + ints
+
+    def total_bytes(self) -> int:
+        """Sum of the actual array sizes (equals :meth:`nbytes`; used by tests)."""
+        return sum(int(a.nbytes) for a in self)
