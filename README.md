@@ -29,3 +29,7 @@ uv pip install --python .venv -e . --group dev
 .venv/bin/ruff check
 .venv/bin/mypy
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
