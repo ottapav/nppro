@@ -1,6 +1,7 @@
 # NPPro
 
 [![CI](https://github.com/ottapav/nppro/actions/workflows/ci.yml/badge.svg)](https://github.com/ottapav/nppro/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/ottapav/nppro/branch/main/graph/badge.svg)](https://codecov.io/gh/ottapav/nppro)
 [![PyPI](https://img.shields.io/pypi/v/nppro.svg)](https://pypi.org/project/nppro/)
 [![Python](https://img.shields.io/pypi/pyversions/nppro.svg)](https://pypi.org/project/nppro/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
