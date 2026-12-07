@@ -33,8 +33,9 @@ test = [
     "quadprog>=0.1.13",
     "qpsolvers>=4.5",
 ]
+bench = [{ include-group = "test" }, "osqp>=1.0"]
 lint = ["ruff>=0.12", "mypy>=1.17"]
-dev = [{ include-group = "test" }, { include-group = "lint" }]
+dev = [{ include-group = "bench" }, { include-group = "lint" }]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nppro"]
@@ -62,7 +63,7 @@ exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "@overload"]
 [tool.ruff]
 line-length = 100
 target-version = "py315"
-src = ["src", "tests"]
+src = ["src", "tests", "benchmarks"]
 
 [tool.ruff.lint]
 select = [
@@ -82,6 +83,7 @@ convention = "numpy"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D"]
+"benchmarks/**" = ["D"]
 
 # --------------------------------------------------------------------------- mypy
 [tool.mypy]

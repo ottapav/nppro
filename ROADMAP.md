@@ -55,7 +55,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 ```
 src/nppro/
   __init__.py _typing.py problem.py options.py result.py kkt.py testing.py   ✅ M0
-  api.py            solve_qp, solve_lp, Solver – the pipeline below         (M2→M4)
+  api.py            solve_qp ✅ M2 (box), solve_lp, Solver – the pipeline below  (M3→M4)
   presolve.py       presolve(), PresolvedProblem, PresolveOptions,
                     PresolveMap (data map + postsolve) (Sec. 3.1)          (M6)
   _core/
@@ -65,9 +65,10 @@ src/nppro/
                     transition; metric H or identity (§7.4)                 (M1)
     reference.py    ReferenceFace – dense numpy test oracle (§7.4)          (M1)
     rules.py        pure functions: breakpoints (3.22), residuals (3.32),
-                    proportioning test (3.35), release selection (3.36)    (M2)
-    engine.py       run(): the active-set loop (§6.3)                       (M2)
-    start.py        feasible_start(): clip, else Phase I LP via run()       (M4)
+                    proportioning test (3.35), release selection (3.36)    ✅ M2 (box part)
+    engine.py       run(): the active-set loop (§6.3)                       ✅ M2 (m = 0)
+    start.py        box_start() ✅ M2; feasible_start(): clip, else
+                    Phase I LP via run()                                    (M4)
     prox.py         solve(): feasible_start, then the proximal loop of
                     run() (one pass when ρ = 0, §6.6)                       (M5)
 tests/  benchmarks/  examples/
@@ -287,9 +288,12 @@ The thesis' `φ_y` is identically zero, so both proportionality tests use
 
 ### 6.3 `engine.run` (Alg. 4 + Alg. 5, unified)
 
-Signature: `run(H or None, ρ, f, work, opts) → status`. The metric is
-`H + ρI` (`ρ = 0` for a positive definite `H`). `work` is the
-workspace (`A_ext`, bounds, `x`, `ws`, face buffers). `x` must be feasible.
+Signature (M2): `run(H, w, ρ, τ_dep, tol_primal, tol_dual, γx, max_iter,
+refactor_every) → status`, where `H` is the `n × n` matrix (an empty one
+selects the identity metric) and `w` is the `Workspace` (bounds, `x`, `g`,
+`ws`, `cnt`, face buffers). The metric is `H + ρI` (`ρ = 0` for a positive
+definite `H`). The thresholds are plain numbers so the call needs no Python
+object. `x` must be feasible.
 The engine does not know whether it is running Phase I, an LP or a QP.
 
 ```
@@ -316,6 +320,13 @@ for it in 1 … max_iter:
 return MAX_ITER
 ```
 
+**Pass structure (M2).** Every pass of the loop does exactly one of three
+things: exit as optimal, release (proportioning), or take a Newton step capped
+at the first box breakpoint, after which the blockers join `ws`. `g` is
+updated incrementally with `Hd` and is recomputed exactly at `reset`, before
+`OPTIMAL` is returned (so the exit test uses an exact gradient) and when the
+drift check fails. Multipliers on active bounds are `λx = −g`.
+
 Mapping to the thesis: a run of consecutive "blocked" iterations is the
 projected line search (Alg. 4), with H-metric projection. A release is
 proportioning (Alg. 5 lines 17–27). Each iteration costs one `solve` plus O(1)
@@ -330,14 +341,16 @@ rule.
 ### 6.4 Release rule (one function in `rules.py`)
 
 - **Test (3.35):** release box constraints if `Γx‖φ‖ < ‖β_x‖`, and
-  affine rows if `Γy‖φ‖ < ‖β_A‖`.
+  affine rows if `Γy‖φ‖ < ‖β_A‖`. As implemented, with `thresh` the scaled
+  dual tolerance: `β > thresh and (φ ≤ thresh or (Γx·φ < β and not last_zero))`.
+  The `last_zero` guard is an error of the plain thesis rule (E13).
 - **Selection (3.36):** take the constraints with `β ≠ 0`, ordered by
   `|β|`, and release at most `max_release` of them. This is all of them in
   the H metric (the thesis rule) and one in the identity metric, because
   `φ = 0` at an LP vertex and releasing everything would break the
   vertex-to-vertex progress. M4 checks the LP rule against HiGHS
   iteration counts.
-- **Anti-cycling:** after `N_stall` zero-length steps, selection switches to
+- **Anti-cycling:** after `N_stall` consecutive zero-length steps (`cnt[STALL]`), selection switches to
   the lowest index (Bland's rule) with `max_release = 1`. If an iteration
   neither moves nor changes `ws` and `β = 0`, return `NUMERICAL_ERROR`.
 - On any release, `DEPENDENT` rows return to inactive. If they block again,
@@ -612,22 +625,34 @@ generators, 41 tests, CI.
 - **Result:** 91 tests, `mypy --strict` and ruff clean. A deep run of the state
   machine (1500 sequences × 40 steps) finds no mismatch.
 
-### M2 – Box-QP engine and first public API
+### M2 – Box-QP engine and first public API ✅
 
-- `rules.py` (box breakpoints, residuals, proportioning, release
-  selection) and `engine.run` (§6.3 with `m = 0`). The ws codes live in
-  `workspace.py`.
-- `api.solve_qp` for box-only problems (`m > 0` raises
-  `NotImplementedError` with a clear message).
+- `rules.py` (box residual norms, release selection, box breakpoints,
+  blocker activation) and `engine.run` (§6.3 with `m = 0`). The ws codes live
+  in `workspace.py`.
+- `start.box_start`: clips `x`, classifies `ws`, pins the κ slot, and reports
+  `lb > ub` as infeasible.
+- `api.solve_qp` for box-only problems. `m > 0` raises `NotImplementedError`
+  naming M3, and an LP (`H` absent) names M4.
 - `Options` holds only `max_iter` (default `5(n+m)+50`), `tol_primal`,
   `tol_dual` (dtype defaults, D7), `gamma_x`, `gamma_y`, `refactor_every`
   and `verbose`. Internal thresholds (`τ_dep`, `τ_tie`) are derived from the
-  dtype, not exposed.
+  dtype, not exposed. `Options.presolve` is removed.
 - `Result`: `working_set`, `updates`, `refactorizations`.
-- `benchmarks/run.py` (random box-QP, box-MPC; nppro vs quadprog, HiGHS,
-  OSQP) with JSON output.
-- **Done when:** planted box-QPs up to n = 500 match `x*` and the KKT oracle,
-  `solve()` is allocation-free, and a baseline benchmark is committed.
+- `benchmarks/run.py`: random planted box-QP (n = 50…500, 30 % and 70 %
+  active) and condensed box-MPC (n = 20…200); nppro vs quadprog, HiGHS and
+  OSQP through `qpsolvers`; median of 7 timed calls after a warm-up (so JIT
+  compile time is excluded); JSON with environment metadata in
+  `benchmarks/results/`.
+- **Result:** 126 tests (119 + 7 compiled-only with `NUMBA_DISABLE_JIT=1`,
+  96 % line coverage). Stress runs: 300 random cases plus 400 float64
+  (n ≤ 200, cond ≤ 1e5) and 400 float32, no failures. Baseline
+  (`benchmarks/results/box_qp_20261207.json`): all four solvers reach
+  relative objective gap ≤ 1e-6 on every problem; nppro is the fastest or
+  within a factor of 2 of the fastest at every size (HiGHS is the closest at
+  n = 500), and 2–5× faster than quadprog at n ≥ 200 (e.g. 3.3 vs 14.7 ms at
+  n = 200, 51.6 vs 255 ms at n = 500, both with 70 % active). quadprog wins
+  below n ≈ 50, where per-call overhead dominates.
 
 ### M3 – Affine constraints
 
@@ -690,7 +715,7 @@ O(n+m) with no allocation:
   arrays and scales, all fixed-size) and `stats`. It is immutable and has
   `save()`/`load()` (`.npz`), so presolve can run offline.
 - `PresolveOptions` switches each reduction on or off.
-  `Options.presolve` from M0 is removed: the solver never presolves,
+  `Options.presolve` was removed in M2: the solver never presolves,
   and the one-shot functions take a `presolve=` argument (default `False`).
 - **Tests:**
   - `Solver(presolve(p))` and `Solver(p)` give the same `x`.
@@ -763,3 +788,4 @@ O(n+m) with no allocation:
 | E10 | Sec. 3.1 | Postsolve for implied bounds and fixed-variable elimination conflicts with static memory | Detection only; fixed variables stay in `ws` as `FIXED` |
 | E11 | Sec. 3.2 (row downdate) | Deleting a column of `R` shifts the entries of *all* rows, not only those below it | `delete_col_triu` (§7.3) |
 | E12 | Sec. 3.2 | No numerical test for dependent rows | Conditioning-aware threshold (§7.5) |
+| E13 | (3.35), Alg. 5 | The proportioning rule cycles at degenerate points: after a multi-release the Newton direction can push a just-released variable outward; it is blocked at α = 0, re-fixed, and the Γ-test releases it again (25 of 300 random cases hit `MAX_ITER`) | `last_zero` guard: no Γ-release directly after a zero-length blocked step; the stall counter then falls back to single release |

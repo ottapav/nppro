@@ -9,7 +9,8 @@ from nppro import Options, Result, Status
 def test_options_defaults_are_valid() -> None:
     opts = Options()
     assert opts.max_iter is None
-    assert opts.presolve
+    assert opts.tol_primal is None
+    assert opts.refactor_every == 100
     assert not opts.verbose
 
 
@@ -22,6 +23,7 @@ def test_options_defaults_are_valid() -> None:
         {"tol_dual": 0.0},
         {"gamma_x": -1.0},
         {"tol_primal": float("inf")},
+        {"refactor_every": 0},
     ],
 )
 def test_options_reject_invalid(kwargs: dict[str, object]) -> None:
@@ -47,3 +49,15 @@ def test_result_repr() -> None:
     r = Result(status=Status.MAX_ITER, x=x, lam_x=x, lam_A=np.zeros(0), obj=1.5, iterations=7)
     assert "MAX_ITER" in repr(r)
     assert "iterations=7" in repr(r)
+
+
+def test_tolerance_defaults_depend_on_dtype() -> None:
+    opts = Options()
+    assert opts.primal_tolerance(np.float64) == 1e-9
+    assert opts.dual_tolerance(np.float32) == 1e-4
+    assert Options(tol_dual=1e-6).dual_tolerance(np.float32) == 1e-6
+
+
+def test_iteration_limit_default_and_explicit() -> None:
+    assert Options().iteration_limit(10, 5) == 125
+    assert Options(max_iter=7).iteration_limit(10, 5) == 7

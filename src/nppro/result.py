@@ -3,6 +3,9 @@
 import enum
 from dataclasses import dataclass
 
+import numpy as np
+from numpy.typing import NDArray
+
 from nppro._typing import FloatArray
 
 __all__ = ["Result", "Status"]
@@ -40,7 +43,14 @@ class Result:
     obj : float
         Objective value at ``x``.
     iterations : int
-        Number of outer iterations.
+        Number of active-set iterations (Newton solves).
+    updates : int
+        Number of factor updates (add/remove of a variable or row).
+    refactorizations : int
+        Number of factor rebuilds from scratch.
+    working_set : ndarray of int8, shape (n + m,), or None
+        Final working set: variables first, then affine rows. Codes: 0 free,
+        -1 at lower bound, +1 at upper bound, 2 equality, 3 dependent row.
     solve_time : float
         Wall-clock time in seconds.
     message : str
@@ -59,6 +69,9 @@ class Result:
     lam_A: FloatArray
     obj: float
     iterations: int = 0
+    updates: int = 0
+    refactorizations: int = 0
+    working_set: NDArray[np.int8] | None = None
     solve_time: float = 0.0
     message: str = ""
 

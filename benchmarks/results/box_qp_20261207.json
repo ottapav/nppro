@@ -1,0 +1,451 @@
+{
+  "meta": {
+    "date": "2026-12-07T15:16:54+00:00",
+    "python": "3.15.0",
+    "machine": "x86_64",
+    "processor": "x86_64",
+    "numpy": "2.5.5",
+    "nppro": "0.0.1",
+    "repeats": 7,
+    "solvers": [
+      "nppro",
+      "quadprog",
+      "highs",
+      "osqp"
+    ]
+  },
+  "rows": [
+    {
+      "problem": "random n=50 active=0.3",
+      "solver": "nppro",
+      "n": 50,
+      "time_s": 0.00016468599983454624,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=50 active=0.3",
+      "solver": "quadprog",
+      "n": 50,
+      "time_s": 0.00014395800008060178,
+      "solved": true,
+      "rel_obj_gap": 2.1113837148255751e-16,
+      "max_violation": 1.3877787807814457e-17
+    },
+    {
+      "problem": "random n=50 active=0.3",
+      "solver": "highs",
+      "n": 50,
+      "time_s": 0.0007934059999570309,
+      "solved": true,
+      "rel_obj_gap": 4.2227674296511503e-16,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=50 active=0.3",
+      "solver": "osqp",
+      "n": 50,
+      "time_s": 0.0012530510000487993,
+      "solved": true,
+      "rel_obj_gap": 5.354469100797659e-13,
+      "max_violation": 1.5185281920793159e-09
+    },
+    {
+      "problem": "random n=50 active=0.7",
+      "solver": "nppro",
+      "n": 50,
+      "time_s": 0.00022379600000022037,
+      "solved": true,
+      "rel_obj_gap": 2.703089971537736e-14,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=50 active=0.7",
+      "solver": "quadprog",
+      "n": 50,
+      "time_s": 0.00023356299993793073,
+      "solved": true,
+      "rel_obj_gap": 2.703089971537736e-14,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=50 active=0.7",
+      "solver": "highs",
+      "n": 50,
+      "time_s": 0.0007727300001079129,
+      "solved": true,
+      "rel_obj_gap": 2.7453257523430128e-14,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=50 active=0.7",
+      "solver": "osqp",
+      "n": 50,
+      "time_s": 0.0011995649999789748,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 5.6957771832344406e-11
+    },
+    {
+      "problem": "random n=100 active=0.3",
+      "solver": "nppro",
+      "n": 100,
+      "time_s": 0.0005016689999592927,
+      "solved": true,
+      "rel_obj_gap": 7.62685227586053e-14,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=100 active=0.3",
+      "solver": "quadprog",
+      "n": 100,
+      "time_s": 0.0009178669999982958,
+      "solved": true,
+      "rel_obj_gap": 7.62685227586053e-14,
+      "max_violation": 2.7755575615628914e-17
+    },
+    {
+      "problem": "random n=100 active=0.3",
+      "solver": "highs",
+      "n": 100,
+      "time_s": 0.0021519330000501213,
+      "solved": true,
+      "rel_obj_gap": 7.61428744509305e-14,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=100 active=0.3",
+      "solver": "osqp",
+      "n": 100,
+      "time_s": 0.003212055999938457,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 2.744533489362766e-10
+    },
+    {
+      "problem": "random n=100 active=0.7",
+      "solver": "nppro",
+      "n": 100,
+      "time_s": 0.0006126460000359657,
+      "solved": true,
+      "rel_obj_gap": 2.6395512103797196e-15,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=100 active=0.7",
+      "solver": "quadprog",
+      "n": 100,
+      "time_s": 0.0017027780002081272,
+      "solved": true,
+      "rel_obj_gap": 2.3881653808197463e-15,
+      "max_violation": 5.551115123125783e-17
+    },
+    {
+      "problem": "random n=100 active=0.7",
+      "solver": "highs",
+      "n": 100,
+      "time_s": 0.001968980999890846,
+      "solved": true,
+      "rel_obj_gap": 2.6395512103797196e-15,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=100 active=0.7",
+      "solver": "osqp",
+      "n": 100,
+      "time_s": 0.0023605670000961254,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 3.2916114278691566e-11
+    },
+    {
+      "problem": "random n=200 active=0.3",
+      "solver": "nppro",
+      "n": 200,
+      "time_s": 0.0036652109999977256,
+      "solved": true,
+      "rel_obj_gap": 1.1551763725696483e-14,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=200 active=0.3",
+      "solver": "quadprog",
+      "n": 200,
+      "time_s": 0.007033790999912526,
+      "solved": true,
+      "rel_obj_gap": 1.1393520386988312e-14,
+      "max_violation": 2.7755575615628914e-17
+    },
+    {
+      "problem": "random n=200 active=0.3",
+      "solver": "highs",
+      "n": 200,
+      "time_s": 0.006980008000027738,
+      "solved": true,
+      "rel_obj_gap": 1.1551763725696483e-14,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=200 active=0.3",
+      "solver": "osqp",
+      "n": 200,
+      "time_s": 0.012252683999804503,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 1.9434076570234993e-10
+    },
+    {
+      "problem": "random n=200 active=0.7",
+      "solver": "nppro",
+      "n": 200,
+      "time_s": 0.0032879420000426762,
+      "solved": true,
+      "rel_obj_gap": 4.745119338885967e-16,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=200 active=0.7",
+      "solver": "quadprog",
+      "n": 200,
+      "time_s": 0.01470485999993798,
+      "solved": true,
+      "rel_obj_gap": 3.1634128925906446e-16,
+      "max_violation": 8.326672684688674e-17
+    },
+    {
+      "problem": "random n=200 active=0.7",
+      "solver": "highs",
+      "n": 200,
+      "time_s": 0.007080997999992178,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=200 active=0.7",
+      "solver": "osqp",
+      "n": 200,
+      "time_s": 0.009473657999933494,
+      "solved": true,
+      "rel_obj_gap": 1.6133405752212288e-14,
+      "max_violation": 7.146627734044841e-11
+    },
+    {
+      "problem": "random n=500 active=0.3",
+      "solver": "nppro",
+      "n": 500,
+      "time_s": 0.04312605400014036,
+      "solved": true,
+      "rel_obj_gap": 1.9863830343575062e-16,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=500 active=0.3",
+      "solver": "quadprog",
+      "n": 500,
+      "time_s": 0.12450954100017952,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 1.1102230246251565e-16
+    },
+    {
+      "problem": "random n=500 active=0.3",
+      "solver": "highs",
+      "n": 500,
+      "time_s": 0.06412191699996583,
+      "solved": true,
+      "rel_obj_gap": 5.959149103072519e-16,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=500 active=0.3",
+      "solver": "osqp",
+      "n": 500,
+      "time_s": 0.09172607200002858,
+      "solved": true,
+      "rel_obj_gap": 8.342808744301526e-15,
+      "max_violation": 3.0848312793096966e-10
+    },
+    {
+      "problem": "random n=500 active=0.7",
+      "solver": "nppro",
+      "n": 500,
+      "time_s": 0.05158981499994297,
+      "solved": true,
+      "rel_obj_gap": 1.191184360345556e-15,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=500 active=0.7",
+      "solver": "quadprog",
+      "n": 500,
+      "time_s": 0.255001730999993,
+      "solved": true,
+      "rel_obj_gap": 9.926536336212966e-16,
+      "max_violation": 1.8041124150158794e-16
+    },
+    {
+      "problem": "random n=500 active=0.7",
+      "solver": "highs",
+      "n": 500,
+      "time_s": 0.05599954500007698,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "random n=500 active=0.7",
+      "solver": "osqp",
+      "n": 500,
+      "time_s": 0.07320023400006903,
+      "solved": true,
+      "rel_obj_gap": 6.948575435349076e-15,
+      "max_violation": 1.3561402001371903e-10
+    },
+    {
+      "problem": "mpc N=10 nx=4 nu=2 (n=20)",
+      "solver": "nppro",
+      "n": 20,
+      "time_s": 7.546599999841419e-05,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=10 nx=4 nu=2 (n=20)",
+      "solver": "quadprog",
+      "n": 20,
+      "time_s": 2.7519000013853656e-05,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=10 nx=4 nu=2 (n=20)",
+      "solver": "highs",
+      "n": 20,
+      "time_s": 0.00044279099984123604,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=10 nx=4 nu=2 (n=20)",
+      "solver": "osqp",
+      "n": 20,
+      "time_s": 0.0004595739999331272,
+      "solved": true,
+      "rel_obj_gap": 1.2121391051617341e-11,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=25 nx=4 nu=2 (n=50)",
+      "solver": "nppro",
+      "n": 50,
+      "time_s": 0.0001454989999274403,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=25 nx=4 nu=2 (n=50)",
+      "solver": "quadprog",
+      "n": 50,
+      "time_s": 0.00010890899989135505,
+      "solved": true,
+      "rel_obj_gap": 3.8960471015621265e-16,
+      "max_violation": 6.661338147750939e-16
+    },
+    {
+      "problem": "mpc N=25 nx=4 nu=2 (n=50)",
+      "solver": "highs",
+      "n": 50,
+      "time_s": 0.000888686000052985,
+      "solved": true,
+      "rel_obj_gap": 2.597364734374751e-16,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=25 nx=4 nu=2 (n=50)",
+      "solver": "osqp",
+      "n": 50,
+      "time_s": 0.0014228649999949994,
+      "solved": true,
+      "rel_obj_gap": 5.617840183979149e-12,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=50 nx=4 nu=2 (n=100)",
+      "solver": "nppro",
+      "n": 100,
+      "time_s": 0.0002644969999892055,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=50 nx=4 nu=2 (n=100)",
+      "solver": "quadprog",
+      "n": 100,
+      "time_s": 0.00024715900008231984,
+      "solved": true,
+      "rel_obj_gap": 2.4017616529069563e-16,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=50 nx=4 nu=2 (n=100)",
+      "solver": "highs",
+      "n": 100,
+      "time_s": 0.0020940519998475793,
+      "solved": true,
+      "rel_obj_gap": 7.20528495872087e-16,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=50 nx=4 nu=2 (n=100)",
+      "solver": "osqp",
+      "n": 100,
+      "time_s": 0.001792814000054932,
+      "solved": true,
+      "rel_obj_gap": 1.9602458082530707e-11,
+      "max_violation": 8.19029288834372e-11
+    },
+    {
+      "problem": "mpc N=100 nx=4 nu=2 (n=200)",
+      "solver": "nppro",
+      "n": 200,
+      "time_s": 0.0013051030000497121,
+      "solved": true,
+      "rel_obj_gap": 2.5735918740018405e-16,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=100 nx=4 nu=2 (n=200)",
+      "solver": "quadprog",
+      "n": 200,
+      "time_s": 0.0017188939998504793,
+      "solved": true,
+      "rel_obj_gap": 2.5735918740018405e-16,
+      "max_violation": 2.220446049250313e-16
+    },
+    {
+      "problem": "mpc N=100 nx=4 nu=2 (n=200)",
+      "solver": "highs",
+      "n": 200,
+      "time_s": 0.007448210000120525,
+      "solved": true,
+      "rel_obj_gap": 0.0,
+      "max_violation": 0.0
+    },
+    {
+      "problem": "mpc N=100 nx=4 nu=2 (n=200)",
+      "solver": "osqp",
+      "n": 200,
+      "time_s": 0.007162134000054721,
+      "solved": true,
+      "rel_obj_gap": 2.3162326866016563e-14,
+      "max_violation": 1.0762502000716268e-12
+    }
+  ]
+}
