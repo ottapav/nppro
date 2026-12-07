@@ -1,0 +1,27 @@
+QUADCMPC3    n=384   m=448   OPTIMAL          it=62        115.65 ms  [+-]  p 2.8e-13 d 9.7e-10 gap 6.4e-09
+ICULS1       n=1000  m=0     OPTIMAL          it=9         229.12 ms  [--]  p 0.0e+00 d 4.9e-01 gap 9.8e-04
+GNAR3        n=2     m=1     OPTIMAL          it=1           0.30 ms  [++]  p 0.0e+00 d 1.1e-16 gap 1.1e-16
+LIPMWALK0    n=16    m=32    OPTIMAL          it=9           0.35 ms  [++]  p 1.4e-17 d 1.7e-16 gap 1.5e-15
+WHLIPBAL3    n=50    m=100   OPTIMAL          it=3           0.47 ms  [++]  p 0.0e+00 d 1.1e-13 gap 0.0e+00
+ICULS0       n=100   m=0     OPTIMAL          it=9           0.69 ms  [--]  p 0.0e+00 d 5.3e-06 gap 1.1e-07
+GNAR4        n=2     m=1     OPTIMAL          it=1           0.28 ms  [++]  p 1.1e-16 d 0.0e+00 gap 1.1e-16
+WHLIPBAL0    n=50    m=100   OPTIMAL          it=6           0.43 ms  [++]  p 2.7e-14 d 1.5e-13 gap 7.4e-13
+WHLIPBAL1    n=50    m=100   OPTIMAL          it=5           0.39 ms  [++]  p 1.8e-15 d 1.3e-13 gap 3.7e-12
+GNAR0        n=2     m=1     OPTIMAL          it=1           0.26 ms  [++]  p 1.1e-16 d 2.2e-16 gap 3.3e-16
+GNAR1        n=2     m=1     OPTIMAL          it=1           0.26 ms  [++]  p 1.1e-16 d 0.0e+00 gap 1.1e-16
+QUADCMPC1    n=768   m=896   OPTIMAL          it=1071     2253.34 ms  [+-]  p 1.8e-10 d 9.9e-10 gap 2.8e-08
+QUADCMPC2    n=576   m=672   OPTIMAL          it=862       955.65 ms  [+-]  p 1.0e-10 d 1.0e-09 gap 8.1e-09
+DOCSLS       n=3     m=3     OPTIMAL          it=4           0.35 ms  [++]  p 2.7e-15 d 4.4e-15 gap 3.6e-15
+LIPMWALK2    n=16    m=32    OPTIMAL          it=6           0.38 ms  [++]  p 0.0e+00 d 2.9e-16 gap 4.3e-15
+WHLIPBAL4    n=50    m=100   OPTIMAL          it=3           0.39 ms  [++]  p 0.0e+00 d 1.1e-13 gap 7.3e-12
+QUADCMPC4    n=384   m=448   OPTIMAL          it=95         80.28 ms  [+-]  p 7.8e-12 d 6.7e-10 gap 3.9e-09
+WHLIPBAL2    n=50    m=100   OPTIMAL          it=4           0.44 ms  [++]  p 0.0e+00 d 8.7e-14 gap 6.1e-13
+LIPMWALK1    n=16    m=32    OPTIMAL          it=8           0.43 ms  [++]  p 2.8e-17 d 3.8e-16 gap 1.9e-15
+LIPMWALK3    n=16    m=32    OPTIMAL          it=12          0.46 ms  [++]  p 3.3e-16 d 9.4e-17 gap 8.3e-17
+LIPMWALK4    n=16    m=32    OPTIMAL          it=6           0.36 ms  [++]  p 1.2e-16 d 1.0e-16 gap 6.9e-17
+GNAR2        n=2     m=1     OPTIMAL          it=1           0.29 ms  [++]  p 1.1e-16 d 1.1e-16 gap 0.0e+00
+
+free_for_all_dense: 22 problems, options default
+  solved at 1e-06: 20/22 (91 %), geometric mean time of the solved 1.44 ms
+  solved at 1e-09: 16/22 (73 %), geometric mean time of the solved 0.36 ms
+  statuses: {'OPTIMAL': 22}

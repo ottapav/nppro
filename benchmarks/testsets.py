@@ -1,0 +1,161 @@
+"""Run nppro on the qpbenchmark test sets and judge it like qpbenchmark does (ROADMAP M7, M8).
+
+Each problem runs in its own process with a wall-clock limit, so one slow or crashing problem
+cannot stop the run. The result counts as *solved* at a tolerance ``tol`` when nppro reports
+``OPTIMAL`` and the absolute primal residual, dual residual and duality gap computed by
+qpsolvers (the measures of qpbenchmark) are all below ``tol``.
+
+Usage::
+
+    python benchmarks/testsets.py maros_meszaros_dense /path/to/maros_meszaros_qpbenchmark
+    python benchmarks/testsets.py mpc /path/to/mpc_qpbenchmark --timeout 60
+    python benchmarks/testsets.py free_for_all_dense /path/to/free_for_all_qpbenchmark \\
+        --tol 1e-9 --out results/ffa.json
+
+``--tol`` sets ``tol_primal`` and ``tol_dual`` of nppro (default: nppro's defaults). The table
+reports the residuals against 1e-6 (mid accuracy) and 1e-9 (high accuracy) either way.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import multiprocessing as mp
+import platform
+import sys
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+# module and class of each test set in its repository
+TEST_SETS = {
+    "maros_meszaros_dense": ("maros_meszaros_dense", "MarosMeszarosDense"),
+    "mpc": ("mpc_qpbenchmark", "MpcQpbenchmark"),
+    "mpc_dense": ("mpc_qpbenchmark_dense", "MpcQpbenchmarkDense"),
+    "free_for_all_dense": ("free_for_all_dense", "FreeForAllDense"),
+}
+LEVELS = (1e-6, 1e-9)
+
+
+def _child(path: str, kwargs: dict[str, Any], conn: Any) -> None:
+    import qpsolvers  # imported in the child process only
+    from qpbenchmark import Problem
+
+    problem = Problem.load(path)
+    qpsolvers.solve_problem(problem, "nppro", **kwargs)  # compile (cached on disk afterwards)
+    t0 = time.perf_counter()
+    sol = qpsolvers.solve_problem(problem, "nppro", **kwargs)
+    wall = time.perf_counter() - t0
+    out = {
+        "status": sol.extras.get("status", "?"),
+        "iter": int(sol.extras.get("iter", -1)),
+        "time": wall,
+        "solve_time": float(sol.solve_time),
+        "found": bool(sol.found),
+    }
+    if sol.found:
+        out |= {
+            "primal": float(sol.primal_residual()),
+            "dual": float(sol.dual_residual()),
+            "gap": float(sol.duality_gap()),
+        }
+    conn.send(out)
+
+
+def run_one(path: str, kwargs: dict[str, Any], timeout: float) -> dict[str, Any]:
+    ctx = mp.get_context("spawn")
+    parent, child = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=_child, args=(path, kwargs, child))
+    proc.start()
+    # compile + one solve: allow twice the limit plus the compile time of a fresh process
+    proc.join(2 * timeout + 30)
+    if proc.is_alive():
+        proc.kill()
+        proc.join()
+        return {"status": "TIMEOUT", "found": False}
+    if not parent.poll():
+        return {"status": f"CRASH({proc.exitcode})", "found": False}
+    res = parent.recv()
+    if res["time"] > timeout:
+        res["status"] = "TIMEOUT"
+        res["found"] = False
+    return res
+
+
+def solved(r: dict[str, Any], tol: float) -> bool:
+    return bool(r.get("found")) and max(r["primal"], r["dual"], r["gap"]) < tol
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("test_set", choices=sorted(TEST_SETS))
+    ap.add_argument("repo", type=Path, help="directory of the test-set repository")
+    ap.add_argument("--timeout", type=float, default=60.0, help="seconds per solve")
+    ap.add_argument("--tol", type=float, default=None)
+    ap.add_argument("--only", nargs="*", default=None)
+    ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--cache", type=Path, default=Path("/tmp/nppro_testsets"))
+    args = ap.parse_args()
+
+    sys.path.insert(0, str(args.repo.resolve()))
+    module, cls = TEST_SETS[args.test_set]
+    test_set = getattr(importlib.import_module(module), cls)()
+    kwargs = {} if args.tol is None else {"tol_primal": args.tol, "tol_dual": args.tol}
+    cache = args.cache / args.test_set
+    cache.mkdir(parents=True, exist_ok=True)
+
+    rows = []
+    for problem in test_set:
+        if args.only and problem.name not in args.only:
+            continue
+        path = cache / f"{problem.name}.npz"
+        if not path.exists():
+            problem.save(str(path))
+        n = problem.P.shape[0]
+        m = sum(0 if M is None else M.shape[0] for M in (problem.G, problem.A))
+        r = run_one(str(path), kwargs, args.timeout) | {"name": problem.name, "n": n, "m": m}
+        rows.append(r)
+        marks = "".join("+" if solved(r, t) else "-" for t in LEVELS)
+        res = f"p {r['primal']:.1e} d {r['dual']:.1e} gap {r['gap']:.1e}" if r.get("found") else ""
+        t = f"{r['time'] * 1e3:10.2f} ms" if "time" in r else " " * 13
+        print(
+            f"{problem.name:<12} n={n:<5} m={m:<5} {r['status']:<16} it={r.get('iter', '-')!s:<6}"
+            f"{t}  [{marks}]  {res}",
+            flush=True,
+        )
+    total = len(rows)
+    print(f"\n{args.test_set}: {total} problems, options {kwargs or 'default'}")
+    for tol in LEVELS:
+        ok = [r for r in rows if solved(r, tol)]
+        times = [r["time"] for r in ok]
+        gm = float(np.exp(np.mean(np.log(np.maximum(times, 1e-6))))) if times else float("nan")
+        print(
+            f"  solved at {tol:.0e}: {len(ok)}/{total} ({100 * len(ok) / max(total, 1):.0f} %),"
+            f" geometric mean time of the solved {gm * 1e3:.2f} ms"
+        )
+    statuses: dict[str, int] = {}
+    for r in rows:
+        statuses[r["status"]] = statuses.get(r["status"], 0) + 1
+    print(f"  statuses: {statuses}")
+    if args.out:
+        args.out.write_text(
+            json.dumps(
+                {
+                    "test_set": args.test_set,
+                    "date": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "machine": platform.processor() or platform.machine(),
+                    "options": kwargs,
+                    "timeout": args.timeout,
+                    "rows": rows,
+                },
+                indent=1,
+            )
+        )
+
+
+if __name__ == "__main__":
+    main()

@@ -34,7 +34,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 |---|---|---|
 | **Efficient** | One face factor serves every step of the method (§4); each active-set change is an O(n²) or cheaper update; JIT-compiled kernels work in place on the workspace | Benchmarks from M2 on (time, iterations, updates vs refactorizations) against quadprog, HiGHS and OSQP |
 | **Static memory** | All arrays are allocated once in `Solver` setup, sized by a closed-form footprint (§5); `solve()` allocates no arrays | A test counts runtime allocations inside a compiled loop of operations (independent of the amount of work) and bounds the Python-side peak with `tracemalloc` |
-| **Reliable** | Never raises on numerical trouble: returns a `Status` and the best feasible iterate. Deterministic. Finite iteration cap. Dependent-row detection. Refactorization on drift. Stall fallback | Every `OPTIMAL` result in tests passes the KKT oracle; Hypothesis property tests; the update path is checked against a reference factor; coverage ≥ 90 % |
+| **Reliable** | Never raises on numerical trouble: returns a `Status` and the best feasible iterate. Deterministic. Finite iteration cap. Dependent-row detection. Refactorization on drift. Stall fallback | Every `OPTIMAL` result in tests passes the KKT oracle; the dense qpbenchmark test sets with the benchmark's own absolute measures (M7); Hypothesis property tests; the update path is checked against a reference factor; coverage ≥ 90 % |
 | **Easy to use** | `solve_qp` / `solve_lp` one-liners; separate `presolve()` whose result goes straight into the solver; `Solver` for repeated (MPC) solves with warm start; documented multiplier signs; `qpsolvers` backend | Doctests; typed public API |
 | **Modular, maintainable, testable** | Layers with one-directional imports. One engine routine for QP, LP and Phase I. One factor class with five operations. Small kernel set reused by all operations | Unit tests per layer; `ruff` + `mypy --strict` in CI |
 
@@ -43,7 +43,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | ID | Decision | Reason |
 |---|---|---|
 | D1 | Python ≥ 3.15. Runtime dependencies: **numpy + numba**. scipy is for tests only | scipy's BLAS wrappers copy any strided view, measured at 720 KB per call for n_F = 300, which breaks static memory. Numba kernels work in place on views of the workspace: 0 bytes allocated, 0.36 ms vs 1.9 ms for scipy at n_F = 800 |
-| D2 | Dense first; sparse/MINRES is optional (M9) | The thesis targets n, m ≤ 1000, dense |
+| D2 | Dense first; sparse/MINRES is optional (M10) | The thesis targets n, m ≤ 1000, dense |
 | D3 | **One face factor `W = [R | X]` plus `R_S`** serves the Newton step, the projection, the multipliers and the LP mode (§4) | Synergy between the method and the updates: one storage, one kernel set, no factor ever out of date |
 | D4 | Projection is done in the **H-metric**: after an activation, the direction is re-solved on the new face with the updated factor | It gives exactly the Newton direction of the new face, the multipliers, and `Hd` with no extra mat-vec. The thesis' Euclidean projection would need a second factor (§4.3) |
 | D5 | Multiplier convention: `Hx + f + lam_x + Aᵀlam_A = 0`; `≥ 0` at an upper bound, `≤ 0` at a lower bound | Same as OSQP. Thesis µ maps as `lam = µ_upper − µ_lower` |
@@ -195,7 +195,7 @@ must absorb each `fix_var` before the next Newton step anyway, which costs
 O((n_F−p)²) per change. The re-solve adds at most one triangular-solve pair
 per activation and buys an exact Newton direction. The thesis
 variant (Euclidean zeroing for passes with `k = 0`, no extra memory) is a
-M7 benchmark experiment. It becomes code only if it wins clearly, so
+M8 benchmark experiment. It becomes code only if it wins clearly, so
 there is no option for it.
 
 ### 4.4 Kernel set (reused by every operation)
@@ -379,7 +379,7 @@ rule.
   the H metric (the thesis rule) and one in the identity metric, because
   `φ = 0` at an LP vertex and releasing everything would break the
   vertex-to-vertex progress. M4 checks the LP rule against HiGHS objective
-  values (stress runs, §8 M4); iteration counts against HiGHS are for M7.
+  values (stress runs, §8 M4); iteration counts against HiGHS are for M8.
 - **Anti-cycling, QP:** after `N_stall` consecutive zero-length steps
   (`cnt[STALL]`), selection switches to the lowest index (Bland's rule) with
   `max_release = 1`. If an iteration neither moves nor changes `ws` and
@@ -435,7 +435,8 @@ the only thing the LP can move, and Phase I stalls at κ ≈ 1 on problems with 
 
 The linear-system case (3.7) is dropped: it is an optimization of the same
 result, and it would be a second code path. M7 brings it back only if
-benchmarks show the Phase I LP matters.
+benchmarks show the Phase I LP matters. They do (§8, review of 2026-12-07, class 1): it
+returns as the equality-first start of M7 item 4.
 
 ### 6.6 Proximal loop for semidefinite `H` (`prox.run`)
 
@@ -471,7 +472,7 @@ multipliers ← those of the original problem (gradient H x + f)
   stays valid and each pass starts from the previous `x` and `ws`. Only `fk`
   changes. This is the `update(f=…)` warm start of MPC, applied inside one
   solve. The engine's gradient is the gradient of the shifted problem, `(H + ρI)x + fk`.
-- **ρ** is `prox_rho·max|H|`. The default is a two-stage weight (M7, below): `1e-6` first,
+- **ρ** is `prox_rho·max|H|`. The default is a two-stage weight (M8, below): `1e-6` first,
   and `1e-4` on a restart after `NUMERICAL_ERROR` (float32: `1e-3`, then `1e-2`). The weights
   were chosen from `benchmarks/prox_rho.py` (1 500 float64 and 600 float32 random semidefinite QPs,
   rank 0 to n−1, with a planted optimal value; `benchmarks/results/prox_rho_20261207.json`):
@@ -488,8 +489,8 @@ multipliers ← those of the original problem (gradient H x + f)
   Below the plateau the conditioning `‖H‖/ρ` of the face factor breaks the row feasibility of
   the steps (`NUMERICAL_ERROR` at the exit check); above it, convergence takes more passes. In
   float32 the plateau starts at `1e-2` (0 failures; `3e-3` has 4, `1e-3` has 30). A single
-  weight therefore had to be the plateau value, and M7 showed what that costs on real data.
-- **Two-stage weight (M7).** The number of passes grows like `1/ρ`: a proximal pass contracts
+  weight therefore had to be the plateau value, and M8 showed what that costs on real data.
+- **Two-stage weight (M8).** The number of passes grows like `1/ρ`: a proximal pass contracts
   the error along an eigen-direction of reduced curvature `λ` by `ρ/(λ+ρ)`. On the rank-deficient
   MPC problems of the free-for-all test set (`QUADCMPC1/2/4`, n = 768/576/384, rank `P` = n/2.4)
   the plateau value `1e-4` needs 93 533 / 77 143 / 3 676 iterations (135 s / 65 s / 1.3 s);
@@ -519,7 +520,7 @@ multipliers ← those of the original problem (gradient H x + f)
   documentation says so.
 - **Known limit.** Where the reduced Hessian of a face has an eigenvalue `λ ≪ ρ`, the passes
   contract with rate `ρ/(ρ+λ)` and need many of them (the 89-pass and 164-pass cases of the
-  stress set; the latter hits the budget). Acceleration of the fixed-face passes is an M7 item.
+  stress set; the latter hits the budget). Acceleration of the fixed-face passes is an M8 item.
 
 ### 6.7 Certificates and cheap facial reduction (`certificate.py`)
 
@@ -685,7 +686,7 @@ the `R`-related steps are skipped. This is the only metric switch.
 
 `transition` counts the changes `c` between the factor's face and `ws`. It
 applies them one by one when `c ≤ max(1, (nF + K)/4)`, and calls `reset`
-otherwise (the initial rule, tuned in M7). Changes are applied in the order rows out, variables fixed,
+otherwise (the initial rule, tuned in M8). Changes are applied in the order rows out, variables fixed,
 variables freed, rows in, so dependency is judged on the final face. Every
 change is a single call to the matching operation above, and `solve` is never
 re-run inside it.
@@ -700,7 +701,7 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 
 ### 7.5 Engine details
 
-- **Numerical constants** (initial values, tuned in M7):
+- **Numerical constants** (initial values, tuned in M8):
 
   | Constant | float64 | float32 | Use |
   |---|---|---|---|
@@ -779,11 +780,10 @@ convex: an eigenvalue below `−ρ`, with `ρ = prox_rho·max|H|`). Everything n
 
 ## 8. Implementation milestones
 
-Milestones M0–M9 are delivery steps. The algorithm's own Phase I (feasible
+Milestones M0–M10 are delivery steps. The algorithm's own Phase I (feasible
 start) and Phase II (optimization) are different things and keep their names.
-Dependencies: `M0 → M1 → M2 → M3 → M4`, then `M4 → M5 → M8` and
-`M4 → M6 → M8`, with `M3 → M7 → M8`. M9 is
-optional.
+Dependencies: `M0 → M1 → M2 → M3 → M4 → M5 → M6`, then `M6 → M7 → M8 → M9`: reliability
+on the benchmark test sets before speed, both before the release. M10 is optional.
 
 ### M0 – Foundations ✅ (`17a0a67`)
 
@@ -924,7 +924,7 @@ generators, 41 tests, CI.
   certificate; 1 200 forcing-row problems are all solved; the QP stress runs of M3 are
   unchanged. In float32 about 0.3 % of the LPs end in an honest `NUMERICAL_ERROR` or `MAX_ITER`,
   and none gives a wrong answer.
-- **Known limitations** (candidates for M7/M8): the drift of `DEPENDENT` rows is handled at
+- **Known limitations** (candidates for M7): the drift of `DEPENDENT` rows is handled at
   exit and by one restart, not monitored inside the ratio test; float32 LPs are less
   robust than float64; the noise threshold of the ratio test is a heuristic; Phase I
   multipliers yield Farkas but never reducing certificates, so implicit equalities are
@@ -964,7 +964,7 @@ generators, 41 tests, CI.
   positive definite stress runs of M3 and M4 are unchanged (float32: 0 of 400 failures, mean 11.0
   iterations, as before M5). Mean passes 2.4 (float64 `1e-4`), 2.4 (float32 `1e-2`).
 - **Not done:** the semidefinite MPC benchmark family against OSQP/HiGHS and an acceleration
-  of the passes on a fixed face (M7).
+  of the passes on a fixed face (M8).
 
 ### M6 – Presolve as a separate step (Sec. 3.1) ✅
 
@@ -1002,7 +1002,145 @@ O(n+m) with no allocation:
   `update()` data and returns original-size multipliers and certificates, which
   `certificate_residuals` accepts on the original problem. 109 tests in `tests/test_presolve.py`.
 
-### M7 – Performance tuning
+### Review and benchmark status (2026-12-07)
+
+The goal from here on: **solve every problem of the dense qpbenchmark test sets, to high accuracy,
+as fast as possible**, with the code staying as structured and tested as it is. This review
+measured where the solver stands against that goal; M7–M9 below are planned from it.
+
+**Coverage** (`benchmarks/testsets.py`; results in `benchmarks/results/testsets_20261207/`).
+Default options, each problem in its own process, a problem is *solved at tol* when the status
+is `OPTIMAL` and the absolute primal residual, dual residual and duality gap that qpbenchmark
+computes are all below tol.
+
+| Test set | Problems | Solved at 1e-6 | Solved at 1e-9 | Statuses |
+|---|---|---|---|---|
+| Maros–Mészáros dense (n, m ≤ 1000) | 62 | 30 (48 %) | 26 (42 %) | 38 `OPTIMAL`, 17 `MAX_ITER`, 7 `NUMERICAL_ERROR` |
+| MPC (LIPMWALK, WHLIPBAL, QUADCMPC) | 64 | 64 (100 %) | 60 (94 %) | all `OPTIMAL` |
+| free-for-all dense | 22 | 20 (91 %) | 16 (73 %) | all `OPTIMAL` |
+
+For scale, the stored qpbenchmark report of the Maros–Mészáros dense subset (other machine,
+older versions, judged at tolerance 1 with default settings) has PIQP at 98 %, ProxQP 86 %,
+HiGHS 73 %, and the active-set solvers DAQP 31 %, quadprog 32 %, qpOASES 24 %.
+
+**Failure classes** (every miss falls in one of them; the small problems of each class become
+the regression set of M7):
+
+1. **Phase I** (20 of the 24 non-`OPTIMAL` results). 14 of the 17 `MAX_ITER` spend the whole
+   budget in the Phase I LP (CVXQP1_S, CVXQP3_S, QE226, QBORE3D, QSHARE1B, QPCBOEI1, QPCBOEI2,
+   QSCTAP1, QBANDM, QCAPRI, QSCORPIO, QSCAGR25, QSCSD1, QBRANDY), and 6 of the 7
+   `NUMERICAL_ERROR` come from it (QFORPLAN, QGROW7, QSHARE2B, QSCAGR7, QISRAEL, QSCFXM1), most
+   within 3–90 iterations. These problems are equality-heavy and degenerate (up to all rows
+   equalities, `H` of rank 8–56 on most), with `|A|` entries up to 3e3. Phase I also rebuilds the
+   factor far too often: one rebuild per 3–4 updates on most of them (912 in 3200 iterations on
+   CVXQP1_S, 5640 in 16940 on QSCSD1); the cause is not yet diagnosed (suspected: dependency
+   churn when `nF < K` in the identity metric, or the change limit of `face.transition`).
+2. **Stagnation of the face solve** (DPKLO1, 4400 iterations without one factor update). After a
+   full Newton step the free residual stays at 3.3e-9 while the threshold is 1e-9: the face
+   solve has an accuracy floor above the tolerance, the engine takes the same full step forever.
+   The projection goes through the normal equations of `X` (error `eps·κ(R_S)²`), and the
+   "twice is enough" refinement of `face._refine_projection` runs only in the identity metric.
+   The engine has no progress invariant that would notice.
+3. **Stopping test vs. the benchmark's measures** (the 8 `OPTIMAL` results that miss 1e-6 on
+   Maros–Mészáros, every miss on MPC and free-for-all). `tol_dual` is relative,
+   `tol·max(1, ‖f‖, ‖g‖)`, the benchmark measures absolute residuals; and the proximal loop
+   stops on `ρ‖x − x_k‖`, the dual residual, without looking at the duality gap, which for the
+   proximal solution is about `ρ|(x − x_k)ᵀx|`. QUADCMPC1–4 meet 1e-9 in the residuals and miss
+   it in the gap (3.9e-9 to 2.8e-8); PRIMALC1/2/8, QSTAIR, QPCSTAIR, QADLITTL miss 1e-6 in the gap;
+   DUALC2/8 in the dual residual (‖f‖ large). ICULS0/1 (unconstrained least squares, `P` entries
+   up to 3e14, rank 2) miss in the dual residual; no other solver of the stored report solves
+   ICULS1 at all, and 1e-9 absolute may be below `eps·‖P‖·‖x‖`.
+4. **Main run** (4 results): DPKLO1 (class 2), QPCBLEND (positive definite, `MAX_ITER` after
+   835 iterations for n = 83, m = 74), QGROW15 (`MAX_ITER`, one rebuild per 5 updates like
+   Phase I) and QBEACONF (`NUMERICAL_ERROR` after 9 proximal passes): diagnosed one by one once
+   1–3 are fixed.
+
+**Speed as the benchmark measures it.** qpbenchmark times the whole `qpsolvers` call, not
+`Result.solve_time`. On the small problems that is mostly Python, not the method:
+
+| Problem | nppro, whole call | of it build / solve | DAQP | quadprog |
+|---|---|---|---|---|
+| GNAR0 (n = 2) | 89 µs | 51 / 30 µs | 7 µs | 11 µs |
+| LIPMWALK0 (n = 16) | 149 µs | 88 / 88 µs | 11 µs | 17 µs |
+| WHLIPBAL0 (n = 50) | 191 µs | 105 / 97 µs | 79 µs | 53 µs |
+
+Under cProfile the build splits about evenly between `nppro.Problem` validation (a dozen
+`np.isfinite`/`np.all` reductions on tiny arrays) and `Solver` construction (26 workspace
+arrays, two classification Cholesky factorizations of `H` in `_proximal_weights`). The classification
+factor is thrown away and the first `reset` factors `H[F,F]` again: on ICULS1 that is one of the
+two 95 ms factorizations (229 ms in the benchmark, 105 ms in `solve`). On the large semidefinite
+MPC problems the solve is slow for the reasons of the profile below (QUADCMPC1: 2.2 s; Clarabel
+7 ms, SIP 10 ms, DAQP 178 ms in the stored report).
+
+**Code review.** The structure holds up: one-directional layers, one engine for QP/LP/Phase I,
+a small kernel set, the factor checked against a reference, 197 test functions with a JIT-off
+coverage run, static memory tested. The findings:
+
+- *The tests never see real problems.* Every test problem is generated (planted optimum,
+  controlled conditioning). The failure classes above — degenerate equality-heavy LPs in
+  Phase I, badly scaled data, accuracy floors of the face solve — do not occur in the
+  generators. A regression set of real problems is the largest test gap (M7).
+- *No progress invariant in `engine.run`.* An iteration may leave `ws`, `x` and the residuals
+  unchanged (class 2) and the loop runs to the budget. Every iteration must change the working
+  set, decrease the objective, or end the run.
+- *Classification lives in the API layer.* `Solver._proximal_weights` does numerical work
+  (two Cholesky factorizations on the workspace) in `api.py` and discards it. It belongs in
+  `_core`, next to `face.reset`, which can reuse the factor.
+- *Tolerances are undocumented as relative.* `Options` says "tolerance on the optimality
+  residuals"; users (and the qpsolvers mapping `tol_dual = eps`) read it as absolute.
+- *`benchmarks/profile_engine.py` duplicates `engine.run`.* It checks its counters against the
+  real solve, so drift is caught, but cheap integer counters inside the engine (exit
+  verifications, rebuilds by cause, Phase I rebuilds) would make most of that profile
+  available from `Result` without a second copy of the loop.
+- *Per-call Python work.* `Result` builds five read-only views, the objective and a certificate
+  test on every solve (9 µs); `Problem` validates with a dozen reductions over tiny arrays.
+- No wall-clock limit: a benchmark run depends on `max_iter` alone.
+
+### M7 – Reliability: solve the test sets
+
+Priority over speed: a fast failure counts as a failure. In order:
+
+1. **Regression set** `tests/data/benchmarks/`: the failing and borderline problems with n ≤ 150
+   (CVXQP1_S, CVXQP2_S, CVXQP3_S, QPCBLEND, DPKLO1, QSHARE2B, QSCAGR7, QADLITTL, DUALC2, DUALC8,
+   LOTSCHD, HS53, QAFIRO, GNAR, LIPMWALK, WHLIPBAL samples) as npz with the reference objective
+   from two interior-point solvers; a test per problem asserting `OPTIMAL` and the three absolute
+   residuals. Marked `xfail` until fixed, so progress shows in CI. The larger ones run in the
+   benchmark job (item 9).
+2. **Progress invariant and stagnation** (class 2): the face solve gets iterative refinement in
+   both metrics (one correction with the exact residual on the same factor); a full Newton step
+   that does not decrease the free residual by a fixed factor triggers one refinement, then a
+   rebuild, then an exit with the best point and `NUMERICAL_ERROR` — never a repeat of the same
+   step. A test with a planted accuracy floor.
+3. **Stopping test** (class 3): residuals as the benchmark measures them, with
+   `tol_abs + tol_rel·scale` (both options, documented; qpsolvers maps `eps_abs`/`eps_rel`), the
+   duality gap added to the exit test of the engine and to the proximal stop
+   (`ρ|(x − x_k)ᵀx|`), and `Result` reporting the three residuals so callers and tests use the same
+   numbers. QUADCMPC1–4 then pass at 1e-9.
+4. **Phase I** (class 1), each step measured on the regression set before the next:
+   1. diagnose the rebuild churn and the early `NUMERICAL_ERROR`s;
+   2. equality-first start: project the start onto the equality rows (one factorization in the
+      identity metric) before the row test, so a violated equality does not need Phase I at all
+      (also the cost of GNAR, DOCSLS and LIPMWALK, see M8);
+   3. if 1–2 leave failures: a strictly convex Phase I (least distance to the start with the
+      relaxation variable κ, in the QP mode of the engine: several releases per iteration, no
+      Bland), with the LP kept only to certify infeasibility.
+5. **Scaling** (moved here from the old M8): Ruiz equilibration of `[H Aᵀ; A 0]` and of `f`,
+   structure-only, in the workspace (static memory holds), with unscaled residuals at exit. It
+   applies to every phase. Classes 1 and 3 have `|A|` up to 3e3 and `|H|` up to 3e14.
+6. **Main-run failures** (class 4): re-run after 2–5; the remaining cases are diagnosed one
+   by one.
+7. **Time limit**: `Options.time_limit`, checked once per iteration through a clock called from
+   compiled code (`clock_gettime` via ctypes, no object mode), status `TIME_LIMIT`; the benchmark
+   settings pass it.
+8. **Engine counters** in `w.cnt` (exit verifications, rebuilds by cause, Phase I rebuilds),
+   reported by `Result`, tested.
+9. **Benchmark job**: `benchmarks/testsets.py` on the three test sets as a non-blocking CI job
+   with the JSON summary as an artifact; a drop in the solved count fails the job.
+- **Done when:** Maros–Mészáros dense ≥ 95 % solved at 1e-6 and at 1e-9; MPC and free-for-all
+  100 % at 1e-6 and ≥ 95 % at 1e-9 (ICULS1 may stay out, see class 3); no regression on the
+  stress sets of M4–M6; every fix has a regression test.
+
+### M8 – Speed as the benchmark measures it
 
 - **Done so far:** two-stage proximal weight (§6.6): 60× to 90× fewer iterations on the
   semidefinite MPC problems, no loss of robustness on the stress set.
@@ -1017,8 +1155,8 @@ O(n+m) with no allocation:
     third of the time (30 % and 35 %) is **fixed work per pass** that the pass does not need:
     gradient recomputed at the start and again at the exit verification (10 %), `row_activity` at
     the start and again at the exit (11–13 %), `finalize` (7 %, although `prox.run` finalizes
-    again at the end) and `row_violation` (2.5 %). *Every* pass also ends with the exit verification, a fresh gradient and
-    one more iteration with a full face solve (315 of 315 and 260 of 260 passes): 42 % of all face
+    again at the end) and `row_violation` (2.5 %). *Every* pass also ends with the exit
+    verification, a fresh gradient and one more iteration with a full face solve (315 of 315 and 260 of 260 passes): 42 % of all face
     solves. The face solve itself is 25–27 %, factor rebuilds 15–20 %, updates 10 %.
   - *Semidefinite MPC, few passes* (QUADCMPC3/4: 10–17 passes) is dominated by keeping the factor:
     updates plus rebuilds 55–75 %, the face solve 12–18 %.
@@ -1041,54 +1179,46 @@ O(n+m) with no allocation:
     When the origin violates a row (GNAR, DOCSLS, LIPMWALK) the start with its Phase I LP and the
     second factor build is 35–70 % of the compiled work (8.8 µs of 15.5 for GNAR0, 19 of 56 for
     LIPMWALK0).
-  - Candidate changes, in the order of the measured share (estimates are upper bounds from the
-    tables, not results):
-    1. *Carry the state across proximal passes*: no `finalize` inside `engine.run` for an
-       intermediate pass; the gradient follows from `g += fk_new − fk_old` in O(n) (exact
-       recompute after a rebuild and at the last pass); `row_activity` stays valid between passes;
-       the exit verification, with its extra solve, only at the last pass. Up to 40 % of
-       QUADCMPC1/2.
-       The drift control (§7.5) must not weaken: the last pass keeps every check it has now.
-    2. *Batched rebuild*: the K rows enter as one triangular solve with K right-hand sides and a
-       blocked Cholesky of `XᵀX` with the same dependency test (`τ_dep`), and a blocked Cholesky
-       for `H[F,F]`: rebuilds 3–4× faster, 10–30 % of the large MPC runs, half of ICULS1.
-    3. *`refactor_every` from the cost ratio* of a rebuild and an update (grows with nF and K)
-       together with the drift measurement of the bullet below: 5–10 % on QUADCMPC1/2.
-    4. *Wrapper*: read-only views made once (the buffers are static), objective and certificate
-       flag computed by the compiled solve: about 5 of the 10 µs.
-    5. *Start*: a cheaper start for a violated equality at the origin (a projection onto the rows
-       before Phase I) for the problems whose origin violates a row. Parity with DAQP at 5–10 µs is
-       out of reach for n ≤ 3 (the crossing alone is 3.3 µs); the aim is within a factor of two for n ≤ 50.
-    6. Not worth doing: the dot-product kernels (`fastmath`, accumulators), by the measurement
-       above.
-    7. The number of passes, ∝ 1/ρ, stays the biggest lever for the semidefinite MPC problems;
-       items 1 and 2 only make a pass cheaper. Acceleration of the fixed-face passes (§6.6) is the
-       experiment to run after them.
-
-- Cost model of `face.transition`, the `refactor_every` default, and
-  validation of the LIFO ordering.
-- Active-row restoration at `reset`: after a refactorization, one solve on
-  the same factor removes the accumulated drift of `Ā x − b` (measured relative
-  row violation at exit: 1e-15 at cond 1e2, 1.5e-11 at 1e5, 1.4e-10 at 1e8),
-  instead of leaving it to the exit tolerance.
-- Experiment: Euclidean zeroing for box-only passes vs re-solve (§4.3).
-- Profile and tune the kernels (layout, loop order, `fastmath` off for
-  reproducibility).
-- **Done when:** the defaults are justified by the benchmark data in
+- **Plan**, in the order of the measured share (estimates are upper bounds from the tables):
+  1. *Lean Python layers*: `Problem` validation in one compiled pass; the workspace as one
+     allocation with views; the classification moved into `_core` with its factor reused by
+     the first `reset` (one O(n³) factorization less: half of ICULS1); `Result` views created
+     once in `Solver.__init__`, objective and certificate flag computed in the compiled solve;
+     `Options` validated once. Target: build ≤ 20 µs and wrapper ≤ 3 µs for n ≤ 50.
+  2. *Carry the state across proximal passes*: no `finalize` for an intermediate pass, the
+     gradient from `g += fk_new − fk_old` in O(n) (exact after a rebuild and at the last pass),
+     `row_activity` kept, the exit verification with its extra solve only at the last pass. Up to
+     40 % of QUADCMPC1/2; the last pass keeps every check (§7.5).
+  3. *Fewer proximal passes*: QUADCMPC1 still needs 315. Candidates: extrapolation of the
+     proximal centre on a fixed face (§6.6), a decreasing ρ schedule, warm reuse of `λ`. Judged
+     by passes and by the stress set of M5.
+  4. *Batched rebuild*: the K rows as one triangular solve with K right-hand sides and a blocked
+     Cholesky of `XᵀX` with the same dependency test, a blocked Cholesky for `H[F,F]` (2.4×
+     measured): rebuilds 3–4× faster, 10–30 % of the large MPC runs.
+  5. *`refactor_every` from the cost ratio* of a rebuild and an update, with the drift measured
+     (active-row restoration at `reset`: one solve on the new factor removes the accumulated
+     drift of `Ā x − b`, measured 1e-15 at cond 1e2, 1.5e-11 at 1e5, 1.4e-10 at 1e8).
+  6. *Start without Phase I* for a violated equality (M7 item 4.2): 35–70 % of the compiled
+     work on GNAR, DOCSLS and LIPMWALK.
+  7. Not worth doing: the dot-product kernels (`fastmath`, more accumulators), by measurement.
+  8. Experiment: Euclidean zeroing for box-only passes vs re-solve (§4.3); cost model of
+     `face.transition` and validation of the LIFO ordering.
+- **Done when:** on the problems solved by both, the shifted geometric mean of the benchmark
+  runtime is within 2× of the fastest active-set solver (DAQP, quadprog) on each dense test set,
+  and QUADCMPC1 runs under 100 ms; the defaults are justified by the data in
   `benchmarks/results/`.
 
-### M8 – Robustness and external benchmarks
+### M9 – Release and external benchmarks
 
-- `qpsolvers` backend; `qpbenchmark` runs on the Maros–Mészáros subset
-  (n, m ≤ 1000). The reference implementation solves 15 of its 19 positive definite problems (figures from the thesis, to be checked against the paper);
-  the semidefinite problems are new for this solver (M5). It also runs on the
-  MPC set, where the thesis solves 58/64.
-- Optional Ruiz equilibration (structure-only, so static memory still holds).
-- Count the failures caused by implicit equalities that the cheap tests of
-  §6.7 miss. Full facial reduction is reconsidered only if there are any.
-- float32 runs and a non-blocking benchmark CI job.
+- v0.1.0: `CHANGELOG.md`, PyPI trusted publishing (user), default branch `main`, tag.
+- qpsolvers PR (branch `nppro-python-interface`, waiting on push access) with the
+  `eps_abs`/`eps_rel` mapping of M7 item 3; CI of qpsolvers on Python 3.15.
+- qpbenchmark result PRs for the three dense test sets.
+- Count the failures caused by implicit equalities that the cheap tests of §6.7 miss; full
+  facial reduction only if there are any.
+- float32 runs of the test sets.
 
-### M9 – Optional extensions
+### M10 – Optional extensions
 
 - Packed triangular storage for `R` (halves `W`).
 - An embedded C port of the kernels (the same in-place, fixed-size design).
@@ -1112,9 +1242,12 @@ O(n+m) with no allocation:
 - **Two CI runs:** compiled (behaviour, allocation, speed) and
   `NUMBA_DISABLE_JIT=1` (line coverage, since coverage cannot see inside
   compiled code).
-- **Regression set** in `tests/data/`.
+- **Regression set** of real problems in `tests/data/benchmarks/` (M7): the small failing
+  and borderline problems of the qpbenchmark test sets, checked with the benchmark's absolute
+  residuals and duality gap.
 - **Benchmarks:** JSON with time, iterations, updates, refactorizations and
-  residual, per phase.
+  residual, per phase; `benchmarks/testsets.py` for the qpbenchmark test sets (solved counts at
+  1e-6 and 1e-9, process isolation, time limit), as a non-blocking CI job (M7).
 
 ## 10. Errata and ambiguities of the reference (thesis numbering)
 
