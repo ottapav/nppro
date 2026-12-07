@@ -44,11 +44,12 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | D7 | Tolerance defaults depend on dtype (float64 `1e-9`, float32 `1e-4`) and are scaled by the data | 1e-9 can't be reached in float32 |
 | D8 | Correct first: a dense **reference factor** (numpy, refactorizes on every operation) offers the same operations as the face factor (§7.4) and serves as its test oracle | The update path can be checked operation by operation |
 | D9 | **One engine routine, no strategy classes, no mode switches.** `engine.run()` solves the user QP, the user LP and the Phase I LP. The only difference is the face metric (`H + ρI`, or identity when `H is None`). Both the step cap (`1` vs `∞`) and the release size (all vs one) are derived from it, not set by options | LP *is* the engine. Phase I is just one more call to it, so a phase layer or mode flag would duplicate it |
-| D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `Solver`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
+| D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `Solver`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `certificate_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
 | D11 | **Presolve is a separate, explicit step.** `nppro.presolve()` returns a `PresolvedProblem` that the solver accepts in place of a `Problem`. The solver never presolves. At solve time only an O(n+m), allocation-free data map runs (new bounds in, multipliers out) | Presolve cost stays out of the solve call. It can run once at setup, or offline before deployment |
 | D12 | **Convexity checked once, semidefinite `H` through a proximal loop.** `Solver` setup tries a Cholesky of `H` in the workspace: success gives `ρ = 0`. Otherwise a Cholesky of `H + ρI` decides: success means semidefinite (proximal loop, §6.6), failure raises `ValueError` (not convex) | `H + ρI ≻ 0` holds on every face, so `reset`/`free_var` never meet an indefinite block. The proximal loop reuses the warm-start path and changes only `f`, so a semidefinite `H` costs no new engine code and no new factor |
 | D13 | **Compiled core, Python shell.** Everything in `_core` is a plain `@njit` function over arrays (state is a `NamedTuple` of arrays). Python classes only own the arrays and make one compiled call per `solve()` | No per-iteration Python overhead, which dominates for the small n of MPC. The same code runs as plain Python with `NUMBA_DISABLE_JIT=1` for debugging and coverage |
 | D14 | **MIT license.** Runtime dependencies (numpy, numba) are permissive; copyleft packages (quadprog GPL-2.0, qpsolvers LGPL-3.0) are test and benchmark dependencies only and are never imported by the library | Maximum reuse in MPC and embedded settings. The original NPPro is listed as commercial in qpsolvers, so ownership of the thesis algorithm is to be confirmed with CTU before the first release |
+| D15 | **Certified statuses and cheap facial reduction.** `INFEASIBLE` and `UNBOUNDED` are returned only with a certificate that passed an O(nm) check (Farkas vector or recession ray), otherwise `NUMERICAL_ERROR`. Implicit equalities proved by a reducing certificate become `FIXED` before the engine runs. All certificates come from work already done (the start pass over `A`, the Phase I multipliers, the unbounded step); no extra LP is solved (§6.7) | A wrong `INFEASIBLE` or `UNBOUNDED` is worse than an honest failure, and the check costs one mat-vec. Implicit equalities are active at every feasible point, so treating them as inequalities only produces zero-length release/re-block cycles (E13 class) and unbounded multiplier sets |
 
 ## 3. Architecture
 
@@ -69,6 +70,8 @@ src/nppro/
     engine.py       run(): the active-set loop (§6.3)                       ✅ M3 (QP metric)
     start.py        box_start(), row_start() ✅ M2–M3; feasible_start(): clip, else
                     Phase I LP via run()                                    (M4)
+    certificate.py  Farkas / reducing / ray checks, accumulator,
+                    multiplier repair (§6.7)                                (M4)
     prox.py         solve(): feasible_start, then the proximal loop of
                     run() (one pass when ρ = 0, §6.6)                       (M5)
 tests/  benchmarks/  examples/
@@ -104,7 +107,8 @@ solve()            [every call]  map data (O(n+m)) → feasible_start → proxim
                                         └── engine.run ───┘  (Phase I LP, only if needed)
 ```
 
-Import direction: `api → prox → start → engine → rules, face → kernels`.
+Import direction: `api → prox → start → engine → rules, face → kernels`;
+`start` and `prox` also use `certificate`, which depends on `workspace` only.
 `api` uses `presolve` only to read a `PresolvedProblem`'s map. `presolve`
 depends on `problem` alone, not on the solver. `workspace` is shared by the
 core. `rules` and `face` are independent of each other, and neither knows the
@@ -236,14 +240,16 @@ Let `n' = n + 1` (one extra slot for the Phase I slack κ) and `p = min(m, n')`
 | `y, dy, r` | `3 × m` | `Ax`, `A d`, Phase I direction `r` |
 | `lam, t, u, v` | `4 × p` | multipliers on factor rows; scratch for the rank-one up/downdates |
 | `lam_x, lam_A` | `n + m` | output multipliers |
+| `cert` | `n' + m` | certificate in the unified index (§6.7): Farkas or reducing multipliers `(z, y)`, or a ray `(d, A d)`; added in M4 |
 | `ws` | `n' + m` (int8) | working set |
 | `perm, pos, rows, rpos` | `2n' + p + m` (int32) | factor position ↔ variable, X column ↔ row |
 
 ```
-bytes = s·(m n' + n'(n'+p) + p² + 11n' + 6m + 4p + n) + (n'+m) + 4(2n'+p+m) + 4·8
+bytes = s·(m n' + n'(n'+p) + p² + 12n' + 7m + 4p + n) + (n'+m) + 4(2n'+p+m) + 4·8
 ```
 
-For n = m = 1000: 32 MB in float64, 16 MB in float32. `H` is the one array
+For n = m = 1000: 32 MB in float64, 16 MB in float32 (`cert` adds 16 KB).
+Until M4 the code has no `cert` buffer, so its formula has `11n' + 6m`. `H` is the one array
 that is not copied: the solver reads the problem's read-only array. The last
 term is the counter array `cnt` (8 × int32, §7.2). `Workspace.nbytes(n, m,
 dtype)` returns this before anything is allocated (a test checks it equals the sum of the actual array sizes), and
@@ -378,11 +384,16 @@ The thesis' four cases reduce to one formula plus one engine call:
 
 ```
 x_c ← clip(x₀, lb, ub)                     # cases "no constraints" and "box only"
-r   ← clip(A x_c, lbA, ubA) − A x_c        # constraint violation, kept in workspace
+one pass over A: y ← A x_c and the activity bounds of each row (§6.7)
+    row range missed  → INFEASIBLE (one-row Farkas certificate)
+    forcing row       → row and its variables FIXED (reducing certificate)
+r   ← clip(y, lbA, ubA) − y                # constraint violation, kept in workspace
 if r = 0:  return x_c, ws(x_c)             # feasible (also the warm-start case)
 A_ext[:, κ] ← r;  x ← (x_c, 1);  ws ← ws(x_c) ∪ {κ: UPPER}
 run(H=None, f=e_κ, work)                    # LP (3.8), same workspace
-if κ* > tol_p:  return INFEASIBLE
+c ← (lam_x[:n], lam_A)                      # Phase I multipliers: z + Aᵀy = 0 exactly
+if κ* > tol_p:  return INFEASIBLE if certificate.farkas(c) else NUMERICAL_ERROR
+if c ≠ 0 and certificate.reducing(c):  FIXED on supp(c)   # free, opportunistic
 A_ext[:, κ] ← 0;  ws[κ] ← FIXED (κ = 0)     # the working set seeds the second run
 ```
 
@@ -409,7 +420,7 @@ loop:
     if status ≠ OPTIMAL: return status
     Δ ← x − x_k
     if ρ‖Δ‖∞ ≤ tol_dual·s:  return OPTIMAL  # = original dual residual (below)
-    if ray_certificate(Δ):  return UNBOUNDED
+    if certificate.ray(Δ):  return UNBOUNDED   # §6.7
     x_k ← x
 ```
 
@@ -429,15 +440,82 @@ loop:
   `1/prox_rho`. A smaller ρ means fewer outer passes but worse conditioning;
   M7 tunes it.
 - **Unbounded detection.** A semidefinite QP can be unbounded. Then the
-  passes drift along a ray, so `Δ` stops changing. `ray_certificate(Δ)`
-  accepts it when `‖HΔ‖ ≤ tol·‖Δ‖`, `fᵀΔ < 0`, and every bound or row that
-  `Δ` moves toward is infinite. It costs one mat-vec, and only after two
-  nearly equal `Δ`.
+  passes drift along a ray, so `Δ` stops changing. After two nearly equal
+  `Δ`, `certificate.ray(Δ)` (§6.7) checks it with one mat-vec each with `H`
+  and `A`.
 - **Budget.** All passes share `max_iter`. `Result.outer_iterations` counts
   passes.
 - **Tolerance on convexity.** The setup test accepts eigenvalues of `H` down
   to `−ρ`. Within this band the problem is treated as semidefinite, and the
   documentation says so.
+
+### 6.7 Certificates and cheap facial reduction (`certificate.py`)
+
+**One object, three uses.** A multiplier-type vector `c = (z, y)` in the
+unified index (`z` on variables, `y` on rows, signs as in D5: `≥ 0` at an
+upper bound, `≤ 0` at a lower one) is judged by two numbers, computed in one
+pass over `A`:
+
+```
+residual  ‖z + Aᵀy‖∞
+support   σ(c) = Σᵢ (ubᵢ zᵢ⁺ − lbᵢ zᵢ⁻) + Σⱼ (ubAⱼ yⱼ⁺ − lbAⱼ yⱼ⁻)   (+∞ if weight sits on an infinite side)
+```
+
+For every feasible `x`, `zᵀx + yᵀAx ≤ σ(c)`, and the left side is
+`(z + Aᵀy)ᵀx = 0` when the residual vanishes. Hence:
+
+| Check | Condition (residual ≈ 0 in every case) | Meaning |
+|---|---|---|
+| `farkas(c)` | `σ(c) < 0` | no feasible `x`: certifies `INFEASIBLE` |
+| `reducing(c)` | `σ(c) = 0`, `c ≠ 0` | every constraint in `supp(c)` is tight at every feasible point: an implicit equality (one step of facial reduction) |
+| `ray(d)` | `‖Hd‖ ≈ 0`, `fᵀd < 0`, and `dᵢ < 0` only where `lbᵢ = −∞`, `dᵢ > 0` only where `ubᵢ = +∞`, likewise for `(Ad)ⱼ` | `x + t·d` stays feasible and the objective falls without bound: certifies `UNBOUNDED` |
+
+Tolerances are relative: the residual against `tol_primal·max(1, ‖A‖∞‖c‖∞)`,
+`σ` against `tol_primal` times the sum of the magnitudes of its terms, and
+`‖Hd‖`, `fᵀd` against `tol_dual·s·‖d‖∞`. A ray is stored as `(d, Ad)` in the
+same index, so `cert` holds every kind.
+
+**Sources: work already done, never an extra LP.**
+
+| Source | Certificate | Extra cost |
+|---|---|---|
+| Activity bounds `Lⱼ = Σᵢ min(aⱼᵢlbᵢ, aⱼᵢubᵢ)`, `Uⱼ` likewise, in the start pass that computes `y = Ax` | `Uⱼ < lbAⱼ`: Farkas with `y = −eⱼ`, `z = aⱼ`. `Uⱼ = lbAⱼ`: reducing, a *forcing row*: the row and every variable in it (at the bound that attains `Uⱼ`) are implicit equalities. Mirror cases with `Lⱼ` and `ubAⱼ` | two scalars per row in an existing loop |
+| Phase I ending with `κ* > tol_primal` | its multipliers `(lam_x[:n], lam_A)`: the κ column of the stationarity carries the objective, so `z + Aᵀy = 0` exactly and `σ = −κ* − z_κ⁺ < 0` by LP duality | one check |
+| Phase I ending with `κ* = 0` and non-zero multipliers | the same vector, now with `σ = 0`: reducing | one check |
+| LP step without a breakpoint (M4) | `(d, Ad)` from the face solve | one check |
+| Proximal drift (M5) | `Δ` | one check |
+
+**Using a reducing certificate.**
+
+- The constraints in `supp(c)` become `FIXED` in `ws` before the engine runs,
+  exactly like explicit equalities. The engine and the face get no new code
+  path. A forcing row whose variables are all fixed is then `DEPENDENT` (its
+  restriction to `F` is zero), so it costs nothing.
+- Certificates add up: `σ` is sublinear, and `σ ≥ 0` whenever the problem is
+  feasible, so the sum of reducing certificates is again one. All of them
+  accumulate in the single `cert` buffer.
+- **Multiplier repair** (O(n+m), after the run). An implicit equality's
+  multiplier may come out with the "wrong" sign. Adding `t·c` changes neither
+  stationarity (`z + Aᵀy = 0`) nor complementarity (`supp(c)` is tight), and
+  `c` has the right signs on its support. So the smallest `t ≥ 0` that fixes
+  every sign on `supp(c)` gives multipliers that pass the KKT oracle of the
+  *original* problem.
+- Only checked certificates are used. A missed implicit equality leaves the
+  M3 behaviour; a wrong one cannot get past the check.
+
+**Certified statuses.** `INFEASIBLE` (apart from `lb > ub`, `lbA > ubA`) and
+`UNBOUNDED` are returned only when their certificate passes. Otherwise the
+status is `NUMERICAL_ERROR`, and the message names the failed check.
+`Result.certificate` (length `n + m`) holds the Farkas vector, the ray
+`(d, Ad)`, or for `OPTIMAL` the accumulated reducing certificate (zero if
+none). `nppro.certificate_residuals(problem, result)` recomputes the check in
+float64 for users and tests.
+
+**Scope.** This is facial reduction from by-products only. Full facial
+reduction (auxiliary LPs repeated until the minimal face) is not planned; M8
+checks on Maros–Mészáros whether any remaining failure is caused by an
+implicit equality the cheap tests miss. Parallel rows with coinciding bounds,
+another common source, are presolve's job (M6).
 
 ## 7. Implementation details
 
@@ -588,9 +666,11 @@ convex: an eigenvalue below `−ρ`). Everything numerical returns a `Status`.
 | Situation | Result |
 |---|---|
 | Inverted bounds (`lb > ub` or `lbA > ubA`) | `INFEASIBLE`, found in the O(n+m) start |
-| Phase I ends with `κ* > tol_primal` | `INFEASIBLE` |
-| LP step is infinite | `UNBOUNDED` (a QP step is capped at 1, so a QP never reaches this) |
-| Semidefinite QP drifts along a ray | `UNBOUNDED`, after `ray_certificate` (§6.6) |
+| A row's activity range misses its bounds | `INFEASIBLE`, one-row Farkas certificate from the start pass (§6.7) |
+| Phase I ends with `κ* > tol_primal` | `INFEASIBLE` if its multipliers pass `farkas` (§6.7) |
+| LP step is infinite | `UNBOUNDED` if `(d, Ad)` passes `ray` (a QP step is capped at 1, so a QP never reaches this) |
+| Semidefinite QP drifts along a ray | `UNBOUNDED` if `Δ` passes `ray` (§6.6) |
+| A certificate fails its check | `NUMERICAL_ERROR`; the message names the check |
 | `max_iter` reached | `MAX_ITER`, with the last iterate. It is always feasible, because every step stays feasible |
 | Downdate breakdown | `reset` once, then continue |
 | `reset` fails, or a stalled iteration with `β = 0` | `NUMERICAL_ERROR` with the last feasible iterate |
@@ -712,9 +792,22 @@ generators, 41 tests, CI.
 - `solve_lp`, `solve_qp` from any `x0`; `Solver(problem, options)` with the
   `H ≻ 0` check (D12), `solve()`, `update(f, lb, ub, lbA, ubA)`,
   `memory_footprint`, and warm start through `face.transition`.
-- Generators `random_infeasible` and `random_unbounded_lp`.
+- `certificate.py` (§6.7): `farkas`, `reducing`, `ray`, the accumulator,
+  multiplier repair. Activity bounds and forcing rows in the `row_start`
+  pass; the Phase I multipliers as Farkas or reducing certificate. The `cert`
+  buffer in `Workspace` (footprint `12n' + 7m`), `Result.certificate`,
+  public `certificate_residuals`.
+- Generators `random_infeasible` (planted Farkas vector), `random_unbounded_lp`
+  (planted ray), and an `implicit_fraction` option of `random_qp`/`random_lp`
+  that plants forcing rows.
 - **Tests:**
   - LP vs HiGHS (optimal, infeasible, unbounded).
+  - Every `INFEASIBLE` and `UNBOUNDED` result carries a certificate that
+    `certificate_residuals` accepts. A corrupted certificate is rejected, and
+    the solve reports `NUMERICAL_ERROR`, not a false status.
+  - Planted implicit equalities are found and `FIXED`; repaired multipliers
+    pass `kkt_residuals` on the original problem; zero-length steps do not
+    increase compared with the same problem without the reduction.
   - Warm-started MPC-like sequences need fewer iterations and allocate
     nothing.
 
@@ -724,7 +817,7 @@ generators, 41 tests, CI.
   kernels as a diagonal shift (§7.4).
 - Setup convexity check with the two Cholesky attempts (D12).
 - `Options.prox_rho` (relative, dtype default); `Result.outer_iterations`.
-- `ray_certificate` and `UNBOUNDED` for semidefinite QPs.
+- `UNBOUNDED` for semidefinite QPs through `certificate.ray` (M4) on the drift `Δ`.
 - Generators `random_psd_qp(rank=…)` (planted optimal objective and
   multipliers; `x*` is not unique) and `random_unbounded_psd_qp`.
 - **Tests:**
@@ -752,6 +845,7 @@ O(n+m) with no allocation:
 | Singleton rows | record `(j, k, a_jk)`, drop row `j` | merge `lbA_j/a`, `ubA_j/a` into the bounds of `x_k` (swapped if `a < 0`); remember which bound binds | if the row bound was binding, move `lam_x_k` to `lam_A_j = lam_x_k / a_jk` |
 | Row normalization | `‖A_j‖`, store `A_j/‖A_j‖` in the reduced `A` | scale `lbA_j`, `ubA_j` by `1/‖A_j‖` | `lam_A_j = lam_scaled / ‖A_j‖` |
 | Bound compatibility | – | `lb ≤ ub`, `lbA ≤ ubA`, else `INFEASIBLE` | – |
+| Parallel rows (facial reduction, §6.7) | find rows that are multiples of each other (hash of the normalized rows), keep one | intersect the scaled bounds: equal → implicit equality (`FIXED`); crossing → `INFEASIBLE` with a two-row Farkas certificate | split the multiplier back by the scales |
 | Bound tightening (3.2)–(3.5) | infeasibility check on the data given to `presolve()` | not repeated (O(nnz)) | – |
 
 - `PresolvedProblem` holds the reduced `Problem`, the `PresolveMap` (index
@@ -786,6 +880,8 @@ O(n+m) with no allocation:
   the semidefinite problems are new for this solver (M5). It also runs on the
   MPC set, where the thesis solves 58/64.
 - Optional Ruiz equilibration (structure-only, so static memory still holds).
+- Count the failures caused by implicit equalities that the cheap tests of
+  §6.7 miss. Full facial reduction is reconsidered only if there are any.
 - float32 runs and a non-blocking benchmark CI job.
 
 ### M9 – Optional extensions
@@ -798,7 +894,8 @@ O(n+m) with no allocation:
 ## 9. Testing and benchmarking
 
 - **Oracle:** every `OPTIMAL` result passes `kkt_residuals`. QP solutions must
-  also match the planted `x*`.
+  also match the planted `x*`. Every `INFEASIBLE` and `UNBOUNDED` result
+  passes `certificate_residuals` (from M4).
 - **Factor equivalence:** the face operations vs `ReferenceFace` after every
   operation (Hypothesis state machine).
 - **Static memory:** the number of runtime allocations inside a compiled
