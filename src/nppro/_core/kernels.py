@@ -36,6 +36,25 @@ def eps_of(a: FloatArray) -> float:
 
 
 @jit
+def diag_ratio(M: FloatArray, n: int) -> float:
+    """Return ``max M_ii / min M_ii`` over the first ``n`` diagonal entries (1 for ``n = 0``).
+
+    For a triangular factor this is a lower bound of its condition number.
+    """
+    if n == 0:
+        return 1.0
+    mx = M[0, 0]
+    mn = M[0, 0]
+    for i in range(1, n):
+        d = M[i, i]
+        if d > mx:
+            mx = d
+        if d < mn:
+            mn = d
+    return mx / mn
+
+
+@jit
 def dep_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
     """Squared relative threshold below which a new/remaining row counts as dependent.
 
@@ -47,15 +66,7 @@ def dep_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
     t2 = tau * tau
     if K == 0:
         return t2
-    mx = RS[0, 0]
-    mn = RS[0, 0]
-    for i in range(1, K):
-        d = RS[i, i]
-        if d > mx:
-            mx = d
-        if d < mn:
-            mn = d
-    kap = mx / mn
+    kap = diag_ratio(RS, K)
     floor = 16.0 * eps * kap * kap
     return floor if floor > t2 else t2
 

@@ -356,3 +356,20 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     else:
         for r in range(nF):
             w.hd[r] = d[r]
+
+
+@jit
+def noise_level(H: FloatArray, w: Workspace) -> float:
+    """Relative size of the rounding noise in ``A d`` for a direction from :func:`solve`.
+
+    ``16·eps·max(1, κ_R², κ_S²)``, where ``κ_R`` and ``κ_S`` are the diagonal
+    ratios of ``R`` and ``R_S`` (lower bounds of their condition numbers). The
+    direction is ``H̄⁻¹`` applied to the gradient, and ``Ā d = 0`` is enforced
+    through the Schur complement, whose conditioning is that of ``R_S``
+    squared. Rows whose ``|A_j d|`` is below this fraction of the size of its
+    terms do not move (ROADMAP §7.5).
+    """
+    kr = k.diag_ratio(w.W, w.cnt[NF]) if H.shape[0] > 0 else 1.0
+    ks = k.diag_ratio(w.RS, w.cnt[K])
+    c = max(1.0, kr * kr, ks * ks)
+    return 16.0 * k.eps_of(w.W) * c

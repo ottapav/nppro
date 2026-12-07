@@ -338,8 +338,11 @@ first breakpoint, after which the blockers join `ws`. The engine only edits
   recomputed exactly at `reset` and before `OPTIMAL`.
 - The reduced gradient `ĝ = g + Āᵀλ` (`rules.reduced_gradient`, O(nK), a plain
   copy of `g` when `K = 0`) gives `φ` on free variables and `λx = −ĝ` on fixed
-  ones. `λ_A` comes from the face solve. At a face minimizer the engine skips
-  the solve, and the `λ` of the last solve is still valid.
+  ones. `λ_A` comes from the face solve. A full Newton step lands on the face
+  minimizer: the engine then skips the solve, takes `λ` from the last one and
+  sets `φ = 0` by definition. (Testing `φ` on the incrementally updated
+  gradient would be circular, because `hd = −g_F − Āᵀλ` makes it zero up to
+  rounding. The exit check on an exact gradient is the real verification.)
 - Box breakpoints are exact. Inactive rows use the Harris test of §7.5
   (`rules.max_step_rows`, which also fills `dy`). The smaller of the two steps
   wins, and ties keep both blockers. `activate_blocking` and `activate_rows`
@@ -636,8 +639,11 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 - **Active set from a point:** `x_i ≤ lb_i + tol_primal·max(1, |lb_i|)` gives
   `LOWER`, the same for `UPPER`, and `lb = ub` gives `FIXED`. Affine rows use
   the same rule with `y_j`.
-- **Ratio test (as built in M3):** rows whose `|dy|` is below `16·eps` times the
-  size of its terms do not move and are skipped. Box breakpoints are exact. Inactive affine rows use a
+- **Ratio test (as built in M3):** rows whose `|dy|` is below `face.noise_level` times the
+  size of its terms do not move and are skipped. The level is
+  `16·eps·max(1, κ_R², κ_S²)` with `κ_R`, `κ_S` the diagonal ratios of `R` and
+  `R_S` (measured noise of `A_j d` on active rows: median 1e-2 of it, 99.9 % of
+  rows below it for cond ≤ 1e8). Box breakpoints are exact. Inactive affine rows use a
   two-pass Harris test with relaxation `tol_primal`: pass 1 finds the largest
   step that stays within the relaxed bounds, and pass 2 picks the candidate
   with the largest `|dy_j|` below it. The step is clamped to `≥ 0`.
@@ -867,6 +873,10 @@ O(n+m) with no allocation:
 
 - Cost model of `face.transition`, the `refactor_every` default, and
   validation of the LIFO ordering.
+- Active-row restoration at `reset`: after a refactorization, one solve on
+  the same factor removes the accumulated drift of `Ā x − b` (measured relative
+  row violation at exit: 1e-15 at cond 1e2, 1.5e-11 at 1e5, 1.4e-10 at 1e8),
+  instead of leaving it to the exit tolerance.
 - Experiment: Euclidean zeroing for box-only passes vs re-solve (§4.3).
 - Profile and tune the kernels (layout, loop order, `fastmath` off for
   reproducibility).

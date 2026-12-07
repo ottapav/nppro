@@ -15,7 +15,6 @@ A violation of such a sign is the chopped residual ``β``.
 
 from __future__ import annotations
 
-from nppro._core import kernels as k
 from nppro._core._jit import jit
 from nppro._core.workspace import (
     DEPENDENT,
@@ -241,11 +240,12 @@ def max_step_box(w: Workspace) -> tuple[float, int]:
 
 
 @jit
-def max_step_rows(w: Workspace, tol: float) -> tuple[float, int]:
+def max_step_rows(w: Workspace, tol: float, noise: float) -> tuple[float, int]:
     """Harris ratio test over the inactive affine rows.
 
-    Computes ``dy = A d`` for every inactive row into ``w.dy`` (zero for rows
-    that do not move, and for active rows). Pass 1 finds the largest step that
+    Computes ``dy = A d`` for every inactive row into ``w.dy``. A row moves only if
+    ``|dy|`` exceeds ``noise`` times the size of its terms (``face.noise_level``);
+    otherwise it, like every active row, gets ``dy = 0``. Pass 1 finds the largest step that
     keeps every row within its bound relaxed by ``tol·max(1, |bound|)``. Pass 2
     takes, among the rows whose exact breakpoint is within that step, the one
     with the largest ``|dy|``, the best-conditioned pivot for the factor. The
@@ -255,7 +255,6 @@ def max_step_rows(w: Workspace, tol: float) -> tuple[float, int]:
     """
     n1 = w.W.shape[0]
     nF = w.cnt[NF]
-    noise = 16.0 * k.eps_of(w.W)
     alpha_max = INF
     for j in range(w.A.shape[0]):
         w.dy[j] = 0.0

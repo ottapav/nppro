@@ -148,10 +148,15 @@ def run(
             break
         w.cnt[ITER] += 1
 
-        if not at_min:
-            face.solve(H, w.A, w)  # at a face minimizer λ from the last solve is still valid
-        rules.reduced_gradient(w.A, w, n)
-        phi = rules.free_residual_norm(w)
+        if at_min:
+            phi = (
+                0.0  # a full step lands on the face minimizer, and λ of the last solve still holds
+            )
+            rules.reduced_gradient(w.A, w, n)
+        else:
+            face.solve(H, w.A, w)
+            rules.reduced_gradient(w.A, w, n)
+            phi = rules.free_residual_norm(w)
         beta_x = rules.chopped_residual_norm(w, n)
         beta_a = rules.chopped_residual_rows(w, n1)
         thresh = tol_dual * max(1.0, fnorm, rules.norm_inf(w.g, n))
@@ -189,14 +194,8 @@ def run(
             last_zero = False
             continue
 
-        if at_min:  # the gradient on the face is not small: it drifted, so rebuild it
-            recompute_gradient(H, w, n)
-            g_exact = True
-            at_min = False
-            continue
-
         alpha, arg = rules.max_step_box(w)
-        alpha_rows, arg_row = rules.max_step_rows(w, tol_primal)
+        alpha_rows, arg_row = rules.max_step_rows(w, tol_primal, face.noise_level(H, w))
         if alpha_rows < alpha:
             alpha = alpha_rows
             arg = -1
