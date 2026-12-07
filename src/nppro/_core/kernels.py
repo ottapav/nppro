@@ -51,7 +51,7 @@ def diag_ratio(M: FloatArray, n: int) -> float:
             mx = d
         if d < mn:
             mn = d
-    return mx / mn
+    return float(mx / mn)
 
 
 @jit
