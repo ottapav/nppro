@@ -29,7 +29,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | **Static memory** | All arrays are allocated once in `Solver` setup, sized by a closed-form footprint (§5); `solve()` allocates no arrays | A `tracemalloc` test checks that peak allocation in `solve()` stays below a constant independent of n |
 | **Reliable** | Never raises on numerical trouble: returns a `Status` and the best feasible iterate. Deterministic. Finite iteration cap. Dependent-row detection. Refactorization on drift. Stall fallback | Every `OPTIMAL` result in tests passes the KKT oracle; Hypothesis property tests; the update path is checked against a reference factor; coverage ≥ 90 % |
 | **Easy to use** | `solve_qp` / `solve_lp` one-liners; `Solver` for repeated (MPC) solves with warm start; documented multiplier signs; `qpsolvers` backend | Doctests; typed public API |
-| **Modular, maintainable, testable** | Layers with one-directional imports. One factor class with five operations. Small kernel set reused by all operations. Strategy objects for QP and LP | Unit tests per layer; `ruff` + `mypy --strict` in CI |
+| **Modular, maintainable, testable** | Layers with one-directional imports. One engine routine for QP, LP and Phase I. One factor class with five operations. Small kernel set reused by all operations | Unit tests per layer; `ruff` + `mypy --strict` in CI |
 
 ## 2. Design decisions
 
@@ -43,7 +43,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | D6 | Unified constraint index 0…n+m−1 and an `int8` working-set array | Vectorized breakpoints and release logic |
 | D7 | Tolerance defaults depend on dtype (float64 `1e-9`, float32 `1e-4`) and are scaled by the data | 1e-9 can't be reached in float32 |
 | D8 | Correct first: a dense **reference factor** (numpy, refactorizes on every operation) has the same interface as the face factor and serves as its test oracle | The update path can be checked operation by operation |
-| D9 | Strategy objects: `NewtonDirection` / `SteepestDirection`, `ProportioningRelease` / `SingleRelease` | One engine serves QP, LP and the Phase I LP |
+| D9 | **One engine routine, no strategy classes.** `engine.run()` solves the user QP, the user LP and the Phase I LP. The differences follow from the data: the face metric (H, or identity when `H is None`) sets the step rule, and `max_release` sets how many constraints a release may free | LP *is* the engine. Phase I is just one more call to it, so a phase layer would duplicate it |
 | D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `Solver`, `kkt_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
 
 ## 3. Architecture
@@ -51,26 +51,32 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 ```
 src/nppro/
   __init__.py _typing.py problem.py options.py result.py kkt.py testing.py   ✅ Phase 0
-  api.py                    solve_qp, solve_lp, Solver                      (P2→P4)
+  api.py            solve_qp, solve_lp, Solver – the pipeline below         (P2→P4)
+  presolve.py       structure-only reductions + postsolve (Sec. 3.1)        (P5)
   _core/
-    workspace.py            Workspace: all buffers, footprint formula (§5)   (P1)
-    kernels.py              numba kernels (§4.5)                              (P1)
-    face.py                 FaceFactor: reset, fix_var, free_var,
-                            add_row, remove_row, solve                        (P1)
-    reference.py            ReferenceFaceFactor – dense numpy test oracle      (P1)
-    workset.py              ws codes, index maps, snapping                    (P2)
-    direction.py            NewtonDirection / SteepestDirection               (P2, P4)
-    step.py                 breakpoints (3.22), step length, activation       (P2, P3)
-    release.py              proportioning test (3.35) and release rules (3.36) (P2, P4)
-    engine.py               main loop (§6.3)                                  (P2, P3)
-    phase1.py               feasible start (3.6)–(3.8)                        (P4)
-  presolve.py               structure-only reductions + postsolve (Sec. 3.1)  (P5)
+    workspace.py    all buffers, footprint formula, ws codes (§5)           (P1)
+    kernels.py      numba kernels (§4.4)                                    (P1)
+    face.py         FaceFactor: reset, solve, fix_var, free_var,
+                    add_row, remove_row; metric H or identity               (P1)
+    reference.py    ReferenceFaceFactor – dense numpy test oracle           (P1)
+    rules.py        pure functions: breakpoints (3.22), residuals (3.32),
+                    proportioning test (3.35), release selection (3.36)    (P2)
+    engine.py       run(): the active-set loop (§6.3)                       (P2)
+    start.py        feasible_start(): clip, else Phase I LP via run()       (P4)
 tests/  benchmarks/  examples/
 ```
 
-Import direction: `api → presolve, engine → direction, step, release →
-face → kernels`, and `workspace` is shared by all. The kernels and the face
-factor know nothing about the algorithm.
+Pipeline (in `api.py`, about 20 lines):
+
+```
+presolve  →  feasible_start  →  engine.run  →  postsolve
+                   │                 ▲
+                   └── engine.run ───┘   (Phase I LP, only if x_c is infeasible)
+```
+
+Import direction: `api → presolve, start → engine → rules, face →
+kernels`, and `workspace` is shared by all. `rules` and `face` are
+independent of each other, and neither knows the loop.
 
 Working set (`ws: int8[n+m]`): `FREE = 0`, `LOWER = −1`, `UPPER = +1`,
 `FIXED = 2` (equality, never released), `DEPENDENT = 3` (active, but its row
@@ -230,12 +236,16 @@ From `solve`: `λ_A[W_A] = λ`, `λ_A[j] = 0` otherwise. For fixed variables,
 The thesis' `φ_y` is identically zero, so both proportionality tests use
 `‖φ‖`.
 
-### 6.3 Main loop (Alg. 4 + Alg. 5, unified)
+### 6.3 `engine.run` (Alg. 4 + Alg. 5, unified)
+
+Signature: `run(data, x, ws, face, work, opts) → status`. `data` holds
+`H` (or `None`), `f`, `A`, the bounds and an optional implicit extra column
+`r` (Phase I only). `x` must be feasible. The engine does not know whether it
+is running Phase I, an LP or a QP.
 
 ```
-setup:  presolve → Workspace → kernels warmed
-solve:  x ← x0 / previous x;  Phase I (§6.5);  ws ← active set at x (snapped)
-        face.reset(ws) unless reusable;  g ← Hx + f;  y ← Ax
+face.reset(ws) unless reusable;  g ← Hx + f;  y ← Ax + r·x_κ
+γ_max ← 1 if face.metric is H else ∞
 for it in 1 … max_iter:
     if the last step was a full step without blocking:       # at face minimizer
         d ← 0; reuse λ                                       # λ is constant on a face
@@ -248,7 +258,7 @@ for it in 1 … max_iter:
         continue
     dy ← A[:,F] d_F
     α, blocking ← breakpoints over FREE box and inactive affine (3.22)
-    step ← min(1, α) for QP | α for LP;  if step = ∞: return UNBOUNDED
+    step ← min(γ_max, α);  if step = ∞: return UNBOUNDED
     x += step·d;  y += step·dy;  g_F += step·Hd_F;  g_¬F += step·H[¬F,F] d_F   (QP)
     if step = α:                                             # blocked
         for c in blocking (ties within τ_tie): snap; face.fix_var / face.add_row
@@ -266,30 +276,38 @@ grows the face (at most n + m times in a row), or releases with a
 wrong-sign multiplier. Degenerate cycling is handled by §6.4 and the stall
 rule.
 
-### 6.4 Release rules
+### 6.4 Release rule (one function in `rules.py`)
 
-- **QP, `ProportioningRelease`:** if `Γx‖φ‖ < ‖β_x‖`, release all box
-  constraints with `β ≠ 0`. Independently, if `Γy‖φ‖ < ‖β_A‖`, release all
-  such affine rows (3.36).
-- **LP, `SingleRelease`:** release only the largest `|β|`. After `N_stall`
-  zero-length steps, switch to the lowest index (Bland's rule). In LP mode
-  `φ = 0` at a vertex, so releasing everything would break the
-  vertex-to-vertex structure.
-- **Stall:** if an iteration neither moves nor changes `ws`, force a single
-  release. If `β = 0`, return `NUMERICAL_ERROR`.
+- **Test (3.35):** release box constraints if `Γx‖φ‖ < ‖β_x‖`, and
+  affine rows if `Γy‖φ‖ < ‖β_A‖`.
+- **Selection (3.36):** take the constraints with `β ≠ 0`, ordered by
+  `|β|`, and release at most `max_release` of them. `max_release = ∞` (all,
+  as in the thesis) is the QP default. `max_release = 1` is the LP default,
+  because `φ = 0` at a vertex and releasing everything would break the
+  vertex-to-vertex progress. Phase 4 benchmarks against HiGHS confirm or
+  change the LP default.
+- **Anti-cycling:** after `N_stall` zero-length steps, selection switches to
+  the lowest index (Bland's rule) with `max_release = 1`. If an iteration
+  neither moves nor changes `ws` and `β = 0`, return `NUMERICAL_ERROR`.
 - `DEPENDENT` rows are re-tested with `add_row` whenever something is released.
 
-### 6.5 Phase I (3.6)–(3.8)
+### 6.5 `feasible_start` (Phase I, 3.6–3.8)
 
-1. If `x₀` is feasible (the common warm-start case), use it as is.
-2. Box only: `clip`.
-3. All finite constraints independent and at most n of them (3.7): least-norm
-   correction, computed with the face factor in identity metric. If the rank
-   test fails, go to case 4.
-4. General (3.8): LP over `(x, κ)`, `0 ≤ κ ≤ 1`, `lbA ≤ Ax + rκ ≤ ubA`,
-   `r = clip(A x_c) − A x_c`, started at `(x_c, 1)`. It runs the same engine
-   in LP mode, in the same workspace. If `κ* > tol_p`, return `INFEASIBLE`.
-   The final working set (without κ) seeds Phase II.
+The thesis' four cases reduce to one formula plus one engine call:
+
+```
+x_c ← clip(x₀, lb, ub)                     # cases "no constraints" and "box only"
+r   ← clip(A x_c, lbA, ubA) − A x_c        # constraint violation, kept in workspace
+if r = 0:  return x_c, ws(x_c)             # feasible (also the warm-start case)
+run(data = (H=None, f=e_κ, A, r, bounds + 0 ≤ κ ≤ 1),
+    x = (x_c, κ=1), ws = ws(x_c) ∪ {κ at upper})          # LP (3.8), same workspace
+if κ* > tol_p:  return INFEASIBLE
+return x*, ws* without κ                    # the working set seeds the second run
+```
+
+The linear-system case (3.7) is dropped: it is an optimization of the same
+result, and it would be a second code path. Phase 6 brings it back only if
+benchmarks show the Phase I LP matters.
 
 ## 7. Implementation phases
 
@@ -320,8 +338,9 @@ generators, 41 tests, CI.
 
 ### Phase 2 – Box-QP engine and first public API
 
-- `workset.py`, `NewtonDirection`, `step.py` (box breakpoints),
-  `ProportioningRelease`, `engine.py` (§6.3 with `m = 0`).
+- `rules.py` (box breakpoints, residuals, proportioning, release
+  selection) and `engine.run` (§6.3 with `m = 0`). The ws codes live in
+  `workspace.py`.
 - `api.solve_qp` for box-only problems (`m > 0` raises
   `NotImplementedError` with a clear message).
 - `Options`: dtype-dependent tolerances (D7), `max_iter` default
@@ -342,8 +361,10 @@ generators, 41 tests, CI.
 
 ### Phase 4 – LP mode, Phase I, `Solver`
 
-- `SteepestDirection` (identity metric), `SingleRelease`, `UNBOUNDED`.
-- `phase1.py` (§6.5) in the shared workspace.
+- LP through the same `engine.run`: identity metric, `max_release = 1`,
+  `UNBOUNDED`.
+- `start.py` (§6.5) in the shared workspace, including the implicit column
+  `r` in the kernels (`y = Ax + rκ`).
 - `solve_lp`, `solve_qp` from any `x0`; `Solver(problem, options)` with
   `solve()`, `update(f, lb, ub, lbA, ubA)`, `memory_footprint`, and factor
   reuse across solves.
@@ -417,7 +438,7 @@ generators, 41 tests, CI.
 | E4 | (3.32), (3.35b) | `φ_y ≡ 0` | Both tests use `‖φ‖` (§6.2) |
 | E5 | Alg. 2 vs Alg. 3 | **R̄₀ denotes two different factors**, which clash between the inner and outer loop | A single face factor with H-metric projection (§4) |
 | E6 | (3.31) | The `Hd` update is valid only for box-only steps | `(Hd)_F = −g_F − Āᵀλ` comes out of `solve` |
-| E7 | Phase II with H = 0 | Not specified | Identity metric, single release, Bland fallback |
+| E7 | Phase II with H = 0 | Not specified | Same `engine.run` with identity metric, `max_release = 1`, Bland fallback |
 | E8 | Phase II | Dependent active rows are not discussed | `DEPENDENT` state, detected in `add_row` and at downdate breakdown |
 | E9 | (3.36) | Releasing everything can cycle | Stall rule (§6.4) |
 | E10 | Sec. 3.1 | Postsolve for implied bounds and fixed-variable elimination conflicts with static memory | Detection only; fixed variables stay in `ws` as `FIXED` |
