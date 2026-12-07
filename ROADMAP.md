@@ -28,7 +28,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | **Efficient** | One face factor serves every step of the method (§4); each active-set change is an O(n²) or cheaper update; JIT-compiled kernels work in place on the workspace | Benchmarks from Phase 2 on (time, iterations, updates vs refactorizations) against quadprog, HiGHS and OSQP |
 | **Static memory** | All arrays are allocated once in `Solver` setup, sized by a closed-form footprint (§5); `solve()` allocates no arrays | A `tracemalloc` test checks that peak allocation in `solve()` stays below a constant independent of n |
 | **Reliable** | Never raises on numerical trouble: returns a `Status` and the best feasible iterate. Deterministic. Finite iteration cap. Dependent-row detection. Refactorization on drift. Stall fallback | Every `OPTIMAL` result in tests passes the KKT oracle; Hypothesis property tests; the update path is checked against a reference factor; coverage ≥ 90 % |
-| **Easy to use** | `solve_qp` / `solve_lp` one-liners; `Solver` for repeated (MPC) solves with warm start; documented multiplier signs; `qpsolvers` backend | Doctests; typed public API |
+| **Easy to use** | `solve_qp` / `solve_lp` one-liners; separate `presolve()` whose result goes straight into the solver; `Solver` for repeated (MPC) solves with warm start; documented multiplier signs; `qpsolvers` backend | Doctests; typed public API |
 | **Modular, maintainable, testable** | Layers with one-directional imports. One engine routine for QP, LP and Phase I. One factor class with five operations. Small kernel set reused by all operations | Unit tests per layer; `ruff` + `mypy --strict` in CI |
 
 ## 2. Design decisions
@@ -44,7 +44,8 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | D7 | Tolerance defaults depend on dtype (float64 `1e-9`, float32 `1e-4`) and are scaled by the data | 1e-9 can't be reached in float32 |
 | D8 | Correct first: a dense **reference factor** (numpy, refactorizes on every operation) has the same interface as the face factor and serves as its test oracle | The update path can be checked operation by operation |
 | D9 | **One engine routine, no strategy classes.** `engine.run()` solves the user QP, the user LP and the Phase I LP. The differences follow from the data: the face metric (H, or identity when `H is None`) sets the step rule, and `max_release` sets how many constraints a release may free | LP *is* the engine. Phase I is just one more call to it, so a phase layer would duplicate it |
-| D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `Solver`, `kkt_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
+| D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `Solver`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
+| D11 | **Presolve is a separate, explicit step.** `nppro.presolve()` returns a `PresolvedProblem` that the solver accepts in place of a `Problem`. The solver never presolves. At solve time only an O(n+m), allocation-free data map runs (new bounds in, multipliers out) | Presolve cost stays out of the solve call. It can run once at setup, or offline before deployment |
 
 ## 3. Architecture
 
@@ -52,7 +53,8 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 src/nppro/
   __init__.py _typing.py problem.py options.py result.py kkt.py testing.py   ✅ Phase 0
   api.py            solve_qp, solve_lp, Solver – the pipeline below         (P2→P4)
-  presolve.py       structure-only reductions + postsolve (Sec. 3.1)        (P5)
+  presolve.py       presolve(), PresolvedProblem, PresolveOptions,
+                    PresolveMap (data map + postsolve) (Sec. 3.1)          (P5)
   _core/
     workspace.py    all buffers, footprint formula, ws codes (§5)           (P1)
     kernels.py      numba kernels (§4.4)                                    (P1)
@@ -66,17 +68,41 @@ src/nppro/
 tests/  benchmarks/  examples/
 ```
 
-Pipeline (in `api.py`, about 20 lines):
+### Public API and pipeline
+
+```python
+import nppro
+
+# once – at setup or offline (O(nnz), allocates)
+pre = nppro.presolve(problem, nppro.PresolveOptions())
+pre.status, pre.stats              # e.g. INFEASIBLE found statically; rows removed
+pre.save("mpc_problem.npz")        # optional: ship the presolved problem
+
+# setup – allocates the workspace for the reduced sizes
+solver = nppro.Solver(pre, nppro.Options())     # or Solver(problem): no presolve
+res = solver.solve()                            # result in ORIGINAL variables
+res = solver.update(f=f_k, lb=lb_k, ubA=ubA_k).solve()   # original-space data
+
+# one-shot convenience (setup and solve together; presolve is opt-in)
+res = nppro.solve_qp(H, f, A=A, lb=lb, ub=ub, lbA=lbA, ubA=ubA, presolve=False)
+```
+
+What runs where:
 
 ```
-presolve  →  feasible_start  →  engine.run  →  postsolve
-                   │                 ▲
-                   └── engine.run ───┘   (Phase I LP, only if x_c is infeasible)
+nppro.presolve()   [once]        structural analysis of A  → PresolvedProblem
+Solver(...)        [setup]       Workspace, JIT warm-up, initial data map
+solve()            [every call]  map data (O(n+m)) → feasible_start → engine.run
+                                 → postsolve map (O(n+m))
+                                        │                 ▲
+                                        └── engine.run ───┘  (Phase I LP, only if needed)
 ```
 
-Import direction: `api → presolve, start → engine → rules, face →
-kernels`, and `workspace` is shared by all. `rules` and `face` are
-independent of each other, and neither knows the loop.
+Import direction: `api → start → engine → rules, face → kernels`.
+`api` uses `presolve` only to read a `PresolvedProblem`'s map. `presolve`
+depends on `problem` alone, not on the solver. `workspace` is shared by the
+core. `rules` and `face` are independent of each other, and neither knows the
+loop.
 
 Working set (`ws: int8[n+m]`): `FREE = 0`, `LOWER = −1`, `UPPER = +1`,
 `FIXED = 2` (equality, never released), `DEPENDENT = 3` (active, but its row
@@ -208,9 +234,13 @@ dtype)` returns this before anything is allocated, and
 
 ### 5.2 Rules
 
-- `Solver.__init__` runs presolve, allocates the `Workspace` and JIT-warms
-  the kernels. `solve()` and `update()` allocate no arrays.
-- Presolve reductions depend on the structure of `A` only (§7, Phase 5), so
+- `Solver.__init__` allocates the `Workspace` for the sizes of the problem it
+  receives (the reduced sizes for a `PresolvedProblem`) and JIT-warms the
+  kernels. It does not presolve. `solve()` and `update()` allocate no arrays.
+- `Result` arrays are read-only views of the solver's output buffers. They
+  are valid until the next `solve()`; `Result.copy()` keeps them. The one-shot
+  functions return copies.
+- Presolve reductions depend on the structure of `A` only (Phase 5), so
   `update(f=…, lb=…, ubA=…)` never changes buffer sizes. Fixed variables are
   handled as `FIXED` working-set entries, not eliminated.
 - Phase I and Phase II share the same buffers. κ uses slot `n`, and the
@@ -374,19 +404,34 @@ generators, 41 tests, CI.
   - Warm-started MPC-like sequences need fewer iterations and allocate
     nothing.
 
-### Phase 5 – Presolve and postsolve (Sec. 3.1), structure-only
+### Phase 5 – Presolve as a separate step (Sec. 3.1)
 
-- Bound compatibility → `INFEASIBLE`.
-- Empty rows dropped (or `INFEASIBLE`).
-- Singleton rows mapped to box bounds; postsolve moves the multiplier back
-  when the row bound was the binding one.
-- Row normalization; postsolve `lam_A = lam_scaled / ‖A_j‖`.
-- Bound tightening (3.2)–(3.5) used for infeasibility detection only.
-- Every step depends only on `A`'s structure, so buffer sizes stay fixed
-  across `update()` (§5.2).
+Presolve is split into a structural part, which runs once in
+`nppro.presolve()`, and a data map, which runs in `solve()`/`update()` at
+O(n+m) with no allocation:
+
+| Reduction | Structural part (once, from `A`) | Data map (each solve) | Postsolve (each solve) |
+|---|---|---|---|
+| Empty rows | find rows with no non-zeros, drop them | check `lbA_j ≤ 0 ≤ ubA_j`, else `INFEASIBLE` | `lam_A_j = 0` |
+| Singleton rows | record `(j, k, a_jk)`, drop row `j` | merge `lbA_j/a`, `ubA_j/a` into the bounds of `x_k` (swapped if `a < 0`); remember which bound binds | if the row bound was binding, move `lam_x_k` to `lam_A_j = lam_x_k / a_jk` |
+| Row normalization | `‖A_j‖`, store `A_j/‖A_j‖` in the reduced `A` | scale `lbA_j`, `ubA_j` by `1/‖A_j‖` | `lam_A_j = lam_scaled / ‖A_j‖` |
+| Bound compatibility | – | `lb ≤ ub`, `lbA ≤ ubA`, else `INFEASIBLE` | – |
+| Bound tightening (3.2)–(3.5) | infeasibility check on the data given to `presolve()` | not repeated (O(nnz)) | – |
+
+- `PresolvedProblem` holds the reduced `Problem`, the `PresolveMap` (index
+  arrays and scales, all fixed-size) and `stats`. It is immutable and has
+  `save()`/`load()` (`.npz`), so presolve can run offline.
+- `PresolveOptions` switches each reduction on or off.
+  `Options.presolve` from Phase 0 is removed: the solver never presolves,
+  and the one-shot functions take a `presolve=` argument (default `False`).
 - **Tests:**
-  - Presolve on and off give the same `x`.
+  - `Solver(presolve(p))` and `Solver(p)` give the same `x`.
   - Postsolved multipliers pass the KKT oracle on the original problem.
+  - `update()` through the map equals presolving the updated problem from
+    scratch.
+  - `solve()` on a `PresolvedProblem` is allocation-free, and its time
+    differs from `Solver(p)` only by the O(n+m) map.
+  - `save`/`load` round trip.
 
 ### Phase 6 – Performance tuning
 
