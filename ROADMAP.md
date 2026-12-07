@@ -1007,6 +1007,64 @@ O(n+m) with no allocation:
 - **Done so far:** two-stage proximal weight (§6.6): 60× to 90× fewer iterations on the
   semidefinite MPC problems, no loss of robustness on the stress set.
 
+- **Profile** (`benchmarks/results/profile_20261207.txt`; 2 vCPU Xeon at 2.3 GHz on a shared VM,
+  absolute times vary by 25 % between runs, shares and orderings do not). No sampling profiler can
+  see into compiled code, so three drivers measure it: `profile_engine.py` replays `engine.run` from
+  Python with every compiled helper timed (call overhead subtracted, counters checked against the
+  real solve; sound for n of a few hundred or more), `profile_api.py` times the layers of a cold
+  solve, `profile_kernels.py` times the kernels against candidates.
+  - *Semidefinite MPC, many passes* (QUADCMPC1/2: 260–315 proximal passes of 3–4 iterations). A
+    third of the time (30 % and 35 %) is **fixed work per pass** that the pass does not need:
+    gradient recomputed at the start and again at the exit verification (10 %), `row_activity` at
+    the start and again at the exit (11–13 %), `finalize` (7 %, although `prox.run` finalizes
+    again at the end) and `row_violation` (2.5 %). *Every* pass also ends with the exit verification, a fresh gradient and
+    one more iteration with a full face solve (315 of 315 and 260 of 260 passes): 42 % of all face
+    solves. The face solve itself is 25–27 %, factor rebuilds 15–20 %, updates 10 %.
+  - *Semidefinite MPC, few passes* (QUADCMPC3/4: 10–17 passes) is dominated by keeping the factor:
+    updates plus rebuilds 55–75 %, the face solve 12–18 %.
+  - *Rebuilds.* A `reset` at nF = 570, K = 400 takes 86 ms; the Cholesky of `H[F,F] + ρI` is
+    17 ms of it (kernel timing at that size), the other 70 ms are the K row insertions (one
+    triangular solve of size nF each; the difference, not timed separately).
+    An update costs 0.42 ms (255 ms for 612 updates), so a rebuild every `refactor_every = 100`
+    updates adds 0.86 ms per update, twice the update itself. QUADCMPC1 spends 20 % of its time in
+    six rebuilds (one of them in Phase I).
+  - *Kernels are bound by memory bandwidth*, not by the order of the floating-point sums: the dot
+    form of `gemv_x` / `trsv_upper` runs at 3–4 GFlop/s like the axpy form, and four accumulators
+    or `fastmath` change it by at most 25 %, in either direction. The face solve (0.2–0.8 ms at the
+    MPC sizes) is about the sum of its kernels (checked at nF = 570, K = 400). Only the Cholesky
+    gains from blocking: rank-4 and rank-8 row blocks give 1.9× and 2.4× (3.7 → 8.8 GFlop/s) with the same rounding error. It is
+    89 % of ICULS1 (one factorization of n = 1000, 93 of 105 ms).
+  - *Small problems* (n ≤ 100, 25–200 µs). `Solver.solve` is the Python wrapper, 10–14 µs, plus the
+    compiled solve; the wrapper alone is 40 % of GNAR (26 µs) and 16 % of LIPMWALK (67 µs). Of its
+    9 µs in `_result`: `_objective` 2.4, five read-only views 1.7, `np.any(cert)` 1.1, the
+    dataclass 1.5. The call into compiled code is 3.3–5.5 µs (a no-op with the same arguments).
+    When the origin violates a row (GNAR, DOCSLS, LIPMWALK) the start with its Phase I LP and the
+    second factor build is 35–70 % of the compiled work (8.8 µs of 15.5 for GNAR0, 19 of 56 for
+    LIPMWALK0).
+  - Candidate changes, in the order of the measured share (estimates are upper bounds from the
+    tables, not results):
+    1. *Carry the state across proximal passes*: no `finalize` inside `engine.run` for an
+       intermediate pass; the gradient follows from `g += fk_new − fk_old` in O(n) (exact
+       recompute after a rebuild and at the last pass); `row_activity` stays valid between passes;
+       the exit verification, with its extra solve, only at the last pass. Up to 40 % of
+       QUADCMPC1/2.
+       The drift control (§7.5) must not weaken: the last pass keeps every check it has now.
+    2. *Batched rebuild*: the K rows enter as one triangular solve with K right-hand sides and a
+       blocked Cholesky of `XᵀX` with the same dependency test (`τ_dep`), and a blocked Cholesky
+       for `H[F,F]`: rebuilds 3–4× faster, 10–30 % of the large MPC runs, half of ICULS1.
+    3. *`refactor_every` from the cost ratio* of a rebuild and an update (grows with nF and K)
+       together with the drift measurement of the bullet below: 5–10 % on QUADCMPC1/2.
+    4. *Wrapper*: read-only views made once (the buffers are static), objective and certificate
+       flag computed by the compiled solve: about 5 of the 10 µs.
+    5. *Start*: a cheaper start for a violated equality at the origin (a projection onto the rows
+       before Phase I) for the problems whose origin violates a row. Parity with DAQP at 5–10 µs is
+       out of reach for n ≤ 3 (the crossing alone is 3.3 µs); the aim is within a factor of two for n ≤ 50.
+    6. Not worth doing: the dot-product kernels (`fastmath`, accumulators), by the measurement
+       above.
+    7. The number of passes, ∝ 1/ρ, stays the biggest lever for the semidefinite MPC problems;
+       items 1 and 2 only make a pass cheaper. Acceleration of the fixed-face passes (§6.6) is the
+       experiment to run after them.
+
 - Cost model of `face.transition`, the `refactor_every` default, and
   validation of the LIFO ordering.
 - Active-row restoration at `reset`: after a refactorization, one solve on
