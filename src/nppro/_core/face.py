@@ -124,6 +124,21 @@ def _add_row(A: FloatArray, w: Workspace, j: int, tau: float, hm: bool) -> int:
 
 
 @jit
+def _sym(S: FloatArray, i: int, j: int) -> float:
+    """``S[i, j]`` of a symmetric matrix of which the upper triangle is stored."""
+    return float(S[i, j] if i <= j else S[j, i])
+
+
+@jit
+def _sym_set(S: FloatArray, i: int, j: int, value: float) -> None:
+    """Set ``S[i, j]`` (and so ``S[j, i]``) of a symmetric matrix stored as its upper triangle."""
+    if i <= j:
+        S[i, j] = value
+    else:
+        S[j, i] = value
+
+
+@jit
 def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, budget: int) -> int:
     """Insert candidate rows into the factor in index order, ``ROW_BLOCK`` at a time.
 
@@ -229,7 +244,12 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
                 if tc != 0.0:
                     for c2 in range(c, b):
                         sb[c, c2] -= tc * tb[q, c2]
-        # pivots with the rank test of _add_row; v[c] = 1 for an accepted column
+        # Pivoted Cholesky of S (rank-revealing): each step takes, among the columns left,
+        # the one with the largest relative pivot S_cc/‖z_c‖², and tests it as _add_row
+        # does; when the best one fails, every column left is dependent. Which rows of a
+        # nearly dependent set join the factor is decided by conditioning, not by their
+        # index (as QR with column pivoting). v[c] = order of acceptance + 1, 0: dependent;
+        # v[c] = -1: still a candidate. sb is symmetric, upper triangle stored: _sym.
         dmax = 0.0
         dmin = 0.0
         if K0 > 0:
@@ -238,15 +258,26 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
             for q in range(1, K0):
                 dmax = max(dmax, RS[q, q])
                 dmin = min(dmin, RS[q, q])
-        kk = K0
         for c in range(b):
-            w.v[c] = 0.0
-            if joined >= budget:
-                continue
+            w.v[c] = -1.0
+        kk = K0
+        accepted = 0
+        while joined < budget:
+            best = -1
+            ratio = 0.0
+            for c in range(b):
+                if w.v[c] < 0.0 and w.u[c] > 0.0:
+                    rc = sb[c, c] / w.u[c]
+                    if best < 0 or rc > ratio:
+                        best = c
+                        ratio = rc
+            if best < 0:
+                break
+            c = best
             piv = sb[c, c]
             dep2 = t2 if kk == 0 else k.dependent_tol2_from_kappa(dmax / dmin, tau, eps)
             if not (piv > dep2 * w.u[c]):
-                continue
+                break  # the largest relative pivot fails: every column left is dependent
             d = math.sqrt(piv)
             sb[c, c] = d
             if kk == 0:
@@ -257,37 +288,46 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
                 dmin = min(dmin, d)
             kk += 1
             joined += 1
-            w.v[c] = 1.0
+            accepted += 1
+            w.v[c] = float(accepted)
             inv = 1.0 / d
-            for c2 in range(c + 1, b):
-                sb[c, c2] *= inv
-            for c2 in range(c + 1, b):
-                l2 = sb[c, c2]
-                if l2 != 0.0:
-                    for c3 in range(c2, b):
-                        sb[c2, c3] -= l2 * sb[c, c3]
-        # write the accepted columns into the factor at positions K0, K0+1, ...
-        a = 0
+            for x in range(b):
+                if w.v[x] < 0.0:
+                    _sym_set(sb, c, x, _sym(sb, c, x) * inv)
+            for x in range(b):
+                if w.v[x] < 0.0:
+                    lx = _sym(sb, c, x)
+                    if lx != 0.0:
+                        for y in range(x, b):
+                            if w.v[y] < 0.0:
+                                sb[x, y] -= lx * _sym(sb, c, y)
+        # write the accepted columns into the factor at positions K0, K0+1, ... in the order
+        # of acceptance (the candidate rows are read from tmp: rows[K0:] is overwritten)
         for c in range(b):
-            row = w.rows[K0 + c]
-            if w.v[c] == 0.0:
-                w.ws[n1 + row] = WS_DEPENDENT
-                continue
+            w.tmp[c] = float(w.rows[K0 + c])
+        for a in range(accepted):
+            c = -1
+            for x in range(b):
+                if w.v[x] == float(a + 1):
+                    c = x
+            row = int(w.tmp[c])
             for r in range(nF):
                 W[r, n1 + K0 + a] = zb[r, c]
             for q in range(K0):
                 RS[q, K0 + a] = tb[q, c]
-            a2 = 0
-            for c2 in range(c + 1):
-                if w.v[c2] != 0.0:
-                    RS[K0 + a2, K0 + a] = sb[c2, c]
-                    a2 += 1
+            for x in range(b):
+                o = w.v[x]
+                if o >= 1.0 and o < float(a + 1):
+                    RS[K0 + int(o) - 1, K0 + a] = _sym(sb, x, c)
+            RS[K0 + a, K0 + a] = sb[c, c]
             w.rows[K0 + a] = row
             w.rpos[row] = K0 + a
             if w.ws[n1 + row] == WS_DEPENDENT or retest:
                 w.ws[n1 + row] = _active_code(w, row)
-            a += 1
-        w.cnt[K] = K0 + a
+        for c in range(b):
+            if w.v[c] < 1.0:
+                w.ws[n1 + int(w.tmp[c])] = WS_DEPENDENT
+        w.cnt[K] = K0 + accepted
     return joined
 
 
