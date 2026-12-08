@@ -12,8 +12,7 @@ from time import perf_counter
 import numpy as np
 from numpy.typing import ArrayLike
 
-from nppro._core import engine, kernels, measure, premap, scaling
-from nppro._core import solve as core
+from nppro._core import driver, engine, kernels, measure, presolve_map, scaling
 from nppro._core.workspace import (
     ITER,
     OUTER_ITER,
@@ -93,9 +92,8 @@ class Solver:
         self._opts = options or Options()
         n, m, dt = problem.n, problem.m, problem.dtype
         self._n, self._m, self._dtype = n, m, dt
-        self._H0 = np.zeros((0, 0), dtype=dt)
-        self._H0.flags.writeable = False
-        self._pm: premap.PresolveMap | None = None
+        self._H0 = np.zeros((0, 0), dtype=dt)  # writeable: one array type for every H (one compile)
+        self._pm: presolve_map.PresolveMap | None = None
         if isinstance(problem, PresolvedProblem):
             self._pm = problem.map
             A, m_red = problem.A_reduced, problem.m_reduced
@@ -132,7 +130,7 @@ class Solver:
         self._cert_out = np.zeros(n + m, dtype=dt)
         self._lam_x_out = np.zeros(n, dtype=dt)
         self._lam_A_out = np.zeros(m, dtype=dt)
-        self._outcome = (premap.OK, 0)  # of the data map; always OK without presolve
+        self._outcome = (presolve_map.OK, 0)  # of the data map; always OK without presolve
         if self._pm is None:
             w.lb[:n], w.ub[:n] = problem.lb, problem.ub
             w.lbA[:], w.ubA[:] = problem.lbA, problem.ubA
@@ -144,7 +142,7 @@ class Solver:
                 problem.lbA.copy(),
                 problem.ubA.copy(),
             )
-            self._state = premap.MapState.allocate(n, m_red)
+            self._state = presolve_map.MapState.allocate(n, m_red)
             # unscaled multipliers and certificate of the reduced problem (postsolve input)
             self._lam_x_red = np.zeros(n, dtype=dt)
             self._lam_A_red = np.zeros(m_red, dtype=dt)
@@ -182,7 +180,7 @@ class Solver:
 
     # ------------------------------------------------------------------ public
     @staticmethod
-    def nbytes(
+    def estimate_footprint(
         n: int, m: int, dtype: DType = np.float64, *, qp: bool = True, m_reduced: int | None = None
     ) -> int:
         """Bytes a solver for ``n`` variables and ``m`` rows will hold (ROADMAP §5.1).
@@ -197,7 +195,7 @@ class Solver:
         total += s * (n + mr)  # D, E
         total += s * (3 * n + 2 * m) + (n + m)  # x, lam_x, lam_A, certificate, working set
         if m_reduced is not None:
-            total += premap.state_nbytes(n, m, mr, dtype) + s * (2 * n + 2 * mr)
+            total += presolve_map.state_nbytes(n, m, mr, dtype) + s * (2 * n + 2 * mr)
         return total
 
     @property
@@ -213,7 +211,7 @@ class Solver:
             arrays.append(self._H)
         extra = sum(a.nbytes for a in arrays)
         if self._pm is not None:
-            extra += premap.state_nbytes(self._n, self._m, self._w.lbA.size, self._dtype)
+            extra += presolve_map.state_nbytes(self._n, self._m, self._w.lbA.size, self._dtype)
             extra += self._lam_x_red.nbytes + self._lam_A_red.nbytes + self._cert_red.nbytes
         return self._w.total_bytes() + extra
 
@@ -290,13 +288,15 @@ class Solver:
             if start.shape != (n,) or not np.all(np.isfinite(start)):
                 raise ValueError(f"x0 must be a finite array of shape ({n},)")
             np.divide(start, self._D, out=w.x[:n])
-        if self._outcome[0] != premap.OK:
+        if self._outcome[0] != presolve_map.OK:
             return self._infeasible_data(perf_counter() - t0)
         params = self._params
         if self._opts.time_limit is not None:
             params = params._replace(deadline=t0 + self._opts.time_limit)
         self._run_params = params
-        code = core.solve(self._H, self._H0, w, self._rho, self._rho_retry, params, self._max_iter)
+        code = driver.minimize_with_restart(
+            self._H, self._H0, w, self._rho, self._rho_retry, params, self._max_iter
+        )
         self._counts = self._read_counts()
         scales = self._finish(code)
         if code == engine.OPTIMAL:
@@ -309,7 +309,7 @@ class Solver:
         assert self._pm is not None
         w, n = self._w, self._n
         lb, ub, lbA, ubA = self._data
-        self._outcome = premap.apply(
+        self._outcome = presolve_map.apply(
             self._pm, self._state, lb, ub, lbA, ubA, w.lb[:n], w.ub[:n], w.lbA, w.ubA, self._tol_p
         )
         scaling.apply_bounds(self._D, self._E, w.lb[:n], w.ub[:n], w.lbA, w.ubA)
@@ -322,7 +322,7 @@ class Solver:
         self._lam_x_out[:] = 0.0
         self._lam_A_out[:] = 0.0
         self._ws_out[:] = 0
-        proved = premap.farkas(
+        proved = presolve_map.farkas(
             self._pm, self._state, self._data[2], outcome, index, n, self._cert_out
         )
         message = (
@@ -336,7 +336,7 @@ class Solver:
             x=_readonly(self._x_out),
             lam_x=_readonly(self._lam_x_out),
             lam_A=_readonly(self._lam_A_out),
-            obj=math.inf,
+            objective=math.inf,
             iterations=0,
             outer_iterations=0,
             updates=0,
@@ -402,7 +402,7 @@ class Solver:
             if presolved
             else (self._lam_x_out, self._lam_A_out, self._cert_out)
         )
-        primal, dual, gap, dscale, gscale, obj, has_cert = measure.finish(
+        primal, dual, gap, dscale, gscale, obj, has_cert = measure.write_outputs(
             w, self._D, self._E, self._c, code == engine.UNBOUNDED, self._x_out, out[0], out[1],
             out[2], self._ws_out, not presolved,
         )  # fmt: skip
@@ -415,7 +415,7 @@ class Solver:
         """Check an optimal result in the units of the problem; tighten and re-solve if needed.
 
         The engine stops on the residuals of the scaled problem. Their unscaled values
-        (``measure.finish``) are compared with the tolerances of :class:`Options`; if
+        (``measure.write_outputs``) are compared with the tolerances of :class:`Options`; if
         the stationarity or the duality gap misses, the solve is repeated from the current
         point and working set with the dual tolerances divided by four times the miss (at
         least ten), at most ``REFINE_TRIES`` times, and only while each attempt at least
@@ -444,12 +444,12 @@ class Solver:
             )
             # from an optimal point a refinement needs a few iterations; more means it cycles
             budget = min(self._max_iter, 20 + (self._n + self._w.lbA.size) // 4)
-            code = core.solve(
+            code = driver.minimize_with_restart(
                 self._H, self._H0, self._w, self._rho, self._rho_retry, params, budget
             )
             self._add_counts()
             if code != engine.OPTIMAL:
-                code = core.solve(
+                code = driver.minimize_with_restart(
                     self._H, self._H0, self._w, self._rho, self._rho_retry, p, self._max_iter
                 )
                 self._add_counts()
@@ -482,7 +482,7 @@ class Solver:
             x=self._x_view,
             lam_x=self._lam_x_view,
             lam_A=self._lam_A_view,
-            obj=obj,
+            objective=obj,
             iterations=iterations,
             outer_iterations=passes,
             updates=updates,
@@ -502,8 +502,8 @@ class Solver:
         assert self._pm is not None
         pm, ms, w, n = self._pm, self._state, self._w, self._n
         lb, ub, lbA, ubA = self._data
-        premap.postsolve_ws(pm, ms, lb, ub, lbA, ubA, w.ws, n + 1, self._ws_out)
-        premap.postsolve_dual(
+        presolve_map.postsolve_ws(pm, ms, lb, ub, lbA, ubA, w.ws, n + 1, self._ws_out)
+        presolve_map.postsolve_dual(
             pm, ms, self._lam_x_red, self._lam_A_red, self._lam_x_out, self._lam_A_out
         )
         if not wants_cert:
@@ -511,9 +511,9 @@ class Solver:
         z, y = self._cert_red[:n], self._cert_red[n:]
         out_z, out_y = self._cert_out[:n], self._cert_out[n:]
         if status is Status.UNBOUNDED:
-            premap.postsolve_ray(pm, z, y, out_z, out_y)
+            presolve_map.postsolve_ray(pm, z, y, out_z, out_y)
         else:
-            premap.postsolve_dual(pm, ms, z, y, out_z, out_y)
+            presolve_map.postsolve_dual(pm, ms, z, y, out_z, out_y)
 
 
 def _readonly[T: np.ndarray](a: T) -> T:

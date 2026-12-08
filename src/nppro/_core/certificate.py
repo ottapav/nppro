@@ -44,7 +44,7 @@ def is_zero(w: Workspace) -> bool:
 
 
 @jit
-def measure(w: Workspace) -> tuple[float, float, float, float]:
+def evaluate(w: Workspace) -> tuple[float, float, float, float]:
     """Evaluate the multiplier-type certificate ``c = w.cert``.
 
     Returns ``(res, rscale, sigma, tsum)``: the stationarity residual
@@ -107,7 +107,7 @@ def measure(w: Workspace) -> tuple[float, float, float, float]:
 @jit
 def farkas_ok(w: Workspace, tol: float) -> bool:
     """Return True if ``w.cert`` proves infeasibility: stationary and ``σ < 0``."""
-    res, rscale, sigma, tsum = measure(w)
+    res, rscale, sigma, tsum = evaluate(w)
     return res <= tol * max(1.0, rscale) and sigma < -tol * max(1.0, tsum)
 
 

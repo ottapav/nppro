@@ -1,0 +1,103 @@
+"""Compile-once checks: every compiled function has one specialization per dtype, and
+:func:`nppro.compile` reaches every path that a solve can take.
+
+numba compiles a separate copy of a function for every distinct tuple of argument types.
+A Python ``int`` or ``bool`` constant passed as an argument is typed as a literal (each
+value its own type), a read-only array differs from a writeable one, and an omitted
+default argument differs from a passed one: each slip silently doubles the compile time
+of the function and of everything it calls. The run needs an empty cache (a function
+loaded from the cache does not list the signatures of its callees), so it happens in a
+subprocess with its own ``NUMBA_CACHE_DIR``; it takes about two minutes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+import nppro
+
+# Functions allowed a second specialization, with the reason.
+ALLOWED = {
+    # face.X·lam runs on the strided block W[:nF, n1:n1+K] (layout "A"); the products with
+    # H and A run on whole C-contiguous matrices. Two layouts, two machine codes.
+    "kernels.gemv": 2,
+}
+
+SCRIPT = textwrap.dedent(
+    """
+    import importlib, json, pkgutil, sys
+    import numba, numpy as np
+    import nppro, nppro._core as core
+    from nppro import Options, Solver, presolve
+    from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp
+
+    def census():
+        out = {}
+        for mi in pkgutil.iter_modules(core.__path__):
+            mod = importlib.import_module("nppro._core." + mi.name)
+            for name, f in vars(mod).items():
+                own = f.__module__ == mod.__name__ if hasattr(f, '__module__') else False
+                if isinstance(f, numba.core.registry.CPUDispatcher) and own:
+                    out[mi.name + "." + name] = [[str(a) for a in s] for s in f.signatures]
+        return out
+
+    nppro.compile((np.float64, np.float32))
+    after_compile = census()
+    for dt in (np.float64, np.float32):
+        for seed in range(3):
+            for p, _ in (
+                random_qp(12, 8, seed=seed, dtype=dt, equality_fraction=0.3),
+                random_psd_qp(12, 8, rank=4, seed=seed, dtype=dt),
+                random_lp(12, 8, seed=seed, dtype=dt),
+            ):
+                Solver(p).solve()
+                Solver(presolve(p)).solve()
+                s = Solver(p, Options(scaling=False, time_limit=10.0))
+                s.solve()
+                s.update(f=p.f * 0.5).solve()
+            Solver(random_infeasible(10, 6, seed=seed, qp=seed > 0, dtype=dt)[0]).solve()
+    after_solves = census()
+    json.dump({"compile": after_compile, "solves": after_solves}, sys.stdout)
+    """
+)
+
+
+@pytest.fixture(scope="module")
+def census(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, list[list[str]]]]:
+    env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path_factory.mktemp("numba_cache")))
+    if env.get("NUMBA_DISABLE_JIT") == "1":
+        pytest.skip("JIT disabled")
+    out = subprocess.run(
+        [sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True, check=False
+    )
+    assert out.returncode == 0, out.stderr[-4000:]
+    return json.loads(out.stdout)
+
+
+def test_one_specialization_per_dtype(census: dict[str, dict[str, list[list[str]]]]) -> None:
+    excess = {}
+    for name, sigs in census["solves"].items():
+        n32 = sum(any("float32" in a for a in s) for s in sigs)
+        n64 = len(sigs) - n32
+        limit = ALLOWED.get(name, 1)
+        if n32 > limit or n64 > limit:
+            excess[name] = sigs
+    assert not excess, json.dumps(excess, indent=1)
+
+
+def test_compile_reaches_every_path(census: dict[str, dict[str, list[list[str]]]]) -> None:
+    missed = {
+        name: [s for s in sigs if s not in census["compile"].get(name, [])]
+        for name, sigs in census["solves"].items()
+    }
+    assert not {k: v for k, v in missed.items() if v}, missed
+
+
+def test_compile_returns_seconds() -> None:
+    assert nppro.compile(()) == pytest.approx(0.0, abs=1.0)

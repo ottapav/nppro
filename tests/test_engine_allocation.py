@@ -11,8 +11,7 @@ import numpy as np
 import pytest
 
 from nppro import Options, Result, Solver, Status
-from nppro._core import engine, start
-from nppro._core import solve as core
+from nppro._core import driver, engine, start
 from nppro._core.workspace import OUTER_ITER, Params, Workspace
 from nppro.testing import (
     random_infeasible,
@@ -58,7 +57,7 @@ def run(h: Any, w: Workspace) -> int:
         tau_dep=1e-4, tol_primal=1e-9, tol_dual=1e-9, tol_rel=1e-9,
         gamma_x=1.0, gamma_y=1.0, refactor_every=100,
     )  # fmt: skip
-    return int(engine.run(h, w, 0.0, params, 10_000))
+    return int(engine.iterate(h, w, 0.0, params, 10_000, np.True_, np.True_))
 
 
 def allocations(h: Any, w: Workspace) -> tuple[int, int]:
@@ -102,7 +101,7 @@ def test_allocation_count_with_affine_rows_does_not_depend_on_the_work() -> None
 
 
 def measured_solve(solver: Solver, x0: Any = None) -> tuple[int, Result]:
-    """Run ``Solver.solve`` and count the runtime allocations it caused (in ``core.solve``)."""
+    """Run ``Solver.solve`` and count the runtime allocations it caused (in the compiled driver)."""
     before = int(rtsys.get_allocation_stats().alloc)
     result = solver.solve(x0)
     return int(rtsys.get_allocation_stats().alloc) - before, result
@@ -164,7 +163,9 @@ def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
         # the compiled solve alone: Solver.solve may add a refinement solve (a fixed cost)
         s = Solver(random_psd_qp(n, m, rank=n // 2, seed=seed)[0], opts)
         before = int(rtsys.get_allocation_stats().alloc)
-        code = core.solve(s._H, s._H0, s._w, s._rho, s._rho_retry, s._params, s._max_iter)
+        code = driver.minimize_with_restart(
+            s._H, s._H0, s._w, s._rho, s._rho_retry, s._params, s._max_iter
+        )
         counts.add(int(rtsys.get_allocation_stats().alloc) - before)
         assert code == engine.OPTIMAL
         passes.append(int(s._w.cnt[OUTER_ITER]))

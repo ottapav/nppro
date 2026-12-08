@@ -55,7 +55,7 @@ def test_planted_rays_are_found_and_verified(seed: int) -> None:
     r = Solver(problem).solve()
     assert r.status is Status.UNBOUNDED
     assert r.certificate is not None
-    assert r.obj == -np.inf
+    assert r.objective == -np.inf
     res = certificate_residuals(problem, r)
     assert res.kind == "unbounded"
     assert res.is_valid(1e-6)
@@ -123,7 +123,7 @@ def test_planted_forcing_rows_are_found_and_the_solution_is_unchanged(seed: int)
     if problem.H is not None:
         np.testing.assert_allclose(r.x, planted.x, atol=1e-6 * (1 + np.max(np.abs(planted.x))))
     else:
-        assert abs(r.obj - planted.obj) < 1e-7 * (1 + abs(planted.obj))
+        assert abs(r.objective - planted.objective) < 1e-7 * (1 + abs(planted.objective))
     if r.certificate is not None and np.any(r.certificate):
         res = certificate_residuals(problem, r)
         assert res.kind == "implicit_equalities"
@@ -169,7 +169,7 @@ def test_opposing_rows_keep_the_solution(seed: int) -> None:
     if problem.H is not None:
         np.testing.assert_allclose(r.x, plant.x, atol=1e-6 * (1 + np.max(np.abs(plant.x))))
     else:
-        assert abs(r.obj - highs(problem).fun) < 1e-7 * (1 + abs(plant.obj))
+        assert abs(r.objective - highs(problem).fun) < 1e-7 * (1 + abs(plant.objective))
 
 
 def test_optimal_results_without_reduction_carry_a_zero_certificate() -> None:

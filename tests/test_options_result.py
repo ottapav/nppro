@@ -38,15 +38,15 @@ def test_options_are_immutable() -> None:
 
 def test_result_ok_flag() -> None:
     x = np.zeros(2)
-    r = Result(status=Status.OPTIMAL, x=x, lam_x=x, lam_A=np.zeros(0), obj=0.0)
+    r = Result(status=Status.OPTIMAL, x=x, lam_x=x, lam_A=np.zeros(0), objective=0.0)
     assert r.ok
-    r2 = Result(status=Status.INFEASIBLE, x=x, lam_x=x, lam_A=np.zeros(0), obj=0.0)
+    r2 = Result(status=Status.INFEASIBLE, x=x, lam_x=x, lam_A=np.zeros(0), objective=0.0)
     assert not r2.ok
 
 
 def test_result_repr() -> None:
     x = np.zeros(1)
-    r = Result(status=Status.MAX_ITER, x=x, lam_x=x, lam_A=np.zeros(0), obj=1.5, iterations=7)
+    r = Result(status=Status.MAX_ITER, x=x, lam_x=x, lam_A=np.zeros(0), objective=1.5, iterations=7)
     assert "MAX_ITER" in repr(r)
     assert "iterations=7" in repr(r)
 

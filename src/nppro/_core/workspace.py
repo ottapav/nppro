@@ -43,8 +43,8 @@ PHASE1_ITER: int = 7  # engine iterations spent in the Phase I run of the last s
 OUTER_ITER: int = 8  # proximal passes of the main run (1 without a proximal term)
 N_COUNTERS: int = 9
 
-# Parts of the engine timed with NPPRO_PROFILE=1 (engine.tick/tock): Workspace.prof holds the
-# seconds at [k] and the number of calls at [N_PARTS + k].
+# Parts of the engine timed with NPPRO_PROFILE=1 (timer_start/timer_stop): Workspace.prof holds
+# the seconds at [k] and the number of calls at [N_PARTS + k].
 PROFILE_PARTS: tuple[str, ...] = (
     "transition", "rebuild", "solve", "residuals", "gradient", "row_activity", "ratio_test",
     "step", "activate", "release", "restore", "perturbation", "finalize", "outer_loop", "start",
@@ -121,7 +121,7 @@ class Workspace(NamedTuple):
     rows: NDArray[np.int32]  # X column -> affine row
     rpos: NDArray[np.int32]  # affine row -> X column (-1 if not in the factor)
     ws: NDArray[np.int8]  # (n'+m) working set
-    cnt: NDArray[np.int32]  # counters, see the index constants
+    cnt: NDArray[np.int64]  # counters, see the index constants (int64: one compiled signature)
     prof: FloatArray  # (2·N_PARTS,) float64: time and calls of the engine parts (NPPRO_PROFILE)
     # outputs
     lam_x: FloatArray  # (n,)
@@ -151,7 +151,7 @@ class Workspace(NamedTuple):
             rows=np.zeros(p, dtype=np.int32),
             rpos=np.full(m, -1, dtype=np.int32),
             ws=np.zeros(n1 + m, dtype=np.int8),
-            cnt=np.zeros(N_COUNTERS, dtype=np.int32),
+            cnt=np.zeros(N_COUNTERS, dtype=np.int64),
             prof=np.zeros(2 * N_PARTS),
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
         )  # fmt: skip
@@ -163,7 +163,7 @@ class Workspace(NamedTuple):
         n1, p = sizes(n, m)
         floats = m * n1 + n1 * (n1 + p) + p * p + 14 * n1 + 9 * m + 4 * p + n
         floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
-        ints = (n1 + m) + 4 * (2 * n1 + p + m) + 4 * N_COUNTERS
+        ints = (n1 + m) + 4 * (2 * n1 + p + m) + 8 * N_COUNTERS
         return s * floats + ints + 8 * 2 * N_PARTS
 
     def total_bytes(self) -> int:

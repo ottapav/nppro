@@ -30,7 +30,7 @@ def test_box_only_lp_goes_to_the_bounds() -> None:
     assert r.status is Status.OPTIMAL
     np.testing.assert_allclose(r.x[:2], [-1.0, 4.0])
     assert -1.0 <= r.x[2] <= 1.0
-    assert r.obj == pytest.approx(-5.0)
+    assert r.objective == pytest.approx(-5.0)
     np.testing.assert_allclose(r.lam_x[:2], [-1.0, 1.0])  # H x + f + lam = 0
 
 
@@ -71,7 +71,7 @@ def test_degenerate_integer_lp_matches_highs(seed: int) -> None:
     assert ref.status == 0
     r = Solver(problem).solve()
     assert r.status is Status.OPTIMAL, r.message
-    assert objective_close(r.obj, ref.fun)
+    assert objective_close(r.objective, ref.fun)
     assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).is_optimal(1e-7)
 
 
@@ -81,7 +81,7 @@ def test_many_degenerate_integer_lps_match_highs() -> None:
         problem = integer_lp(seed)
         ref = highs(problem)
         r = Solver(problem).solve()
-        if r.status is not Status.OPTIMAL or not objective_close(r.obj, ref.fun):
+        if r.status is not Status.OPTIMAL or not objective_close(r.objective, ref.fun):
             bad.append(seed)
     assert not bad, bad
 
@@ -113,7 +113,7 @@ def test_random_lps_with_infinite_bounds_agree_with_highs() -> None:
             want = {0: Status.OPTIMAL, 2: Status.INFEASIBLE, 3: Status.UNBOUNDED}[ref.status]
             assert r.status is want, (r.status, ref.message)
         if r.status is Status.OPTIMAL:
-            assert objective_close(r.obj, ref.fun)
+            assert objective_close(r.objective, ref.fun)
         else:
             assert certificate_residuals(problem, r).is_valid(1e-6)
     assert all(counts.values()), counts  # the sample covers every outcome
@@ -123,7 +123,7 @@ def test_unbounded_lp_without_rows_reports_a_ray() -> None:
     r = solve_lp([1.0, 0.0], lb=[-np.inf, 0.0], ub=[0.0, 1.0])
     assert r.status is Status.UNBOUNDED
     assert r.certificate is not None
-    assert r.obj == -np.inf
+    assert r.objective == -np.inf
     problem = Problem(None, [1.0, 0.0], None, [-np.inf, 0.0], [0.0, 1.0])
     assert certificate_residuals(problem, r).is_valid()
 
@@ -147,7 +147,7 @@ def test_lp_with_equalities_and_free_variables() -> None:
         [3.0, 1.0],
         [3.0, 1.0],
     )
-    assert objective_close(r.obj, highs(problem).fun)
+    assert objective_close(r.objective, highs(problem).fun)
 
 
 def test_lp_iteration_limit_is_reported() -> None:
@@ -168,7 +168,7 @@ def test_float32_lp_matches_the_float64_objective() -> None:
     )
     assert r.status is Status.OPTIMAL, r.message
     assert r.x.dtype == np.float32
-    assert abs(r.obj - planted.obj) < 1e-3 * (1 + abs(planted.obj))
+    assert abs(r.objective - planted.objective) < 1e-3 * (1 + abs(planted.objective))
 
 
 @pytest.mark.skipif(
@@ -184,5 +184,5 @@ def test_blands_rule_alone_solves_degenerate_lps(
     r = Solver(problem).solve()
     ref = highs(problem)
     assert r.status is Status.OPTIMAL, r.message
-    assert objective_close(r.obj, ref.fun)
+    assert objective_close(r.objective, ref.fun)
     assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-7

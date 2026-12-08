@@ -1,4 +1,4 @@
-# ruff: noqa: D103, E501  (experiment script)
+# ruff: noqa: D103  (experiment script)
 """Compare variants written by run_variant.py.
 
     python experiments/face_refinement/compare.py OUTDIR BASE VARIANT [VARIANT ...]

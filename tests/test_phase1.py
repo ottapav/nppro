@@ -82,7 +82,7 @@ def test_infeasible_rows_are_detected_by_phase_one_with_a_farkas_vector(seed: in
     assert r.status is Status.INFEASIBLE
     assert r.certificate is not None
     assert certificate_residuals(problem, r).is_valid(1e-6)
-    assert r.obj == np.inf
+    assert r.objective == np.inf
 
 
 def test_phase_one_iterations_are_reported_apart_from_the_main_run() -> None:

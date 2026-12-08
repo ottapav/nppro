@@ -22,13 +22,13 @@ whole solve: there is a single code path for every QP.
 from __future__ import annotations
 
 from nppro._core import certificate, engine, kernels, rules
-from nppro._core._jit import jit
+from nppro._core._jit import FALSE, TRUE, jit
 from nppro._core.workspace import ITER, OUTER_ITER, REFACTS, UPDATES, Params, Workspace
 from nppro._typing import FloatArray
 
 
 @jit
-def run(H: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
+def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
     """Minimize ``½xᵀHx + fᵀx`` (``f`` in ``w.f``) from the feasible ``w.x`` and ``w.ws``.
 
     All passes share the budget ``max_iter``. On return ``w.cnt`` holds the
@@ -40,7 +40,7 @@ def run(H: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> in
     n = n1 - 1
     if rho == 0.0:
         w.cnt[OUTER_ITER] = 1
-        return engine.run(H, w, 0.0, p, max_iter)
+        return engine.iterate(H, w, 0.0, p, max_iter, TRUE, TRUE)
     iters = 0
     updates = 0
     refacts = 0
@@ -50,17 +50,17 @@ def run(H: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> in
         w.fk[i] = w.f[i] - rho * w.xk[i]
     passes = 0
     hnorm = rules.matrix_row_norm(H, 0.0)
-    eps = kernels.eps_of(w.x)
+    eps = kernels.machine_eps(w.W)
     fresh = True
     while iters < max_iter:
-        status = engine.run(H, w, rho, p, max_iter - iters, fresh, False)
+        status = engine.iterate(H, w, rho, p, max_iter - iters, fresh, FALSE)
         passes += 1
         iters += w.cnt[ITER]
         updates += w.cnt[UPDATES]
         refacts += w.cnt[REFACTS]
         if status != engine.OPTIMAL:
             break
-        t0 = engine.tick()
+        t0 = engine.timer_start()
         step = 0.0
         gap = 0.0  # the duality gap of the original problem is about ρ|(x − x_k)ᵀx|
         xsum = 0.0
@@ -73,13 +73,13 @@ def run(H: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> in
             size += abs(w.x[i] * w.g[i])
         # ρ(x − x_k) is the dual residual of the original problem; below the rounding error of
         # evaluating H x + f (a rigorous bound) and of the gap it cannot be resolved further
-        floor = kernels.gamma(n + 1, eps) * (
+        floor = kernels.rounding_gamma(n + 1, eps) * (
             hnorm * rules.norm_inf(w.x, n) + rules.norm_inf(w.f, n)
         )
-        floor_gap = kernels.gamma(n, eps) * size + xsum * floor
+        floor_gap = kernels.rounding_gamma(n, eps) * size + xsum * floor
         thresh = engine.dual_threshold(p, max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n)))
         thresh_gap = engine.dual_threshold(p, rules.objective_scale(w, n))
-        engine.tock(w, engine.P_OUTER, t0)
+        engine.timer_stop(w, engine.P_OUTER, t0)
         if rho * step <= max(thresh, floor) and rho * abs(gap) <= thresh_gap + floor_gap:
             break
         for i in range(n):
@@ -104,9 +104,9 @@ def run(H: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> in
     for i in range(n1):
         w.fk[i] = w.f[i]
     if status != engine.UNBOUNDED:
-        t0 = engine.tick()
+        t0 = engine.timer_start()
         engine.finalize(H, w, 0.0, status == engine.OPTIMAL)
-        engine.tock(w, engine.P_FINALIZE, t0)
+        engine.timer_stop(w, engine.P_FINALIZE, t0)
     w.cnt[ITER] = iters
     w.cnt[UPDATES] = updates
     w.cnt[REFACTS] = refacts

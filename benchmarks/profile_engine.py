@@ -1,7 +1,8 @@
 """Where does a solve spend its time? (ROADMAP M7, M8)
 
 The engine carries its own timers, compiled in only with ``NPPRO_PROFILE=1``
-(``engine.tick``/``tock``, a clock read in object mode, about 0.3 µs): the time and the number
+(``engine.timer_start``/``timer_stop``, a clock read in object mode, about 0.3 µs): the time and
+the number
 of calls of each part add up in ``Workspace.prof``. This driver measures the real solve time
 in this process (no timers) and the breakdown in a child process built with the timers, so the
 engine itself is the only description of what runs: there is no replay to keep in step.

@@ -4,7 +4,7 @@
 :class:`PresolvedProblem`, which :class:`~nppro.Solver` accepts in place of a
 :class:`~nppro.Problem`. The solver itself never presolves. At solve time only an
 ``O(n + m)`` allocation-free data map runs (new bounds in, multipliers and
-certificates out, :mod:`nppro._core.premap`), so the cost of the analysis stays out
+certificates out, :mod:`nppro._core.presolve_map`), so the cost of the analysis stays out
 of the solve call and can even be paid offline (:meth:`PresolvedProblem.save`).
 
 Variables are never removed, so ``x`` keeps its size and meaning. Only rows of ``A``
@@ -25,8 +25,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from nppro._core import premap
-from nppro._core.premap import EMPTY, KEPT, SINGLE, MapState, PresolveMap
+from nppro._core import presolve_map
+from nppro._core.presolve_map import EMPTY, KEPT, SINGLE, MapState, PresolveMap
 from nppro._typing import DType, FloatArray
 from nppro.problem import Problem
 from nppro.result import Status
@@ -118,7 +118,7 @@ class PresolvedProblem:
 
     Created by :func:`presolve` or :meth:`load`; immutable. It keeps the *original* bounds
     (the solver starts from them and :meth:`Solver.update <nppro.Solver.update>` takes
-    original-size data), the reduced matrix and the :class:`~nppro._core.premap.PresolveMap`
+    original-size data), the reduced matrix and the :class:`~nppro._core.presolve_map.PresolveMap`
     that relates the two. Solutions, multipliers and certificates always refer to the
     original problem.
 
@@ -202,7 +202,7 @@ class PresolvedProblem:
 
         ``None`` otherwise: the problem may still turn out infeasible in the solver.
         """
-        return None if self._data_map()[0] == premap.OK else Status.INFEASIBLE
+        return None if self._data_map()[0] == presolve_map.OK else Status.INFEASIBLE
 
     @property
     def reduced(self) -> Problem:
@@ -215,7 +215,7 @@ class PresolvedProblem:
         """
         if self._reduced is None:
             outcome, _, lb, ub, lbA, ubA = self._data_map()
-            if outcome != premap.OK:
+            if outcome != presolve_map.OK:
                 raise ValueError("the presolved problem is infeasible; it has no reduced problem")
             self._reduced = Problem(
                 self.H, self.f, self.A_reduced, lb, ub, lbA, ubA, dtype=self.dtype
@@ -277,7 +277,7 @@ class PresolvedProblem:
         lb, ub = np.empty(n, dtype=dt), np.empty(n, dtype=dt)
         lbA, ubA = np.empty(mr, dtype=dt), np.empty(mr, dtype=dt)
         tol = float(np.sqrt(np.finfo(dt).eps))
-        outcome, index = premap.apply(
+        outcome, index = presolve_map.apply(
             self.map, MapState.allocate(n, mr), self.lb.copy(), self.ub.copy(),
             self.lbA.copy(), self.ubA.copy(), lb, ub, lbA, ubA, tol,
         )  # fmt: skip

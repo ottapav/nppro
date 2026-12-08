@@ -6,7 +6,7 @@ constraints and the release of wrongly signed ones. They know nothing about
 the loop or about the factor; the engine combines them.
 
 Multiplier convention: ``H x + f + lam_x + Aᵀ lam_A = 0``. With the reduced
-gradient ``ĝ = g + Āᵀλ`` (``λ`` from :func:`face.solve`) the multiplier of a
+gradient ``ĝ = g + Āᵀλ`` (``λ`` from :func:`face.newton_direction`) the multiplier of a
 fixed variable is ``lam_x = −ĝ``, so at a lower bound ``ĝ`` must be
 non-negative and at an upper bound non-positive; for an active affine row
 ``lam_A`` must be ``≤ 0`` at its lower bound and ``≥ 0`` at its upper bound.
@@ -16,7 +16,7 @@ A violation of such a sign is the chopped residual ``β``.
 from __future__ import annotations
 
 from nppro._core._jit import jit
-from nppro._core.kernels import eps_of, gamma, gemv
+from nppro._core.kernels import gemv, machine_eps, rounding_gamma
 from nppro._core.workspace import (
     FIXED,
     FREE,
@@ -46,7 +46,7 @@ def norm_inf(v: FloatArray, n: int) -> float:
 def reduced_gradient(A: FloatArray, w: Workspace, n: int) -> None:
     """Write ``ĝ = g + Āᵀλ`` (indexed by variable) into ``w.tmp``.
 
-    ``λ`` is ``w.lam`` from the last :func:`face.solve`. On the free variables
+    ``λ`` is ``w.lam`` from the last :func:`face.newton_direction`. On the free variables
     ``ĝ`` is the free residual ``φ``; on the fixed ones it is minus their
     multiplier.
     """
@@ -90,7 +90,7 @@ def free_gap(w: Workspace, phi_floor: float) -> tuple[float, float]:
         out += w.x[i] * w.tmp[i]
         size += abs(w.x[i] * w.tmp[i])
         xsum += abs(w.x[i])
-    return out, gamma(w.cnt[NF], eps_of(w.x)) * size + xsum * phi_floor
+    return out, rounding_gamma(w.cnt[NF], machine_eps(w.W)) * size + xsum * phi_floor
 
 
 @jit
@@ -118,7 +118,7 @@ def residual_floor(w: Workspace, n1: int, hnorm: float, anorm: float) -> float:
     for q in range(w.cnt[K]):
         lam1 += abs(w.lam[q])
     size = hnorm * norm_inf(w.x, n1) + norm_inf(w.fk, n1) + anorm * lam1
-    return gamma(n1 + w.cnt[K] + 1, eps_of(w.x)) * size
+    return rounding_gamma(n1 + w.cnt[K] + 1, machine_eps(w.W)) * size
 
 
 @jit
@@ -383,7 +383,7 @@ def row_violation(w: Workspace, n: int) -> float:
     ``max(1, |bound|)``, so the result is comparable to a tolerance.
     """
     xmax = norm_inf(w.x, n)
-    eps = eps_of(w.x)
+    eps = machine_eps(w.W)
     out = 0.0
     for j in range(w.A.shape[0]):
         v = 0.0

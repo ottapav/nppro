@@ -101,7 +101,7 @@ class Harness:
     def solve(self, g: np.ndarray) -> tuple[dict[int, float], dict[int, float], dict[int, float]]:
         w = self.w
         w.g[:] = g
-        face.solve(self.H, self.A, w)
+        face.newton_direction(self.H, self.A, w)
         nf, kk = int(w.cnt[NF]), int(w.cnt[K])
         return (
             {int(w.perm[r]): float(w.d[r]) for r in range(nf)},

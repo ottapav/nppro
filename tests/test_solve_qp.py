@@ -200,4 +200,4 @@ def test_an_unreachable_tolerance_ends_at_the_rounding_floor_not_at_the_budget()
     r = Solver(problem, Options(tol_dual=1e-300, tol_rel=0.0, max_iter=10_000)).solve()
     assert r.status is Status.OPTIMAL
     assert r.iterations < 200
-    assert r.obj == pytest.approx(planted.obj, rel=1e-9, abs=1e-9)
+    assert r.objective == pytest.approx(planted.objective, rel=1e-9, abs=1e-9)

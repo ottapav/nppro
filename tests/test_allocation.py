@@ -33,7 +33,7 @@ pytestmark = pytest.mark.skipif(
 def drive(H, A, w, tau, reps, i, j):  # type: ignore[no-untyped-def]
     """Exercise every face operation ``reps`` times."""
     for _ in range(reps):
-        face.solve(H, A, w)
+        face.newton_direction(H, A, w)
         face.fix_var(H, w, i, tau)
         face.free_var(H, A, w, i, 0.0)
         face.remove_row(H, w, j)

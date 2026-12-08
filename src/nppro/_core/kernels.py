@@ -28,7 +28,7 @@ _EPS32 = 1.1920929e-07
 
 
 @jit
-def eps_of(a: FloatArray) -> float:
+def machine_eps(a: FloatArray) -> float:
     """Machine epsilon of the dtype of array ``a`` (float32 or float64)."""
     if a.itemsize == 4:
         return _EPS32
@@ -36,7 +36,7 @@ def eps_of(a: FloatArray) -> float:
 
 
 @jit
-def gamma(k: int, eps: float) -> float:
+def rounding_gamma(k: int, eps: float) -> float:
     """``γ_k = k·eps / (1 − k·eps)``: bound on the relative rounding error of ``k`` terms."""
     return k * eps / (1.0 - k * eps)
 
@@ -61,7 +61,7 @@ def diag_ratio(M: FloatArray, n: int) -> float:
 
 
 @jit
-def dep_threshold2(kappa: float, tau: float, eps: float) -> float:
+def dependent_tol2_from_kappa(kappa: float, tau: float, eps: float) -> float:
     """``max(tau², 16·eps·κ²)``: squared relative pivot below which a row counts as dependent.
 
     The pivot of a new row is ``ρ² = ‖z‖² − ‖t‖²`` with ``t = R_S⁻ᵀXᵀz``; ``κ`` estimates
@@ -79,11 +79,11 @@ def dep_threshold2(kappa: float, tau: float, eps: float) -> float:
 
 
 @jit
-def dep_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
-    """:func:`dep_threshold2` with ``κ`` estimated by the diagonal ratio of ``RS[:K,:K]``."""
+def dependent_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
+    """:func:`dependent_tol2_from_kappa` with ``κ`` the diagonal ratio of ``RS[:K,:K]``."""
     if K == 0:
         return tau * tau
-    return dep_threshold2(diag_ratio(RS, K), tau, eps)
+    return dependent_tol2_from_kappa(diag_ratio(RS, K), tau, eps)
 
 
 # --------------------------------------------------------------------------- triangular solves
@@ -208,7 +208,7 @@ def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArr
     each entry is that of the unblocked algorithm (the same products, the same pivot
     test); only the order of the subtractions changes.
     """
-    eps = eps_of(W)
+    eps = machine_eps(W)
     for i in range(nF):
         pi = perm[i]
         for j in range(i, nF):
@@ -324,7 +324,7 @@ def givens_sweep(
 
 # --------------------------------------------------------------------------- rank-one up/downdate
 @jit
-def chud(RS: FloatArray, K: int, v: FloatArray) -> None:
+def chol_update(RS: FloatArray, K: int, v: FloatArray) -> None:
     """Rank-one update: ``RS ← chol(RSᵀRS + v vᵀ)``. ``v[:K]`` is destroyed."""
     for i in range(K):
         a = RS[i, i]
@@ -342,7 +342,9 @@ def chud(RS: FloatArray, K: int, v: FloatArray) -> None:
 
 
 @jit
-def chdd(RS: FloatArray, K: int, x: FloatArray, c: FloatArray, s: FloatArray, tau2: float) -> int:
+def chol_downdate(
+    RS: FloatArray, K: int, x: FloatArray, c: FloatArray, s: FloatArray, tau2: float
+) -> int:
     """Rank-one downdate: ``RS ← chol(RSᵀRS − x xᵀ)`` (LINPACK ``dchdd`` scheme).
 
     ``x[:K]`` is read only; ``c`` and ``s`` are scratch vectors of length ``K``.

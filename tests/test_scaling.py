@@ -61,7 +61,7 @@ def test_a_scaled_solve_returns_the_solution_of_the_original_problem(seed: int) 
         k = kkt_residuals(problem, on.x, on.lam_x, on.lam_A)
         assert k.max <= 1e-6 * max(1.0, float(np.max(np.abs(problem.f))))
         if off.status is Status.OPTIMAL:
-            assert on.obj == pytest.approx(off.obj, rel=1e-7, abs=1e-9)
+            assert on.objective == pytest.approx(off.objective, rel=1e-7, abs=1e-9)
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -116,7 +116,7 @@ def test_update_and_warm_start_work_in_the_units_of_the_problem() -> None:
     fresh = Solver(Problem(problem.H, f2, problem.A, lb2, problem.ub, problem.lbA, problem.ubA))
     expected = fresh.solve()
     assert again.status is expected.status is Status.OPTIMAL
-    assert again.obj == pytest.approx(expected.obj, rel=1e-8, abs=1e-9)
+    assert again.objective == pytest.approx(expected.objective, rel=1e-8, abs=1e-9)
 
 
 def test_the_solver_keeps_its_own_copy_of_h() -> None:
@@ -125,16 +125,16 @@ def test_the_solver_keeps_its_own_copy_of_h() -> None:
     H = problem.H.copy()
     solver = Solver(Problem(H, problem.f, problem.A, problem.lb, problem.ub, problem.lbA,
                             problem.ubA))  # fmt: skip
-    expected = solver.solve().obj
+    expected = solver.solve().objective
     H *= 2.0  # the caller's array changes after setup
     solver.update(f=problem.f)
-    assert solver.solve().obj == pytest.approx(expected)
+    assert solver.solve().objective == pytest.approx(expected)
 
 
 def test_the_memory_footprint_formula_matches_the_arrays() -> None:
     for make, qp in ((random_qp, True), (random_lp, False)):
         problem, _ = make(9, 5, seed=1)
-        assert Solver(problem).memory_footprint == Solver.nbytes(9, 5, qp=qp)
+        assert Solver(problem).memory_footprint == Solver.estimate_footprint(9, 5, qp=qp)
 
 
 def test_options_validate_tol_rel_and_cap_the_internal_primal_tolerance() -> None:

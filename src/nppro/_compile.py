@@ -1,0 +1,58 @@
+"""Compile the solver ahead of the first solve (:func:`nppro.compile`)."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterable
+
+import numpy as np
+
+from nppro._typing import DType
+from nppro.api import Solver
+from nppro.options import Options
+from nppro.presolve import presolve
+from nppro.problem import Problem
+
+__all__ = ["compile"]
+
+
+def compile(dtypes: Iterable[DType] = (np.float64,)) -> float:
+    """Compile every solver path for the given dtypes and return the seconds it took.
+
+    The computational core is compiled by numba on first use and the machine code is cached
+    on disk next to the installed package, so only the first solve after an install or an
+    upgrade pays for it (about a minute per dtype; afterwards loading takes well under a
+    second). Calling this once, for example in a Docker build step or after ``pip
+    install``, moves that cost out of the first solve. It solves a handful of tiny problems
+    that together reach every compiled path: QP and LP, the proximal outer loop of a
+    semidefinite QP, infeasibility and unboundedness certificates, warm-started
+    re-solves, unscaled problems and presolve.
+
+    Parameters
+    ----------
+    dtypes : iterable of numpy.float64, numpy.float32
+        Floating-point types to compile for. A path compiled for one type is not
+        reused by the other.
+    """
+    t0 = time.perf_counter()
+    for dt in dtypes:
+        H = np.diag([2.0, 1.0, 1.0])
+        H_semi = np.diag([1.0, 0.0, 0.0])
+        f = np.array([-1.0, -1.0, 1.0])
+        A = np.array([[1.0, 1.0, 0.0], [0.0, 1.0, 1.0]])
+        lb, ub = np.zeros(3), np.ones(3)
+        problems = [
+            Problem(H, f, A=A, lbA=[0.5, -np.inf], ubA=[1.0, 1.0], lb=lb, ub=ub, dtype=dt),
+            Problem(None, f, A=A, lbA=[1.0, 0.0], ubA=[1.0, 2.0], lb=lb, ub=ub, dtype=dt),
+            Problem(H_semi, f, A=A, lbA=[0.5, 0.0], lb=lb, ub=ub, dtype=dt),
+            Problem(H, f, A=A[[0, 0]], lbA=[2.0, -np.inf], ubA=[np.inf, 1.0], dtype=dt),
+            Problem(None, f, lb=[0.0, 0.0, -np.inf], ub=[1.0, 1.0, np.inf], dtype=dt),
+        ]
+        for p in problems:
+            Solver(p).solve()
+            Solver(p, Options(scaling=False)).solve()
+            Solver(presolve(p)).solve()
+        s = Solver(problems[0])
+        s.solve()
+        s.update(lb=[0.25, 0.0, 0.0]).solve()
+    return time.perf_counter() - t0

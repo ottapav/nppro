@@ -2,7 +2,7 @@
 
 The engine edits the working set ``ws`` and nothing else:
 :func:`nppro._core.face.transition` brings the factor to the face that ``ws``
-describes, :func:`face.solve` returns the Newton direction on it, and the
+describes, :func:`face.newton_direction` returns the Newton direction on it, and the
 rules of :mod:`nppro._core.rules` decide between stepping and releasing. The
 objective is the linear term ``fk`` of the workspace and the metric is
 ``H + ρI`` of the face factor, or the identity when ``H`` has no rows (LP and
@@ -32,8 +32,10 @@ active rows come straight from the face solve.
 
 from __future__ import annotations
 
+import numpy as np
+
 from nppro._core import certificate, face, kernels, rules
-from nppro._core._jit import TRACE, clock, jit
+from nppro._core._jit import TRACE, clock, jit, plain_int
 from nppro._core.workspace import (
     FREE,
     ITER,
@@ -70,13 +72,19 @@ TAU_DEP = {"float64": 1e-6, "float32": 3e-3}
 
 
 # Parts timed with NPPRO_PROFILE=1 (indices into workspace.PROFILE_PARTS).
-P_TRANSITION, P_REBUILD, P_SOLVE, P_RESIDUALS, P_GRADIENT, P_ROWS, P_RATIO = 0, 1, 2, 3, 4, 5, 6
-P_STEP, P_ACTIVATE, P_RELEASE, P_RESTORE, P_PERTURB, P_FINALIZE, P_OUTER, P_START = range(7, 15)
-P_RETEST = 19
+# numpy scalars, not Python ints: numba types an int constant passed as an argument as a
+# literal, and timer_stop() would compile one copy per part (see test_compile.py)
+P_TRANSITION, P_REBUILD, P_SOLVE, P_RESIDUALS, P_GRADIENT, P_ROWS, P_RATIO = map(
+    plain_int, range(7)
+)
+P_STEP, P_ACTIVATE, P_RELEASE, P_RESTORE, P_PERTURB, P_FINALIZE, P_OUTER, P_START = map(
+    plain_int, range(7, 15)
+)
+P_RETEST = plain_int(19)
 
 
-tick = face.tick
-tock = face.tock
+timer_start = face.timer_start
+timer_stop = face.timer_stop
 
 
 @jit
@@ -136,14 +144,14 @@ def dual_threshold(p: Params, scale: float) -> float:
 
 
 @jit
-def run(
+def iterate(
     H: FloatArray,
     w: Workspace,
     rho: float,
     p: Params,
     max_iter: int,
-    fresh: bool = True,
-    final: bool = True,
+    fresh: bool,
+    final: bool,
 ) -> int:
     """Minimize ``½xᵀHx + fkᵀx`` (or ``fkᵀx`` if ``H`` has no rows) from the feasible ``x``, ``ws``.
 
@@ -176,12 +184,12 @@ def run(
     w.cnt[REFACTS] = 0
     w.cnt[STALL] = 0
     if fresh:
-        t0 = tick()
+        t0 = timer_start()
         recompute_gradient(H, w, rho)
-        tock(w, P_GRADIENT, t0)
-        t0 = tick()
+        timer_stop(w, P_GRADIENT, t0)
+        t0 = timer_start()
         rules.row_activity(w, n1)
-        tock(w, P_ROWS, t0)
+        timer_stop(w, P_ROWS, t0)
     fnorm = rules.norm_inf(w.fk, n1)
     g_exact = True
     at_min = False  # x is the minimizer on the current face: no solve needed
@@ -199,24 +207,24 @@ def run(
             status = TIME_LIMIT
             break
         if w.cnt[SINCE_REFACT] >= refactor_every:
-            t0 = tick()
+            t0 = timer_start()
             code = face.reset(H, w.A, w, rho, tau_dep)
-            tock(w, P_REBUILD, t0)
+            timer_stop(w, P_REBUILD, t0)
             if code != face.OK:
                 if TRACE:
                     print("  engine: reset failed")
                 status = NUMERICAL_ERROR
                 break
-            t0 = tick()
+            t0 = timer_start()
             recompute_gradient(H, w, rho)
             rules.row_activity(w, n1)
-            tock(w, P_GRADIENT, t0)
+            timer_stop(w, P_GRADIENT, t0)
             g_exact = True
             at_min = False
-        t0 = tick()
+        t0 = timer_start()
         refacts = w.cnt[REFACTS]
         code = face.transition(H, w.A, w, rho, tau_dep)
-        tock(w, P_REBUILD if w.cnt[REFACTS] != refacts else P_TRANSITION, t0)
+        timer_stop(w, P_REBUILD if w.cnt[REFACTS] != refacts else P_TRANSITION, t0)
         if code != face.OK:
             if TRACE:
                 print("  engine: transition failed")
@@ -228,20 +236,20 @@ def run(
             phi = (
                 0.0  # a full step lands on the face minimizer, and λ of the last solve still holds
             )
-            t0 = tick()
+            t0 = timer_start()
             rules.reduced_gradient(w.A, w, n1)
-            tock(w, P_RESIDUALS, t0)
+            timer_stop(w, P_RESIDUALS, t0)
         else:
-            t0 = tick()
-            face.solve(H, w.A, w)
-            tock(w, P_SOLVE, t0)
-            t0 = tick()
+            t0 = timer_start()
+            face.newton_direction(H, w.A, w)
+            timer_stop(w, P_SOLVE, t0)
+            t0 = timer_start()
             rules.reduced_gradient(w.A, w, n1)
             # No free direction (the free variables are pinned by the rows): the residual is
             # rounding noise, and a step along it, unbounded in an LP, would be garbage.
             phi = 0.0 if w.cnt[NF] == w.cnt[K] else rules.free_residual_norm(w)
-            tock(w, P_RESIDUALS, t0)
-        t0 = tick()
+            timer_stop(w, P_RESIDUALS, t0)
+        t0 = timer_start()
         beta_x = rules.chopped_residual_norm(w, n1)
         beta_a = rules.chopped_residual_rows(w, n1)
         noise = face.noise_level(H, w)
@@ -253,16 +261,16 @@ def run(
         if phi_ok and phi != 0.0:
             gap, rounding = rules.free_gap(w, floor)
             phi_ok = abs(gap) <= dual_threshold(p, rules.objective_scale(w, n1)) + rounding
-        tock(w, P_RESIDUALS, t0)
+        timer_stop(w, P_RESIDUALS, t0)
 
         if TRACE:
             print(w.cnt[ITER], "nF", w.cnt[NF], "K", w.cnt[K], "phi", phi, "bx", beta_x,
                   "ba", beta_a, "thr", thresh, "phi_ok", phi_ok, "kappa", w.x[n1 - 1])  # fmt: skip
         if phi_ok and beta_x <= thresh and beta_a <= thresh:
             if perturbed:  # optimal on the perturbed bounds: back to the true ones, continue
-                t0 = tick()
+                t0 = timer_start()
                 rules.unperturb_bounds(H, w, rho)
-                tock(w, P_PERTURB, t0)
+                timer_stop(w, P_PERTURB, t0)
                 perturbed = False
                 restored = False
                 g_exact = False
@@ -270,25 +278,25 @@ def run(
                 continue
             if not restored and restores < N_RESTORE:
                 restored = True
-                t0 = tick()
+                t0 = timer_start()
                 shifted = face.restore(H, w.A, w)  # the active rows back onto their bounds
-                tock(w, P_RESTORE, t0)
+                timer_stop(w, P_RESTORE, t0)
                 if shifted:
                     restores += 1
                     g_exact = False
             if not g_exact:
-                t0 = tick()
+                t0 = timer_start()
                 recompute_gradient(H, w, rho)  # verify with a fresh gradient before the exit
                 rules.row_activity(w, n1)
-                tock(w, P_GRADIENT, t0)
+                timer_stop(w, P_GRADIENT, t0)
                 g_exact = True
                 at_min = False
                 continue
             if m > 0:
-                t0 = tick()
+                t0 = timer_start()
                 rules.row_activity(w, n1)
                 violation = rules.row_violation(w, n1)
-                tock(w, P_ROWS, t0)
+                timer_stop(w, P_ROWS, t0)
                 if violation > ROW_VIOLATION * tol_primal:
                     if TRACE:
                         print("  engine: row violation at exit", rules.row_violation(w, n1))
@@ -312,7 +320,7 @@ def run(
             if TRACE:
                 print("  release", release_x, release_a)
             same_face = 0
-            t0 = tick()
+            t0 = timer_start()
             if lp or stalled:
                 rules.release_one(w, n1, thresh, stalled)
             else:
@@ -320,16 +328,16 @@ def run(
                     rules.release_box(w, n1, thresh)
                 if release_a:
                     rules.release_rows(w, n1, thresh)
-            tock(w, P_RELEASE, t0)
+            timer_stop(w, P_RELEASE, t0)
             at_min = False
             last_zero = False
             continue
 
         bland = w.cnt[STALL] >= N_STALL
-        t0 = tick()
+        t0 = timer_start()
         alpha, arg = rules.max_step_box(w, bland)
         alpha_rows, arg_row = rules.max_step_rows(w, tol_primal, noise, bland)
-        tock(w, P_RATIO, t0)
+        timer_stop(w, P_RATIO, t0)
         if alpha_rows < alpha:
             alpha = alpha_rows
             arg = -1
@@ -347,29 +355,29 @@ def run(
             step = 1.0 if alpha > 1.0 else alpha
         if TRACE:
             print("  step", step, "alpha", alpha, "box", arg, "row", arg_row, "stall", w.cnt[STALL])
-        t0 = tick()
+        t0 = timer_start()
         nF = w.cnt[NF]
         progress = step > 0.0 if not lp else rules.lp_progress(w, n1, step, tol_dual)
         for r in range(nF):
             w.x[w.perm[r]] += step * w.d[r]
         _update_gradient(H, w, step)
         rules.step_rows(w, step)
-        tock(w, P_STEP, t0)
+        timer_stop(w, P_STEP, t0)
         g_exact = lp
         restored = False
         if lp or alpha <= 1.0:
             same_face = 0
-            t0 = tick()
+            t0 = timer_start()
             rules.activate_blocking(H, w, rho, arg, tol_primal, bland)
             rules.activate_rows(w, arg_row, tol_primal, bland)
-            tock(w, P_ACTIVATE, t0)
+            timer_stop(w, P_ACTIVATE, t0)
             last_zero = step == 0.0
             w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
             if w.cnt[STALL] == N_STALL and not perturbed and perturbations < N_PERTURB:
                 # a degenerate point: break the ties by perturbing the inactive bounds
-                t0 = tick()
-                rules.perturb_bounds(w, tol_primal, perturbations)
-                tock(w, P_PERTURB, t0)
+                t0 = timer_start()
+                rules.perturb_bounds(w, tol_primal, np.int64(perturbations))  # type: ignore[arg-type]  # not a literal
+                timer_stop(w, P_PERTURB, t0)
                 perturbed = True
                 perturbations += 1
                 w.cnt[STALL] = 0
@@ -388,10 +396,10 @@ def run(
                     print("  engine: stagnation")
                 status = NUMERICAL_ERROR
                 break
-    t0 = tick()
+    t0 = timer_start()
     if perturbed:
         rules.unperturb_bounds(H, w, rho)
     if final or status != OPTIMAL:
         finalize(H, w, rho, status == OPTIMAL)
-    tock(w, P_FINALIZE, t0)
+    timer_stop(w, P_FINALIZE, t0)
     return status

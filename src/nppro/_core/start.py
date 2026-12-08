@@ -1,6 +1,6 @@
 """Feasible start (ROADMAP §6.5, §6.7): clip, classify, forcing rows, Phase I setup.
 
-The Phase I LP itself runs in :mod:`nppro._core.solve`, through the same engine
+The Phase I LP itself runs in :mod:`nppro._core.driver`, through the same engine
 as every other solve; this module only prepares and restores the workspace
 around it.
 """
@@ -8,7 +8,7 @@ around it.
 from __future__ import annotations
 
 from nppro._core import certificate, rules
-from nppro._core._jit import jit
+from nppro._core._jit import FALSE, TRUE, jit
 from nppro._core.workspace import FIXED, FREE, LOWER, UPPER, Workspace
 
 INF = float("inf")
@@ -103,7 +103,7 @@ def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
                     w.cert[i] = w.A[j, i]
                 return ROWS_INFEASIBLE
             if slack <= tol * max(1.0, abs(lbA), size):
-                certificate.force_row(w, j, False)
+                certificate.force_row(w, j, FALSE)
         if not low_inf and ubA < INF:
             slack = ubA - low
             if slack < -tol * max(1.0, abs(ubA), size):
@@ -113,7 +113,7 @@ def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
                     w.cert[i] = -w.A[j, i]
                 return ROWS_INFEASIBLE
             if slack <= tol * max(1.0, abs(ubA), size):
-                certificate.force_row(w, j, True)
+                certificate.force_row(w, j, TRUE)
     return ROWS_OK
 
 

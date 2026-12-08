@@ -3,7 +3,7 @@
 Question: does a refinement step of the face KKT solve (the Newton direction `d` and the
 multipliers `λ`) improve convergence?
 
-`refine_patch.py` copies `src` and adds, after `face.solve`, steps of iterative
+`refine_patch.py` copies `src` and adds, after `face.newton_direction`, steps of iterative
 refinement in working precision: the residual of
 `[M Āᵀ; Ā 0](d, λ) = (−g_F, 0)` is formed from the data (`M = H_FF + ρI`, `Ā` from
 `A`), the correction is solved with the stored factors

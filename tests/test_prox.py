@@ -28,7 +28,7 @@ def test_a_box_qp_with_a_free_linear_direction() -> None:
     r = solve_qp(np.diag([1.0, 0.0]), [-1.0, 0.5], lb=[-5.0, 0.0], ub=[5.0, 3.0])
     assert r.status is Status.OPTIMAL
     np.testing.assert_allclose(r.x, [1.0, 0.0], atol=1e-7)
-    assert r.obj == pytest.approx(-0.5, abs=1e-9)
+    assert r.objective == pytest.approx(-0.5, abs=1e-9)
     assert r.outer_iterations > 1
     np.testing.assert_allclose(r.lam_x, [0.0, -0.5], atol=1e-7)  # lower bound of x₁
 
@@ -59,7 +59,9 @@ def test_semidefinite_qps_reach_the_planted_optimal_value(seed: int) -> None:
     )
     r = Solver(problem).solve()
     assert r.status is Status.OPTIMAL, (n, m, rank, r.message)
-    assert abs(r.obj - planted.obj) <= 1e-6 * (1.0 + abs(planted.obj))  # x is not unique
+    assert abs(r.objective - planted.objective) <= 1e-6 * (
+        1.0 + abs(planted.objective)
+    )  # x is not unique
     assert kkt_ok(problem, r)
 
 
@@ -86,7 +88,7 @@ def test_unbounded_semidefinite_qps_return_a_certified_ray(seed: int) -> None:
     problem, planted = random_unbounded_psd_qp(n, m, rank=rank, seed=seed)
     r = Solver(problem).solve()
     assert r.status is Status.UNBOUNDED, (n, m, rank, r.message)
-    assert r.obj == -np.inf
+    assert r.objective == -np.inf
     res = certificate_residuals(problem, r)
     assert res.kind == "unbounded"
     assert res.is_valid(1e-6)
@@ -119,8 +121,8 @@ def test_a_larger_proximal_weight_gives_the_same_answer() -> None:
     for rho in (1e-5, 1e-4, 1e-3):
         r = Solver(problem, Options(prox_rho=rho)).solve()
         assert r.status is Status.OPTIMAL
-        objs.append(r.obj)
-    np.testing.assert_allclose(objs, planted.obj, rtol=1e-6, atol=1e-6)
+        objs.append(r.objective)
+    np.testing.assert_allclose(objs, planted.objective, rtol=1e-6, atol=1e-6)
 
 
 def test_the_iteration_budget_is_shared_by_all_passes() -> None:
@@ -151,7 +153,7 @@ def test_a_semidefinite_solver_is_reusable_with_updates() -> None:
         r = solver.update(f=f).solve()
         assert r.status is expected.status
         if r.status is Status.OPTIMAL:
-            assert r.obj == pytest.approx(expected.obj, rel=1e-6, abs=1e-6)
+            assert r.objective == pytest.approx(expected.objective, rel=1e-6, abs=1e-6)
             assert kkt_ok(fresh, r)
 
 
@@ -161,7 +163,7 @@ def test_float32_semidefinite_qps(seed: int) -> None:
     problem, planted = random_psd_qp(n, m, rank=n // 2, seed=seed, dtype=np.float32)
     r = Solver(problem).solve()
     assert r.status is Status.OPTIMAL, r.message
-    assert abs(r.obj - planted.obj) <= 1e-2 * (1.0 + abs(planted.obj))
+    assert abs(r.objective - planted.objective) <= 1e-2 * (1.0 + abs(planted.objective))
 
 
 def test_prox_rho_must_be_positive() -> None:
@@ -204,4 +206,4 @@ def test_a_numerical_error_at_the_small_weight_is_retried_with_the_safe_one(
     assert Solver(problem, Options(prox_rho=1e-6)).solve().status is Status.NUMERICAL_ERROR
     result = Solver(problem).solve()
     assert result.status is Status.OPTIMAL
-    assert result.obj == pytest.approx(planted.obj, abs=1e-6)
+    assert result.objective == pytest.approx(planted.objective, abs=1e-6)

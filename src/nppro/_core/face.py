@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from nppro._core import kernels as k
-from nppro._core._jit import PROFILE, clock, jit
+from nppro._core._jit import FALSE, PROFILE, TRUE, clock, jit, plain_int
 from nppro._core.workspace import DEPENDENT as WS_DEPENDENT
 from nppro._core.workspace import (
     FIXED,
@@ -61,11 +63,12 @@ def row_active(code: int) -> bool:
 
 
 # Parts of transition timed with NPPRO_PROFILE=1 (indices into workspace.PROFILE_PARTS).
-P_FIX, P_FREE, P_ADD, P_REMOVE, P_RETEST = range(15, 20)
+P_FIX, P_FREE, P_ADD, P_REMOVE, P_RETEST = map(plain_int, range(15, 20))  # see engine.P_*
+NO_COLS = plain_int(0)  # empty column range of givens_sweep (int64: see engine.P_*)
 
 
 @jit
-def tick() -> float:
+def timer_start() -> float:
     """Start a timer (``NPPRO_PROFILE=1``; otherwise compiled to nothing)."""
     if PROFILE:
         return clock()
@@ -73,7 +76,7 @@ def tick() -> float:
 
 
 @jit
-def tock(w: Workspace, part: int, t0: float) -> None:
+def timer_stop(w: Workspace, part: int, t0: float) -> None:
     """Add the time since ``t0`` and one call to ``part`` of ``w.prof`` (``NPPRO_PROFILE=1``)."""
     if PROFILE:
         w.prof[part] += clock() - t0
@@ -107,7 +110,7 @@ def _add_row(A: FloatArray, w: Workspace, j: int, tau: float, hm: bool) -> int:
     for q in range(kk):
         tt += t[q] * t[q]
     rho2 = zz - tt
-    if not (rho2 > k.dep_tol2(w.RS, kk, tau, k.eps_of(W)) * zz):
+    if not (rho2 > k.dependent_tol2(w.RS, kk, tau, k.machine_eps(W)) * zz):
         return DEPENDENT
     for r in range(nF):
         W[r, n1 + kk] = z[r]
@@ -128,7 +131,7 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
     row (rebuild, empty ``X``).
     The result is that of :func:`_add_row` called for each candidate in turn: the same
     vectors ``z = R⁻ᵀ āᵀ`` and ``t = R_S⁻ᵀ Xᵀ z``, the same
-    pivot ``‖z‖² − ‖t‖²`` against the same threshold ``dep_tol2·‖z‖²``. A block of rows
+    pivot ``‖z‖² − ‖t‖²`` against the same threshold ``dependent_tol2·‖z‖²``. A block of rows
     is organized as level-3 work: one pass over ``R`` solves for all its ``z``, one pass
     over ``X`` forms all its ``t``, and the rank tests are the pivots of a Cholesky
     factorization of the block's Schur complement ``ZᵀZ − TᵀT`` in which a rejected
@@ -145,7 +148,7 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
     p = RS.shape[0]
     m = A.shape[0]
     nF = w.cnt[NF]
-    eps = k.eps_of(W)
+    eps = k.machine_eps(W)
     t2 = tau * tau
     joined = 0
     j = 0
@@ -241,7 +244,7 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
             if joined >= budget:
                 continue
             piv = sb[c, c]
-            dep2 = t2 if kk == 0 else k.dep_threshold2(dmax / dmin, tau, eps)
+            dep2 = t2 if kk == 0 else k.dependent_tol2_from_kappa(dmax / dmin, tau, eps)
             if not (piv > dep2 * w.u[c]):
                 continue
             d = math.sqrt(piv)
@@ -306,7 +309,7 @@ def _retest_dependent(H: FloatArray, A: FloatArray, w: Workspace, tau: float, bu
     Freeing a variable or removing a row raises the rank of the active rows on the face
     by at most one, so ``budget`` is the number of such changes just made.
     """
-    joined = _add_rows(A, w, tau, H.shape[0] > 0, True, budget)
+    joined = _add_rows(A, w, tau, H.shape[0] > 0, TRUE, budget)
     for _ in range(joined):
         _count(w)
 
@@ -344,7 +347,7 @@ def remove_row(H: FloatArray, w: Workspace, j: int) -> int:
         for qq in range(q, kk - 1):
             W[r, c0 + qq] = W[r, c0 + qq + 1]
     k.delete_col_triu(w.RS, q, kk)
-    k.givens_sweep(w.RS, q, kk - 1, kk - 1, w.RS, 0, 0)
+    k.givens_sweep(w.RS, q, kk - 1, kk - 1, w.RS, NO_COLS, NO_COLS)
     w.rpos[j] = -1
     for qq in range(q, kk - 1):
         jj = w.rows[qq + 1]
@@ -378,7 +381,7 @@ def remove_rows(w: Workspace) -> int:
             continue
         keep[q] = 0.0
         k.delete_col_triu(w.RS, q, kk)
-        k.givens_sweep(w.RS, q, kk - 1, kk - 1, w.RS, 0, 0)
+        k.givens_sweep(w.RS, q, kk - 1, kk - 1, w.RS, NO_COLS, NO_COLS)
         kk -= 1
         removed += 1
         _count(w)
@@ -437,7 +440,13 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
     w.pos[i] = -1
     w.cnt[NF] = nF - 1
     _count(w)
-    if kk > 0 and k.chdd(w.RS, kk, t, w.u, w.v, k.dep_tol2(w.RS, kk, tau, k.eps_of(W))) != 0:
+    if (
+        kk > 0
+        and k.chol_downdate(
+            w.RS, kk, t, w.u, w.v, k.dependent_tol2(w.RS, kk, tau, k.machine_eps(W))
+        )
+        != 0
+    ):
         return BREAKDOWN
     return OK
 
@@ -467,7 +476,7 @@ def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> 
         for r in range(nF):
             uu += u[r] * u[r]
         v2 = d0 - uu
-        if not (d0 > 0.0 and v2 > k.eps_of(W) * d0):
+        if not (d0 > 0.0 and v2 > k.machine_eps(W) * d0):
             return BREAKDOWN
         v = math.sqrt(v2)
         for r in range(nF):
@@ -487,7 +496,7 @@ def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> 
     w.pos[i] = nF
     w.cnt[NF] = nF + 1
     if kk > 0:
-        k.chud(w.RS, kk, t)
+        k.chol_update(w.RS, kk, t)
     _count(w)
     return OK
 
@@ -509,7 +518,7 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
         w.pos[i] = -1
     for j in range(w.rpos.shape[0]):
         w.rpos[j] = -1
-    nF = 0
+    nF = np.int64(0)  # not a literal: chol_inplace below compiles once
     for i in range(n1):
         if w.ws[i] == FREE:
             if hm and i >= H.shape[0]:
@@ -521,9 +530,9 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
             nF += 1
     w.cnt[NF] = nF
     w.cnt[K] = 0
-    if hm and k.chol_inplace(H, w.perm, nF, rho, w.W) != 0:
+    if hm and k.chol_inplace(H, w.perm, nF, rho, w.W) != 0:  # type: ignore[arg-type]
         return BREAKDOWN
-    _add_rows(A, w, tau, hm, False, A.shape[0] + 1)
+    _add_rows(A, w, tau, hm, FALSE, A.shape[0] + 1)
     w.cnt[REFACTS] += 1
     w.cnt[SINCE_REFACT] = 0
     return OK
@@ -555,42 +564,42 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
     if changes > limit:
         return reset(H, A, w, rho, tau)
     grown = 0  # variables freed and rows removed: each may make one DEPENDENT row independent
-    t0 = tick()
+    t0 = timer_start()
     grown += remove_rows(w)
-    tock(w, P_REMOVE, t0)
+    timer_stop(w, P_REMOVE, t0)
     for i in range(n1):
         if w.ws[i] != FREE and w.pos[i] >= 0:
-            t0 = tick()
+            t0 = timer_start()
             code = fix_var(H, w, i, tau)
-            tock(w, P_FIX, t0)
+            timer_stop(w, P_FIX, t0)
             if code != OK:
                 return reset(H, A, w, rho, tau)
     for i in range(n1):
         if w.ws[i] == FREE and w.pos[i] < 0:
-            t0 = tick()
+            t0 = timer_start()
             code = free_var(H, A, w, i, rho)
-            tock(w, P_FREE, t0)
+            timer_stop(w, P_FREE, t0)
             if code != OK:
                 return reset(H, A, w, rho, tau)
             grown += 1
     for j in range(m):
         if row_active(w.ws[n1 + j]) and w.rpos[j] < 0:
-            t0 = tick()
+            t0 = timer_start()
             code = add_row(H, A, w, j, tau)
-            tock(w, P_ADD, t0)
+            timer_stop(w, P_ADD, t0)
             if code == DEPENDENT:
                 w.ws[n1 + j] = WS_DEPENDENT
             elif code != OK:
                 return reset(H, A, w, rho, tau)
     if grown > 0:
-        t0 = tick()
+        t0 = timer_start()
         _retest_dependent(H, A, w, tau, grown)
-        tock(w, P_RETEST, t0)
+        timer_stop(w, P_RETEST, t0)
     return OK
 
 
 @jit
-def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
+def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     """Newton direction on the face from the gradient ``w.g`` (by variable).
 
     Writes, by factor position: ``w.d`` (direction with ``Ā d = 0`` minimizing
@@ -734,7 +743,7 @@ def restore(H: FloatArray, A: FloatArray, w: Workspace) -> bool:
     if kk == 0:
         return False
     n1 = w.W.shape[0]
-    eps = k.eps_of(w.W)
+    eps = k.machine_eps(w.W)
     t = w.t
     off = False
     for q in range(kk):
@@ -797,4 +806,4 @@ def noise_level(H: FloatArray, w: Workspace) -> float:
     kr = k.diag_ratio(w.W, w.cnt[NF]) if H.shape[0] > 0 else 1.0
     ks = k.diag_ratio(w.RS, w.cnt[K])
     c = max(1.0, kr * kr, ks * ks)
-    return 16.0 * k.eps_of(w.W) * c
+    return 16.0 * k.machine_eps(w.W) * c

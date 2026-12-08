@@ -7,6 +7,7 @@ Optimization Methods and Software 40(3), 525–556 (2025),
 doi:10.1080/10556788.2024.2436180.
 """
 
+from nppro._compile import compile
 from nppro.api import Solver, solve_lp, solve_qp
 from nppro.certificates import CertificateResiduals, certificate_residuals
 from nppro.kkt import KKTResiduals, kkt_residuals
@@ -27,6 +28,7 @@ __all__ = [
     "Solver",
     "Status",
     "certificate_residuals",
+    "compile",
     "kkt_residuals",
     "presolve",
     "solve_lp",

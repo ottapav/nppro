@@ -56,7 +56,9 @@ def run(dtype: type, rho: float, cases: int) -> dict[str, object]:
             continue
         scale = max(1.0, float(np.max(np.abs(problem.f))))
         k = kkt_residuals(problem, r.x, r.lam_x, r.lam_A)
-        if k.max > tol * scale or abs(r.obj - planted.obj) > tol * (1.0 + abs(planted.obj)):
+        if k.max > tol * scale or abs(r.objective - planted.objective) > tol * (
+            1.0 + abs(planted.objective)
+        ):
             failures["WRONG"] += 1
         passes.append(r.outer_iterations)
         iters.append(r.iterations)

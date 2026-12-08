@@ -15,7 +15,7 @@ def test_memory_footprint_is_known_before_solving_and_does_not_change() -> None:
         problem, _ = make(12, 7, seed=3, dtype=dtype)
         solver = Solver(problem)
         before = solver.memory_footprint
-        assert before == Solver.nbytes(12, 7, dtype, qp=problem.H is not None)
+        assert before == Solver.estimate_footprint(12, 7, dtype, qp=problem.H is not None)
         assert before > Workspace.nbytes(12, 7, dtype)
         solver.solve()
         solver.update(f=np.ones(12), ub=2.0)
@@ -48,7 +48,7 @@ def test_update_is_equivalent_to_a_fresh_solver() -> None:
         r = solver.update(f=f, ub=ub).solve()
         assert r.status is Status.OPTIMAL
         np.testing.assert_allclose(r.x, expected.x, atol=1e-7)
-        assert r.obj == pytest.approx(expected.obj, rel=1e-8, abs=1e-8)
+        assert r.objective == pytest.approx(expected.objective, rel=1e-8, abs=1e-8)
 
 
 def test_update_returns_the_solver_and_broadcasts_scalars() -> None:
@@ -196,4 +196,4 @@ def test_an_lp_can_be_updated_and_resolved_through_all_three_outcomes() -> None:
     assert r.status is Status.INFEASIBLE
     r = solver.update(lbA=-np.inf, ubA=2.0).solve()
     assert r.status is Status.OPTIMAL
-    assert r.obj == pytest.approx(-2.0)
+    assert r.objective == pytest.approx(-2.0)

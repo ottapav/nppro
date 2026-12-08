@@ -1,10 +1,10 @@
-# ruff: noqa: D103, E501  (experiment script)
+# ruff: noqa: D103  (experiment script)
 """Patch a copy of ``src/nppro`` with a residual-based refinement of the face solve.
 
     python experiments/face_refinement/refine_patch.py DEST STEPS STATS
 
 copies ``src`` to ``DEST/src`` and adds ``face.refine`` (``STEPS`` steps of iterative
-refinement of the face KKT system with the stored factors) after ``face.solve`` in the
+refinement of the face KKT system with the stored factors) after ``face.newton_direction`` in the
 engine. With ``STATS=1`` the componentwise backward error of the face solve is recorded
 before and after refinement in extra slots of ``Workspace.prof`` (diagnostic only: the
 iterates are the same with and without it). Each variant gets its own copy so numba's
@@ -179,7 +179,7 @@ def main() -> None:
     face.write_text(s)
     eng = core / "engine.py"
     s = eng.read_text()
-    old = "            face.solve(H, w.A, w)\n"
+    old = "            face.newton_direction(H, w.A, w)\n"
     assert old in s
     s = s.replace(old, old + "            face.refine(H, w.A, w, rho)\n")
     eng.write_text(s)

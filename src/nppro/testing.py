@@ -46,7 +46,7 @@ class PlantedSolution:
     x: FloatArray
     lam_x: FloatArray
     lam_A: FloatArray
-    obj: float
+    objective: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,7 +319,7 @@ def _assemble(
         x=x.astype(dtype),
         lam_x=lam_x.astype(dtype),
         lam_A=lam_A.astype(dtype),
-        obj=problem.objective(x),
+        objective=problem.objective(x),
     )
     return problem, solution
 
@@ -510,4 +510,6 @@ def add_implicit_equalities(
     ubA = np.concatenate([problem.ubA, v, -v])
     out = Problem(problem.H, problem.f, A, problem.lb, problem.ub, lbA, ubA, dtype=problem.dtype)
     lam_A: FloatArray = np.concatenate([solution.lam_A, np.zeros(2 * pairs)]).astype(problem.dtype)
-    return out, PlantedSolution(x=solution.x, lam_x=solution.lam_x, lam_A=lam_A, obj=solution.obj)
+    return out, PlantedSolution(
+        x=solution.x, lam_x=solution.lam_x, lam_A=lam_A, objective=solution.objective
+    )

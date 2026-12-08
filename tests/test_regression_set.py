@@ -78,4 +78,4 @@ def test_benchmark_problem(name: str, accuracy: str) -> None:
     assert k.primal < tol
     assert k.stationarity < tol
     assert k.gap < tol
-    assert abs(r.obj - reference) <= 1e-6 * max(1.0, abs(reference))
+    assert abs(r.objective - reference) <= 1e-6 * max(1.0, abs(reference))

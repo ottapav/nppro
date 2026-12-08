@@ -75,7 +75,7 @@ def residuals(
 
 
 @jit
-def finish(
+def write_outputs(
     w: Workspace,
     D: FloatArray,
     E: FloatArray,

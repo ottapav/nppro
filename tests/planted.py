@@ -139,7 +139,10 @@ def add_reducible_rows(
         dtype=problem.dtype,
     )  # fmt: skip
     return out, PlantedSolution(
-        x=planted.x, lam_x=planted.lam_x, lam_A=lam_A[order].astype(problem.dtype), obj=planted.obj
+        x=planted.x,
+        lam_x=planted.lam_x,
+        lam_A=lam_A[order].astype(problem.dtype),
+        objective=planted.objective,
     )
 
 
@@ -188,7 +191,7 @@ def move_bounds_to_rows(
         x=planted.x,
         lam_x=lam_x.astype(problem.dtype),
         lam_A=lam_A[order].astype(problem.dtype),
-        obj=planted.obj,
+        objective=planted.objective,
     )
 
 

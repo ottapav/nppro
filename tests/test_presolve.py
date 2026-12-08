@@ -22,8 +22,8 @@ from nppro import (
     solve_lp,
     solve_qp,
 )
-from nppro._core import premap
-from nppro._core.premap import EMPTY, KEPT, SINGLE
+from nppro._core import presolve_map
+from nppro._core.presolve_map import EMPTY, KEPT, SINGLE
 from nppro.presolve import _PROBE_SEED
 from nppro.testing import (
     PlantedSolution,
@@ -161,7 +161,7 @@ def test_presolved_solve_matches_plain_solve(family: str, seed: int) -> None:
     assert pre.m_reduced < problem.m
     r = solved(problem, pre)
     assert_optimal_on_original(problem, r)
-    assert r.obj == pytest.approx(solved(problem).obj, rel=1e-7, abs=1e-7)
+    assert r.objective == pytest.approx(solved(problem).objective, rel=1e-7, abs=1e-7)
     if family != "psd":
         np.testing.assert_allclose(r.x, planted.x, atol=1e-6)
     assert_working_set_consistent(problem, r)
@@ -222,7 +222,7 @@ def test_semidefinite_and_float32_problems_are_presolved() -> None:
     problem, _ = add_reducible_rows(problem, planted, np.random.default_rng(0))
     r = solved(problem, presolve(problem))
     assert r.outer_iterations >= 1
-    assert r.obj == pytest.approx(planted.obj, rel=1e-6, abs=1e-6)
+    assert r.objective == pytest.approx(planted.objective, rel=1e-6, abs=1e-6)
     p32, pl32 = random_qp(10, 5, seed=1, dtype=np.float32)
     p32, pl32 = add_reducible_rows(p32, pl32, np.random.default_rng(1))
     r32 = Solver(presolve(p32)).solve()
@@ -291,7 +291,7 @@ def test_the_data_map_finds_infeasibility_with_a_valid_certificate(case: str) ->
     r = Solver(pre).solve()
     assert r.status is Status.INFEASIBLE
     assert (r.iterations, r.outer_iterations, r.updates) == (0, 0, 0)
-    assert r.certificate is not None and r.obj == np.inf
+    assert r.certificate is not None and r.objective == np.inf
     assert_valid_certificate(problem, r, "infeasible")
     assert not np.any(r.lam_x) and not np.any(r.lam_A)
 
@@ -359,7 +359,9 @@ def test_one_shot_functions_take_presolve() -> None:
     np.testing.assert_allclose(r.x, solve_qp(qp.H, *args).x, atol=1e-7)
     lp, _ = random_lp(8, 5, seed=3)
     args = (lp.f, lp.A, lp.lb, lp.ub, lp.lbA, lp.ubA)
-    assert solve_lp(*args, presolve=True).obj == pytest.approx(solve_lp(*args).obj, abs=1e-8)
+    assert solve_lp(*args, presolve=True).objective == pytest.approx(
+        solve_lp(*args).objective, abs=1e-8
+    )
 
 
 def test_save_and_load_round_trip(tmp_path: Any) -> None:
@@ -402,13 +404,13 @@ def test_memory_footprint_of_a_presolved_solver_is_known_and_constant() -> None:
     problem, _ = add_reducible_rows(problem, planted, np.random.default_rng(2))
     pre = presolve(problem)
     solver = Solver(pre, Options())
-    expected = Solver.nbytes(11, problem.m, np.float64, m_reduced=pre.m_reduced)
+    expected = Solver.estimate_footprint(11, problem.m, np.float64, m_reduced=pre.m_reduced)
     assert solver.memory_footprint == expected
     solver.solve()
     solver.update(f=np.ones(11), ub=3.0)
     solver.solve()
     assert solver.memory_footprint == expected
-    assert expected < Solver(problem).memory_footprint + premap.state_nbytes(
+    assert expected < Solver(problem).memory_footprint + presolve_map.state_nbytes(
         11, problem.m, pre.m_reduced, np.float64
     )
 
@@ -453,7 +455,7 @@ def test_the_data_map_and_postsolve_allocate_a_fixed_amount() -> None:
         )
         pre = presolve(problem)
         n, mr, m = problem.n, pre.m_reduced, problem.m
-        ms = premap.MapState.allocate(n, mr)
+        ms = presolve_map.MapState.allocate(n, mr)
         lb, ub = problem.lb.copy(), problem.ub.copy()
         lbA, ubA = problem.lbA.copy(), problem.ubA.copy()
         if infeasible:
@@ -463,11 +465,11 @@ def test_the_data_map_and_postsolve_allocate_a_fixed_amount() -> None:
         ox, oy, ws = np.zeros(n), np.zeros(m), np.zeros(m + n, dtype=np.int8)
         ws_red = np.zeros(n + 1 + mr, dtype=np.int8)
         calls = (
-            lambda: premap.apply(pre.map, ms, lb, ub, lbA, ubA, olb, oub, olbA, oubA, 1e-9),
-            lambda: premap.farkas(pre.map, ms, lbA, 2, 0, n, np.zeros(n + m)),
-            lambda: premap.postsolve_dual(pre.map, ms, vx, vy, ox, oy),
-            lambda: premap.postsolve_ray(pre.map, vx, vy, ox, oy),
-            lambda: premap.postsolve_ws(pre.map, ms, lb, ub, lbA, ubA, ws_red, n + 1, ws),
+            lambda: presolve_map.apply(pre.map, ms, lb, ub, lbA, ubA, olb, oub, olbA, oubA, 1e-9),
+            lambda: presolve_map.farkas(pre.map, ms, lbA, 2, 0, n, np.zeros(n + m)),
+            lambda: presolve_map.postsolve_dual(pre.map, ms, vx, vy, ox, oy),
+            lambda: presolve_map.postsolve_ray(pre.map, vx, vy, ox, oy),
+            lambda: presolve_map.postsolve_ws(pre.map, ms, lb, ub, lbA, ubA, ws_red, n + 1, ws),
         )
         out = []
         for call in calls:

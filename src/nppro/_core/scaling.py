@@ -33,6 +33,13 @@ COST_LIMITS = (2.0**-20, 2.0**20)  # range of the cost scaling c (powers of two:
 SCALE_LIMITS = (2.0**-40, 2.0**40)  # range of the entries of D and E
 
 
+def _readonly(a: FloatArray) -> FloatArray:
+    """Return a read-only C-contiguous view of ``a`` (a copy only if ``a`` is not C-contiguous)."""
+    v = np.ascontiguousarray(a).view()
+    v.flags.writeable = False
+    return v
+
+
 @jit
 def _pow2(v: float, lo: float, hi: float) -> float:
     """Nearest power of two to the positive ``v``, clipped to ``[lo, hi]`` (exact scaling)."""
@@ -116,7 +123,10 @@ def compute(
     """
     D = np.ones(f.shape[0])
     E = np.ones(A.shape[0])
+    # one array type for every call (the data of a Problem are read-only views), so that
+    # numba compiles _compute once per dtype
     h = np.zeros((0, 0), dtype=A.dtype) if H is None else H
+    h, A, f = (_readonly(a) for a in (h, A, f))
     c = _compute(h, A, f, D, E)
     return D, E, float(c)
 

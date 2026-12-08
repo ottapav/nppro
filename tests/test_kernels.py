@@ -84,7 +84,7 @@ def test_chud_matches_dense(dtype: Any) -> None:
     v = rng.standard_normal(n).astype(dtype)
     expected = rs.astype(np.float64).T @ rs.astype(np.float64) + np.outer(v, v).astype(np.float64)
     work = v.copy()
-    k.chud(rs, n, work)
+    k.chol_update(rs, n, work)
     r = np.triu(rs).astype(np.float64)
     np.testing.assert_allclose(r.T @ r, expected, rtol=TOL[dtype], atol=TOL[dtype])
     assert np.all(np.diag(rs) > 0)
@@ -100,7 +100,7 @@ def test_chdd_matches_dense_and_reports_breakdown(dtype: Any) -> None:
     x64 *= np.sqrt(0.5 / (x64 @ np.linalg.solve(s0, x64)))  # xᵀS⁻¹x = 0.5: a legal downdate
     x = x64.astype(dtype)
     c, s = np.zeros(n, dtype=dtype), np.zeros(n, dtype=dtype)
-    assert k.chdd(rs, n, x, c, s, 1e-8) == 0
+    assert k.chol_downdate(rs, n, x, c, s, 1e-8) == 0
     r = np.triu(rs).astype(np.float64)
     np.testing.assert_allclose(
         r.T @ r, s0 - np.outer(x, x).astype(np.float64), rtol=TOL[dtype], atol=TOL[dtype] * 10
@@ -108,7 +108,7 @@ def test_chdd_matches_dense_and_reports_breakdown(dtype: Any) -> None:
     # a downdate that destroys definiteness leaves RS untouched and returns 1
     rs2 = upper(rng, n, dtype)
     before = rs2.copy()
-    assert k.chdd(rs2, n, (3.0 * rs2[0]).astype(dtype), c, s, 1e-8) == 1
+    assert k.chol_downdate(rs2, n, (3.0 * rs2[0]).astype(dtype), c, s, 1e-8) == 1
     np.testing.assert_array_equal(rs2, before)
 
 
@@ -137,13 +137,13 @@ def test_delete_column_and_sweep_keep_both_identities(p: int) -> None:
 
 
 def test_eps_of_follows_dtype() -> None:
-    assert k.eps_of(np.zeros(1, dtype=np.float64)) == np.finfo(np.float64).eps
-    assert k.eps_of(np.zeros(1, dtype=np.float32)) == pytest.approx(np.finfo(np.float32).eps)
+    assert k.machine_eps(np.zeros(1, dtype=np.float64)) == np.finfo(np.float64).eps
+    assert k.machine_eps(np.zeros(1, dtype=np.float32)) == pytest.approx(np.finfo(np.float32).eps)
 
 
 def test_dep_tol2_grows_with_conditioning() -> None:
     well = np.diag([1.0, 1.0, 1.0])
     bad = np.diag([1.0, 1e-5, 1.0])
-    assert k.dep_tol2(well, 3, 1e-4, 2.2e-16) == pytest.approx(1e-8)
-    assert k.dep_tol2(bad, 3, 1e-4, 2.2e-16) == pytest.approx(16 * 2.2e-16 * 1e10)
-    assert k.dep_tol2(well, 0, 1e-4, 2.2e-16) == pytest.approx(1e-8)
+    assert k.dependent_tol2(well, 3, 1e-4, 2.2e-16) == pytest.approx(1e-8)
+    assert k.dependent_tol2(bad, 3, 1e-4, 2.2e-16) == pytest.approx(16 * 2.2e-16 * 1e10)
+    assert k.dependent_tol2(well, 0, 1e-4, 2.2e-16) == pytest.approx(1e-8)

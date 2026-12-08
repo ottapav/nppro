@@ -1,7 +1,7 @@
 """One solve: feasible start, Phase I if needed, then the proximal loop (ROADMAP §6.5, §6.6).
 
 The driver adds no algorithm of its own. Phase I is an LP posed in the same
-workspace (κ as an extra variable) and run through :func:`engine.run` with the
+workspace (κ as an extra variable) and run through :func:`engine.iterate` with the
 identity metric; its working set seeds the main run, which is the proximal loop of
 :mod:`nppro._core.prox` (one pass when ``ρ = 0``). Statuses that claim
 infeasibility or unboundedness carry a verified certificate (§6.7).
@@ -10,16 +10,16 @@ infeasibility or unboundedness carry a verified certificate (§6.7).
 from __future__ import annotations
 
 from nppro._core import certificate, engine, face, prox, start
-from nppro._core._jit import TRACE, jit
+from nppro._core._jit import TRACE, TRUE, jit
 from nppro._core.workspace import ITER, OUTER_ITER, PHASE1_ITER, Params, Workspace
 from nppro._typing import FloatArray
 
 
 @jit
-def _solve_once(
+def _attempt(
     H: FloatArray, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int
 ) -> int:
-    """One pass of :func:`solve`."""
+    """One pass of :func:`minimize_with_restart`."""
     tol_primal = p.tol_primal
     n = w.W.shape[0] - 1
     certificate.clear(w)
@@ -27,11 +27,11 @@ def _solve_once(
     w.cnt[OUTER_ITER] = 0
     for i in range(w.fk.shape[0]):
         w.fk[i] = w.f[i]
-    t0 = engine.tick()
+    t0 = engine.timer_start()
     if not start.box_start(w, n, tol_primal):
         return engine.INFEASIBLE
     rows = start.row_start(w, tol_primal)
-    engine.tock(w, engine.P_START, t0)
+    engine.timer_stop(w, engine.P_START, t0)
     if rows == start.ROWS_INCONSISTENT:
         return engine.INFEASIBLE
     if rows == start.ROWS_INFEASIBLE:
@@ -39,7 +39,7 @@ def _solve_once(
     if rows == start.ROWS_VIOLATED:
         start.phase1_setup(w, tol_primal)
         face.invalidate(w)
-        status = engine.run(H0, w, 0.0, p, max_iter)
+        status = engine.iterate(H0, w, 0.0, p, max_iter, TRUE, TRUE)
         w.cnt[PHASE1_ITER] = w.cnt[ITER]
         feasible = status == engine.OPTIMAL and start.phase1_feasible(w, tol_primal)
         if TRACE:
@@ -55,14 +55,14 @@ def _solve_once(
         if not feasible:
             return status
         face.invalidate(w)
-    status = prox.run(H, w, rho, p, max_iter)
+    status = prox.minimize_proximal(H, w, rho, p, max_iter)
     if status == engine.OPTIMAL and not certificate.is_zero(w):
         certificate.repair(w)
     return status
 
 
 @jit
-def solve(
+def minimize_with_restart(
     H: FloatArray,
     H0: FloatArray,
     w: Workspace,
@@ -87,10 +87,10 @@ def solve(
     (``rho`` is the first attempt's: few proximal passes, but a subproblem
     that is closer to singular). The counters are those of the last pass.
     """
-    status = _solve_once(H, H0, w, rho, p, max_iter)
+    status = _attempt(H, H0, w, rho, p, max_iter)
     if TRACE:
         print("first attempt:", status)
     if status == engine.NUMERICAL_ERROR:
         face.invalidate(w)
-        status = _solve_once(H, H0, w, rho_retry, p, max_iter)
+        status = _attempt(H, H0, w, rho_retry, p, max_iter)
     return status

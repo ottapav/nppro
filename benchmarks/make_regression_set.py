@@ -111,7 +111,7 @@ def main() -> None:
     for p in sorted(problems(args), key=lambda q: q.name):
         data = to_nppro(p)
         obj, values = reference(p)
-        np.savez_compressed(OUT / f"{p.name}.npz", **data, obj=np.array(obj))
+        np.savez_compressed(OUT / f"{p.name}.npz", **data, objective=np.array(obj))
         index[p.name] = {"n": int(data["H"].shape[0]), "m": int(data["A"].shape[0]),
                          "obj": obj, "references": values}  # fmt: skip
         spread = max(abs(v - obj) for v in values.values()) / max(1.0, abs(obj))

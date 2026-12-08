@@ -10,12 +10,14 @@ from pathlib import Path
 from typing import Any, cast
 
 import numba
+import numpy as np
 
 # NPPRO_TRACE=1 compiles the engine's iteration log in (engine.TRACE) and, because a
 # cached compilation would not see the switch, turns the on-disk cache off.
 TRACE: bool = os.environ.get("NPPRO_TRACE", "0") == "1"
-# NPPRO_PROFILE=1 compiles timers around the parts of the engine in (engine.tick/tock): the
-# time and the number of calls of each part add up in Workspace.prof. Cache off, as above.
+# NPPRO_PROFILE=1 compiles timers around the parts of the engine in (face.timer_start and
+# timer_stop): the time and the number of calls of each part add up in Workspace.prof.
+# Cache off, as above.
 PROFILE: bool = os.environ.get("NPPRO_PROFILE", "0") == "1"
 
 
@@ -64,3 +66,15 @@ def clock() -> float:
     with numba.objmode(t="float64"):
         t = time.perf_counter()
     return t
+
+
+# numba types a Python int/bool constant passed as an argument as a *literal*, so every
+# distinct value would compile its own copy of the callee. numpy scalars are typed plainly
+# (int64, bool). These are declared int/bool for mypy; at run time they are numpy scalars.
+TRUE: bool = cast("bool", np.True_)
+FALSE: bool = cast("bool", np.False_)
+
+
+def plain_int(value: int) -> int:
+    """Return ``value`` as an ``int64`` scalar (not a numba literal as a compiled argument)."""
+    return cast("int", np.int64(value))

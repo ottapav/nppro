@@ -273,10 +273,18 @@ def postsolve_ray(
 
 
 @jit
-def _row_code(code: int, flip: bool) -> int:
-    """Return the working-set code of an original row for a reduced bound ``code``."""
-    if code == LOWER:
-        return UPPER if flip else LOWER
+def _lower_code(flip: bool) -> int:
+    """Working-set code of an original row whose scaled lower bound is active.
+
+    One function per bound rather than one taking the bound code: a constant argument would
+    compile a separate literal-typed specialization for each value.
+    """
+    return UPPER if flip else LOWER
+
+
+@jit
+def _upper_code(flip: bool) -> int:
+    """Working-set code of an original row whose scaled upper bound is active."""
     return LOWER if flip else UPPER
 
 
@@ -325,15 +333,15 @@ def postsolve_ws(
             lo_src = ms.src_lo_r[t] == j
             hi_src = ms.src_hi_r[t] == j
         if c == LOWER and lo_src:
-            out[n + j] = _row_code(LOWER, flip)
+            out[n + j] = _lower_code(flip)
         elif c == UPPER and hi_src:
-            out[n + j] = _row_code(UPPER, flip)
+            out[n + j] = _upper_code(flip)
         elif c == FIXED and (lo_src or hi_src):
             if lbA[j] == ubA[j]:
                 out[n + j] = FIXED
             elif lo_src:
-                out[n + j] = _row_code(LOWER, flip)
+                out[n + j] = _lower_code(flip)
             else:
-                out[n + j] = _row_code(UPPER, flip)
+                out[n + j] = _upper_code(flip)
         elif c == DEPENDENT and kind == KEPT and (lo_src or hi_src):
             out[n + j] = DEPENDENT

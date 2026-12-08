@@ -5,11 +5,11 @@ benchmark (a reused solver warm-starts from the previous working set and would m
 
 * ``compiled``   : ``_core.solve`` alone, called from Python (includes the crossing into compiled
   code with the workspace of 40-odd arrays)
-* ``Solver.solve``: what qpsolvers_benchmark reports as solve time for nppro; the difference to
+* ``Solver.solve``: what qpbenchmark reports as solve time for nppro; the difference to
   ``compiled`` is the Python wrapper (``Result`` construction)
 * ``no-op``      : a compiled function with the same arguments that does nothing: the crossing
 * ``start+PhI``  : the start (box and row start, Phase I LP if the origin violates a row) of
-  ``_solve_once``, run alone through a copy of its first lines
+  ``_attempt``, run alone through a copy of its first lines
 * ``construct``  : ``Solver(...)`` (copies, factor allocation; the benchmark's build time)
 
 Usage::
@@ -30,8 +30,7 @@ import numpy as np
 
 import nppro
 from nppro import Options, Problem, Solver
-from nppro._core import certificate, engine, face, start
-from nppro._core import solve as core
+from nppro._core import certificate, driver, engine, face, start
 
 N = 300
 
@@ -46,12 +45,14 @@ def load(name: str) -> Problem:
 
 
 def call(s: Solver) -> int:
-    return core.solve(s._H, s._H0, s._w, s._rho, s._rho_retry, s._params, s._max_iter)
+    return driver.minimize_with_restart(
+        s._H, s._H0, s._w, s._rho, s._rho_retry, s._params, s._max_iter
+    )
 
 
 @numba.njit
 def _start_only(H0, w, p, max_iter):
-    """The start of ``solve._solve_once``: box start, row start, Phase I (a copy of its lines)."""
+    """The start of ``solve._attempt``: box start, row start, Phase I (a copy of its lines)."""
     n = w.W.shape[0] - 1
     certificate.clear(w)
     for i in range(w.fk.shape[0]):
@@ -61,7 +62,7 @@ def _start_only(H0, w, p, max_iter):
     if start.row_start(w, tp) == start.ROWS_VIOLATED:
         start.phase1_setup(w, tp)
         face.invalidate(w)
-        engine.run(H0, w, 0.0, p, max_iter)
+        engine.iterate(H0, w, 0.0, p, max_iter, np.True_, np.True_)
         start.phase1_restore(w)
         face.invalidate(w)
     return 0

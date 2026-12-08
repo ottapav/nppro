@@ -43,7 +43,7 @@ class Result:
         Multipliers of the box constraints.
     lam_A : ndarray of shape (m,)
         Multipliers of the affine constraints.
-    obj : float
+    objective : float
         Objective value at ``x``.
     iterations : int
         Number of active-set iterations (Newton solves) of the main run, summed
@@ -93,7 +93,7 @@ class Result:
     x: FloatArray
     lam_x: FloatArray
     lam_A: FloatArray
-    obj: float
+    objective: float
     iterations: int = 0
     outer_iterations: int = 0
     updates: int = 0
@@ -129,6 +129,6 @@ class Result:
 
     def __repr__(self) -> str:
         return (
-            f"Result(status={self.status.name}, obj={self.obj:.6g}, "
+            f"Result(status={self.status.name}, objective={self.objective:.6g}, "
             f"iterations={self.iterations}, solve_time={self.solve_time:.3g}s)"
         )

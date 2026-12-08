@@ -54,7 +54,7 @@ def test_planted_solution_is_feasible_and_unique_minimum_in_qp() -> None:
         x = sol.x + 1e-3 * rng.standard_normal(6)
         # any feasible perturbation must not decrease the objective
         if kkt_residuals(problem, x, np.zeros(6), np.zeros(4)).primal == 0.0:
-            assert problem.objective(x) >= sol.obj - 1e-12
+            assert problem.objective(x) >= sol.objective - 1e-12
 
 
 def test_perturbed_point_is_rejected() -> None:
