@@ -29,14 +29,16 @@ from __future__ import annotations
 import math
 
 from nppro._core import kernels as k
-from nppro._core._jit import jit
+from nppro._core._jit import PROFILE, clock, jit
 from nppro._core.workspace import DEPENDENT as WS_DEPENDENT
 from nppro._core.workspace import (
     FIXED,
     FREE,
     LOWER,
+    N_PARTS,
     NF,
     REFACTS,
+    ROW_BLOCK,
     SINCE_REFACT,
     UPDATES,
     UPPER,
@@ -56,6 +58,26 @@ INVALID: int = 3  # the requested change does not match the factor state
 def row_active(code: int) -> bool:
     """Return True for the working-set codes of an active affine row."""
     return code in (LOWER, UPPER, FIXED)
+
+
+# Parts of transition timed with NPPRO_PROFILE=1 (indices into workspace.PROFILE_PARTS).
+P_FIX, P_FREE, P_ADD, P_REMOVE, P_RETEST = range(15, 20)
+
+
+@jit
+def tick() -> float:
+    """Start a timer (``NPPRO_PROFILE=1``; otherwise compiled to nothing)."""
+    if PROFILE:
+        return clock()
+    return 0.0
+
+
+@jit
+def tock(w: Workspace, part: int, t0: float) -> None:
+    """Add the time since ``t0`` and one call to ``part`` of ``w.prof`` (``NPPRO_PROFILE=1``)."""
+    if PROFILE:
+        w.prof[part] += clock() - t0
+        w.prof[N_PARTS + part] += 1.0
 
 
 # --------------------------------------------------------------------------- internal operations
@@ -99,6 +121,177 @@ def _add_row(A: FloatArray, w: Workspace, j: int, tau: float, hm: bool) -> int:
 
 
 @jit
+def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, budget: int) -> int:
+    """Insert candidate rows into the factor in index order, ``ROW_BLOCK`` at a time.
+
+    Candidates are the ``DEPENDENT`` rows (``retest``) or every active and ``DEPENDENT``
+    row (rebuild, empty ``X``).
+    The result is that of :func:`_add_row` called for each candidate in turn: the same
+    vectors ``z = R⁻ᵀ āᵀ`` and ``t = R_S⁻ᵀ Xᵀ z``, the same
+    pivot ``‖z‖² − ‖t‖²`` against the same threshold ``dep_tol2·‖z‖²``. A block of rows
+    is organized as level-3 work: one pass over ``R`` solves for all its ``z``, one pass
+    over ``X`` forms all its ``t``, and the rank tests are the pivots of a Cholesky
+    factorization of the block's Schur complement ``ZᵀZ − TᵀT`` in which a rejected
+    column (a dependent row) is skipped. ``Z``, ``T`` and the Schur complement live in
+    the contiguous buffers ``zb``, ``tb``, ``sb`` (columns of ``W`` are a page apart: the
+    block's rows would cost a TLB miss each); accepted columns are then written into the
+    factor, rejected ones marked ``DEPENDENT``;
+    rows that were ``DEPENDENT`` and join get their active code. At most ``budget`` rows
+    join. Returns the number that joined.
+    """
+    W = w.W
+    RS = w.RS
+    n1 = W.shape[0]
+    p = RS.shape[0]
+    m = A.shape[0]
+    nF = w.cnt[NF]
+    eps = k.eps_of(W)
+    t2 = tau * tau
+    joined = 0
+    j = 0
+    while j < m and joined < budget:
+        K0 = w.cnt[K]
+        room = min(ROW_BLOCK, p - K0)
+        b = 0
+        while j < m and b < max(room, 1):
+            c = w.ws[n1 + j]
+            if c == WS_DEPENDENT or (not retest and row_active(c)):
+                if room == 0:  # K = p: the rows already span every direction
+                    w.ws[n1 + j] = WS_DEPENDENT
+                else:
+                    w.rows[K0 + b] = j
+                    b += 1
+            j += 1
+        if b == 0:
+            continue
+        zb = w.zb
+        tb = w.tb
+        sb = w.sb
+        # Z = R⁻ᵀ Āᵀ for the block, in the contiguous buffer zb (one forward substitution
+        # for all columns; R is read once per block)
+        for r in range(nF):
+            pr = w.perm[r]
+            for c in range(b):
+                zb[r, c] = A[w.rows[K0 + c], pr]
+        if hm:
+            for i in range(nF):
+                inv = 1.0 / W[i, i]
+                zi = zb[i]
+                for c in range(b):
+                    zi[c] *= inv
+                rowi = W[i]
+                for r in range(i + 1, nF):
+                    rir = rowi[r]
+                    if rir != 0.0:
+                        zr = zb[r]
+                        for c in range(b):
+                            zr[c] -= rir * zi[c]
+        # T = R_S⁻ᵀ Xᵀ Z in tb (X is read once per block)
+        for q in range(K0):
+            for c in range(b):
+                tb[q, c] = 0.0
+        for r in range(nF):
+            zr = zb[r]
+            for q in range(K0):
+                x = W[r, n1 + q]
+                if x != 0.0:
+                    tq = tb[q]
+                    for c in range(b):
+                        tq[c] += x * zr[c]
+        for q in range(K0):
+            inv = 1.0 / RS[q, q]
+            for c in range(b):
+                tb[q, c] *= inv
+            for q2 in range(q + 1, K0):
+                v = RS[q, q2]
+                if v != 0.0:
+                    for c in range(b):
+                        tb[q2, c] -= v * tb[q, c]
+        # Schur complement S = ZᵀZ − TᵀT of the block (upper triangle) and ‖z‖², each sum
+        # in the order of the column-wise formula
+        for c in range(b):
+            for c2 in range(c, b):
+                sb[c, c2] = 0.0
+        for r in range(nF):
+            for c in range(b):
+                zc = zb[r, c]
+                if zc != 0.0:
+                    for c2 in range(c, b):
+                        sb[c, c2] += zc * zb[r, c2]
+        for c in range(b):
+            w.u[c] = sb[c, c]  # ‖z_c‖²
+        for q in range(K0):
+            for c in range(b):
+                tc = tb[q, c]
+                if tc != 0.0:
+                    for c2 in range(c, b):
+                        sb[c, c2] -= tc * tb[q, c2]
+        # pivots with the rank test of _add_row; v[c] = 1 for an accepted column
+        dmax = 0.0
+        dmin = 0.0
+        if K0 > 0:
+            dmax = RS[0, 0]
+            dmin = RS[0, 0]
+            for q in range(1, K0):
+                dmax = max(dmax, RS[q, q])
+                dmin = min(dmin, RS[q, q])
+        kk = K0
+        for c in range(b):
+            w.v[c] = 0.0
+            if joined >= budget:
+                continue
+            piv = sb[c, c]
+            dep2 = t2
+            if kk > 0:
+                floor = 16.0 * eps * (dmax / dmin) ** 2
+                dep2 = floor if floor > t2 else t2
+            if not (piv > dep2 * w.u[c]):
+                continue
+            d = math.sqrt(piv)
+            sb[c, c] = d
+            if kk == 0:
+                dmax = d
+                dmin = d
+            else:
+                dmax = max(dmax, d)
+                dmin = min(dmin, d)
+            kk += 1
+            joined += 1
+            w.v[c] = 1.0
+            inv = 1.0 / d
+            for c2 in range(c + 1, b):
+                sb[c, c2] *= inv
+            for c2 in range(c + 1, b):
+                l2 = sb[c, c2]
+                if l2 != 0.0:
+                    for c3 in range(c2, b):
+                        sb[c2, c3] -= l2 * sb[c, c3]
+        # write the accepted columns into the factor at positions K0, K0+1, ...
+        a = 0
+        for c in range(b):
+            row = w.rows[K0 + c]
+            if w.v[c] == 0.0:
+                w.ws[n1 + row] = WS_DEPENDENT
+                continue
+            for r in range(nF):
+                W[r, n1 + K0 + a] = zb[r, c]
+            for q in range(K0):
+                RS[q, K0 + a] = tb[q, c]
+            a2 = 0
+            for c2 in range(c + 1):
+                if w.v[c2] != 0.0:
+                    RS[K0 + a2, K0 + a] = sb[c2, c]
+                    a2 += 1
+            w.rows[K0 + a] = row
+            w.rpos[row] = K0 + a
+            if w.ws[n1 + row] == WS_DEPENDENT or retest:
+                w.ws[n1 + row] = _active_code(w, row)
+            a += 1
+        w.cnt[K] = K0 + a
+    return joined
+
+
+@jit
 def _active_code(w: Workspace, j: int) -> int:
     """Working-set code of a row that rejoins the factor: the bound it sits at."""
     lo = w.lbA[j]
@@ -116,17 +309,9 @@ def _retest_dependent(H: FloatArray, A: FloatArray, w: Workspace, tau: float, bu
     Freeing a variable or removing a row raises the rank of the active rows on the face
     by at most one, so ``budget`` is the number of such changes just made.
     """
-    hm = H.shape[0] > 0
-    n1 = w.W.shape[0]
-    for j in range(A.shape[0]):
-        if budget <= 0:
-            return
-        if w.ws[n1 + j] != WS_DEPENDENT:
-            continue
-        if _add_row(A, w, j, tau, hm) == OK:
-            w.ws[n1 + j] = _active_code(w, j)
-            _count(w)
-            budget -= 1
+    joined = _add_rows(A, w, tau, H.shape[0] > 0, True, budget)
+    for _ in range(joined):
+        _count(w)
 
 
 @jit
@@ -171,6 +356,54 @@ def remove_row(H: FloatArray, w: Workspace, j: int) -> int:
     w.cnt[K] = kk - 1
     _count(w)
     return OK
+
+
+@jit
+def remove_rows(w: Workspace) -> int:
+    """Release every factor row whose working-set code is no longer active, in one pass.
+
+    The result is that of :func:`remove_row` for each such row in decreasing factor
+    position: ``R_S`` gets the same column deletions and Givens sweeps in the same order,
+    and ``X`` loses the same columns. The columns of ``X`` are compacted in one pass over
+    ``W`` instead of one shift per removed row. Returns the number of removed rows.
+    """
+    W = w.W
+    c0 = W.shape[0]
+    nF = w.cnt[NF]
+    kk0 = w.cnt[K]
+    keep = w.u  # scratch of size p: 1 for a kept column
+    removed = 0
+    kk = kk0
+    for q in range(kk0 - 1, -1, -1):
+        j = w.rows[q]
+        if row_active(w.ws[c0 + j]):
+            keep[q] = 1.0
+            continue
+        keep[q] = 0.0
+        k.delete_col_triu(w.RS, q, kk)
+        k.givens_sweep(w.RS, q, kk - 1, kk - 1, w.RS, 0, 0)
+        kk -= 1
+        removed += 1
+        _count(w)
+    if removed == 0:
+        return 0
+    for r in range(nF):
+        a = 0
+        for q in range(kk0):
+            if keep[q] != 0.0:
+                W[r, c0 + a] = W[r, c0 + q]
+                a += 1
+    a = 0
+    for q in range(kk0):
+        j = w.rows[q]
+        if keep[q] != 0.0:
+            w.rows[a] = j
+            w.rpos[j] = a
+            a += 1
+        else:
+            w.rpos[j] = -1
+    w.cnt[K] = kk
+    return removed
 
 
 @jit
@@ -293,16 +526,7 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
     w.cnt[K] = 0
     if hm and k.chol_inplace(H, w.perm, nF, rho, w.W) != 0:
         return BREAKDOWN
-    for j in range(A.shape[0]):
-        c = w.ws[n1 + j]
-        if row_active(c) or c == WS_DEPENDENT:
-            code = _add_row(A, w, j, tau, hm)
-            if code == DEPENDENT:
-                w.ws[n1 + j] = WS_DEPENDENT
-            elif code != OK:
-                return code
-            elif c == WS_DEPENDENT:
-                w.ws[n1 + j] = _active_code(w, j)
+    _add_rows(A, w, tau, hm, False, A.shape[0] + 1)
     w.cnt[REFACTS] += 1
     w.cnt[SINCE_REFACT] = 0
     return OK
@@ -334,53 +558,38 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
     if changes > limit:
         return reset(H, A, w, rho, tau)
     grown = 0  # variables freed and rows removed: each may make one DEPENDENT row independent
-    for q in range(w.cnt[K] - 1, -1, -1):
-        j = w.rows[q]
-        if not row_active(w.ws[n1 + j]):
-            remove_row(H, w, j)
-            grown += 1
+    t0 = tick()
+    grown += remove_rows(w)
+    tock(w, P_REMOVE, t0)
     for i in range(n1):
-        if w.ws[i] != FREE and w.pos[i] >= 0 and fix_var(H, w, i, tau) != OK:
-            return reset(H, A, w, rho, tau)
+        if w.ws[i] != FREE and w.pos[i] >= 0:
+            t0 = tick()
+            code = fix_var(H, w, i, tau)
+            tock(w, P_FIX, t0)
+            if code != OK:
+                return reset(H, A, w, rho, tau)
     for i in range(n1):
         if w.ws[i] == FREE and w.pos[i] < 0:
-            if free_var(H, A, w, i, rho) != OK:
+            t0 = tick()
+            code = free_var(H, A, w, i, rho)
+            tock(w, P_FREE, t0)
+            if code != OK:
                 return reset(H, A, w, rho, tau)
             grown += 1
     for j in range(m):
         if row_active(w.ws[n1 + j]) and w.rpos[j] < 0:
+            t0 = tick()
             code = add_row(H, A, w, j, tau)
+            tock(w, P_ADD, t0)
             if code == DEPENDENT:
                 w.ws[n1 + j] = WS_DEPENDENT
             elif code != OK:
                 return reset(H, A, w, rho, tau)
     if grown > 0:
+        t0 = tick()
         _retest_dependent(H, A, w, tau, grown)
+        tock(w, P_RETEST, t0)
     return OK
-
-
-@jit
-def _refine_projection(w: Workspace, nF: int, kk: int) -> None:
-    """Project ``d`` once more onto the null space of the active rows (identity metric).
-
-    The projection goes through the normal equations, so ``Ā d`` keeps an
-    error of ``eps·κ`` relative to ``|d|``. An LP step has no length cap, and
-    that error would accumulate as drift in the active rows over a long step.
-    One correction ``d ← d − X (XᵀX)⁻¹ Xᵀ d`` brings it to ``eps`` (the
-    "twice is enough" rule); ``λ`` takes the same correction.
-    """
-    W = w.W
-    d = w.d
-    t = w.dy  # scratch of size m ≥ kk, rebuilt by the ratio test
-    xt = w.w  # scratch of size ≥ nF; the right-hand side is no longer needed
-    k.gemv_xt(W, nF, kk, d, t)
-    k.trsv_upper_t(w.RS, kk, t)
-    k.trsv_upper(w.RS, kk, t)
-    k.gemv_x(W, nF, kk, t, xt)
-    for r in range(nF):
-        d[r] -= xt[r]
-    for q in range(kk):
-        w.lam[q] += t[q]
 
 
 @jit
@@ -391,32 +600,110 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     the quadratic model), ``w.hd`` (``(H + ρI) d`` on ``F``, equal to
     ``−g_F − Āᵀλ``; ``d`` itself in the identity metric) and ``w.lam`` (the
     multipliers of the active rows).
+
+    With ``ŵ = R⁻ᵀ(−g_F)``: ``λ = (XᵀX)⁻¹Xᵀŵ``, ``d̃ = ŵ − Xλ``, one more projection
+    of ``d̃`` onto the null space of ``Xᵀ`` ("twice is enough": the projection goes
+    through the normal equations, so ``Xᵀd̃`` keeps an error of ``eps·κ`` that an LP step
+    of unbounded length would turn into drift; ``λ`` takes the same correction), and
+    ``d = R⁻¹d̃``. The work is organized as three passes over the rows of ``W = [R | X]``,
+    which at the sizes of interest does not fit in the cache: forward substitution
+    with ``Xᵀŵ`` accumulated alongside, ``d̃`` with ``Xᵀd̃`` alongside, and back
+    substitution with the correction ``X t`` inside. Each entry is computed with the
+    same operations in the same order as by the separate kernels.
     """
     hm = H.shape[0] > 0
     W = w.W
+    c0 = W.shape[0]
     nF = w.cnt[NF]
     kk = w.cnt[K]
     g = w.g
     ww = w.w
     d = w.d
+    lam = w.lam
+    t = w.dy  # scratch of size m ≥ kk, rebuilt by the ratio test
     for r in range(nF):
         ww[r] = -g[w.perm[r]]
-    if hm:
-        k.trsv_upper_t(W, nF, ww)
-    lam = w.lam
+    for q in range(kk):
+        lam[q] = 0.0
+    # pass 1: ŵ = R⁻ᵀ(−g_F) (row axpy form) and Xᵀŵ
+    for i in range(nF):
+        rowi = W[i]
+        if hm:
+            wi = ww[i] / rowi[i]
+            ww[i] = wi
+            for j in range(i + 1, nF):
+                ww[j] -= rowi[j] * wi
+        else:
+            wi = ww[i]
+        xi = W[i, c0 : c0 + kk]
+        for q in range(kk):
+            lam[q] += xi[q] * wi
     if kk > 0:
-        k.gemv_xt(W, nF, kk, ww, lam)
         k.trsv_upper_t(w.RS, kk, lam)
         k.trsv_upper(w.RS, kk, lam)
-        k.gemv_x(W, nF, kk, lam, d)
-        for r in range(nF):
-            d[r] = ww[r] - d[r]
-        _refine_projection(w, nF, kk)
+        # pass 2: d̃ = ŵ − Xλ and Xᵀd̃
+        for q in range(kk):
+            t[q] = 0.0
+        i = 0
+        while i + 3 < nF:  # four rows at a time: independent sums, each in its order
+            s0 = 0.0
+            s1 = 0.0
+            s2 = 0.0
+            s3 = 0.0
+            for q in range(kk):
+                lq = lam[q]
+                s0 += W[i, c0 + q] * lq
+                s1 += W[i + 1, c0 + q] * lq
+                s2 += W[i + 2, c0 + q] * lq
+                s3 += W[i + 3, c0 + q] * lq
+            d0 = ww[i] - s0
+            d1 = ww[i + 1] - s1
+            d2 = ww[i + 2] - s2
+            d3 = ww[i + 3] - s3
+            d[i] = d0
+            d[i + 1] = d1
+            d[i + 2] = d2
+            d[i + 3] = d3
+            x0 = W[i, c0 : c0 + kk]
+            x1 = W[i + 1, c0 : c0 + kk]
+            x2 = W[i + 2, c0 : c0 + kk]
+            x3 = W[i + 3, c0 : c0 + kk]
+            for q in range(kk):
+                tq = t[q] + x0[q] * d0
+                tq += x1[q] * d1
+                tq += x2[q] * d2
+                t[q] = tq + x3[q] * d3
+            i += 4
+        for i2 in range(i, nF):
+            xi = W[i2, c0 : c0 + kk]
+            s = 0.0
+            for q in range(kk):
+                s += xi[q] * lam[q]
+            di = ww[i2] - s
+            d[i2] = di
+            for q in range(kk):
+                t[q] += xi[q] * di
+        k.trsv_upper_t(w.RS, kk, t)
+        k.trsv_upper(w.RS, kk, t)
+        for q in range(kk):
+            lam[q] += t[q]
     else:
-        for r in range(nF):
-            d[r] = ww[r]
+        for i in range(nF):
+            d[i] = ww[i]
+    # pass 3: d = R⁻¹(d̃ − X t) (back substitution, row dot form)
+    for i in range(nF - 1, -1, -1):
+        s = d[i]
+        if kk > 0:
+            xt = 0.0
+            for q in range(kk):
+                xt += W[i, c0 + q] * t[q]
+            s -= xt
+        if hm:
+            for j in range(i + 1, nF):
+                s -= W[i, j] * d[j]
+            s /= W[i, i]
+        d[i] = s
     if hm:
-        k.trsv_upper(W, nF, d)
         hd = w.hd
         for r in range(nF):
             hd[r] = -g[w.perm[r]]

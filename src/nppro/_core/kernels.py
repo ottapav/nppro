@@ -36,6 +36,12 @@ def eps_of(a: FloatArray) -> float:
 
 
 @jit
+def gamma(k: int, eps: float) -> float:
+    """``γ_k = k·eps / (1 − k·eps)``: bound on the relative rounding error of ``k`` terms."""
+    return k * eps / (1.0 - k * eps)
+
+
+@jit
 def diag_ratio(M: FloatArray, n: int) -> float:
     """Return ``max M_ii / min M_ii`` over the first ``n`` diagonal entries (1 for ``n = 0``).
 
@@ -88,8 +94,9 @@ def trsv_upper_t(M: FloatArray, n: int, b: FloatArray) -> None:
     for i in range(n):
         bi = b[i] / M[i, i]
         b[i] = bi
+        row = M[i]
         for j in range(i + 1, n):
-            b[j] -= M[i, j] * bi
+            b[j] -= row[j] * bi
 
 
 # --------------------------------------------------------------------------- products with X
@@ -101,22 +108,43 @@ def gemv_xt(W: FloatArray, nF: int, K: int, w: FloatArray, out: FloatArray) -> N
         out[q] = 0.0
     for r in range(nF):
         wr = w[r]
+        row = W[r, c0 : c0 + K]
         for q in range(K):
-            out[q] += W[r, c0 + q] * wr
+            out[q] += row[q] * wr
 
 
 @jit
 def gemv_x(W: FloatArray, nF: int, K: int, lam: FloatArray, out: FloatArray) -> None:
-    """``out[:nF] = X lam[:K]``."""
+    """``out[:nF] = X lam[:K]`` (four rows at a time, each sum in its own order)."""
     c0 = W.shape[0]
-    for r in range(nF):
+    r = 0
+    while r + 3 < nF:
+        s0 = 0.0
+        s1 = 0.0
+        s2 = 0.0
+        s3 = 0.0
+        for q in range(K):
+            lq = lam[q]
+            s0 += W[r, c0 + q] * lq
+            s1 += W[r + 1, c0 + q] * lq
+            s2 += W[r + 2, c0 + q] * lq
+            s3 += W[r + 3, c0 + q] * lq
+        out[r] = s0
+        out[r + 1] = s1
+        out[r + 2] = s2
+        out[r + 3] = s3
+        r += 4
+    for r2 in range(r, nF):
         s = 0.0
         for q in range(K):
-            s += W[r, c0 + q] * lam[q]
-        out[r] = s
+            s += W[r2, c0 + q] * lam[q]
+        out[r2] = s
 
 
 # --------------------------------------------------------------------------- Cholesky of H[F,F]
+CHOL_BLOCK = 8  # rows of the pivot block of chol_inplace
+
+
 @jit
 def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
     """Write the upper Cholesky factor of ``H[F,F] + rho I`` into ``W[:nF,:nF]``.
@@ -124,6 +152,12 @@ def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArr
     ``F = perm[:nF]``. Returns ``0`` on success or ``i + 1`` if the pivot ``i`` is
     not positive relative to its diagonal entry (matrix not positive definite
     to working precision).
+
+    Right-looking and blocked: ``CHOL_BLOCK`` pivot rows are factored, then their
+    rank-``CHOL_BLOCK`` update is applied to the trailing triangle in one pass, so the
+    trailing rows are read once per block instead of once per pivot. The arithmetic of
+    each entry is that of the unblocked algorithm (the same products, the same pivot
+    test); only the order of the subtractions changes.
     """
     eps = eps_of(W)
     for i in range(nF):
@@ -133,19 +167,60 @@ def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArr
         W[i, i] += rho
         for j in range(i):
             W[i, j] = 0.0
-    for i in range(nF):
-        d0 = H[perm[i], perm[i]] + rho
-        piv = W[i, i]
-        if not (d0 > 0.0 and piv > eps * d0):
-            return i + 1
-        rii = math.sqrt(piv)
-        W[i, i] = rii
-        for j in range(i + 1, nF):
-            W[i, j] /= rii
-        for k in range(i + 1, nF):
-            rik = W[i, k]
-            for j in range(k, nF):
-                W[k, j] -= rik * W[i, j]
+    b = CHOL_BLOCK
+    i0 = 0
+    while i0 < nF:
+        i1 = min(i0 + b, nF)
+        # factor the pivot rows i0..i1-1 (their updates from rows < i0 are applied already)
+        for i in range(i0, i1):
+            rowi = W[i]
+            for q in range(i0, i):  # updates from the earlier pivot rows of this block
+                rowq = W[q]
+                rqi = rowq[i]
+                for j in range(i, nF):
+                    rowi[j] -= rqi * rowq[j]
+            d0 = H[perm[i], perm[i]] + rho
+            piv = W[i, i]
+            if not (d0 > 0.0 and piv > eps * d0):
+                return i + 1
+            rii = math.sqrt(piv)
+            W[i, i] = rii
+            inv = 1.0 / rii
+            for j in range(i + 1, nF):
+                rowi[j] *= inv
+        # rank-(i1 - i0) update of the trailing rows i1..nF-1
+        nb = i1 - i0
+        for kk in range(i1, nF):
+            rowk = W[kk]
+            if nb == CHOL_BLOCK:
+                r0 = W[i0]
+                r1 = W[i0 + 1]
+                r2 = W[i0 + 2]
+                r3 = W[i0 + 3]
+                r4 = W[i0 + 4]
+                r5 = W[i0 + 5]
+                r6 = W[i0 + 6]
+                r7 = W[i0 + 7]
+                a0 = r0[kk]
+                a1 = r1[kk]
+                a2 = r2[kk]
+                a3 = r3[kk]
+                a4 = r4[kk]
+                a5 = r5[kk]
+                a6 = r6[kk]
+                a7 = r7[kk]
+                for j in range(kk, nF):
+                    rowk[j] -= (
+                        a0 * r0[j] + a1 * r1[j] + a2 * r2[j] + a3 * r3[j]
+                        + a4 * r4[j] + a5 * r5[j] + a6 * r6[j] + a7 * r7[j]
+                    )  # fmt: skip
+            else:
+                for q in range(i0, i1):
+                    rowq = W[q]
+                    a = rowq[kk]
+                    for j in range(kk, nF):
+                        rowk[j] -= a * rowq[j]
+        i0 = i1
     return 0
 
 
@@ -182,15 +257,19 @@ def givens_sweep(
             continue
         c = a / h
         s = b / h
+        top = M[r]
+        bot = M[r + 1]
         for j in range(r, ncols):
-            t = c * M[r, j] + s * M[r + 1, j]
-            M[r + 1, j] = c * M[r + 1, j] - s * M[r, j]
-            M[r, j] = t
-        M[r + 1, r] = 0.0
+            t = c * top[j] + s * bot[j]
+            bot[j] = c * bot[j] - s * top[j]
+            top[j] = t
+        bot[r] = 0.0
+        xtop = X[r]
+        xbot = X[r + 1]
         for j in range(xc0, xc1):
-            t = c * X[r, j] + s * X[r + 1, j]
-            X[r + 1, j] = c * X[r + 1, j] - s * X[r, j]
-            X[r, j] = t
+            t = c * xtop[j] + s * xbot[j]
+            xbot[j] = c * xbot[j] - s * xtop[j]
+            xtop[j] = t
 
 
 # --------------------------------------------------------------------------- rank-one up/downdate
@@ -204,10 +283,11 @@ def chud(RS: FloatArray, K: int, v: FloatArray) -> None:
         c = a / h
         s = b / h
         RS[i, i] = h
+        row = RS[i]
         for j in range(i + 1, K):
-            t = c * RS[i, j] + s * v[j]
-            v[j] = c * v[j] - s * RS[i, j]
-            RS[i, j] = t
+            t = c * row[j] + s * v[j]
+            v[j] = c * v[j] - s * row[j]
+            row[j] = t
 
 
 @jit

@@ -10,7 +10,7 @@ def test_options_defaults_are_valid() -> None:
     opts = Options()
     assert opts.max_iter is None
     assert opts.tol_primal is None
-    assert opts.refactor_every == 100
+    assert opts.refactor_every is None
     assert not opts.verbose
 
 

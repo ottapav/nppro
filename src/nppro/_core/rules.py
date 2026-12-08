@@ -16,7 +16,7 @@ A violation of such a sign is the chopped residual ``β``.
 from __future__ import annotations
 
 from nppro._core._jit import jit
-from nppro._core.kernels import eps_of
+from nppro._core.kernels import eps_of, gamma
 from nppro._core.workspace import (
     FIXED,
     FREE,
@@ -91,12 +91,6 @@ def free_gap(w: Workspace, phi_floor: float) -> tuple[float, float]:
         size += abs(w.x[i] * w.tmp[i])
         xsum += abs(w.x[i])
     return out, gamma(w.cnt[NF], eps_of(w.x)) * size + xsum * phi_floor
-
-
-@jit
-def gamma(k: int, eps: float) -> float:
-    """``γ_k = k·eps / (1 − k·eps)``: the bound on the relative rounding error of a sum of ``k``."""
-    return k * eps / (1.0 - k * eps)
 
 
 @jit
@@ -376,12 +370,33 @@ def unperturb_bounds(H: FloatArray, w: Workspace, rho: float) -> None:
 
 @jit
 def row_activity(w: Workspace, n: int) -> None:
-    """Recompute ``y = A x`` exactly for every affine row."""
-    for j in range(w.A.shape[0]):
+    """Recompute ``y = A x`` exactly for every affine row.
+
+    Four rows at a time: independent sums, each in its own order.
+    """
+    m = w.A.shape[0]
+    j = 0
+    while j + 3 < m:
+        s0 = 0.0
+        s1 = 0.0
+        s2 = 0.0
+        s3 = 0.0
+        for i in range(n):
+            xi = w.x[i]
+            s0 += w.A[j, i] * xi
+            s1 += w.A[j + 1, i] * xi
+            s2 += w.A[j + 2, i] * xi
+            s3 += w.A[j + 3, i] * xi
+        w.y[j] = s0
+        w.y[j + 1] = s1
+        w.y[j + 2] = s2
+        w.y[j + 3] = s3
+        j += 4
+    for j2 in range(j, m):
         s = 0.0
         for i in range(n):
-            s += w.A[j, i] * w.x[i]
-        w.y[j] = s
+            s += w.A[j2, i] * w.x[i]
+        w.y[j2] = s
 
 
 @jit

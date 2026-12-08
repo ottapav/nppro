@@ -12,11 +12,14 @@ import numba
 # NPPRO_TRACE=1 compiles the engine's iteration log in (engine.TRACE) and, because a
 # cached compilation would not see the switch, turns the on-disk cache off.
 TRACE: bool = os.environ.get("NPPRO_TRACE", "0") == "1"
+# NPPRO_PROFILE=1 compiles timers around the parts of the engine in (engine.tick/tock): the
+# time and the number of calls of each part add up in Workspace.prof. Cache off, as above.
+PROFILE: bool = os.environ.get("NPPRO_PROFILE", "0") == "1"
 
 
 def jit[F: Callable[..., Any]](fn: F) -> F:
     """Compile ``fn`` in nopython mode with on-disk caching (no-op if JIT is off)."""
-    return cast("F", numba.njit(cache=not TRACE)(fn))
+    return cast("F", numba.njit(cache=not (TRACE or PROFILE))(fn))
 
 
 @jit

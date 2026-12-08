@@ -43,6 +43,16 @@ PHASE1_ITER: int = 7  # engine iterations spent in the Phase I run of the last s
 OUTER_ITER: int = 8  # proximal passes of the main run (1 without a proximal term)
 N_COUNTERS: int = 9
 
+# Parts of the engine timed with NPPRO_PROFILE=1 (engine.tick/tock): Workspace.prof holds the
+# seconds at [k] and the number of calls at [N_PARTS + k].
+PROFILE_PARTS: tuple[str, ...] = (
+    "transition", "rebuild", "solve", "residuals", "gradient", "row_activity", "ratio_test",
+    "step", "activate", "release", "restore", "perturbation", "finalize", "outer_loop", "start",
+    "fix_var", "free_var", "add_row", "remove_row", "retest",
+)  # fmt: skip
+N_PARTS: int = len(PROFILE_PARTS)
+ROW_BLOCK: int = 32  # rows inserted together into the factor (face._add_rows)
+
 
 def sizes(n: int, m: int) -> tuple[int, int]:
     """Return ``(n', p)`` for a problem with ``n`` variables and ``m`` affine rows."""
@@ -102,6 +112,9 @@ class Workspace(NamedTuple):
     t: FloatArray  # (p,) scratch
     u: FloatArray  # (p,) scratch
     v: FloatArray  # (p,) scratch
+    zb: FloatArray  # (n', ROW_BLOCK) contiguous block Z = R⁻ᵀĀᵀ of rows being inserted
+    tb: FloatArray  # (p, ROW_BLOCK) contiguous block T = R_S⁻ᵀXᵀZ
+    sb: FloatArray  # (ROW_BLOCK, ROW_BLOCK) Schur complement of the block
     # bookkeeping
     perm: NDArray[np.int32]  # factor position -> variable
     pos: NDArray[np.int32]  # variable -> factor position (-1 if not free)
@@ -109,6 +122,7 @@ class Workspace(NamedTuple):
     rpos: NDArray[np.int32]  # affine row -> X column (-1 if not in the factor)
     ws: NDArray[np.int8]  # (n'+m) working set
     cnt: NDArray[np.int32]  # counters, see the index constants
+    prof: FloatArray  # (2·N_PARTS,) float64: time and calls of the engine parts (NPPRO_PROFILE)
     # outputs
     lam_x: FloatArray  # (n,)
     lam_A: FloatArray  # (m,)
@@ -131,12 +145,14 @@ class Workspace(NamedTuple):
             x=z(n1), g=z(n1), d=z(n1), hd=z(n1), w=z(n1), tmp=z(n1), xk=z(n1), fk=z(n1),
             y=z(m), dy=z(m), r=z(m),
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
+            zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
             perm=np.zeros(n1, dtype=np.int32),
             pos=np.full(n1, -1, dtype=np.int32),
             rows=np.zeros(p, dtype=np.int32),
             rpos=np.full(m, -1, dtype=np.int32),
             ws=np.zeros(n1 + m, dtype=np.int8),
             cnt=np.zeros(N_COUNTERS, dtype=np.int32),
+            prof=np.zeros(2 * N_PARTS),
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
         )  # fmt: skip
 
@@ -146,8 +162,9 @@ class Workspace(NamedTuple):
         s = np.dtype(dtype).itemsize
         n1, p = sizes(n, m)
         floats = m * n1 + n1 * (n1 + p) + p * p + 14 * n1 + 9 * m + 4 * p + n
+        floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
         ints = (n1 + m) + 4 * (2 * n1 + p + m) + 4 * N_COUNTERS
-        return s * floats + ints
+        return s * floats + ints + 8 * 2 * N_PARTS
 
     def total_bytes(self) -> int:
         """Sum of the actual array sizes (equals :meth:`nbytes`; used by tests)."""

@@ -175,12 +175,7 @@ def ray_ok(H: FloatArray, w: Workspace, c: FloatArray, tol_primal: float, tol_du
     for i in range(n):
         if abs(w.fk[i]) > s:
             s = abs(w.fk[i])
-    for i in range(nh):
-        hd = 0.0
-        for j in range(nh):
-            hd += H[i, j] * c[j]
-        if abs(hd) > tol_dual * s:
-            return False
+    # the O(n) tests first: descent and the box
     fd = 0.0
     for i in range(n):
         fd += w.fk[i] * c[i]
@@ -191,6 +186,12 @@ def ray_ok(H: FloatArray, w: Workspace, c: FloatArray, tol_primal: float, tol_du
             return False
     if not fd < -tol_dual * s:
         return False
+    for i in range(nh):
+        hd = 0.0
+        for j in range(nh):
+            hd += H[i, j] * c[j]
+        if abs(hd) > tol_dual * s:
+            return False
     for j in range(w.A.shape[0]):
         dy = 0.0
         size = 0.0

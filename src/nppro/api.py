@@ -167,7 +167,7 @@ class Solver:
             tol_rel=o.relative_tolerance(dt),
             gamma_x=float(o.gamma_x),
             gamma_y=float(o.gamma_y),
-            refactor_every=int(o.refactor_every),
+            refactor_every=2**62 if o.refactor_every is None else int(o.refactor_every),
         )
         self._residuals = (math.inf, math.inf, math.inf)
         self._counts = (0, 0, 0, 0, 0)

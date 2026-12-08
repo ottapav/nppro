@@ -27,9 +27,11 @@ def _solve_once(
     w.cnt[OUTER_ITER] = 0
     for i in range(w.fk.shape[0]):
         w.fk[i] = w.f[i]
+    t0 = engine.tick()
     if not start.box_start(w, n, tol_primal):
         return engine.INFEASIBLE
     rows = start.row_start(w, tol_primal)
+    engine.tock(w, engine.P_START, t0)
     if rows == start.ROWS_INCONSISTENT:
         return engine.INFEASIBLE
     if rows == start.ROWS_INFEASIBLE:

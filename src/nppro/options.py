@@ -56,9 +56,11 @@ class Options:
         Wall-clock limit of a solve in seconds (``None``: no limit). The solver reads the
         clock every 16 iterations, so it stops within that many iterations of the limit,
         with status ``TIME_LIMIT``.
-    refactor_every : int
-        Rebuild the factor from scratch after this many updates, to limit
-        accumulated rounding error.
+    refactor_every : int or None
+        Rebuild the factor from scratch after this many updates. ``None`` (default): only
+        when needed, that is when an update breaks down or a run fails its accuracy checks
+        (the solve then restarts once on a fresh factor). The benchmark data show no gain in
+        reliability from periodic rebuilds, and they cost up to half of a solve.
     verbose : bool
         Reserved for an iteration log (no output yet).
 
@@ -82,13 +84,13 @@ class Options:
     gamma_x: float = 1.0
     gamma_y: float = 1.0
     time_limit: float | None = None
-    refactor_every: int = 100
+    refactor_every: int | None = None
     verbose: bool = False
 
     def __post_init__(self) -> None:
         for name in ("max_iter", "refactor_every"):
             value = getattr(self, name)
-            if value is None and name == "max_iter":
+            if value is None:
                 continue
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be a positive int, got {value!r}")
