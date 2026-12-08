@@ -27,6 +27,7 @@ reports the residuals against 1e-6 (mid accuracy) and 1e-9 (high accuracy) eithe
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib
 import json
 import multiprocessing as mp
@@ -142,6 +143,8 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--cache", type=Path, default=Path("/tmp/nppro_testsets"))
     ap.add_argument("--qpsolvers", action="store_true", help="solve through qpsolvers")
+    ap.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE",
+                    help="further nppro options, e.g. --set refactor_every=100")  # fmt: skip
     ap.add_argument("--min-solved", type=int, default=None,
                     help="exit with an error if fewer problems are solved at 1e-6")  # fmt: skip
     args = ap.parse_args()
@@ -149,9 +152,12 @@ def main() -> None:
     sys.path.insert(0, str(args.repo.resolve()))
     module, cls = TEST_SETS[args.test_set]
     test_set = getattr(importlib.import_module(module), cls)()
-    kwargs = (
+    kwargs: dict[str, Any] = (
         {} if args.tol is None else {"tol_primal": args.tol, "tol_dual": args.tol, "tol_rel": 0.0}
     )
+    for item in args.set:
+        name, _, value = item.partition("=")
+        kwargs[name] = ast.literal_eval(value)
     cache = args.cache / args.test_set
     cache.mkdir(parents=True, exist_ok=True)
 

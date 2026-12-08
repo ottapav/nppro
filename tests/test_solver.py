@@ -23,6 +23,18 @@ def test_memory_footprint_is_known_before_solving_and_does_not_change() -> None:
         assert solver.memory_footprint == before
 
 
+def test_solver_keeps_no_reference_to_the_callers_arrays() -> None:
+    # the footprint counts only the solver's own buffers: a reference to the caller's H
+    # would keep n² bytes alive that memory_footprint does not report
+    problem, _ = random_qp(10, 6, seed=2)
+    solver = Solver(problem)
+    solver.solve()
+    held = {id(v) for v in vars(solver).values()}
+    for name in ("H", "f", "A", "lb", "ub", "lbA", "ubA"):
+        value = getattr(problem, name)
+        assert value is None or id(value) not in held, name
+
+
 def test_update_is_equivalent_to_a_fresh_solver() -> None:
     problem, _ = random_qp(15, 8, seed=1)
     assert problem.H is not None

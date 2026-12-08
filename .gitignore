@@ -12,3 +12,6 @@ dist/
 .coverage.*
 coverage.xml
 htmlcov/
+
+# Rust experiment build output
+experiments/rust_kernels/target/

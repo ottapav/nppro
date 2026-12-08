@@ -110,8 +110,6 @@ class Solver:
         self._E: FloatArray = E.astype(dt)
         self._c = float(c)
         self._scaled = bool(np.any(D != 1.0) or np.any(E != 1.0) or c != 1.0)
-        self._H_user = problem.H  # for the objective, in the units of the problem
-        self._f_user = problem.f.copy()
         # H is copied (scaled), so the solver does not depend on the caller's array
         # (D, E and c are powers of two: the scaled entries are exact)
         if problem.H is None:
@@ -197,7 +195,7 @@ class Solver:
         total = Workspace.nbytes(n, mr, dtype)
         total += s * (n * n if qp else 0)  # H̃
         total += s * (n + mr)  # D, E
-        total += s * (4 * n + 2 * m) + (n + m)  # x, lam_x, lam_A, certificate, f, working set
+        total += s * (3 * n + 2 * m) + (n + m)  # x, lam_x, lam_A, certificate, working set
         if m_reduced is not None:
             total += premap.state_nbytes(n, m, mr, dtype) + s * (2 * n + 2 * mr)
         return total
@@ -210,7 +208,7 @@ class Solver:
         :class:`~nppro.PresolvedProblem` itself is shared and not counted.
         """
         arrays = [self._D, self._E, self._x_out, self._ws_out, self._cert_out,
-                  self._lam_x_out, self._lam_A_out, self._f_user]  # fmt: skip
+                  self._lam_x_out, self._lam_A_out]  # fmt: skip
         if self._H is not self._H0:
             arrays.append(self._H)
         extra = sum(a.nbytes for a in arrays)
@@ -235,9 +233,9 @@ class Solver:
         """
         w, n, m, dt = self._w, self._n, self._m, self._dtype
         if self._pm is None:
-            targets = {"f": self._f_user, "lb": w.lb, "ub": w.ub, "lbA": w.lbA, "ubA": w.ubA}
+            targets = {"lb": w.lb, "ub": w.ub, "lbA": w.lbA, "ubA": w.ubA}
         else:  # bounds are kept at the size of the original problem
-            targets = {"f": self._f_user, "lb": self._data[0], "ub": self._data[1]}
+            targets = {"lb": self._data[0], "ub": self._data[1]}
             targets |= {"lbA": self._data[2], "ubA": self._data[3]}
         remap = False
         for name, value, size in (
@@ -258,19 +256,17 @@ class Solver:
                 raise ValueError("f must be finite")
             if np.any(np.isnan(arr)):
                 raise ValueError(f"{name} must not contain NaN")
+            if name == "f":  # into the units of the scaled problem (exact: powers of two)
+                np.multiply(arr, self._D, out=w.f[:n])
+                w.f[:n] *= self._c
+                continue
             targets[name][:size] = arr
-            remap = remap or name != "f"
-            if self._pm is None:  # into the units of the scaled problem
-                if name == "f":
-                    np.multiply(arr, self._D, out=w.f[:n])
-                    w.f[:n] *= self._c
-                elif name in ("lb", "ub"):
+            remap = True
+            if self._pm is None:
+                if name in ("lb", "ub"):
                     np.divide(targets[name][:n], self._D, out=targets[name][:n])
                 else:
                     np.multiply(targets[name], self._E, out=targets[name])
-            elif name == "f":
-                np.multiply(arr, self._D, out=w.f[:n])
-                w.f[:n] *= self._c
         if remap and self._pm is not None:
             self._remap()
         return self

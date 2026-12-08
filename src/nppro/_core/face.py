@@ -241,10 +241,7 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
             if joined >= budget:
                 continue
             piv = sb[c, c]
-            dep2 = t2
-            if kk > 0:
-                floor = 16.0 * eps * (dmax / dmin) ** 2
-                dep2 = floor if floor > t2 else t2
+            dep2 = t2 if kk == 0 else k.dep_threshold2(dmax / dmin, tau, eps)
             if not (piv > dep2 * w.u[c]):
                 continue
             d = math.sqrt(piv)
@@ -627,17 +624,19 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
         lam[q] = 0.0
     # pass 1: ŵ = R⁻ᵀ(−g_F) (row axpy form) and Xᵀŵ
     for i in range(nF):
-        rowi = W[i]
         if hm:
-            wi = ww[i] / rowi[i]
+            wi = ww[i] / W[i, i]
             ww[i] = wi
-            for j in range(i + 1, nF):
-                ww[j] -= rowi[j] * wi
+            rowi = W[i, i + 1 : nF]
+            tail = ww[i + 1 : nF]
+            for j in range(tail.shape[0]):
+                tail[j] -= rowi[j] * wi
         else:
             wi = ww[i]
         xi = W[i, c0 : c0 + kk]
-        for q in range(kk):
-            lam[q] += xi[q] * wi
+        lk = lam[:kk]
+        for q in range(xi.shape[0]):
+            lk[q] += xi[q] * wi
     if kk > 0:
         k.trsv_upper_t(w.RS, kk, lam)
         k.trsv_upper(w.RS, kk, lam)
@@ -646,16 +645,20 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
             t[q] = 0.0
         i = 0
         while i + 3 < nF:  # four rows at a time: independent sums, each in its order
+            x0 = W[i, c0 : c0 + kk]
+            x1 = W[i + 1, c0 : c0 + kk]
+            x2 = W[i + 2, c0 : c0 + kk]
+            x3 = W[i + 3, c0 : c0 + kk]
             s0 = 0.0
             s1 = 0.0
             s2 = 0.0
             s3 = 0.0
             for q in range(kk):
                 lq = lam[q]
-                s0 += W[i, c0 + q] * lq
-                s1 += W[i + 1, c0 + q] * lq
-                s2 += W[i + 2, c0 + q] * lq
-                s3 += W[i + 3, c0 + q] * lq
+                s0 += x0[q] * lq
+                s1 += x1[q] * lq
+                s2 += x2[q] * lq
+                s3 += x3[q] * lq
             d0 = ww[i] - s0
             d1 = ww[i + 1] - s1
             d2 = ww[i + 2] - s2
@@ -664,10 +667,6 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
             d[i + 1] = d1
             d[i + 2] = d2
             d[i + 3] = d3
-            x0 = W[i, c0 : c0 + kk]
-            x1 = W[i + 1, c0 : c0 + kk]
-            x2 = W[i + 2, c0 : c0 + kk]
-            x3 = W[i + 3, c0 : c0 + kk]
             for q in range(kk):
                 tq = t[q] + x0[q] * d0
                 tq += x1[q] * d1
@@ -695,8 +694,9 @@ def solve(H: FloatArray, A: FloatArray, w: Workspace) -> None:
         s = d[i]
         if kk > 0:
             xt = 0.0
-            for q in range(kk):
-                xt += W[i, c0 + q] * t[q]
+            xi = W[i, c0 : c0 + kk]
+            for q in range(xi.shape[0]):
+                xt += xi[q] * t[q]
             s -= xt
         if hm:
             for j in range(i + 1, nF):

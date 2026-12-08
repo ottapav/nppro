@@ -32,7 +32,7 @@ active rows come straight from the face solve.
 
 from __future__ import annotations
 
-from nppro._core import certificate, face, rules
+from nppro._core import certificate, face, kernels, rules
 from nppro._core._jit import TRACE, clock, jit
 from nppro._core.workspace import (
     FREE,
@@ -81,36 +81,13 @@ tock = face.tock
 
 @jit
 def recompute_gradient(H: FloatArray, w: Workspace, rho: float) -> None:
-    """``g ← (H + ρI) x + fk``. ``H`` has ``nh`` rows (none in the identity metric: ``g = fk``).
-
-    Four rows at a time: their sums are independent, so interleaving them gives the
-    processor four dependency chains, while each sum keeps its order (``j`` ascending).
-    """
+    """``g ← (H + ρI) x + fk``. ``H`` has ``nh`` rows (none in the identity metric: ``g = fk``)."""
     nh = H.shape[0]
-    i = 0
-    while i + 3 < nh:
-        s0 = 0.0
-        s1 = 0.0
-        s2 = 0.0
-        s3 = 0.0
-        for j in range(nh):
-            xj = w.x[j]
-            s0 += H[i, j] * xj
-            s1 += H[i + 1, j] * xj
-            s2 += H[i + 2, j] * xj
-            s3 += H[i + 3, j] * xj
-        w.g[i] = s0 + rho * w.x[i] + w.fk[i]
-        w.g[i + 1] = s1 + rho * w.x[i + 1] + w.fk[i + 1]
-        w.g[i + 2] = s2 + rho * w.x[i + 2] + w.fk[i + 2]
-        w.g[i + 3] = s3 + rho * w.x[i + 3] + w.fk[i + 3]
-        i += 4
-    for i2 in range(i, w.g.shape[0]):
-        s = 0.0
-        if i2 < nh:
-            for j in range(nh):
-                s += H[i2, j] * w.x[j]
-            s += rho * w.x[i2]
-        w.g[i2] = s + w.fk[i2]
+    kernels.gemv(H, w.x, nh, w.g)
+    for i in range(nh):
+        w.g[i] = w.g[i] + rho * w.x[i] + w.fk[i]
+    for i in range(nh, w.g.shape[0]):
+        w.g[i] = w.fk[i]
 
 
 @jit
@@ -144,16 +121,12 @@ def finalize(H: FloatArray, w: Workspace, rho: float, optimal: bool) -> None:
     if optimal:
         for q in range(w.cnt[K]):
             w.lam_A[w.rows[q]] = w.lam[q]
-    for i in range(w.lam_x.shape[0]):
-        if w.ws[i] == FREE:
-            w.lam_x[i] = 0.0
-        else:
-            s = w.g[i]
-            for j in range(m):
-                lj = w.lam_A[j]
-                if lj != 0.0:
-                    s += w.A[j, i] * lj
-            w.lam_x[i] = -s
+    n = w.lam_x.shape[0]
+    for i in range(n):
+        w.lam_x[i] = w.g[i]
+    kernels.gemv_t_add(w.A, w.lam_A, n, w.lam_x)  # g + Aᵀλ, row-wise (contiguous)
+    for i in range(n):
+        w.lam_x[i] = 0.0 if w.ws[i] == FREE else -w.lam_x[i]
 
 
 @jit
@@ -326,14 +299,18 @@ def run(
         # Release. QP: the proportioning test, one test per constraint family: release when the
         # free residual is small against the chopped one. A release right after a zero-length
         # step would only undo that step, so it waits until x has moved, unless the face is
-        # already minimized. LP: only at a face minimizer, one constraint at a time.
+        # already minimized. LP, and a QP stalled at a degenerate point: only at a face
+        # minimizer, one constraint at a time, the lowest index (Bland). Releases by
+        # proportioning while stalled would let the zero-length steps take them back, in a
+        # cycle (QBRANDY: period 686 iterations).
         moved = not last_zero
-        release_x = beta_x > thresh and (phi_ok or (not lp and gamma_x * phi < beta_x and moved))
-        release_a = beta_a > thresh and (phi_ok or (not lp and gamma_y * phi < beta_a and moved))
+        stalled = w.cnt[STALL] >= N_STALL
+        proportion = not lp and not stalled and moved
+        release_x = beta_x > thresh and (phi_ok or (proportion and gamma_x * phi < beta_x))
+        release_a = beta_a > thresh and (phi_ok or (proportion and gamma_y * phi < beta_a))
         if release_x or release_a:
             if TRACE:
                 print("  release", release_x, release_a)
-            stalled = w.cnt[STALL] >= N_STALL
             same_face = 0
             t0 = tick()
             if lp or stalled:

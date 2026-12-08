@@ -19,6 +19,7 @@ the workspace; none of them searches. All tolerances are relative.
 
 from __future__ import annotations
 
+from nppro._core import kernels
 from nppro._core._jit import jit
 from nppro._core.workspace import FIXED, NF, Workspace
 from nppro._typing import FloatArray
@@ -154,11 +155,7 @@ def set_ray(w: Workspace, v: FloatArray) -> None:
     n1 = w.W.shape[0]
     for i in range(n1):
         w.cert[i] = v[i]
-    for j in range(w.A.shape[0]):
-        s = 0.0
-        for i in range(n1 - 1):
-            s += w.A[j, i] * v[i]
-        w.cert[n1 + j] = s
+    kernels.gemv(w.A, v, n1 - 1, w.cert[n1:])
 
 
 @jit

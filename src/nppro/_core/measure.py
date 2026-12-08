@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core import scaling
+from nppro._core import kernels, scaling
 from nppro._core._jit import jit
 from nppro._core.workspace import Workspace
 from nppro._typing import FloatArray
@@ -44,10 +44,14 @@ def residuals(
     lin = 0.0
     quad = 0.0
     bound_terms = 0.0
+    r = w.tmp  # scratch: g + lam_x + Aᵀ lam_A, the stationarity residual
     for i in range(n):
-        s = w.g[i] + w.lam_x[i]
-        for j in range(m):
-            s += w.A[j, i] * w.lam_A[j]
+        r[i] = w.g[i] + w.lam_x[i]
+    kernels.gemv_t_add(w.A, w.lam_A, n, r)
+    y = w.dy  # scratch: A x
+    kernels.gemv(w.A, w.x, n, y)
+    for i in range(n):
+        s = r[i]
         dual = max(dual, abs(s) / (c * D[i]))
         fnorm = max(fnorm, abs(w.f[i]) / (c * D[i]))
         gnorm = max(gnorm, abs(w.g[i]) / (c * D[i]))
@@ -59,10 +63,7 @@ def residuals(
         elif lam < 0.0 and w.lb[i] > -INF:
             bound_terms += lam * w.lb[i]
     for j in range(m):
-        y = 0.0
-        for i in range(n):
-            y += w.A[j, i] * w.x[i]
-        v = max(w.lbA[j] - y, y - w.ubA[j], 0.0) / E[j]
+        v = max(w.lbA[j] - y[j], y[j] - w.ubA[j], 0.0) / E[j]
         primal = max(primal, v)
         lam = w.lam_A[j]
         if lam > 0.0 and w.ubA[j] < INF:

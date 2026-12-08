@@ -145,5 +145,5 @@ def test_dep_tol2_grows_with_conditioning() -> None:
     well = np.diag([1.0, 1.0, 1.0])
     bad = np.diag([1.0, 1e-5, 1.0])
     assert k.dep_tol2(well, 3, 1e-4, 2.2e-16) == pytest.approx(1e-8)
-    assert k.dep_tol2(bad, 3, 1e-4, 2.2e-16) > 1e-8
+    assert k.dep_tol2(bad, 3, 1e-4, 2.2e-16) == pytest.approx(16 * 2.2e-16 * 1e10)
     assert k.dep_tol2(well, 0, 1e-4, 2.2e-16) == pytest.approx(1e-8)

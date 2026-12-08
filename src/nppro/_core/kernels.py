@@ -61,20 +61,29 @@ def diag_ratio(M: FloatArray, n: int) -> float:
 
 
 @jit
-def dep_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
-    """Squared relative threshold below which a new/remaining row counts as dependent.
+def dep_threshold2(kappa: float, tau: float, eps: float) -> float:
+    """``max(tau², 16·eps·κ²)``: squared relative pivot below which a row counts as dependent.
 
-    ``max(tau², 16·eps·κ²)`` with ``κ = max RS_ii / min RS_ii``. The Schur
-    complement squares the conditioning of the active rows, so a fixed ``tau``
-    alone would let rounding noise pass for independence when the rows are
-    nearly parallel.
+    The pivot of a new row is ``ρ² = ‖z‖² − ‖t‖²`` with ``t = R_S⁻ᵀXᵀz``; ``κ`` estimates
+    ``cond(R_S)``. The rounding error of ``ρ²/‖z‖²`` is ``O(eps·κ)``; the floor ``eps·κ²``
+    is deliberately larger, so the rows kept in the factor stay well conditioned.
+    Measured (M8): ``16·eps·κ`` solves QBRANDY and QGROW15, whose rows with a relative
+    residual near 1e-4 are otherwise declared dependent and leave their bounds, but loses
+    QPCBLEND and QADLITTL to stalling on the worse conditioned factor. The fix is not a
+    threshold but a check of the rows declared dependent against the direction
+    (ROADMAP M8, dependent rows).
     """
     t2 = tau * tau
-    if K == 0:
-        return t2
-    kap = diag_ratio(RS, K)
-    floor = 16.0 * eps * kap * kap
+    floor = 16.0 * eps * kappa * kappa
     return floor if floor > t2 else t2
+
+
+@jit
+def dep_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
+    """:func:`dep_threshold2` with ``κ`` estimated by the diagonal ratio of ``RS[:K,:K]``."""
+    if K == 0:
+        return tau * tau
+    return dep_threshold2(diag_ratio(RS, K), tau, eps)
 
 
 # --------------------------------------------------------------------------- triangular solves
@@ -94,9 +103,10 @@ def trsv_upper_t(M: FloatArray, n: int, b: FloatArray) -> None:
     for i in range(n):
         bi = b[i] / M[i, i]
         b[i] = bi
-        row = M[i]
-        for j in range(i + 1, n):
-            b[j] -= row[j] * bi
+        row = M[i, i + 1 : n]
+        tail = b[i + 1 : n]
+        for j in range(tail.shape[0]):
+            tail[j] -= row[j] * bi
 
 
 # --------------------------------------------------------------------------- products with X
@@ -106,39 +116,78 @@ def gemv_xt(W: FloatArray, nF: int, K: int, w: FloatArray, out: FloatArray) -> N
     c0 = W.shape[0]
     for q in range(K):
         out[q] = 0.0
+    o = out[:K]
     for r in range(nF):
         wr = w[r]
         row = W[r, c0 : c0 + K]
         for q in range(K):
-            out[q] += row[q] * wr
+            o[q] += row[q] * wr
 
 
 @jit
 def gemv_x(W: FloatArray, nF: int, K: int, lam: FloatArray, out: FloatArray) -> None:
-    """``out[:nF] = X lam[:K]`` (four rows at a time, each sum in its own order)."""
+    """``out[:nF] = X lam[:K]`` (:func:`gemv` on the block ``X``)."""
     c0 = W.shape[0]
-    r = 0
-    while r + 3 < nF:
+    gemv(W[:nF, c0 : c0 + K], lam, K, out)
+
+
+# --------------------------------------------------------------------------- products with the data
+# Every product with H or A by whole rows goes through these two kernels: they are the
+# data-access layer a sparse storage would replace (ROADMAP §11).
+@jit
+def gemv(M: FloatArray, x: FloatArray, ncols: int, out: FloatArray) -> None:
+    """``out[j] = Σ_{i<ncols} M[j, i] x[i]`` for every row ``j`` of ``M``.
+
+    Four rows at a time: their sums are independent, so interleaving them gives the
+    processor four dependency chains, while each sum keeps its order (``i`` ascending).
+    Inner loops run over zero-based row slices, the form numba vectorizes.
+    """
+    m = M.shape[0]
+    xs = x[:ncols]
+    j = 0
+    while j + 3 < m:
+        r0 = M[j, :ncols]
+        r1 = M[j + 1, :ncols]
+        r2 = M[j + 2, :ncols]
+        r3 = M[j + 3, :ncols]
         s0 = 0.0
         s1 = 0.0
         s2 = 0.0
         s3 = 0.0
-        for q in range(K):
-            lq = lam[q]
-            s0 += W[r, c0 + q] * lq
-            s1 += W[r + 1, c0 + q] * lq
-            s2 += W[r + 2, c0 + q] * lq
-            s3 += W[r + 3, c0 + q] * lq
-        out[r] = s0
-        out[r + 1] = s1
-        out[r + 2] = s2
-        out[r + 3] = s3
-        r += 4
-    for r2 in range(r, nF):
+        for i in range(xs.shape[0]):
+            xi = xs[i]
+            s0 += r0[i] * xi
+            s1 += r1[i] * xi
+            s2 += r2[i] * xi
+            s3 += r3[i] * xi
+        out[j] = s0
+        out[j + 1] = s1
+        out[j + 2] = s2
+        out[j + 3] = s3
+        j += 4
+    for j2 in range(j, m):
+        r = M[j2, :ncols]
         s = 0.0
-        for q in range(K):
-            s += W[r2, c0 + q] * lam[q]
-        out[r2] = s
+        for i in range(xs.shape[0]):
+            s += r[i] * xs[i]
+        out[j2] = s
+
+
+@jit
+def gemv_t_add(M: FloatArray, y: FloatArray, ncols: int, out: FloatArray) -> None:
+    """``out[i] += Σ_j M[j, i] y[j]`` for ``i < ncols``, rows with ``y[j] = 0`` skipped.
+
+    Row by row (``j`` ascending, contiguous in the row-major ``M``): each ``out[i]``
+    receives its terms in the same order as a column-wise sum would.
+    """
+    for j in range(M.shape[0]):
+        yj = y[j]
+        if yj == 0.0:
+            continue
+        row = M[j, :ncols]
+        acc = out[:ncols]
+        for i in range(row.shape[0]):
+            acc[i] += row[i] * yj
 
 
 # --------------------------------------------------------------------------- Cholesky of H[F,F]
@@ -173,11 +222,11 @@ def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArr
         i1 = min(i0 + b, nF)
         # factor the pivot rows i0..i1-1 (their updates from rows < i0 are applied already)
         for i in range(i0, i1):
-            rowi = W[i]
+            rowi = W[i, i:nF]
             for q in range(i0, i):  # updates from the earlier pivot rows of this block
-                rowq = W[q]
-                rqi = rowq[i]
-                for j in range(i, nF):
+                rqi = W[q, i]
+                rowq = W[q, i:nF]
+                for j in range(rowi.shape[0]):
                     rowi[j] -= rqi * rowq[j]
             d0 = H[perm[i], perm[i]] + rho
             piv = W[i, i]
@@ -186,39 +235,40 @@ def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArr
             rii = math.sqrt(piv)
             W[i, i] = rii
             inv = 1.0 / rii
-            for j in range(i + 1, nF):
-                rowi[j] *= inv
+            right = W[i, i + 1 : nF]
+            for j in range(right.shape[0]):
+                right[j] *= inv
         # rank-(i1 - i0) update of the trailing rows i1..nF-1
         nb = i1 - i0
         for kk in range(i1, nF):
-            rowk = W[kk]
+            rowk = W[kk, kk:nF]
             if nb == CHOL_BLOCK:
-                r0 = W[i0]
-                r1 = W[i0 + 1]
-                r2 = W[i0 + 2]
-                r3 = W[i0 + 3]
-                r4 = W[i0 + 4]
-                r5 = W[i0 + 5]
-                r6 = W[i0 + 6]
-                r7 = W[i0 + 7]
-                a0 = r0[kk]
-                a1 = r1[kk]
-                a2 = r2[kk]
-                a3 = r3[kk]
-                a4 = r4[kk]
-                a5 = r5[kk]
-                a6 = r6[kk]
-                a7 = r7[kk]
-                for j in range(kk, nF):
+                a0 = W[i0, kk]
+                a1 = W[i0 + 1, kk]
+                a2 = W[i0 + 2, kk]
+                a3 = W[i0 + 3, kk]
+                a4 = W[i0 + 4, kk]
+                a5 = W[i0 + 5, kk]
+                a6 = W[i0 + 6, kk]
+                a7 = W[i0 + 7, kk]
+                r0 = W[i0, kk:nF]
+                r1 = W[i0 + 1, kk:nF]
+                r2 = W[i0 + 2, kk:nF]
+                r3 = W[i0 + 3, kk:nF]
+                r4 = W[i0 + 4, kk:nF]
+                r5 = W[i0 + 5, kk:nF]
+                r6 = W[i0 + 6, kk:nF]
+                r7 = W[i0 + 7, kk:nF]
+                for j in range(rowk.shape[0]):
                     rowk[j] -= (
                         a0 * r0[j] + a1 * r1[j] + a2 * r2[j] + a3 * r3[j]
                         + a4 * r4[j] + a5 * r5[j] + a6 * r6[j] + a7 * r7[j]
                     )  # fmt: skip
             else:
                 for q in range(i0, i1):
-                    rowq = W[q]
-                    a = rowq[kk]
-                    for j in range(kk, nF):
+                    a = W[q, kk]
+                    rowq = W[q, kk:nF]
+                    for j in range(rowk.shape[0]):
                         rowk[j] -= a * rowq[j]
         i0 = i1
     return 0
@@ -257,16 +307,16 @@ def givens_sweep(
             continue
         c = a / h
         s = b / h
-        top = M[r]
-        bot = M[r + 1]
-        for j in range(r, ncols):
+        top = M[r, r:ncols]
+        bot = M[r + 1, r:ncols]
+        for j in range(top.shape[0]):
             t = c * top[j] + s * bot[j]
             bot[j] = c * bot[j] - s * top[j]
             top[j] = t
-        bot[r] = 0.0
-        xtop = X[r]
-        xbot = X[r + 1]
-        for j in range(xc0, xc1):
+        M[r + 1, r] = 0.0
+        xtop = X[r, xc0:xc1]
+        xbot = X[r + 1, xc0:xc1]
+        for j in range(xtop.shape[0]):
             t = c * xtop[j] + s * xbot[j]
             xbot[j] = c * xbot[j] - s * xtop[j]
             xtop[j] = t
@@ -283,10 +333,11 @@ def chud(RS: FloatArray, K: int, v: FloatArray) -> None:
         c = a / h
         s = b / h
         RS[i, i] = h
-        row = RS[i]
-        for j in range(i + 1, K):
-            t = c * row[j] + s * v[j]
-            v[j] = c * v[j] - s * row[j]
+        row = RS[i, i + 1 : K]
+        vt = v[i + 1 : K]
+        for j in range(row.shape[0]):
+            t = c * row[j] + s * vt[j]
+            vt[j] = c * vt[j] - s * row[j]
             row[j] = t
 
 

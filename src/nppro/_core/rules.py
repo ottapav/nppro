@@ -16,7 +16,7 @@ A violation of such a sign is the chopped residual ``β``.
 from __future__ import annotations
 
 from nppro._core._jit import jit
-from nppro._core.kernels import eps_of, gamma
+from nppro._core.kernels import eps_of, gamma, gemv
 from nppro._core.workspace import (
     FIXED,
     FREE,
@@ -370,33 +370,8 @@ def unperturb_bounds(H: FloatArray, w: Workspace, rho: float) -> None:
 
 @jit
 def row_activity(w: Workspace, n: int) -> None:
-    """Recompute ``y = A x`` exactly for every affine row.
-
-    Four rows at a time: independent sums, each in its own order.
-    """
-    m = w.A.shape[0]
-    j = 0
-    while j + 3 < m:
-        s0 = 0.0
-        s1 = 0.0
-        s2 = 0.0
-        s3 = 0.0
-        for i in range(n):
-            xi = w.x[i]
-            s0 += w.A[j, i] * xi
-            s1 += w.A[j + 1, i] * xi
-            s2 += w.A[j + 2, i] * xi
-            s3 += w.A[j + 3, i] * xi
-        w.y[j] = s0
-        w.y[j + 1] = s1
-        w.y[j + 2] = s2
-        w.y[j + 3] = s3
-        j += 4
-    for j2 in range(j, m):
-        s = 0.0
-        for i in range(n):
-            s += w.A[j2, i] * w.x[i]
-        w.y[j2] = s
+    """Recompute ``y = A x`` exactly for every affine row."""
+    gemv(w.A, w.x, n, w.y)
 
 
 @jit
