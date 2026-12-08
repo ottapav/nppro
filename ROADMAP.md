@@ -1338,13 +1338,69 @@ others are below the rounding floor of their scale (strict `xfail`).
 
 ### M9 – Release and external benchmarks
 
-- v0.1.0: `CHANGELOG.md`, PyPI trusted publishing (user), default branch `main`, tag.
+Pre-release review (2026-12-08). Measured on a clean `pip install` (2 vCPU VM), the
+Python 3.13 suite, the edge-case probes and the test sets.
+
+**Blockers for v0.1.0**
+
+1. *First solve takes 92 s after installation* (numba compiles the core; 0.17 s once
+   cached; the cache is 26 MB). Every new environment, CI job and container pays it.
+   - The LP path compiles the whole core a second time (+25 s, twice the cache):
+     `Solver._H0` is marked read-only, and numba types a read-only array differently, so
+     `solve.solve` exists as `(array, readonly array)` and `(readonly array, readonly
+     array)`. Fix: one array type for every `H` argument; a test asserts one
+     specialization per dtype of each entry point.
+   - `nppro.compile(dtypes=(np.float64,))`: compiles ahead, for Docker builds and CI
+     caches; documented in the README with the expected time.
+   - Measure where the compile time goes (`NUMBA_DEBUG_CACHE`, per-dispatcher timing)
+     and cut specializations (C vs A layout slices, int32/int64 mixes).
+   - Long term: the Rust core (§11.2) removes the warm-up.
+2. *Python ≥ 3.15 only.* The code needs 3.12 (PEP 695 `type` aliases and generics); the
+   full suite passes unchanged on Python 3.13 (numba 0.68.1, numpy 2.5.5). Set
+   `requires-python = ">=3.12"`, CI matrix 3.12–3.15 × Linux, macOS, Windows (today:
+   Ubuntu + 3.15 only; numba's cache locations and file locking differ by OS).
+3. *`OPTIMAL` that misses the tolerance.* When the data cannot resolve the requested
+   tolerance, the status is `OPTIMAL` and only `Result.dual_residual` shows the miss
+   (ICULS1: 8e-3 at a request of 1e-6). Decide before the first release, since a new
+   status later breaks users: `OPTIMAL` only within tolerance, else
+   `OPTIMAL_INACCURATE` with the residuals; `Result.message` names the limiting term.
+4. *Slow failures.* On degenerate problems the solver can run 40 000 iterations before
+   `MAX_ITER` (QSCAGR25: 102 s at n = 500; QSCFXM1: 39 s), and Ctrl-C does not
+   interrupt compiled code. (a) Exact cycle detection: a working set revisited with no
+   decrease of the objective ends the run as `NUMERICAL_ERROR` ("cycling") instead of
+   continuing to the iteration limit; (b) interruptibility: the clock check every
+   `TIME_CHECK` iterations already enters object mode, so it can test a flag set by a
+   SIGINT handler and return `INTERRUPTED`.
+5. *Reliability regression since M7* (Maros–Mészáros 56 → 54 at 1e-6): watch the
+   `DEPENDENT` rows (M8 *Dependent rows*). The release should not solve fewer problems
+   than the previous milestone.
+6. *Release hygiene.* README still says "milestone M5" and "presolve follows in M6";
+   no `CHANGELOG.md`; classifier "Pre-Alpha" (→ "3 - Alpha"); work on branch
+   `m7-acceleration`, not `main`; stale `dist/` artifacts of 2026-12-07; the
+   benchmarks CI job is non-blocking with outdated `--min-solved` (set to 54/64/21).
+
+**Should be in v0.1.0 (small)**
+
+7. User guide (README section or docs site with pdoc): what `OPTIMAL` guarantees
+   (absolute/relative tolerances on the unscaled problem), the statuses, warm start and
+   `update`, the lifetime of result views, `memory_footprint`, float32, `time_limit`
+   granularity, presolve. `CITATION.cff` for the paper.
+8. Sparse input: `scipy.sparse` `H`/`A` are accepted and densified silently; warn above
+   a size (n² memory) or reject until M11, and say so in the docs.
+9. Thread use: state that a `Solver` is not thread-safe; check `nogil=True` on the
+   compiled entry points (object-mode clock reacquires the GIL) so that independent
+   solvers run in parallel threads (MPC batches).
+10. Public API: decide whether `nppro.testing` is public (it is importable and
+    documented in tests only); everything under `_core` private.
+11. Empty problem (`n = 0`) raises; return `OPTIMAL` with empty arrays, as other solvers.
+
+**After the release**
+
 - qpsolvers PR (branch `nppro-python-interface`, waiting on push access) with the
-  `eps_abs`/`eps_rel` mapping of M7 item 3; CI of qpsolvers on Python 3.15.
-- qpbenchmark result PRs for the three dense test sets.
-- Count the failures caused by implicit equalities that the cheap tests of §6.7 miss; full
-  facial reduction only if there are any.
-- float32 runs of the test sets.
+  `eps_abs`/`eps_rel` mapping of M7 item 3; qpbenchmark result PRs for the three dense
+  test sets.
+- Implicit equalities missed by §6.7; float32 runs of the test sets.
+- Rust core (§11.2), sparse problems (M11).
 
 ### M10 – Optional extensions
 
