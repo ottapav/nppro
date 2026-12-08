@@ -1256,6 +1256,13 @@ others are below the rounding floor of their scale (strict `xfail`).
     QGROW15 but loses QPCBLEND and QADLITTL: a threshold cannot fix it (see *Dependent
     rows* below). Maros–Mészáros at 1e-6: 54/62 (M7: 56/62); MPC 64/64; FFA 21/22
     (ICULS1: ‖H‖ = 3e14, the dual residual 8e-3 is below the rounding floor).
+- **Refinement of the face solve: measured, not adopted** (`experiments/face_refinement`).
+  The face solves are backward stable (normwise backward error: mean 1e-17, worst 5e-12
+  over all 148 test-set problems, factors updated without rebuilds). One or two steps of
+  iterative refinement leave MPC and FFA unchanged and scatter Maros–Mészáros outcomes in
+  both directions (54 → 56 → 55 solved for 0/1/2 steps); the 2-step control shows the
+  scatter is path sensitivity of degenerate problems, not direction quality. Revisit for
+  the sparse Schur-complement face (§12) or float32 factors (mixed precision).
 - **Dependent rows (next, exact).** Compute `dy = A_j d` for the `DEPENDENT` rows too (it is
   the ratio test's product, over at most K rows) and compare it with its rounding bound
   (`noise·Σ|A_ji d_i|`). A row that moves beyond it is not dependent on this face: it

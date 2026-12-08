@@ -1,0 +1,54 @@
+== maros_meszaros_dense: 62 problems, 53 solved by all
+  s0    solved  54  iterations    3895  gm time    3.854 ms  omega before: mean 1e-16.9 max 5.3e-12
+  s1    solved  56  iterations    3962  gm time    4.731 ms  omega before: mean 1e-17.5 max 2.7e-13 | after: mean 1e-17.8 max 1.1e-13
+  differences s0 -> s1:
+    CVXQP1_S: OPTIMAL it=18 -> OPTIMAL it=24 [solved]
+    CVXQP2_S: OPTIMAL it=16 -> OPTIMAL it=12 [solved]
+    CVXQP3_S: OPTIMAL it=39 -> OPTIMAL it=49 [solved]
+    QADLITTL: OPTIMAL it=56 -> OPTIMAL it=40 [solved]
+    QBANDM: OPTIMAL it=40 -> OPTIMAL it=257 [solved]
+    QE226: OPTIMAL it=192 -> OPTIMAL it=275 [solved]
+    QISRAEL: OPTIMAL it=359 -> OPTIMAL it=421 [solved]
+    QPCBLEND: OPTIMAL it=684 -> OPTIMAL it=302 [solved]
+    QPCBOEI1: OPTIMAL it=181 -> OPTIMAL it=287 [solved]
+    QPCBOEI2: OPTIMAL it=112 -> OPTIMAL it=99 [solved]
+    QPCSTAIR: OPTIMAL it=187 -> OPTIMAL it=145 [solved]
+    QRECIPE: OPTIMAL it=25 -> OPTIMAL it=34 [solved]
+    QSCAGR25: MAX_ITER it=39920 -> OPTIMAL it=240 [solved]
+    QSCAGR7: OPTIMAL it=254 -> OPTIMAL it=311 [solved]
+    QSCFXM1: MAX_ITER it=31880 -> OPTIMAL it=8112 [solved]
+    QSCSD1: OPTIMAL it=1798 -> MAX_ITER it=33880 [not solved]
+    QSCTAP1: OPTIMAL it=82 -> OPTIMAL it=44 [solved]
+    QSHARE1B: OPTIMAL it=1658 -> OPTIMAL it=1664 [solved]
+    QSHARE2B: OPTIMAL it=213 -> OPTIMAL it=240 [solved]
+== mpc: 64 problems, 64 solved by all
+  s0    solved  64  iterations     464  gm time    0.311 ms  omega before: mean 1e-17.1 max 2.2e-16
+  s1    solved  64  iterations     464  gm time    0.357 ms  omega before: mean 1e-17.2 max 4.4e-16 | after: mean 1e-17.3 max 1.6e-16
+== free_for_all_dense: 22 problems, 21 solved by all
+  s0    solved  21  iterations     213  gm time    0.623 ms  omega before: mean 1e-17.2 max 1.2e-15
+  s1    solved  21  iterations     213  gm time    0.705 ms  omega before: mean 1e-17.2 max 1.2e-15 | after: mean 1e-17.4 max 1.2e-15
+
+== maros_meszaros_dense: 62 problems, 54 solved by all
+  s1    solved  56  iterations    5591  gm time    5.273 ms  omega before: mean 1e-17.5 max 2.7e-13 | after: mean 1e-17.8 max 1.1e-13
+  s2    solved  55  iterations    6039  gm time    5.754 ms  omega before: mean 1e-17.2 max 4.2e-12 | after: mean 1e-17.7 max 6.4e-16
+  differences s1 -> s2:
+    CVXQP1_S: OPTIMAL it=24 -> OPTIMAL it=12 [solved]
+    CVXQP3_S: OPTIMAL it=49 -> OPTIMAL it=41 [solved]
+    QADLITTL: OPTIMAL it=40 -> OPTIMAL it=30 [solved]
+    QBANDM: OPTIMAL it=257 -> OPTIMAL it=354 [solved]
+    QE226: OPTIMAL it=275 -> NUMERICA it=107 [not solved]
+    QGROW15: TIME_LIM it=31264 -> OPTIMAL it=1607 [solved]
+    QISRAEL: OPTIMAL it=421 -> OPTIMAL it=371 [solved]
+    QPCBLEND: OPTIMAL it=302 -> OPTIMAL it=552 [solved]
+    QSCAGR25: OPTIMAL it=240 -> OPTIMAL it=415 [solved]
+    QSCAGR7: OPTIMAL it=311 -> OPTIMAL it=357 [solved]
+    QSCFXM1: OPTIMAL it=8112 -> NUMERICA it=1580 [not solved]
+    QSCTAP1: OPTIMAL it=44 -> OPTIMAL it=1536 [solved]
+    QSHARE1B: OPTIMAL it=1664 -> OPTIMAL it=205 [solved]
+    QSHARE2B: OPTIMAL it=240 -> OPTIMAL it=171 [solved]
+== mpc: 64 problems, 64 solved by all
+  s1    solved  64  iterations     464  gm time    0.357 ms  omega before: mean 1e-17.2 max 4.4e-16 | after: mean 1e-17.3 max 1.6e-16
+  s2    solved  64  iterations     464  gm time    0.396 ms  omega before: mean 1e-17.2 max 4.7e-16 | after: mean 1e-17.4 max 8.5e-17
+== free_for_all_dense: 22 problems, 21 solved by all
+  s1    solved  21  iterations     213  gm time    0.705 ms  omega before: mean 1e-17.2 max 1.2e-15 | after: mean 1e-17.4 max 1.2e-15
+  s2    solved  21  iterations     213  gm time    0.797 ms  omega before: mean 1e-17.2 max 1.0e-15 | after: mean 1e-17.5 max 1.3e-15

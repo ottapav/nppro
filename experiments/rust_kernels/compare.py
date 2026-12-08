@@ -96,9 +96,13 @@ def main() -> None:
         Wa = np.zeros_like(src)
         Wb = np.zeros_like(src)
         t_nb = best(lambda r: nb_delete(src, Wa, 0, n, n1, n1 + K, r), reps)
-        t_rs = best(lambda r: lib.bench_delete(ptr(src), ptr(Wb), n1, ld, 0, n, n1, n1 + K, r), reps)
+        t_rs = best(
+            lambda r: lib.bench_delete(ptr(src), ptr(Wb), n1, ld, 0, n, n1, n1 + K, r), reps
+        )
         same = np.array_equal(Wa, Wb)
-        print(f"{'delete+givens_sweep':<22}{n:>6}{t_nb:>12.1f}{t_rs:>12.1f}{t_rs / t_nb:>12.2f}  {same}")
+        print(
+            f"{'delete+givens_sweep':<22}{n:>6}{t_nb:>12.1f}{t_rs:>12.1f}{t_rs / t_nb:>12.2f}  {same}"
+        )
 
         lam = rng.standard_normal(K)
         o1 = np.zeros(n1)
