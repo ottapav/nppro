@@ -24,10 +24,27 @@ jobs:
         with:
           name: dist
           path: dist/
+
+  coverage:
+    # Coverage of the released commit for the badge in the README. A separate job: it does
+    # not delay or block publishing.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+      - run: uv sync --python 3.15 --group dev
+      - name: Tests with line coverage (JIT disabled, as in CI)
+        env:
+          NUMBA_DISABLE_JIT: "1"
+        run: uv run pytest --cov=nppro --cov-report=xml
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v5
         with:
+          files: coverage.xml
           token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
 
   publish:
     needs: build
