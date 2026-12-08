@@ -130,7 +130,11 @@ class Harness:
     def ws_rows(self) -> set[int]:
         """Active rows that want the factor (not found dependent)."""
         m = self.A.shape[0]
-        return {j for j in range(m) if face.wants_factor(self.w, j)}
+        return {
+            j
+            for j in range(m)
+            if face.wants_factor(self.w.ws[self.w.W.shape[0] + j], self.w.dep[j])
+        }
 
     def factor_order(self) -> list[int]:
         """The active rows in the order the factor holds them, then the dependent ones."""

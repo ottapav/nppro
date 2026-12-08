@@ -93,7 +93,7 @@ def check(w: Workspace, tol: float, it: int) -> int:
         if w.rpos[j] >= 0:
             if not active or w.dep[j] != DEP_NONE:
                 _note(count, worst, arg, FACTOR_ROWS, 1.0, j)
-        elif wants_factor(w, j):
+        elif wants_factor(c, w.dep[j]):
             _note(count, worst, arg, FACTOR_ROWS, 1.0, j)
         s = 0.0
         for i in range(n1):

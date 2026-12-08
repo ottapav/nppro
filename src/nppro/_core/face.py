@@ -66,10 +66,13 @@ def row_active(code: int) -> bool:
 
 
 @jit
-def wants_factor(w: Workspace, j: int) -> bool:
-    """Whether active row ``j`` is a candidate for the factor (not measured dependent)."""
-    n1 = w.W.shape[0]
-    return row_active(w.ws[n1 + j]) and (w.dep[j] == DEP_NONE or w.dep[j] == DEP_BLOCKED)
+def wants_factor(code: int, dep: int) -> bool:
+    """Whether a row with working-set ``code`` and ``dep`` is a candidate for the factor.
+
+    Scalar arguments, not the workspace: helpers called once per row must not take the
+    ``Workspace`` tuple, which numba passes by value (about 45 array descriptors).
+    """
+    return row_active(code) and dep in (DEP_NONE, DEP_BLOCKED)
 
 
 @jit
@@ -198,9 +201,9 @@ def _add_rows(
             idx += 1
             candidate = row_active(w.ws[n1 + j]) and w.rpos[j] < 0
             if kind == ROWS_NEW:
-                candidate = candidate and wants_factor(w, j)
+                candidate = candidate and wants_factor(w.ws[n1 + j], w.dep[j])
             elif kind == ROWS_DEPENDENT:
-                candidate = candidate and not wants_factor(w, j)
+                candidate = candidate and not wants_factor(w.ws[n1 + j], w.dep[j])
             if candidate:
                 if room == 0:  # K = p: the rows already span every direction
                     _reject(w, j)
@@ -628,7 +631,9 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
         if w.rpos[j] >= 0:
             if not row_active(w.ws[n1 + j]):  # released
                 changes += 1
-        elif wants_factor(w, j):  # newly active, or a dependent row that blocked a step
+        elif wants_factor(
+            w.ws[n1 + j], w.dep[j]
+        ):  # newly active, or a dependent row that blocked a step
             changes += 1
     if changes == 0:
         return OK

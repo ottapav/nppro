@@ -28,7 +28,7 @@ from nppro._core.workspace import (
     K,
     Workspace,
 )
-from nppro._core.wset import TO_FREE, TO_LOWER, TO_UPPER, off_factor, set_row
+from nppro._core.wset import TO_FREE, TO_LOWER, TO_UPPER, set_row
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -312,7 +312,7 @@ def _shift_var(H: FloatArray, w: Workspace, rho: float, i: int, value: float) ->
             w.g[j] += delta * H[j, i]
         w.g[i] += delta * rho
     for j in range(w.A.shape[0]):
-        if off_factor(w, j):
+        if w.rpos[j] < 0:
             w.y[j] += delta * w.A[j, i]
 
 
@@ -429,15 +429,14 @@ def max_step_box(w: Workspace, lowest: bool) -> tuple[float, int]:
 
 
 @jit
-def _blocks(w: Workspace, j: int) -> bool:
+def _blocks(code: int, dep: int) -> bool:
     """Whether row ``j``, outside the factor, takes part in the ratio test as a blocker.
 
     Inactive rows do; dependent active rows too, except those measured dependent after
     they blocked a step (``DEP_MEASURED``: their ``A_j d`` is the error of the direction,
     face.transition).
     """
-    n1 = w.W.shape[0]
-    return bool(w.ws[n1 + j] == FREE or w.dep[j] != DEP_MEASURED)
+    return bool(code == FREE or dep != DEP_MEASURED)
 
 
 @jit
@@ -464,7 +463,7 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
     alpha_max = INF
     for j in range(w.A.shape[0]):
         w.dy[j] = 0.0
-        if not off_factor(w, j):
+        if not w.rpos[j] < 0:
             continue
         s = 0.0
         sabs = 0.0
@@ -478,7 +477,7 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
         c = w.ws[n1 + j]
         if (c == LOWER and s > 0.0) or (c == UPPER and s < 0.0):
             set_row(w, j, TO_FREE)  # a dependent row leaves its bound into the feasible side
-        if not _blocks(w, j):
+        if not _blocks(w.ws[n1 + j], w.dep[j]):
             continue
         a = INF
         if s < 0.0:
@@ -500,7 +499,7 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
     best = 0.0
     for j in range(w.A.shape[0]):
         s = w.dy[j]
-        if s == 0.0 or not _blocks(w, j):
+        if s == 0.0 or not _blocks(w.ws[n1 + j], w.dep[j]):
             continue
         a = INF
         if s < 0.0:
@@ -521,7 +520,7 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
 def step_rows(w: Workspace, step: float) -> None:
     """Advance ``y`` of the rows outside the factor along the step just taken (``y += step·dy``)."""
     for j in range(w.A.shape[0]):
-        if off_factor(w, j):
+        if w.rpos[j] < 0:
             w.y[j] += step * w.dy[j]
 
 
@@ -541,7 +540,7 @@ def activate_rows(w: Workspace, arg: int, tol: float, single: bool) -> int:
     count = 0
     for j in range(w.A.shape[0]):
         s = w.dy[j]
-        if s == 0.0 or not off_factor(w, j):
+        if s == 0.0 or not w.rpos[j] < 0:
             continue
         lo = w.lbA[j]
         hi = w.ubA[j]
@@ -613,7 +612,7 @@ def activate_blocking(
                         w.g[j] += delta * H[j, i]
                     w.g[i] += delta * rho
                 for j in range(w.A.shape[0]):
-                    if off_factor(w, j):
+                    if w.rpos[j] < 0:
                         w.y[j] += delta * w.A[j, i]
             w.ws[i] = code
             count += 1
@@ -654,7 +653,7 @@ def activate_tied(H: FloatArray, w: Workspace, tol: float) -> int:
                     for j in range(nh):
                         w.g[j] += delta * H[j, i]
                 for j in range(w.A.shape[0]):
-                    if off_factor(w, j):
+                    if w.rpos[j] < 0:
                         w.y[j] += delta * w.A[j, i]
             w.ws[i] = code
             count += 1

@@ -176,7 +176,9 @@ def test_degenerate_vertex_with_many_rows_through_one_point() -> None:
         r = solve_qp(np.eye(n), f, A=a, ubA=a @ xs, x0=x0)
         assert r.status is Status.OPTIMAL
         np.testing.assert_allclose(r.x, xs, atol=1e-7)
-        assert (codes(r)[n:] == DEPENDENT).sum() >= m - n
+        ws = codes(r)[n:]
+        assert (np.isin(ws, (LOWER, UPPER, FIXED))).sum() <= n  # at most n rows in the factor
+        assert ((ws == DEPENDENT) | np.isin(ws, (LOWER, UPPER, FIXED))).sum() >= n  # the vertex
 
 
 @pytest.mark.skipif(

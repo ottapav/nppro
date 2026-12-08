@@ -3,7 +3,8 @@
 ``w.ws`` holds, for each constraint, whether it is active and at which bound (``LOWER``,
 ``UPPER``, ``FIXED`` for an equality or a pinned row; ``FREE`` = inactive). For an active
 row, ``w.dep`` records what was measured about it on the current face (``workspace.DEP_*``);
-whether it is in the factor is ``w.rpos[j] >= 0`` (``face.py``). Every change of a row's
+whether it is in the factor is ``w.rpos[j] >= 0`` (``face.py``); ``y`` of the rows outside it
+is tracked. Every change of a row's
 membership goes through :func:`set_row`, so the two arrays stay in step, and the code of an
 active row is always the bound it sits at: callers pass the side, equalities become
 ``FIXED`` here.
@@ -32,9 +33,3 @@ def set_row(w: Workspace, j: int, code: int) -> None:
     else:
         w.ws[n1 + j] = FIXED if w.lbA[j] == w.ubA[j] else code
     w.dep[j] = DEP_NONE
-
-
-@jit
-def off_factor(w: Workspace, j: int) -> bool:
-    """Whether row ``j`` is outside the factor (inactive or dependent): its ``y`` is tracked."""
-    return bool(w.rpos[j] < 0)

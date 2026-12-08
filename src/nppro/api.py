@@ -469,19 +469,28 @@ class Solver:
             params = params._replace(
                 tol_dual=params.tol_dual * factor, tol_rel=params.tol_rel * factor
             )
-            # from an optimal point a refinement needs a few iterations; more means it cycles
-            budget = min(self._max_iter, 20 + (self._n + self._w.lbA.size) // 4)
+            # the full budget: a refinement that cycles is stopped by the exact cycle
+            # detection (cycle.py), not by a guessed iteration count
             code = driver.minimize_with_restart(
-                self._H, self._H0, self._w, self._rho, self._rho_retry, params, budget
+                self._H, self._H0, self._w, self._rho, self._rho_retry, params, self._max_iter
             )
             self._add_counts()
             if code != engine.OPTIMAL:
+                # undo the refinement with the original tolerances, then judge that result
                 code = driver.minimize_with_restart(
                     self._H, self._H0, self._w, self._rho, self._rho_retry, p, self._max_iter
                 )
                 self._add_counts()
-                self._finish(code)
-                return code
+                scales = self._finish(code)
+                if code != engine.OPTIMAL:
+                    return code
+                _, dual, gap = self._residuals
+                dscale, gscale = scales
+                dual_ratio = dual / (tol + rel * dscale)
+                gap_ratio = gap / (tol + rel * gscale)
+                if max(dual_ratio, gap_ratio) <= 1.0:
+                    return engine.OPTIMAL
+                break
             scales = self._finish(code)
         if dual_ratio >= gap_ratio:
             name, value, limit = "dual residual (stationarity)", dual, tol + rel * dscale

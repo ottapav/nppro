@@ -22,8 +22,6 @@ The method follows
 P. Otta, O. Šantin and V. Havlena, *NPPro: a Newton projection with proportioning solver for
 quadratic programming with affine constraints*, Optimization Methods and Software 40(3), 525–556 (2025),
 [doi:10.1080/10556788.2024.2436180](https://doi.org/10.1080/10556788.2024.2436180).
-The thesis P. Otta, *Multiple-Domain Optimal Control*, CTU in Prague (2023), Chapter 3, is the longer
-version of the same method.
 
 **Status:** alpha (0.1). Dense convex QP (positive definite or semidefinite `H`) and LP with box and
 affine constraints, from any start (a Phase I LP, run by the same engine, finds a feasible point).
