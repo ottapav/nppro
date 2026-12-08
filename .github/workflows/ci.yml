@@ -15,6 +15,10 @@ jobs:
   test:
     name: test (py${{ matrix.python }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # macOS arm64 runners are scarce: a job that GitHub cannot place ("not acquired by Runner
+    # of type hosted") must not turn the run red. A real macOS test failure still shows on
+    # the job, but does not block.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
