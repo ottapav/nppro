@@ -41,7 +41,13 @@ SINCE_REFACT: int = 5  # updates since the last rebuild
 STALL: int = 6  # consecutive zero-length steps
 PHASE1_ITER: int = 7  # engine iterations spent in the Phase I run of the last solve
 OUTER_ITER: int = 8  # proximal passes of the main run (1 without a proximal term)
-N_COUNTERS: int = 9
+CYC_POWER: int = 9  # cycle detection (Brent): length of the current window, 0 = no snapshot yet
+CYC_LEN: int = 10  # iterations since the snapshot
+CYC_HITS: int = 11  # times the state equalled the snapshot
+CYC_KEY: int = 12  # discrete state of the snapshot (see cycle.state_key)
+CYCLED: int = 13  # the run ended because the state repeated (cycle.observe)
+INTERRUPT: int = 14  # set by the SIGINT handler of Solver.solve; read by the engine
+N_COUNTERS: int = 15
 
 # Parts of the engine timed with NPPRO_PROFILE=1 (timer_start/timer_stop): Workspace.prof holds
 # the seconds at [k] and the number of calls at [N_PARTS + k].
@@ -76,6 +82,7 @@ class Params(NamedTuple):
     gamma_y: float
     refactor_every: int  # updates between rebuilds of the factor
     deadline: float = float("inf")  # time.perf_counter() value at which the solve stops
+    interruptible: bool = False  # poll Workspace.cnt[INTERRUPT] (Solver.solve on the main thread)
 
 
 class Workspace(NamedTuple):
@@ -121,6 +128,8 @@ class Workspace(NamedTuple):
     rows: NDArray[np.int32]  # X column -> affine row
     rpos: NDArray[np.int32]  # affine row -> X column (-1 if not in the factor)
     ws: NDArray[np.int8]  # (n'+m) working set
+    snap_x: FloatArray  # (n',) iterate at the cycle-detection snapshot
+    snap_ws: NDArray[np.int8]  # (n'+m) working set at the snapshot
     cnt: NDArray[np.int64]  # counters, see the index constants (int64: one compiled signature)
     prof: FloatArray  # (2·N_PARTS,) float64: time and calls of the engine parts (NPPRO_PROFILE)
     # outputs
@@ -151,6 +160,7 @@ class Workspace(NamedTuple):
             rows=np.zeros(p, dtype=np.int32),
             rpos=np.full(m, -1, dtype=np.int32),
             ws=np.zeros(n1 + m, dtype=np.int8),
+            snap_x=z(n1), snap_ws=np.zeros(n1 + m, dtype=np.int8),
             cnt=np.zeros(N_COUNTERS, dtype=np.int64),
             prof=np.zeros(2 * N_PARTS),
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
@@ -161,9 +171,9 @@ class Workspace(NamedTuple):
         """Total size in bytes of a workspace for ``(n, m, dtype)`` (ROADMAP §5.1)."""
         s = np.dtype(dtype).itemsize
         n1, p = sizes(n, m)
-        floats = m * n1 + n1 * (n1 + p) + p * p + 14 * n1 + 9 * m + 4 * p + n
+        floats = m * n1 + n1 * (n1 + p) + p * p + 15 * n1 + 9 * m + 4 * p + n
         floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
-        ints = (n1 + m) + 4 * (2 * n1 + p + m) + 8 * N_COUNTERS
+        ints = 2 * (n1 + m) + 4 * (2 * n1 + p + m) + 8 * N_COUNTERS
         return s * floats + ints + 8 * 2 * N_PARTS
 
     def total_bytes(self) -> int:

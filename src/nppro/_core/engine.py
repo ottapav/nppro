@@ -34,10 +34,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import certificate, face, kernels, rules
+from nppro._core import certificate, cycle, face, kernels, rules
 from nppro._core._jit import TRACE, clock, jit, plain_int
 from nppro._core.workspace import (
     FREE,
+    INTERRUPT,
     ITER,
     NF,
     REFACTS,
@@ -59,6 +60,7 @@ NUMERICAL_ERROR: int = 2
 INFEASIBLE: int = 3
 UNBOUNDED: int = 4
 TIME_LIMIT: int = 5
+INTERRUPTED: int = 6
 TIME_CHECK: int = 16  # iterations between two reads of the clock (when a deadline is set)
 
 N_STALL: int = 20  # zero-length steps before the single-release (Bland) rule
@@ -183,6 +185,7 @@ def iterate(
     w.cnt[UPDATES] = 0
     w.cnt[REFACTS] = 0
     w.cnt[STALL] = 0
+    cycle.reset(w)
     if fresh:
         t0 = timer_start()
         recompute_gradient(H, w, rho)
@@ -203,8 +206,20 @@ def iterate(
     perturbations = 0
     status = MAX_ITER
     for _ in range(max_iter):
-        if p.deadline < INF and w.cnt[ITER] % TIME_CHECK == 0 and clock() > p.deadline:
-            status = TIME_LIMIT
+        if (p.deadline < INF or p.interruptible) and w.cnt[ITER] % TIME_CHECK == 0:
+            now = clock()  # also lets Python run a pending signal handler (SIGINT)
+            if w.cnt[INTERRUPT] != 0:
+                status = INTERRUPTED
+                break
+            if now > p.deadline:
+                status = TIME_LIMIT
+                break
+        # numpy scalars: a Python constant would compile a literal-typed copy
+        key = cycle.state_key(w.cnt[STALL], np.int64(perturbations), np.bool_(perturbed))
+        if cycle.observe(w, key):
+            if TRACE:
+                print("  engine: the working set and the iterate repeat: cycling")
+            status = NUMERICAL_ERROR
             break
         if w.cnt[SINCE_REFACT] >= refactor_every:
             t0 = timer_start()

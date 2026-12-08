@@ -198,6 +198,26 @@ def test_an_unreachable_tolerance_ends_at_the_rounding_floor_not_at_the_budget()
     # the progress invariant: Newton steps that no longer shrink the residual stop the run
     problem, planted = random_qp(30, 15, seed=4)
     r = Solver(problem, Options(tol_dual=1e-300, tol_rel=0.0, max_iter=10_000)).solve()
-    assert r.status is Status.OPTIMAL
+    # a tolerance below the rounding floor cannot be met, and the status says so
+    assert r.status is Status.OPTIMAL_INACCURATE
+    assert not r.ok
     assert r.iterations < 200
+    assert r.objective == pytest.approx(planted.objective, rel=1e-9, abs=1e-9)
+
+
+def test_optimal_means_the_unscaled_residuals_are_within_the_tolerances() -> None:
+    problem, _ = random_qp(30, 15, seed=4)
+    r = Solver(problem, Options(tol_dual=1e-6, tol_rel=0.0)).solve()
+    assert r.status is Status.OPTIMAL and r.ok
+    assert r.dual_residual <= 1e-6
+
+
+def test_inaccurate_optimum_names_the_limiting_term_and_keeps_the_solution() -> None:
+    problem, planted = random_qp(30, 15, seed=4)
+    r = Solver(problem, Options(tol_dual=1e-300, tol_rel=0.0)).solve()
+    assert r.status is Status.OPTIMAL_INACCURATE
+    assert "dual residual" in r.message or "duality gap" in r.message
+    assert "tolerance" in r.message
+    assert r.certificate is not None  # multipliers and certificate are delivered as for OPTIMAL
+    assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-6
     assert r.objective == pytest.approx(planted.objective, rel=1e-9, abs=1e-9)

@@ -14,6 +14,8 @@ from numpy.typing import ArrayLike
 
 from nppro._core import driver, engine, kernels, measure, presolve_map, scaling
 from nppro._core.workspace import (
+    CYCLED,
+    INTERRUPT,
     ITER,
     OUTER_ITER,
     PHASE1_ITER,
@@ -22,6 +24,7 @@ from nppro._core.workspace import (
     Params,
     Workspace,
 )
+from nppro._interrupt import sigint_flag
 from nppro._typing import DType, FloatArray
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem
@@ -36,8 +39,13 @@ PD_MARGIN = 0.01
 # re-solves with tighter tolerances when the unscaled residuals miss (Solver._refine)
 REFINE_TRIES = 2
 
+# Status code of Solver only (the engine never returns it): an optimal solve whose unscaled
+# residuals still miss the tolerances after the refinement (Solver._refine).
+OPTIMAL_INACCURATE = -1
+
 _STATUS = {
     engine.OPTIMAL: (Status.OPTIMAL, "optimal"),
+    OPTIMAL_INACCURATE: (Status.OPTIMAL_INACCURATE, ""),  # the message names the limiting term
     engine.MAX_ITER: (Status.MAX_ITER, "iteration limit reached"),
     engine.NUMERICAL_ERROR: (
         Status.NUMERICAL_ERROR,
@@ -47,6 +55,7 @@ _STATUS = {
     engine.INFEASIBLE: (Status.INFEASIBLE, "the constraints admit no point"),
     engine.UNBOUNDED: (Status.UNBOUNDED, "the objective is unbounded below"),
     engine.TIME_LIMIT: (Status.TIME_LIMIT, "time limit reached"),
+    engine.INTERRUPTED: (Status.INTERRUPTED, "interrupted (Ctrl-C)"),
 }
 
 
@@ -169,6 +178,7 @@ class Solver:
         self._residuals = (math.inf, math.inf, math.inf)
         self._obj = math.inf
         self._has_cert = False
+        self._inaccuracy = ""  # message of Status.OPTIMAL_INACCURATE
         self._counts = (0, 0, 0, 0, 0)
         # read-only views of the output buffers, made once (the buffers are static)
         self._x_view: FloatArray = _readonly(self._x_out)
@@ -293,14 +303,17 @@ class Solver:
         params = self._params
         if self._opts.time_limit is not None:
             params = params._replace(deadline=t0 + self._opts.time_limit)
-        self._run_params = params
-        code = driver.minimize_with_restart(
-            self._H, self._H0, w, self._rho, self._rho_retry, params, self._max_iter
-        )
-        self._counts = self._read_counts()
-        scales = self._finish(code)
-        if code == engine.OPTIMAL:
-            code = self._refine(scales)
+        w.cnt[INTERRUPT] = 0
+        with sigint_flag(w.cnt) as interruptible:
+            params = params._replace(interruptible=interruptible)
+            self._run_params = params
+            code = driver.minimize_with_restart(
+                self._H, self._H0, w, self._rho, self._rho_retry, params, self._max_iter
+            )
+            self._counts = self._read_counts()
+            scales = self._finish(code)
+            if code == engine.OPTIMAL:
+                code = self._refine(scales)
         return self._result(code, perf_counter() - t0)
 
     # ------------------------------------------------------------------ internals
@@ -422,16 +435,25 @@ class Solver:
         halves the miss (it cannot go below the rounding floor of the problem). A
         refinement that does not end optimal is undone by one more solve with the original
         tolerances.
+
+        Returns ``engine.OPTIMAL`` if the unscaled residuals meet the tolerances, else
+        ``OPTIMAL_INACCURATE`` (the point is optimal for the working precision but the
+        tolerance is below the rounding floor of this problem) with the limiting term in
+        ``self._inaccuracy``. The primal residual is not part of this check: the engine
+        enforces it on the unscaled bounds.
         """
         p = self._run_params
         tol, rel = self._tol_user
         params = p
         miss = math.inf
+        self._inaccuracy = ""
         for attempt in range(REFINE_TRIES + 1):
             _, dual, gap = self._residuals
             dscale, gscale = scales
-            # how far the worse of the two misses its threshold (≤ 1: met)
-            ratio = max(dual / (tol + rel * dscale), gap / (tol + rel * gscale))
+            # how far each term misses its threshold (≤ 1: met)
+            dual_ratio = dual / (tol + rel * dscale)
+            gap_ratio = gap / (tol + rel * gscale)
+            ratio = max(dual_ratio, gap_ratio)
             if ratio <= 1.0:
                 return engine.OPTIMAL
             if attempt == REFINE_TRIES or ratio > 0.5 * miss:
@@ -456,16 +478,31 @@ class Solver:
                 self._finish(code)
                 return code
             scales = self._finish(code)
-        return engine.OPTIMAL
+        if dual_ratio >= gap_ratio:
+            name, value, limit = "dual residual (stationarity)", dual, tol + rel * dscale
+        else:
+            name, value, limit = "duality gap", gap, tol + rel * gscale
+        self._inaccuracy = (
+            f"optimal for the working precision, but the {name} is {value:.2e} against the "
+            f"tolerance {limit:.2e}: the problem is too badly scaled for that tolerance"
+        )
+        return OPTIMAL_INACCURATE
 
     def _result(self, code: int, seconds: float) -> Result:
         status, message = _STATUS[code]
+        if status is Status.OPTIMAL_INACCURATE:
+            message = self._inaccuracy
+        elif status is Status.NUMERICAL_ERROR and self._w.cnt[CYCLED]:
+            message = (
+                "cycling: the working set and the iterate repeated exactly, so the run would "
+                "never end (a degenerate vertex the anti-cycling rules did not resolve)"
+            )
         has_cert = self._has_cert and status in (
-            Status.INFEASIBLE, Status.UNBOUNDED, Status.OPTIMAL
+            Status.INFEASIBLE, Status.UNBOUNDED, Status.OPTIMAL, Status.OPTIMAL_INACCURATE
         )  # fmt: skip
         if status is Status.INFEASIBLE and not has_cert:
             message = "the bounds are inconsistent (lb > ub or lbA > ubA)"
-        wants_cert = has_cert or status is Status.OPTIMAL
+        wants_cert = has_cert or status in (Status.OPTIMAL, Status.OPTIMAL_INACCURATE)
         if self._pm is not None:
             self._postsolve(status, wants_cert)
         if status in (Status.INFEASIBLE, Status.UNBOUNDED):

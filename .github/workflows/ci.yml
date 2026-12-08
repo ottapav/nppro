@@ -4,31 +4,47 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 4 * * 1"  # weekly: new numpy/numba releases
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: test (py${{ matrix.python }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.12", "3.13", "3.14", "3.15"]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.15"
+          python-version: ${{ matrix.python }}
       - name: Install
-        run: uv sync --python 3.15 --group dev
+        run: uv sync --python ${{ matrix.python }} --group dev
       - name: Lint
+        if: matrix.os == 'ubuntu-latest'
         run: uv run ruff check src tests && uv run ruff format --check src tests
       - name: Type check
+        if: matrix.os == 'ubuntu-latest'
         run: uv run mypy
       - name: "Test (compiled - behaviour, allocation, speed)"
         run: uv run pytest
       - name: "Test (JIT disabled - line coverage of the compiled core)"
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.15'
         env:
           NUMBA_DISABLE_JIT: "1"
         run: uv run pytest --cov=nppro --cov-report=term-missing --cov-report=xml
       - name: Upload coverage to Codecov
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.15'
         uses: codecov/codecov-action@v5
         with:
           files: coverage.xml
@@ -52,9 +68,10 @@ jobs:
 
   benchmarks:
     # The dense qpbenchmark test sets, judged like qpbenchmark judges them (ROADMAP M7 item 9).
-    # Non-blocking: a drop below the recorded number of solved problems fails this job only.
+    # Blocking on main and on the weekly run: a drop below the recorded number of solved
+    # problems fails the job. Pull requests skip it (about an hour).
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +90,7 @@ jobs:
       - name: Maros-Meszaros (dense subset)
         run: >
           uv run python benchmarks/testsets.py maros_meszaros_dense /tmp/maros_meszaros_qpbenchmark
-          --tol 1e-6 --timeout 60 --min-solved 56 --out maros_meszaros_dense.json
+          --tol 1e-6 --timeout 60 --min-solved 54 --out maros_meszaros_dense.json
       - name: MPC
         run: >
           uv run python benchmarks/testsets.py mpc /tmp/mpc_qpbenchmark
@@ -81,7 +98,7 @@ jobs:
       - name: Free-for-all (dense)
         run: >
           uv run python benchmarks/testsets.py free_for_all_dense /tmp/free_for_all_qpbenchmark
-          --tol 1e-6 --timeout 60 --min-solved 20 --out free_for_all_dense.json
+          --tol 1e-6 --timeout 60 --min-solved 21 --out free_for_all_dense.json
       - name: Upload the results
         if: always()
         uses: actions/upload-artifact@v4

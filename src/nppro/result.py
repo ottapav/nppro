@@ -16,7 +16,14 @@ class Status(enum.Enum):
     """Outcome of a solve."""
 
     OPTIMAL = "optimal"
-    """A KKT point was found within tolerances."""
+    """A KKT point was found, and its residuals, measured on the problem as given (unscaled),
+    are within the tolerances of :class:`~nppro.Options`."""
+    OPTIMAL_INACCURATE = "optimal (inaccurate)"
+    """The solver stopped at a KKT point but, after the refinement, the unscaled stationarity
+    residual or duality gap still misses the tolerance: the tolerance is below what the
+    rounding errors of this problem allow. ``Result.x`` is the best point found and is usually
+    far more accurate than a failure; ``Result.message`` names the limiting term and the
+    residuals say by how much it misses."""
     INFEASIBLE = "infeasible"
     """The constraints admit no point."""
     UNBOUNDED = "unbounded"
@@ -26,7 +33,11 @@ class Status(enum.Enum):
     TIME_LIMIT = "time limit reached"
     """``Options.time_limit`` was hit; ``Result.x`` is the last feasible iterate."""
     NUMERICAL_ERROR = "numerical error"
-    """The linear algebra broke down; ``Result.x`` is the last good iterate."""
+    """The linear algebra broke down, or the run cycled (the working set and the iterate
+    repeated exactly); ``Result.x`` is the last good iterate and ``Result.message`` says which."""
+    INTERRUPTED = "interrupted"
+    """The solve was stopped by Ctrl-C (SIGINT) in the main thread; ``Result.x`` is the last
+    feasible iterate. The interrupt is consumed: the process is not interrupted again."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -124,7 +135,11 @@ class Result:
 
     @property
     def ok(self) -> bool:
-        """``True`` if the solve finished with :attr:`Status.OPTIMAL`."""
+        """``True`` if the solve finished with :attr:`Status.OPTIMAL` (within the tolerances).
+
+        :attr:`Status.OPTIMAL_INACCURATE` is not ``ok``: check ``primal_residual``,
+        ``dual_residual`` and ``duality_gap`` and decide whether that accuracy suffices.
+        """
         return self.status is Status.OPTIMAL
 
     def __repr__(self) -> str:
