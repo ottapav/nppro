@@ -15,9 +15,12 @@ A violation of such a sign is the chopped residual ``β``.
 
 from __future__ import annotations
 
+import numpy as np
+
 from nppro._core._jit import jit
 from nppro._core.kernels import gemv, machine_eps, rounding_gamma
 from nppro._core.workspace import (
+    DEPENDENT,
     FIXED,
     FREE,
     LOWER,
@@ -255,13 +258,18 @@ def release_one(w: Workspace, n1: int, tol: float, lowest: bool) -> int:
 
 @jit
 def _moves(code: int) -> bool:
-    """Rows whose value changes along a step: the inactive ones.
+    """Rows not in the factor, whose value can change along a step: inactive and ``DEPENDENT``.
 
-    Active rows stay at their bounds, and so do ``DEPENDENT`` ones: they lie in the span
-    of the factor rows, so ``A_j d = 0`` (they are re-tested whenever the face grows,
-    ``face.transition``).
+    A ``DEPENDENT`` row was judged to lie in the span of the factor rows, so ``A_j d`` should
+    vanish. The judgement uses a conditioning floor (``kernels.dependent_tol2``) that near a
+    badly conditioned face can catch independent rows, so ``y`` of these rows is tracked and
+    the ratio test watches them like inactive rows (same rounding bound, same Harris
+    relaxation). A truly dependent row never reaches its relaxed bound; one that blocks a
+    step has proven, by travelling ``tol`` beyond its bound, that it is independent of the
+    face, and joins the factor under the linear rounding floor (``kernels.evidenced_tol2``,
+    :func:`activate_rows`).
     """
-    return code == FREE
+    return code in (FREE, DEPENDENT)
 
 
 PERTURB: float = 100.0  # size of the bound perturbation, in units of tol·max(1, |bound|)
@@ -375,6 +383,38 @@ def row_activity(w: Workspace, n: int) -> None:
 
 
 @jit
+def trace_rows(w: Workspace, n: int, it: int) -> None:
+    """Diagnostics for ``NPPRO_TRACE=1`` only: exact row activities by working-set class.
+
+    Prints one ``ROWS`` line when a row violates its bounds by more than 1e-6 (relative): per
+    class (inactive, active in the factor, ``DEPENDENT``) the largest violation and its row, and
+    the largest drift of the tracked ``y`` from ``A x``.
+    """
+    n1 = n
+    worst = np.zeros(3)
+    arg = np.full(3, -1)
+    drift = 0.0
+    for j in range(w.A.shape[0]):
+        s = 0.0
+        for i in range(n):
+            s += w.A[j, i] * w.x[i]
+        drift = max(drift, abs(s - w.y[j]) / max(1.0, abs(s)))
+        v = 0.0
+        if s < w.lbA[j]:
+            v = (w.lbA[j] - s) / max(1.0, abs(w.lbA[j]))
+        elif s > w.ubA[j]:
+            v = (s - w.ubA[j]) / max(1.0, abs(w.ubA[j]))
+        c = w.ws[n1 + j]
+        k = 2 if c == DEPENDENT else (1 if w.rpos[j] >= 0 else 0)
+        if v > worst[k]:
+            worst[k] = v
+            arg[k] = j
+    if worst.max() > 1e-6:
+        print("ROWS", it, "inactive", worst[0], arg[0], "factor", worst[1], arg[1],
+              "dependent", worst[2], arg[2], "drift", drift)  # fmt: skip
+
+
+@jit
 def row_violation(w: Workspace, n: int) -> float:
     """Largest violation of ``lbA ≤ A x ≤ ubA`` beyond rounding, relative to the bound.
 
@@ -439,7 +479,7 @@ def max_step_box(w: Workspace, lowest: bool) -> tuple[float, int]:
 
 @jit
 def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple[float, int]:
-    """Harris ratio test over the inactive affine rows.
+    """Harris ratio test over the affine rows not in the factor (inactive and ``DEPENDENT``).
 
     Computes ``dy = A d`` for every inactive row into ``w.dy``. A row moves only if
     ``|dy|`` exceeds ``noise`` times the size of its terms (``face.noise_level``);
@@ -457,8 +497,8 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
     alpha_max = INF
     for j in range(w.A.shape[0]):
         w.dy[j] = 0.0
-        if not _moves(w.ws[n1 + j]):
-            continue
+        if not _moves(w.ws[n1 + j]) or w.moved[j] < 0:
+            continue  # w.moved < 0: blocked, then measured dependent on this face (zero pivot)
         s = 0.0
         sabs = 0.0
         for r in range(nF):
@@ -507,7 +547,7 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
 
 @jit
 def step_rows(w: Workspace, step: float) -> None:
-    """Advance ``y`` of the inactive rows along the step just taken (``y += step·dy``)."""
+    """Advance ``y`` of the rows not in the factor along the step (``y += step·dy``)."""
     n1 = w.W.shape[0]
     for j in range(w.A.shape[0]):
         if _moves(w.ws[n1 + j]):
@@ -521,7 +561,9 @@ def activate_rows(w: Workspace, arg: int, tol: float, single: bool) -> int:
     Row ``arg`` is always activated; any other inactive row that moved toward
     a bound and ended within ``tol·max(1, |bound|)`` of it (or beyond it, by
     the Harris relaxation) is activated too, unless ``single`` (Bland's rule
-    activates exactly one). ``y`` is snapped to the bound and equalities
+    activates exactly one). A ``DEPENDENT`` row is activated only as the blocking
+    row ``arg``: that is the evidence that it is independent of the face, recorded in
+    ``w.moved`` (:func:`_moves`). ``y`` is snapped to the bound and equalities
     (``lbA == ubA``) become ``FIXED``. Returns the number activated.
     """
     n1 = w.W.shape[0]
@@ -536,7 +578,8 @@ def activate_rows(w: Workspace, arg: int, tol: float, single: bool) -> int:
         hi = w.ubA[j]
         code = 0
         bound = 0.0
-        tie = not single
+        dependent = w.ws[n1 + j] == DEPENDENT
+        tie = not single and not dependent
         if s < 0.0 and lo > -INF and (j == arg or (tie and w.y[j] - lo <= tol * max(1.0, abs(lo)))):
             code = LOWER
             bound = lo
@@ -546,6 +589,8 @@ def activate_rows(w: Workspace, arg: int, tol: float, single: bool) -> int:
             code = UPPER
             bound = hi
         if code != 0:
+            if dependent:
+                w.moved[j] = 1
             w.y[j] = bound
             w.ws[n1 + j] = FIXED if lo == hi else code
             count += 1
