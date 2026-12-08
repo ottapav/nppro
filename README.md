@@ -8,28 +8,42 @@
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
 [![Typed: mypy strict](https://img.shields.io/badge/typed-mypy%20strict-2a6db2.svg)](https://mypy-lang.org/)
 
-Python implementation of **NPPro** (Newton Projection with Proportioning), an
-active-set solver for convex quadratic and linear programs with box and
-affine constraints:
+NPPro (Newton Projection with Proportioning) is an active-set solver for convex quadratic
+and linear programs with box and affine constraints:
 
 ```
-minimize    ½ xᵀ H x + fᵀ x
+minimize    ½ xᵀ H x + fᵀ x          H symmetric positive semidefinite (H = 0: an LP)
 subject to  lb  ≤ x  ≤ ub
-            lbA ≤ A x ≤ ubA
+            lbA ≤ A x ≤ ubA          equalities: lbA = ubA
 ```
 
-The method follows
+This package is a Python implementation of the method of
 P. Otta, O. Šantin and V. Havlena, *NPPro: a Newton projection with proportioning solver for
-quadratic programming with affine constraints*, Optimization Methods and Software 40(3), 525–556 (2025),
-[doi:10.1080/10556788.2024.2436180](https://doi.org/10.1080/10556788.2024.2436180).
+quadratic programming with affine constraints*, Optimization Methods and Software 40(3),
+525–556 (2025), [doi:10.1080/10556788.2024.2436180](https://doi.org/10.1080/10556788.2024.2436180).
+It is written for the setting where active-set methods excel: small and medium dense problems
+solved many times with changing data, as in model predictive control (MPC). Each solve
+returns an exact vertex-type solution with its multipliers, or a certified reason why there is none.
 
-**Status:** alpha (0.1). Dense convex QP (positive definite or semidefinite `H`) and LP with box and
-affine constraints, from any start (a Phase I LP, run by the same engine, finds a feasible point).
-`Solver` keeps one static workspace for repeated solves (`update`, warm start, known
-`memory_footprint`); `presolve` reduces the structure of `A` once; `INFEASIBLE` and `UNBOUNDED` come
-with certificates that `certificate_residuals` checks independently. Sparse storage is not
-supported yet (sparse input is converted to dense, see the [user guide](docs/user-guide.md)).
-The roadmap is in [ROADMAP.md](ROADMAP.md), the changes in [CHANGELOG.md](CHANGELOG.md).
+**Status:** alpha (0.1.1). Dense data; sparse input is accepted but converted to dense.
+
+## Contents
+
+- [Quick start](#quick-start)
+- [The method](#the-method)
+- [The implementation](#the-implementation)
+- [Reliability and benchmarks](#reliability-and-benchmarks)
+- [Using the solver](#using-the-solver)
+- [Package layout](#package-layout)
+- [Development](#development), [citing](#citing), [license](#license)
+
+## Quick start
+
+```bash
+pip install nppro
+```
+
+Python 3.12 or newer on Linux, macOS or Windows. The only runtime dependencies are numpy and numba.
 
 ```python
 import numpy as np
@@ -40,43 +54,233 @@ r = solve_qp(np.eye(2), [-2.0, -2.0], A=[[1.0, 1.0]], ubA=1.0)
 r.status, r.x, r.lam_A  # OPTIMAL, [0.5, 0.5], [1.5]
 ```
 
-Repeated solves with changing data reuse one workspace and start from the previous solution:
+For repeated solves, a `Solver` keeps one workspace and starts each solve from the previous
+solution:
 
 ```python
 from nppro import Problem, Solver
 
 solver = Solver(Problem(np.eye(2), [-2.0, -2.0], ub=1.0))
-solver.solve().x  # [1.0, 1.0]
-solver.update(ub=[0.5, 2.0]).solve().x  # [0.5, 2.0]
+solver.solve().x                         # [1.0, 1.0]
+solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0]
 ```
 
-The arrays of a `Result` from `Solver.solve()` are read-only views of the solver's buffers and
-stay valid until the next `solve()`; call `Result.copy()` to keep them.
+`solve_lp` takes the same arguments without `H`. The [user guide](docs/user-guide.md) covers
+the options, statuses, warm start, memory, float32, time limits, threads and presolve.
 
-More in the **[user guide](docs/user-guide.md)**: what `OPTIMAL` guarantees, all statuses, warm start
-and `update`, result lifetime, memory, float32, time limits, Ctrl-C, threads, presolve.
+## The method
 
-## Installation
+NPPro is a primal active-set method. It keeps a feasible iterate `x` and a **working set**:
+the constraints currently held at a bound. Fixing those constraints defines a **face** of
+the feasible set. On it, the variables that are not at a bound are *free*, and the active
+affine rows restrict how they can move. Each iteration does exactly one of three things.
 
-```bash
-pip install nppro                                   # from PyPI
-pip install git+https://github.com/ottapav/nppro    # latest development version
+1. **Newton step on the face.** The direction `d` minimizes the objective on the face
+   from `x`, so it solves the equality-constrained QP of the face. The step runs to the
+   face minimizer (step length 1) or stops at the first constraint it would cross, the
+   *breakpoint*. That constraint joins the working set. A run of blocked steps is the
+   projected line search of the method. The next direction is the Newton direction of the
+   new face, that is, the projection of the remaining step in the metric of `H`.
+2. **Proportioning release.** The face solve also gives the multipliers `λ`. Two residuals
+   compare progress on the face with progress from leaving it:
+   - the *free residual* `φ`, the gradient left on the free variables;
+   - the *chopped residual* `β`, the multipliers with the wrong sign, which mark the
+     constraints that block descent.
+
+   When `β` dominates (`Γ‖φ‖ < ‖β‖`, tested separately for variables and rows), the
+   constraints with wrong-sign multipliers are released together, not one at a time. This
+   is what lets the method change many constraints per iteration where a classical active-set
+   method changes one.
+3. **Exit.** When both `φ` and `β` are below tolerance, the point is a KKT point. Before
+   returning `OPTIMAL`, the solver recomputes the gradient and the row activities exactly
+   and checks stationarity, the duality gap and the constraint violation.
+
+The same loop solves every problem class:
+
+- **Positive definite QP:** one run of the loop.
+- **LP:** the same loop in the identity metric. The direction is projected steepest descent,
+  there is no step cap, and one constraint is released at a time, so the iterates move from
+  vertex to vertex.
+- **Infeasible start:** a Phase I LP finds a feasible point. It runs on the same workspace,
+  with one extra variable `κ` that measures the violation.
+- **Semidefinite QP:** a proximal loop solves a sequence of strictly convex problems
+  `½xᵀ(H + ρI)x + (f − ρx_k)ᵀx`. Only `f` changes between passes, so each pass is a warm
+  start on an unchanged factor.
+
+**Degeneracy.** A degenerate vertex can make the iterates cycle through working sets
+without progress. The solver counts steps that do not lower the objective. After a few of
+them it perturbs the bounds of the inactive constraints by small, distinct, deterministic
+amounts, and it restores the true bounds once it is optimal. If stalls persist, it switches
+to Bland's lowest-index rule. A detector of exact repetition ends a true cycle with
+`NUMERICAL_ERROR` rather than running to the iteration limit.
+
+**Certified failures.** `INFEASIBLE` is returned only with a Farkas vector and `UNBOUNDED`
+only with a recession ray. Both come from work the solver has already done, such as the
+start pass over `A`, the Phase I multipliers and the step that found no breakpoint, and
+both pass an independent check. Rows whose bounds force their variables (implicit equalities)
+are detected in the same start pass and held fixed.
+
+## The implementation
+
+### One factor for every step
+
+Every operation of the method is served by a single factorization of the face. With `F`
+the free variables, `H̄ = H[F,F] + ρI` and `Ā` the active rows restricted to `F`:
+
+```
+W  = [ R | X ]    RᵀR = H̄           (Cholesky of the face Hessian)
+                  RᵀX = Āᵀ          (the active rows in the R-metric)
+R_S               R_SᵀR_S = XᵀX = Ā H̄⁻¹ Āᵀ   (Schur complement of the rows)
 ```
 
-Python 3.12 or newer (Linux, macOS, Windows); numpy and numba are installed with it.
+`R` and `X` share rows, so every row operation on the Hessian factor carries the row factor
+along. One solve with `W` and `R_S` gives the Newton direction `d`, the multipliers `λ`
+and `(Hd)_F`. The gradient is therefore updated without a product with `H`, and the
+multipliers need no separate least-squares problem. Working-set changes are rank-one
+updates:
 
-**First solve.** The computational core is compiled by numba on first use and cached on disk next
-to the installed package: the first solve after an install or upgrade takes about a minute (every
-path compiled: QP, LP, proximal loop, certificates). Move that cost to a build step with
+| Event | Operation | Cost |
+|---|---|---|
+| a variable hits a bound | delete a column of `R`, Givens sweep over `[R \| X]`, downdate `R_S` | O(n_F² + n_F k + k²) |
+| a variable is released | append a row and column to `R` and a row to `X`, update `R_S` | O(n_F² + n_F k + k²) |
+| a row becomes active | border `X` and `R_S`; the pivot decides linear dependence | O(n_F² + n_F k + k²) |
+| a row is released | delete a column of `X` and `R_S`, Givens on `R_S` | O(n_F k + k²) |
+| many changes, or a breakdown | rebuild in place: Cholesky, then the rows in blocks | O(n_F³/3 + n_F² k + n_F k²) |
 
-```python
-import nppro
-nppro.compile()                           # float64; nppro.compile((np.float64, np.float32)) for both
+In the identity metric (LP, Phase I) `R` is the identity and is not stored. The same code
+then maintains the Gram factor of the active rows.
+
+**Linearly dependent rows.** A row whose pivot falls below a threshold set by the
+conditioning of `R_S` stays active but outside the factor. Rows enter the factor in one
+canonical order: rows already in the factor keep their place, and new rows are chosen
+rank-revealing, largest relative pivot first. An updated factor and a rebuilt one therefore
+choose the same rows. A row judged dependent that the direction nevertheless
+moves is checked against its combination of the factor rows. If the motion is its own,
+the row joins the factor.
+
+### One engine, one family of constraints
+
+A single compiled routine, `engine.iterate`, runs the QP, the LP, Phase I and every proximal
+pass. The only difference between them is the metric, `H + ρI` or the identity, and the
+step cap and release size follow from it. There are no mode flags or strategy classes.
+
+Variables and affine rows share one index `k` (`k < n'` is a variable, `k = n' + j` is row
+`j`). Each constraint has a value `[x | Ax]`, two bounds, a rate of change `[d | Ad]`, a
+multiplier and an `int8` working-set code. One ratio test (Harris-relaxed for rows, exact
+for the box), one activation, one release and one bound perturbation serve both families.
+
+### Static memory, compiled core
+
+- **One workspace.** All arrays are views of three buffers (float, int32, int8) allocated
+  once by `Solver`. Their size is known before setup (`Solver.estimate_footprint`; the
+  workspace for n = m = 1000 is 33 MB in float64, 16 MB in float32), and `solve()` allocates
+  no arrays. A test counts
+  runtime allocations inside a compiled loop of every face operation.
+- **Compiled core, thin Python shell.** Everything under `nppro._core` is a plain numba
+  function over arrays. The Python classes own the arrays and make one compiled call per
+  solve, so there is no per-iteration Python overhead. With `NUMBA_DISABLE_JIT=1` the same
+  code runs as plain Python for debugging and coverage. float64 and float32 each compile once.
+- **Warm start.** `update()` overwrites `f`, the bounds or the row bounds in place and keeps
+  `H`, `A` and the final face factor. The next solve moves the factor to the new working set
+  with a few updates instead of a factorization, which is the typical MPC step.
+
+### Numerical safeguards
+
+- **Exact scaling.** Ruiz equilibration of the KKT matrix uses powers of two, so scaling and
+  unscaling introduce no rounding. Results and tolerances refer to the unscaled problem.
+- **Verified exit.** The gradient and the row activities are recomputed exactly before
+  `OPTIMAL`, the active rows are restored onto their bounds, and the constraint violation is
+  checked. A result whose residuals still miss the tolerance is refined from its own point
+  and working set. One that cannot reach the tolerance is reported as `OPTIMAL_INACCURATE`.
+- **No exceptions on numerical trouble.** A breakdown restarts the solve once from the last
+  iterate with a larger proximal weight. If that fails, the solver returns
+  `NUMERICAL_ERROR` with the last good iterate. Invalid input raises `ValueError`.
+
+### Presolve
+
+`nppro.presolve()` is an explicit, separate step. It analyses the structure of `A` once:
+empty and singleton rows, row normalization, parallel rows with merged bounds, and early
+infeasibility. The `PresolvedProblem` can be saved and shipped. The solver applies only an
+O(n + m), allocation-free data map at each solve, and returns `x`, multipliers and
+certificates in the original variables.
+
+### Pipeline
+
+```
+presolve()   once, optional   structure of A             → PresolvedProblem
+Solver(...)  setup            workspace, compiled kernels, data map
+solve()      every call       map data → start pass (certificates, forcing rows)
+                              → Phase I if x is infeasible → proximal loop of engine.iterate
+                              → exact verification, refinement → map back
 ```
 
-Later processes load the cache in well under a second. A read-only installation (a container
-layer, a system site-packages) needs `nppro.compile()` at build time, or `NUMBA_CACHE_DIR` pointing
-to a writable directory.
+## Reliability and benchmarks
+
+Results on the dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpbenchmark),
+judged by the benchmark's own absolute primal, dual and gap measures (0.1.1):
+
+| Test set | Problems | Solved at 1e-6 | Solved at 1e-9 |
+|---|---|---|---|
+| Maros–Mészáros (dense subset) | 62 | 60 | 32 |
+| MPC | 64 | 64 | 60 |
+| Free-for-all (dense) | 22 | 21 | 16 |
+
+On the MPC set the geometric mean time of a solve, setup included, is about 1 ms. The
+unsolved problems and the open work are listed in the [roadmap](ROADMAP.md).
+
+The test suite checks every `OPTIMAL` result against an independent KKT oracle and every
+certificate with `certificate_residuals`. It also checks the factor updates operation by
+operation against a dense reference factor, generates random problems and operation
+sequences with Hypothesis, and covers float32 as well as float64. CI runs the suite on
+Linux, macOS and Windows for Python 3.12 to 3.15, with `ruff` and `mypy --strict`. A
+benchmark job fails the build if fewer than 58 Maros–Mészáros, 64 MPC or 21 free-for-all
+problems are solved.
+
+## Using the solver
+
+| `Status` | Meaning |
+|---|---|
+| `OPTIMAL` | KKT point within `tol_primal`, `tol_dual`, `tol_rel`, measured on the problem as given |
+| `OPTIMAL_INACCURATE` | KKT point whose residuals miss the tolerance after refinement (below what rounding allows) |
+| `INFEASIBLE` | no feasible point; `Result.certificate` is a Farkas vector |
+| `UNBOUNDED` | the objective decreases along the ray in `Result.certificate` |
+| `MAX_ITER`, `TIME_LIMIT`, `INTERRUPTED` | stopped early; `x` is the last feasible iterate |
+| `NUMERICAL_ERROR` | breakdown or cycling after one restart; `message` says which |
+
+- **Multipliers** follow `Hx + f + lam_x + Aᵀlam_A = 0`: positive at an upper bound and
+  negative at a lower bound.
+- **Tolerances** default to 1e-9 in float64 and 1e-4 in float32. `tol_rel=0` gives the
+  absolute measures used by benchmarks.
+- **Result arrays** from `Solver.solve()` are read-only views of the workspace, valid until
+  the next solve. `Result.copy()` keeps them; the one-shot functions return copies.
+- **First solve.** The core is compiled on first use and cached on disk next to the
+  package, which takes about a minute after an install or upgrade. Later processes load the
+  cache in well under a second. Call `nppro.compile()` at build time to move that cost, and
+  set `NUMBA_CACHE_DIR` for a read-only installation.
+- **Threads.** A `Solver` is not thread-safe, but the compiled core releases the GIL, so
+  independent solvers run in parallel threads.
+
+## Package layout
+
+```
+src/nppro/
+  api.py            Solver, solve_qp, solve_lp: setup, data map, refinement, results
+  problem.py, options.py, result.py, presolve.py, kkt.py, certificates.py, testing.py
+  _core/
+    workspace.py    the static workspace and its footprint
+    kernels.py      in-place numba kernels: triangular solves, Givens, Cholesky up/downdates
+    face.py         the face factor and its update operations
+    rules.py        ratio test, activation, release, residuals, bound perturbation
+    engine.py       the active-set loop shared by QP, LP and Phase I
+    start.py        start pass, Phase I setup
+    prox.py         proximal loop for semidefinite H
+    certificate.py  Farkas and ray certificates, implicit equalities
+    scaling.py      exact Ruiz scaling
+    reference.py    dense reference factor (test oracle)
+```
+
+The design and its rationale are in [ROADMAP.md](ROADMAP.md), the changes in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Development
 
@@ -88,9 +292,13 @@ uv pip install --python .venv -e . --group dev
 .venv/bin/mypy
 ```
 
+`NPPRO_CHECK=1` compiles invariant checks into the engine, `NPPRO_TRACE=1` logs every
+iteration, and `NPPRO_PROFILE=1` times the parts of the engine. Each of them turns the
+on-disk cache off.
+
 ## Citing
 
-See [CITATION.cff](CITATION.cff) (GitHub: *Cite this repository*).
+See [CITATION.cff](CITATION.cff), or *Cite this repository* on GitHub.
 
 ## License
 
