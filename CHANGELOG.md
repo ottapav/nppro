@@ -5,6 +5,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed
+- `Problem` accepts a Hessian that is symmetric up to a relative 1e-6 (was 1e-10) and uses its
+  symmetric part, as other solvers do with data that went through a file or a product.
+
 ## [0.1.1] - 2026-12-08
 
 ### Changed

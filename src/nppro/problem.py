@@ -20,7 +20,7 @@ from nppro._typing import DType, FloatArray
 
 __all__ = ["Problem", "SparseInputWarning"]
 
-_SYMMETRY_RTOL = 1e-10
+_SYMMETRY_RTOL = 1e-6
 
 
 class Problem:
@@ -46,8 +46,8 @@ class Problem:
     ------
     ValueError
         If shapes are inconsistent, data contain NaN, ``H``/``f``/``A`` contain
-        infinite values, ``H`` is not symmetric, a lower bound is ``+inf`` or
-        an upper bound is ``-inf``.
+        infinite values, ``H`` is not symmetric (up to a relative 1e-6; the symmetric part
+        is used), a lower bound is ``+inf`` or an upper bound is ``-inf``.
 
     Notes
     -----
@@ -106,8 +106,11 @@ class Problem:
                 raise ValueError(f"H must have shape ({n}, {n}), got {H_arr.shape}")
             _require_finite(H_arr, "H")
             scale = max(1.0, float(np.max(np.abs(H_arr), initial=0.0)))
-            if float(np.max(np.abs(H_arr - H_arr.T), initial=0.0)) > _SYMMETRY_RTOL * scale:
+            asym = float(np.max(np.abs(H_arr - H_arr.T), initial=0.0))
+            if asym > _SYMMETRY_RTOL * scale:
                 raise ValueError("H must be symmetric")
+            if asym > 0.0:
+                H_arr = (H_arr + H_arr.T) / 2  # rounding-level asymmetry: use the symmetric part
             if not np.any(H_arr):
                 H_arr = None  # an all-zero Hessian is an LP
 
@@ -220,7 +223,8 @@ def _bound(
         arr = np.full(size, arr.item(), dtype=dtype)
     if arr.shape != (size,):
         raise ValueError(f"{name} must have shape ({size},) or be a scalar, got {arr.shape}")
-    # A lower bound of +inf (or upper bound of -inf) is meaningless rather than infeasible.
+    # A lower bound of +inf (or upper bound of -inf) is meaningless rather than infeasible; the
+    # solver does not handle it (it would report OPTIMAL), so it is rejected here.
     bad = np.inf if default < 0 else -np.inf
     if np.any(arr == bad):
         raise ValueError(f"{name} must not contain {bad}")

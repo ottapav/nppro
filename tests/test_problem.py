@@ -70,6 +70,7 @@ def test_objective() -> None:
     [
         ({"H": np.ones((2, 3)), "f": [1.0, 1.0]}, "H must have shape"),
         ({"H": [[1.0, 2.0], [0.0, 1.0]], "f": [1.0, 1.0]}, "symmetric"),
+        ({"H": [[1.0, 1e-3], [0.0, 1.0]], "f": [1.0, 1.0]}, "symmetric"),
         ({"H": None, "f": [1.0, np.nan]}, "NaN"),
         ({"H": None, "f": [1.0, np.inf]}, "infinite"),
         ({"H": None, "f": [[1.0]]}, "1-D"),
@@ -84,6 +85,15 @@ def test_objective() -> None:
 def test_invalid_input_raises(kwargs: dict[str, object], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         Problem(**kwargs)  # type: ignore[arg-type]
+
+
+def test_rounding_level_asymmetry_uses_the_symmetric_part() -> None:
+    H = np.array([[2.0, 1.0 + 1e-8], [1.0, 2.0]])
+    p = Problem(H, [0.0, 0.0])
+    assert p.H is not None
+    np.testing.assert_array_equal(p.H, p.H.T)
+    assert p.H[0, 1] == pytest.approx(1.0 + 5e-9)
+    assert Problem(np.eye(2), [0.0, 0.0]).H is not None  # a symmetric H is stored as given
 
 
 def test_inverted_bounds_are_accepted_as_infeasible() -> None:
