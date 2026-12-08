@@ -19,6 +19,9 @@ TRACE: bool = os.environ.get("NPPRO_TRACE", "0") == "1"
 # timer_stop): the time and the number of calls of each part add up in Workspace.prof.
 # Cache off, as above.
 PROFILE: bool = os.environ.get("NPPRO_PROFILE", "0") == "1"
+# NPPRO_CHECK=1 compiles the working-set invariant checks in (invariants.check, every
+# iteration; diagnostics only). Cache off, as above.
+CHECK: bool = os.environ.get("NPPRO_CHECK", "0") == "1"
 
 
 def _drop_stale_cache() -> None:
@@ -61,12 +64,12 @@ def jit[F: Callable[..., Any]](fn: F) -> F:
     ``nogil=True``: compiled code does not hold the GIL, so solvers in different threads
     run in parallel (a :class:`~nppro.Solver` itself is not thread-safe).
     """
-    return cast("F", numba.njit(cache=not (TRACE or PROFILE), nogil=True)(fn))
+    return cast("F", numba.njit(cache=not (TRACE or PROFILE or CHECK), nogil=True)(fn))
 
 
 # Not ``jit``: an object-mode block under ``nogil=True`` makes numba warn. The callers hold no
 # GIL; this call takes it for the moment the clock is read (and a pending signal handler runs).
-@numba.njit(cache=not (TRACE or PROFILE))
+@numba.njit(cache=not (TRACE or PROFILE or CHECK))
 def clock() -> float:
     """``time.perf_counter()`` from compiled code (object mode: about 0.3 µs a call)."""
     with numba.objmode(t="float64"):

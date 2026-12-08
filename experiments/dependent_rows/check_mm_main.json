@@ -1,0 +1,668 @@
+{
+ "CVXQP1_S": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 7,
+   "first": 7,
+   "worst": 16340705.659737473,
+   "arg": 44
+  },
+  "dependent_rows": {
+   "iters": 8,
+   "first": 7,
+   "worst": 18781578.82752725,
+   "arg": 44
+  },
+  "active_rows": {
+   "iters": 6,
+   "first": 8,
+   "worst": 4570902.540144435,
+   "arg": 40
+  }
+ },
+ "CVXQP2_S": {
+  "status": "OPTIMAL"
+ },
+ "CVXQP3_S": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 57,
+   "first": 71,
+   "worst": 26980248.42819743,
+   "arg": 66
+  },
+  "dependent_rows": {
+   "iters": 132,
+   "first": 71,
+   "worst": 26762984.197516695,
+   "arg": 66
+  },
+  "active_rows": {
+   "iters": 197,
+   "first": 72,
+   "worst": 26271438.63628234,
+   "arg": 66
+  }
+ },
+ "DPKLO1": {
+  "status": "OPTIMAL"
+ },
+ "DUAL1": {
+  "status": "OPTIMAL"
+ },
+ "DUAL2": {
+  "status": "OPTIMAL"
+ },
+ "DUAL3": {
+  "status": "OPTIMAL"
+ },
+ "DUAL4": {
+  "status": "OPTIMAL"
+ },
+ "DUALC1": {
+  "status": "OPTIMAL"
+ },
+ "DUALC2": {
+  "status": "OPTIMAL"
+ },
+ "DUALC5": {
+  "status": "OPTIMAL"
+ },
+ "DUALC8": {
+  "status": "OPTIMAL"
+ },
+ "GENHS28": {
+  "status": "OPTIMAL"
+ },
+ "HS118": {
+  "status": "OPTIMAL"
+ },
+ "HS21": {
+  "status": "OPTIMAL"
+ },
+ "HS268": {
+  "status": "OPTIMAL"
+ },
+ "HS35": {
+  "status": "OPTIMAL"
+ },
+ "HS35MOD": {
+  "status": "OPTIMAL"
+ },
+ "HS51": {
+  "status": "OPTIMAL"
+ },
+ "HS52": {
+  "status": "OPTIMAL"
+ },
+ "HS53": {
+  "status": "OPTIMAL"
+ },
+ "HS76": {
+  "status": "OPTIMAL"
+ },
+ "LOTSCHD": {
+  "status": "OPTIMAL"
+ },
+ "PRIMAL1": {
+  "status": "OPTIMAL"
+ },
+ "PRIMAL2": {
+  "status": "OPTIMAL"
+ },
+ "PRIMAL3": {
+  "status": "OPTIMAL"
+ },
+ "PRIMALC1": {
+  "status": "OPTIMAL"
+ },
+ "PRIMALC2": {
+  "status": "OPTIMAL"
+ },
+ "PRIMALC5": {
+  "status": "OPTIMAL"
+ },
+ "PRIMALC8": {
+  "status": "OPTIMAL"
+ },
+ "QADLITTL": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 91,
+   "first": 9,
+   "worst": 1126943773.939942,
+   "arg": 35
+  },
+  "dependent_rows": {
+   "iters": 88,
+   "first": 9,
+   "worst": 33939970140.149845,
+   "arg": 52
+  },
+  "active_rows": {
+   "iters": 56,
+   "first": 48,
+   "worst": 9970511162.111107,
+   "arg": 52
+  },
+  "inactive_rows": {
+   "iters": 38,
+   "first": 49,
+   "worst": 4083253283.298347,
+   "arg": 35
+  }
+ },
+ "QAFIRO": {
+  "status": "OPTIMAL"
+ },
+ "QBANDM": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 1080,
+   "first": 10,
+   "worst": 674725446.6826184,
+   "arg": 301
+  },
+  "dependent_rows": {
+   "iters": 1085,
+   "first": 10,
+   "worst": 687514306.8932519,
+   "arg": 111
+  },
+  "active_rows": {
+   "iters": 738,
+   "first": 337,
+   "worst": 3485027012.306993,
+   "arg": 52
+  }
+ },
+ "QBEACONF": {
+  "status": "OPTIMAL"
+ },
+ "QBORE3D": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 2,
+   "first": 178,
+   "worst": 198.02077009444085,
+   "arg": 25
+  },
+  "active_rows": {
+   "iters": 2,
+   "first": 178,
+   "worst": 198.02077009444085,
+   "arg": 25
+  }
+ },
+ "QBRANDY": {
+  "status": "NUMERICAL_ERROR",
+  "y_drift": {
+   "iters": 2719,
+   "first": 11,
+   "worst": 1185403944.7231455,
+   "arg": 204
+  },
+  "dependent_rows": {
+   "iters": 2730,
+   "first": 11,
+   "worst": 7237592276.915851,
+   "arg": 201
+  },
+  "active_rows": {
+   "iters": 2036,
+   "first": 698,
+   "worst": 32194379331.077675,
+   "arg": 178
+  },
+  "inactive_rows": {
+   "iters": 458,
+   "first": 2093,
+   "worst": 2295432412.9605412,
+   "arg": 7
+  }
+ },
+ "QCAPRI": {
+  "status": "NUMERICAL_ERROR",
+  "y_drift": {
+   "iters": 2246,
+   "first": 1680,
+   "worst": 5558724185.601203,
+   "arg": 84
+  },
+  "active_rows": {
+   "iters": 2211,
+   "first": 1680,
+   "worst": 12702964248.870138,
+   "arg": 233
+  },
+  "dependent_rows": {
+   "iters": 1065,
+   "first": 1842,
+   "worst": 3226701017.190317,
+   "arg": 30
+  },
+  "inactive_rows": {
+   "iters": 769,
+   "first": 1885,
+   "worst": 3226701017.190701,
+   "arg": 30
+  }
+ },
+ "QE226": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 859,
+   "first": 93,
+   "worst": 199121190.36041442,
+   "arg": 221
+  },
+  "dependent_rows": {
+   "iters": 305,
+   "first": 93,
+   "worst": 248628366.69385967,
+   "arg": 221
+  },
+  "active_rows": {
+   "iters": 872,
+   "first": 95,
+   "worst": 2374963566.971077,
+   "arg": 215
+  },
+  "inactive_rows": {
+   "iters": 159,
+   "first": 162,
+   "worst": 139848678.95858276,
+   "arg": 50
+  }
+ },
+ "QFORPLAN": {
+  "status": "NUMERICAL_ERROR",
+  "y_drift": {
+   "iters": 293,
+   "first": 309,
+   "worst": 1265172220.8348858,
+   "arg": 8
+  },
+  "dependent_rows": {
+   "iters": 83,
+   "first": 309,
+   "worst": 527036317679.3487,
+   "arg": 160
+  },
+  "active_rows": {
+   "iters": 273,
+   "first": 310,
+   "worst": 886397983921.8295,
+   "arg": 24
+  },
+  "inactive_rows": {
+   "iters": 42,
+   "first": 268,
+   "worst": 406687338996.99036,
+   "arg": 20
+  }
+ },
+ "QGROW15": {
+  "status": "OPTIMAL_INACCURATE",
+  "y_drift": {
+   "iters": 1859,
+   "first": 29,
+   "worst": 999999999.9999999,
+   "arg": 20
+  },
+  "dependent_rows": {
+   "iters": 732,
+   "first": 29,
+   "worst": 7542249126436047.0,
+   "arg": 119
+  },
+  "active_rows": {
+   "iters": 1800,
+   "first": 45,
+   "worst": 4.41785340308043e+16,
+   "arg": 100
+  }
+ },
+ "QGROW7": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 551,
+   "first": 16,
+   "worst": 999999999.9999999,
+   "arg": 41
+  },
+  "dependent_rows": {
+   "iters": 272,
+   "first": 16,
+   "worst": 1000000000000000.0,
+   "arg": 62
+  },
+  "active_rows": {
+   "iters": 497,
+   "first": 17,
+   "worst": 1000000000000000.0,
+   "arg": 22
+  }
+ },
+ "QISRAEL": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 236,
+   "first": 114,
+   "worst": 904.6145176550002,
+   "arg": 138
+  },
+  "active_rows": {
+   "iters": 110,
+   "first": 120,
+   "worst": 6.276567675322919,
+   "arg": 139
+  },
+  "inactive_rows": {
+   "iters": 2,
+   "first": 164,
+   "worst": 6.276567120211407,
+   "arg": 139
+  }
+ },
+ "QPCBLEND": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 2,
+   "first": 682,
+   "worst": 258.86171337464316,
+   "arg": 63
+  },
+  "active_rows": {
+   "iters": 2,
+   "first": 682,
+   "worst": 258.86171337464316,
+   "arg": 63
+  },
+  "dependent_rows": {
+   "iters": 1,
+   "first": 682,
+   "worst": 32.16902006628758,
+   "arg": 52
+  }
+ },
+ "QPCBOEI1": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 169,
+   "first": 12,
+   "worst": 1367769.6936881256,
+   "arg": 391
+  },
+  "dependent_rows": {
+   "iters": 2,
+   "first": 12,
+   "worst": 1367769.6936879728,
+   "arg": 391
+  },
+  "active_rows": {
+   "iters": 91,
+   "first": 13,
+   "worst": 1367769.6936879728,
+   "arg": 391
+  },
+  "inactive_rows": {
+   "iters": 2,
+   "first": 29,
+   "worst": 21657.482724535268,
+   "arg": 161
+  }
+ },
+ "QPCBOEI2": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 118,
+   "first": 198,
+   "worst": 320857306.85473955,
+   "arg": 98
+  },
+  "dependent_rows": {
+   "iters": 57,
+   "first": 198,
+   "worst": 320857306.85473955,
+   "arg": 98
+  },
+  "active_rows": {
+   "iters": 115,
+   "first": 201,
+   "worst": 320857306.85473955,
+   "arg": 98
+  }
+ },
+ "QPCSTAIR": {
+  "status": "OPTIMAL"
+ },
+ "QPTEST": {
+  "status": "OPTIMAL"
+ },
+ "QRECIPE": {
+  "status": "OPTIMAL"
+ },
+ "QSC205": {
+  "status": "OPTIMAL"
+ },
+ "QSCAGR25": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 3436,
+   "first": 114,
+   "worst": 1000000000.003912,
+   "arg": 374
+  },
+  "dependent_rows": {
+   "iters": 928,
+   "first": 114,
+   "worst": 1762007943843.5051,
+   "arg": 412
+  },
+  "active_rows": {
+   "iters": 3577,
+   "first": 118,
+   "worst": 2981511920391.8086,
+   "arg": 326
+  },
+  "inactive_rows": {
+   "iters": 2708,
+   "first": 153,
+   "worst": 789471952234.8887,
+   "arg": 96
+  }
+ },
+ "QSCAGR7": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 15,
+   "first": 36,
+   "worst": 216312763.4108975,
+   "arg": 7
+  },
+  "dependent_rows": {
+   "iters": 16,
+   "first": 36,
+   "worst": 276019250.1697145,
+   "arg": 7
+  }
+ },
+ "QSCFXM1": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 8819,
+   "first": 2646,
+   "worst": 176248353182.86572,
+   "arg": 20
+  },
+  "active_rows": {
+   "iters": 8865,
+   "first": 2646,
+   "worst": 10201491609448.137,
+   "arg": 262
+  },
+  "dependent_rows": {
+   "iters": 8314,
+   "first": 2,
+   "worst": 4847803038840.607,
+   "arg": 274
+  },
+  "inactive_rows": {
+   "iters": 8236,
+   "first": 74,
+   "worst": 3111257265993.956,
+   "arg": 21
+  }
+ },
+ "QSCORPIO": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 16,
+   "first": 320,
+   "worst": 14828155.678322045,
+   "arg": 161
+  },
+  "dependent_rows": {
+   "iters": 3,
+   "first": 320,
+   "worst": 14828155.678322101,
+   "arg": 161
+  },
+  "active_rows": {
+   "iters": 13,
+   "first": 323,
+   "worst": 14828155.678322101,
+   "arg": 161
+  },
+  "inactive_rows": {
+   "iters": 1,
+   "first": 336,
+   "worst": 8592100.72608454,
+   "arg": 40
+  }
+ },
+ "QSCSD1": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 1284,
+   "first": 512,
+   "worst": 722.251038032251,
+   "arg": 47
+  },
+  "dependent_rows": {
+   "iters": 153,
+   "first": 512,
+   "worst": 198.5070840539597,
+   "arg": 39
+  },
+  "active_rows": {
+   "iters": 1269,
+   "first": 513,
+   "worst": 722.2510375881618,
+   "arg": 47
+  }
+ },
+ "QSCTAP1": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 3001,
+   "first": 9,
+   "worst": 2604454.711011725,
+   "arg": 299
+  },
+  "dependent_rows": {
+   "iters": 1,
+   "first": 962,
+   "worst": 2611255.607981588,
+   "arg": 299
+  },
+  "active_rows": {
+   "iters": 2048,
+   "first": 963,
+   "worst": 2611255.607981588,
+   "arg": 299
+  }
+ },
+ "QSHARE1B": {
+  "status": "OPTIMAL_INACCURATE",
+  "y_drift": {
+   "iters": 1,
+   "first": 238,
+   "worst": 44302.57936754115,
+   "arg": 70
+  },
+  "dependent_rows": {
+   "iters": 1,
+   "first": 238,
+   "worst": 44302.57936754115,
+   "arg": 70
+  }
+ },
+ "QSHARE2B": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 152,
+   "first": 20,
+   "worst": 7565783917.989177,
+   "arg": 16
+  },
+  "dependent_rows": {
+   "iters": 40,
+   "first": 20,
+   "worst": 32075112044.11558,
+   "arg": 95
+  },
+  "active_rows": {
+   "iters": 153,
+   "first": 22,
+   "worst": 37387552476.43058,
+   "arg": 3
+  },
+  "inactive_rows": {
+   "iters": 125,
+   "first": 25,
+   "worst": 31332824230.703236,
+   "arg": 17
+  }
+ },
+ "QSTAIR": {
+  "status": "OPTIMAL",
+  "y_drift": {
+   "iters": 750,
+   "first": 381,
+   "worst": 1775640048.7604318,
+   "arg": 88
+  },
+  "dependent_rows": {
+   "iters": 601,
+   "first": 381,
+   "worst": 41817312224.40487,
+   "arg": 355
+  },
+  "active_rows": {
+   "iters": 720,
+   "first": 382,
+   "worst": 46592458179.08145,
+   "arg": 315
+  },
+  "inactive_rows": {
+   "iters": 379,
+   "first": 41,
+   "worst": 36494896047.81296,
+   "arg": 71
+  }
+ },
+ "S268": {
+  "status": "OPTIMAL"
+ },
+ "TAME": {
+  "status": "OPTIMAL"
+ },
+ "VALUES": {
+  "status": "OPTIMAL"
+ },
+ "ZECEVIC2": {
+  "status": "OPTIMAL"
+ }
+}

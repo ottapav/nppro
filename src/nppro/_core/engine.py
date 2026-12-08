@@ -34,8 +34,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import certificate, cycle, face, kernels, rules
-from nppro._core._jit import TRACE, clock, jit, plain_int
+from nppro._core import certificate, cycle, face, invariants, kernels, rules
+from nppro._core._jit import CHECK, TRACE, clock, jit, plain_int
 from nppro._core.workspace import (
     FREE,
     INTERRUPT,
@@ -254,6 +254,8 @@ def iterate(
             status = NUMERICAL_ERROR
             break
         w.cnt[ITER] += 1
+        if CHECK:
+            invariants.check(w, tol_primal, w.cnt[ITER])
 
         if at_min:
             phi = (
