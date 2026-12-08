@@ -1419,6 +1419,16 @@ Python 3.13 suite, the edge-case probes and the test sets.
 - Implicit equalities missed by §6.7; float32 runs of the test sets.
 - Rust core (§11.2), sparse problems (M11).
 
+*Measured and not pursued (2026-12-08, after 0.1.1).* (a) The change limit of
+`face.transition` (`(nF + K)/4` before a rebuild): divisors 1, 2, 8 change the time of the
+19 slowest Maros–Mészáros problems by at most 2 % and move the solved set (8: −4 problems).
+On QSTAIR the limit fires 4 times; the other rebuilds follow a failed `chol_downdate` in
+`fix_var` (370 times: the active rows lose independence on the smaller face), which must
+re-choose the factor rows in the canonical order. Cheaper rebuilds belong to M11.
+(b) `A_j d` as one contiguous pass over the row (`dv[:n']`) instead of the gather over
+the free positions: no measurable speed-up (geomean within 1 %), and the changed rounding
+loses QSCFXM1.
+
 ### M10 – Optional extensions
 
 - Packed triangular storage for `R` and `R_S` (§11.4: about 20 % of the footprint).

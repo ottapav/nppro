@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-08
+
 ### Changed
 - The working set is a property of the iterate: `ws` holds only membership and bound side,
   dependency is measured per face (`dep`), rows are inserted into the face factor in one
