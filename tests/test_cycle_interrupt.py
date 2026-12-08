@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import sys
 import threading
 import time
 
@@ -98,6 +99,9 @@ def _long_problem() -> Solver:
     os.environ.get("NUMBA_DISABLE_JIT") == "1", reason="needs compiled speed to be long enough"
 )
 @pytest.mark.skipif(not hasattr(signal, "raise_signal"), reason="no signals")
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="os.kill(SIGINT) terminates the process on Windows"
+)
 def test_ctrl_c_stops_the_solve_with_status_interrupted() -> None:
     Solver(random_qp(6, 3, seed=0)[0]).solve()  # compile before timing anything
     first = _long_problem().solve()
