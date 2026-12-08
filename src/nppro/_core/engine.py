@@ -62,6 +62,7 @@ UNBOUNDED: int = 4
 TIME_LIMIT: int = 5
 INTERRUPTED: int = 6
 TIME_CHECK: int = 16  # iterations between two reads of the clock (when a deadline is set)
+CYCLE_START: int = 32  # iterations of a run before the cycle detector starts looking
 
 N_STALL: int = 20  # zero-length steps before the single-release (Bland) rule
 N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up (stagnation)
@@ -206,7 +207,11 @@ def iterate(
     perturbations = 0
     status = MAX_ITER
     for _ in range(max_iter):
-        if (p.deadline < INF or p.interruptible) and w.cnt[ITER] % TIME_CHECK == 0:
+        # the first check of a run waits for iteration TIME_CHECK unless a deadline is set: a
+        # run that short is not worth the call into Python (about 0.3 µs, 1 % of a small solve)
+        if w.cnt[ITER] % TIME_CHECK == 0 and (
+            p.deadline < INF or (p.interruptible and w.cnt[ITER] > 0)
+        ):
             now = clock()  # also lets Python run a pending signal handler (SIGINT)
             if w.cnt[INTERRUPT] != 0:
                 status = INTERRUPTED
@@ -214,9 +219,12 @@ def iterate(
             if now > p.deadline:
                 status = TIME_LIMIT
                 break
-        # numpy scalars: a Python constant would compile a literal-typed copy
-        key = cycle.state_key(w.cnt[STALL], np.int64(perturbations), np.bool_(perturbed))
-        if cycle.observe(w, key):
+        # A cycle needs many iterations: short runs (most solves of small problems) are not
+        # observed, which keeps the detector off the fast path. The arguments are numpy
+        # scalars: a Python constant would compile a literal-typed copy.
+        if w.cnt[ITER] >= CYCLE_START and cycle.observe(
+            w, cycle.state_key(w.cnt[STALL], np.int64(perturbations), np.bool_(perturbed))
+        ):
             if TRACE:
                 print("  engine: the working set and the iterate repeat: cycling")
             status = NUMERICAL_ERROR

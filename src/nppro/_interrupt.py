@@ -26,10 +26,11 @@ __all__ = ["sigint_flag"]
 class sigint_flag:  # noqa: N801 (used like a function: ``with sigint_flag(cnt) as on:``)
     """Context manager: route SIGINT to ``counters[INTERRUPT]``; yields whether it did."""
 
-    __slots__ = ("_active", "_counters", "_previous")
+    __slots__ = ("_active", "_counters", "_enabled", "_previous")
 
-    def __init__(self, counters: np.ndarray) -> None:
+    def __init__(self, counters: np.ndarray, *, enabled: bool = True) -> None:
         self._counters = counters
+        self._enabled = enabled
         self._active = False
         self._previous: Any = None
 
@@ -37,7 +38,7 @@ class sigint_flag:  # noqa: N801 (used like a function: ``with sigint_flag(cnt) 
         self._counters[INTERRUPT] = 1
 
     def __enter__(self) -> bool:
-        if threading.current_thread() is not threading.main_thread():
+        if not self._enabled or threading.current_thread() is not threading.main_thread():
             return False
         previous = signal.getsignal(signal.SIGINT)
         if previous is not signal.default_int_handler:

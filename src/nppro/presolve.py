@@ -329,7 +329,7 @@ def presolve(problem: Problem, options: PresolveOptions | None = None) -> Presol
     if opts.singleton_rows:
         single = np.flatnonzero((count == 1) & (kind == KEPT))
         kind[single] = SINGLE
-        cols = nonzero[single].argmax(axis=1)
+        cols = nonzero[single].argmax(axis=1) if single.size else single
         target[single] = cols
         scale[single] = A[single, cols]
 

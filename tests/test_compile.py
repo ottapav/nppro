@@ -77,7 +77,8 @@ def census(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, list
         [sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True, check=False
     )
     assert out.returncode == 0, out.stderr[-4000:]
-    return json.loads(out.stdout)
+    census: dict[str, dict[str, list[list[str]]]] = json.loads(out.stdout)
+    return census
 
 
 def test_one_specialization_per_dtype(census: dict[str, dict[str, list[list[str]]]]) -> None:

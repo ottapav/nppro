@@ -13,7 +13,7 @@ from nppro.certificates import CertificateResiduals, certificate_residuals
 from nppro.kkt import KKTResiduals, kkt_residuals
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem, PresolveOptions, PresolveStats, presolve
-from nppro.problem import Problem
+from nppro.problem import Problem, SparseInputWarning
 from nppro.result import Result, Status
 
 __all__ = [
@@ -26,6 +26,7 @@ __all__ = [
     "Problem",
     "Result",
     "Solver",
+    "SparseInputWarning",
     "Status",
     "certificate_residuals",
     "compile",

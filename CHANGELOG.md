@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/);
+versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor version may change the API).
+
+## [Unreleased]
+
+## [0.1.0] - alpha
+
+First public version.
+
+### Added
+- `solve_qp`, `solve_lp`, `Solver` (static workspace, `update`, warm start), `Problem`, `Options`,
+  `Result`, `Status`; dense convex QP (positive definite or semidefinite) and LP with box and
+  affine constraints; one engine for QP, LP and Phase I.
+- `presolve` (empty and singleton rows, parallel rows) with `save`/`load`.
+- Farkas and ray certificates with independent checkers (`certificate_residuals`, `kkt_residuals`).
+- `Status.OPTIMAL_INACCURATE`: `OPTIMAL` guarantees the tolerances on the unscaled problem.
+- Exact cycle detection (a cycling run ends as `NUMERICAL_ERROR` "cycling" and is restarted once).
+- Ctrl-C support (`Status.INTERRUPTED`); `time_limit`.
+- `nppro.compile(dtypes)` to compile ahead of the first solve (about 50 s for all paths).
+- float32 mode; Ruiz scaling by powers of two; `n = 0` problems.
+- Python 3.12-3.15 on Linux, macOS and Windows; the compiled core releases the GIL.
+
+### Notes
+- Sparse input is converted to dense (warning above 4e6 elements, refused above 4e8); sparse
+  storage is planned.
+- Maros-Meszaros dense subset: 57 of 62 problems solved at 1e-6 by the benchmark's own measures;
+  MPC 64/64; free-for-all dense 21/22 (ROADMAP).

@@ -56,11 +56,17 @@ _drop_stale_cache()
 
 
 def jit[F: Callable[..., Any]](fn: F) -> F:
-    """Compile ``fn`` in nopython mode with on-disk caching (no-op if JIT is off)."""
-    return cast("F", numba.njit(cache=not (TRACE or PROFILE))(fn))
+    """Compile ``fn`` in nopython mode with on-disk caching (no-op if JIT is off).
+
+    ``nogil=True``: compiled code does not hold the GIL, so solvers in different threads
+    run in parallel (a :class:`~nppro.Solver` itself is not thread-safe).
+    """
+    return cast("F", numba.njit(cache=not (TRACE or PROFILE), nogil=True)(fn))
 
 
-@jit
+# Not ``jit``: an object-mode block under ``nogil=True`` makes numba warn. The callers hold no
+# GIL; this call takes it for the moment the clock is read (and a pending signal handler runs).
+@numba.njit(cache=not (TRACE or PROFILE))
 def clock() -> float:
     """``time.perf_counter()`` from compiled code (object mode: about 0.3 µs a call)."""
     with numba.objmode(t="float64"):

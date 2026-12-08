@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use NPPro, please cite the software and the paper below."
+title: "NPPro: Newton Projection with Proportioning solver for convex QP and LP"
+type: software
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/ottapav/nppro"
+authors:
+  - family-names: Otta
+    given-names: Pavel
+keywords:
+  - quadratic programming
+  - linear programming
+  - active set
+  - model predictive control
+preferred-citation:
+  type: article
+  title: "NPPro: a Newton projection with proportioning solver for quadratic programming with affine constraints"
+  authors:
+    - family-names: Otta
+      given-names: Pavel
+    - family-names: Šantin
+      given-names: Ondřej
+    - family-names: Havlena
+      given-names: Vladimír
+  journal: "Optimization Methods and Software"
+  volume: 40
+  issue: 3
+  start: 525
+  end: 556
+  year: 2025
+  doi: "10.1080/10556788.2024.2436180"

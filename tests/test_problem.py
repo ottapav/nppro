@@ -72,7 +72,7 @@ def test_objective() -> None:
         ({"H": [[1.0, 2.0], [0.0, 1.0]], "f": [1.0, 1.0]}, "symmetric"),
         ({"H": None, "f": [1.0, np.nan]}, "NaN"),
         ({"H": None, "f": [1.0, np.inf]}, "infinite"),
-        ({"H": None, "f": []}, "non-empty"),
+        ({"H": None, "f": [[1.0]]}, "1-D"),
         ({"H": None, "f": [1.0, 1.0], "A": [[1.0, 2.0, 3.0]]}, "A must have shape"),
         ({"H": None, "f": [1.0, 1.0], "A": [[np.inf, 0.0]]}, "infinite"),
         ({"H": None, "f": [1.0, 1.0], "lb": [0.0]}, "lb must have shape"),

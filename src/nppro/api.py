@@ -36,6 +36,8 @@ __all__ = ["Solver", "solve_lp", "solve_qp"]
 
 # H is solved directly if H ⪰ PD_MARGIN·ρ·I; ρ is the proximal weight (ROADMAP §6.6).
 PD_MARGIN = 0.01
+# Solves of fewer than n + m = 40 unknowns are not interruptible by Ctrl-C (they take microseconds).
+INTERRUPTIBLE_MIN_SIZE = 40
 # re-solves with tighter tolerances when the unscaled residuals miss (Solver._refine)
 REFINE_TRIES = 2
 
@@ -304,7 +306,10 @@ class Solver:
         if self._opts.time_limit is not None:
             params = params._replace(deadline=t0 + self._opts.time_limit)
         w.cnt[INTERRUPT] = 0
-        with sigint_flag(w.cnt) as interruptible:
+        # small problems finish in microseconds: not worth installing a handler (1.7 µs)
+        with sigint_flag(
+            w.cnt, enabled=self._n + self._m >= INTERRUPTIBLE_MIN_SIZE
+        ) as interruptible:
             params = params._replace(interruptible=interruptible)
             self._run_params = params
             code = driver.minimize_with_restart(

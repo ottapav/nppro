@@ -10,6 +10,7 @@ with ``H`` symmetric positive definite (QP) or ``H = 0`` (LP). Missing bounds
 are ``±inf``; an equality constraint is written as ``lbA[i] == ubA[i]``.
 """
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -17,7 +18,7 @@ from numpy.typing import ArrayLike
 
 from nppro._typing import DType, FloatArray
 
-__all__ = ["Problem"]
+__all__ = ["Problem", "SparseInputWarning"]
 
 _SYMMETRY_RTOL = 1e-10
 
@@ -93,8 +94,8 @@ class Problem:
             raise ValueError(f"dtype must be numpy.float64 or numpy.float32, got {dtype!r}")
 
         f_arr = _as_array(f, "f", dtype)
-        if f_arr.ndim != 1 or f_arr.size == 0:
-            raise ValueError(f"f must be a non-empty 1-D array, got shape {f_arr.shape}")
+        if f_arr.ndim != 1:
+            raise ValueError(f"f must be a 1-D array, got shape {f_arr.shape}")
         _require_finite(f_arr, "f")
         n = f_arr.size
 
@@ -104,8 +105,8 @@ class Problem:
             if H_arr.shape != (n, n):
                 raise ValueError(f"H must have shape ({n}, {n}), got {H_arr.shape}")
             _require_finite(H_arr, "H")
-            scale = max(1.0, float(np.max(np.abs(H_arr))))
-            if float(np.max(np.abs(H_arr - H_arr.T))) > _SYMMETRY_RTOL * scale:
+            scale = max(1.0, float(np.max(np.abs(H_arr), initial=0.0)))
+            if float(np.max(np.abs(H_arr - H_arr.T), initial=0.0)) > _SYMMETRY_RTOL * scale:
                 raise ValueError("H must be symmetric")
             if not np.any(H_arr):
                 H_arr = None  # an all-zero Hessian is an LP
@@ -161,9 +162,40 @@ class Problem:
 
 
 # ---------------------------------------------------------------------- internals
+class SparseInputWarning(UserWarning):
+    """A sparse matrix was converted to a dense array (the solver has no sparse storage yet)."""
+
+
+# Dense copies above this many elements warn (32 MB of float64); above the maximum they are
+# refused (3.2 GB), because the solver would need several more matrices of that size.
+SPARSE_WARN_ELEMENTS = 4_000_000
+SPARSE_MAX_ELEMENTS = 400_000_000
+
+
+def _densify(value: Any, name: str, dtype: DType) -> Any:
+    """Convert a scipy.sparse-like matrix to a dense array, warning or refusing if it is large."""
+    shape = tuple(value.shape)
+    elements = int(np.prod(shape, dtype=np.float64))
+    gigabytes = elements * np.dtype(dtype).itemsize / 1e9
+    if elements > SPARSE_MAX_ELEMENTS:
+        raise ValueError(
+            f"{name} is a sparse {shape[0]}x{shape[1]} matrix; as a dense array it needs "
+            f"{gigabytes:.1f} GB. The solver stores matrices densely (sparse storage is "
+            "planned, ROADMAP M11), so a problem of this size is not supported yet"
+        )
+    if elements > SPARSE_WARN_ELEMENTS:
+        warnings.warn(
+            f"{name} is a sparse {shape[0]}x{shape[1]} matrix and is converted to a dense array "
+            f"({gigabytes:.2f} GB): the solver has no sparse storage yet (ROADMAP M11)",
+            SparseInputWarning,
+            stacklevel=4,
+        )
+    return value.toarray()
+
+
 def _as_array(value: Any, name: str, dtype: DType) -> FloatArray:
     if hasattr(value, "toarray"):  # scipy.sparse and similar
-        value = value.toarray()
+        value = _densify(value, name, dtype)
     try:
         arr: FloatArray = np.array(value, dtype=dtype, copy=True)
     except (TypeError, ValueError) as exc:

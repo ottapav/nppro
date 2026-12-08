@@ -257,7 +257,7 @@ bytes = s·(m n' + n'(n'+p) + p² + 12n' + 7m + 4p + n) + (n'+m) + 4(2n'+p+m) + 
 
 For n = m = 1000: 32 MB in float64, 16 MB in float32 (`cert` adds 16 KB). `H` is the one array
 that is not copied: the solver reads the problem's read-only array. The last
-term is the counter array `cnt` (9 × int32, §7.2). `Workspace.nbytes(n, m,
+term is the counter array `cnt` (15 × int64, §7.2). `Workspace.nbytes(n, m,
 dtype)` returns this before anything is allocated (a test checks it equals the sum of the actual array sizes), and
 `Solver.memory_footprint` reports it after setup.
 
@@ -1338,12 +1338,17 @@ others are below the rounding floor of their scale (strict `xfail`).
 
 ### M9 – Release and external benchmarks
 
+**Status (2026-12-08): items 1–4 and 6–11 resolved (below); item 5 is deferred to a root cause
+analysis.** Test sets at 1e-6 after the work: Maros–Mészáros dense 57/62 (cycle detection and the
+restart recovered QSCAGR25, QSCFXM1 and others; was 54), MPC 64/64 (0.85 ms geometric mean), free-for-all 21/22.
+Solved by status: 57 `OPTIMAL`, 2 `OPTIMAL_INACCURATE`, 3 `NUMERICAL_ERROR`.
+
 Pre-release review (2026-12-08). Measured on a clean `pip install` (2 vCPU VM), the
 Python 3.13 suite, the edge-case probes and the test sets.
 
 **Blockers for v0.1.0**
 
-1. *First solve takes 92 s after installation* (numba compiles the core; 0.17 s once
+1. *First solve takes 92 s after installation* (numba compiles the core; 0.17 s once **Done:** one specialization per dtype for every entry point (the read-only `H0`, literal-typed constants, defaulted arguments, int32/int64 counters were the causes; numpy-scalar constants `TRUE`/`FALSE`/`plain_int`, §11.5); `tests/test_compile.py` checks it in a clean cache; `nppro.compile(dtypes)`. Cold compile of every path: 92 s + 25 s → 52 s.
    cached; the cache is 26 MB). Every new environment, CI job and container pays it.
    - The LP path compiles the whole core a second time (+25 s, twice the cache):
      `Solver._H0` is marked read-only, and numba types a read-only array differently, so
@@ -1355,16 +1360,16 @@ Python 3.13 suite, the edge-case probes and the test sets.
    - Measure where the compile time goes (`NUMBA_DEBUG_CACHE`, per-dispatcher timing)
      and cut specializations (C vs A layout slices, int32/int64 mixes).
    - Long term: the Rust core (§11.2) removes the warm-up.
-2. *Python ≥ 3.15 only.* The code needs 3.12 (PEP 695 `type` aliases and generics); the
+2. *Python ≥ 3.15 only.* The code needs 3.12 (PEP 695 `type` aliases and generics); the **Done:** `requires-python >= 3.12`, suite passes on 3.12 and 3.15; CI matrix 3.12–3.15 × Linux/macOS/Windows.
    full suite passes unchanged on Python 3.13 (numba 0.68.1, numpy 2.5.5). Set
    `requires-python = ">=3.12"`, CI matrix 3.12–3.15 × Linux, macOS, Windows (today:
    Ubuntu + 3.15 only; numba's cache locations and file locking differ by OS).
-3. *`OPTIMAL` that misses the tolerance.* When the data cannot resolve the requested
+3. *`OPTIMAL` that misses the tolerance.* When the data cannot resolve the requested **Done:** `Status.OPTIMAL_INACCURATE`.
    tolerance, the status is `OPTIMAL` and only `Result.dual_residual` shows the miss
    (ICULS1: 8e-3 at a request of 1e-6). Decide before the first release, since a new
    status later breaks users: `OPTIMAL` only within tolerance, else
    `OPTIMAL_INACCURATE` with the residuals; `Result.message` names the limiting term.
-4. *Slow failures.* On degenerate problems the solver can run 40 000 iterations before
+4. *Slow failures.* On degenerate problems the solver can run 40 000 iterations before **Done:** Brent cycle detection on (iterate, working set, discrete state), confirmed at the second return (`_core/cycle.py`); QSCAGR25 and QSCFXM1 now end `OPTIMAL` after the detected cycle and the driver's restart; Ctrl-C → `Status.INTERRUPTED` (`nppro/_interrupt.py`).
    `MAX_ITER` (QSCAGR25: 102 s at n = 500; QSCFXM1: 39 s), and Ctrl-C does not
    interrupt compiled code. (a) Exact cycle detection: a working set revisited with no
    decrease of the objective ends the run as `NUMERICAL_ERROR` ("cycling") instead of
@@ -1374,25 +1379,25 @@ Python 3.13 suite, the edge-case probes and the test sets.
 5. *Reliability regression since M7* (Maros–Mészáros 56 → 54 at 1e-6): watch the
    `DEPENDENT` rows (M8 *Dependent rows*). The release should not solve fewer problems
    than the previous milestone.
-6. *Release hygiene.* README still says "milestone M5" and "presolve follows in M6";
+6. *Release hygiene.* README still says "milestone M5" and "presolve follows in M6"; **Done** (README, CHANGELOG, Alpha, `dist/` removed, benchmark job blocking on `main` with 54/64/21).
    no `CHANGELOG.md`; classifier "Pre-Alpha" (→ "3 - Alpha"); work on branch
    `m7-acceleration`, not `main`; stale `dist/` artifacts of 2026-12-07; the
    benchmarks CI job is non-blocking with outdated `--min-solved` (set to 54/64/21).
 
 **Should be in v0.1.0 (small)**
 
-7. User guide (README section or docs site with pdoc): what `OPTIMAL` guarantees
+7. User guide (README section or docs site with pdoc): what `OPTIMAL` guarantees **Done:** `docs/user-guide.md`, `CITATION.cff`.
    (absolute/relative tolerances on the unscaled problem), the statuses, warm start and
    `update`, the lifetime of result views, `memory_footprint`, float32, `time_limit`
    granularity, presolve. `CITATION.cff` for the paper.
-8. Sparse input: `scipy.sparse` `H`/`A` are accepted and densified silently; warn above
+8. Sparse input: `scipy.sparse` `H`/`A` are accepted and densified silently; warn above **Done:** warning above 4·10⁶ elements, `ValueError` above 4·10⁸.
    a size (n² memory) or reject until M11, and say so in the docs.
-9. Thread use: state that a `Solver` is not thread-safe; check `nogil=True` on the
+9. Thread use: state that a `Solver` is not thread-safe; check `nogil=True` on the **Done:** `nogil=True` (two solvers in two threads take the wall time of one); the clock stays outside `nogil`.
    compiled entry points (object-mode clock reacquires the GIL) so that independent
    solvers run in parallel threads (MPC batches).
-10. Public API: decide whether `nppro.testing` is public (it is importable and
+10. Public API: decide whether `nppro.testing` is public (it is importable and **Done:** `nppro.testing` is public and documented; `_core` and underscore modules private.
     documented in tests only); everything under `_core` private.
-11. Empty problem (`n = 0`) raises; return `OPTIMAL` with empty arrays, as other solvers.
+11. Empty problem (`n = 0`) raises; return `OPTIMAL` with empty arrays, as other solvers. **Done.**
 
 **After the release**
 

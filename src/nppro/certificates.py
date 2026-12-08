@@ -75,7 +75,7 @@ def certificate_residuals(problem: Problem, result: Result) -> CertificateResidu
     if c is None or (result.status is Status.INFEASIBLE and not np.any(c)):
         if result.status is Status.INFEASIBLE:  # no proof but the bounds themselves
             gap = max(
-                float(np.max(problem.lb - problem.ub)),
+                float(np.max(problem.lb - problem.ub, initial=-np.inf)),
                 float(np.max(problem.lbA - problem.ubA)) if m else -np.inf,
             )
             return CertificateResiduals("inverted_bounds", 0.0, gap, 0.0)
@@ -89,8 +89,8 @@ def certificate_residuals(problem: Problem, result: Result) -> CertificateResidu
     if not np.any(c):
         return CertificateResiduals("none", 0.0, 0.0, 0.0)
     terms = np.abs(A.T * y).sum(axis=1) if m else np.zeros(n)
-    stationarity = float(np.max(np.abs(z + (A.T @ y if m else 0.0)))) / max(
-        1.0, float(np.max(np.abs(z) + terms))
+    stationarity = float(np.max(np.abs(z + (A.T @ y if m else 0.0)), initial=0.0)) / max(
+        1.0, float(np.max(np.abs(z) + terms, initial=0.0))
     )
     sigma, tsum = _support(z, lb, ub), 0.0
     sigma += _support(y, lbA, ubA)
@@ -125,16 +125,20 @@ def _ray(
     lbA: FloatArray,
     ubA: FloatArray,
 ) -> CertificateResiduals:
-    s = max(1.0, float(np.max(np.abs(problem.f))))
-    d = d / max(float(np.max(np.abs(d))), 1e-300)
-    hd = 0.0 if problem.H is None else float(np.max(np.abs(np.asarray(problem.H, float) @ d)))
+    s = max(1.0, float(np.max(np.abs(problem.f), initial=0.0)))
+    d = d / max(float(np.max(np.abs(d), initial=0.0)), 1e-300)
+    hd = (
+        0.0
+        if problem.H is None
+        else float(np.max(np.abs(np.asarray(problem.H, float) @ d), initial=0.0))
+    )
     fd = float(np.asarray(problem.f, float) @ d)
     dy = A @ d if A.shape[0] else np.zeros(0)
     size = np.abs(A * d).sum(axis=1) if A.shape[0] else np.zeros(0)
     cone = max(
         0.0,
-        float(np.max(np.where(np.isfinite(ub), d, 0.0))),
-        float(np.max(np.where(np.isfinite(lb), -d, 0.0))),
+        float(np.max(np.where(np.isfinite(ub), d, 0.0), initial=0.0)),
+        float(np.max(np.where(np.isfinite(lb), -d, 0.0), initial=0.0)),
         float(np.max((np.where(np.isfinite(ubA), dy, 0.0) / np.maximum(1.0, size)), initial=0.0)),
         float(np.max((np.where(np.isfinite(lbA), -dy, 0.0) / np.maximum(1.0, size)), initial=0.0)),
     )
