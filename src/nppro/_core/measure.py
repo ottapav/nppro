@@ -14,7 +14,7 @@ from numpy.typing import NDArray
 
 from nppro._core import kernels, scaling
 from nppro._core._jit import jit
-from nppro._core.workspace import Workspace
+from nppro._core.workspace import DEPENDENT, FREE, Workspace
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -109,7 +109,9 @@ def write_outputs(
         for i in range(n):
             out_ws[i] = w.ws[i]
         for j in range(E.shape[0]):
-            out_ws[n + j] = w.ws[n + 1 + j]
+            code = w.ws[n + 1 + j]
+            # an active row outside the factor is reported with the public code DEPENDENT
+            out_ws[n + j] = DEPENDENT if code != FREE and w.rpos[j] < 0 else code
     primal, dual, gap, dscale, gscale = residuals(w, D, E, c)
     lin = 0.0
     quad = 0.0

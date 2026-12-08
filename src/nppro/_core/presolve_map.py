@@ -297,10 +297,14 @@ def postsolve_ws(
     lbA: FloatArray,
     ubA: FloatArray,
     ws_red: NDArray[np.int8],
+    rpos_red: NDArray[np.int32],
     n1: int,
     out: NDArray[np.int8],
 ) -> None:
     """Working set of the original problem (variables first, then rows).
+
+    ``rpos_red`` tells which active reduced rows are in the factor; the others are reported
+    ``DEPENDENT`` (the public code; inside the solver they keep their bound).
 
     A reduced bound that is active is reported on the original constraint that supplies it;
     the box of a variable whose bound came from a row is reported free.
@@ -332,7 +336,9 @@ def postsolve_ws(
             c = ws_red[n1 + t]
             lo_src = ms.src_lo_r[t] == j
             hi_src = ms.src_hi_r[t] == j
-        if c == LOWER and lo_src:
+        if kind == KEPT and c != FREE and rpos_red[t] < 0 and (lo_src or hi_src):
+            out[n + j] = DEPENDENT
+        elif c == LOWER and lo_src:
             out[n + j] = _lower_code(flip)
         elif c == UPPER and hi_src:
             out[n + j] = _upper_code(flip)
@@ -343,5 +349,3 @@ def postsolve_ws(
                 out[n + j] = _lower_code(flip)
             else:
                 out[n + j] = _upper_code(flip)
-        elif c == DEPENDENT and kind == KEPT and (lo_src or hi_src):
-            out[n + j] = DEPENDENT

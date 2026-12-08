@@ -79,6 +79,20 @@ def dependent_tol2_from_kappa(kappa: float, tau: float, eps: float) -> float:
 
 
 @jit
+def evidenced_tol2(kappa: float, eps: float) -> float:
+    """``16·eps·κ``: squared relative pivot for a ``DEPENDENT`` row that blocked a step.
+
+    Such a row travelled ``tol`` beyond its bound along a direction of the face
+    (``rules.activate_rows``): either it is not in the span of the factor rows, or the
+    direction carries the error of the factor rows it is built from. Its pivot is measured
+    under the rounding floor alone (relative error ``O(eps·κ)``), without the conditioning
+    margin of :func:`dependent_tol2_from_kappa` (the square): a pivot above it is accepted, one
+    below it proves the dependency on this face (``DEP_MEASURED``, ``face._add_rows``).
+    """
+    return 16.0 * eps * kappa
+
+
+@jit
 def dependent_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
     """:func:`dependent_tol2_from_kappa` with ``κ`` the diagonal ratio of ``RS[:K,:K]``."""
     if K == 0:

@@ -12,11 +12,12 @@ Kinds:
 * ``var_code``: a variable's code disagrees with ``x`` (``LOWER``/``UPPER`` off its bound,
   ``FIXED`` off both, ``FREE`` outside its box).
 * ``factor_vars``: free variables and the variables of the factor differ.
-* ``factor_rows``: rows with an active code and the rows of the factor differ (a
-  ``DEPENDENT`` row in the factor, an active row outside it, ``rows``/``rpos`` out of step).
+* ``factor_rows``: the factor and the working set disagree: a factor row that is inactive
+  or marked dependent, an active row that wants the factor (``face.wants_factor``) outside
+  it, ``rows``/``rpos`` out of step.
 * ``y_drift``: the tracked activity ``y_j`` differs from ``A_j x`` by more than ``tol``.
 * ``active_rows``: a row of the factor is more than ``2·tol`` off the bound of its code.
-* ``dependent_rows``: a ``DEPENDENT`` row is more than ``2·tol`` off both of its bounds.
+* ``dependent_rows``: an active row outside the factor is more than ``2·tol`` off its bound.
 * ``inactive_rows``: an inactive row violates a bound by more than ``2·tol``.
 """
 
@@ -25,7 +26,8 @@ from __future__ import annotations
 import numpy as np
 
 from nppro._core._jit import jit
-from nppro._core.workspace import DEPENDENT, FIXED, FREE, LOWER, UPPER, Workspace
+from nppro._core.face import wants_factor
+from nppro._core.workspace import DEP_NONE, FIXED, FREE, LOWER, UPPER, Workspace
 
 KINDS = (
     "var_code",
@@ -88,7 +90,10 @@ def check(w: Workspace, tol: float, it: int) -> int:
     for j in range(m):
         c = w.ws[n1 + j]
         active = c in (LOWER, UPPER, FIXED)
-        if active != (w.rpos[j] >= 0):
+        if w.rpos[j] >= 0:
+            if not active or w.dep[j] != DEP_NONE:
+                _note(count, worst, arg, FACTOR_ROWS, 1.0, j)
+        elif wants_factor(w, j):
             _note(count, worst, arg, FACTOR_ROWS, 1.0, j)
         s = 0.0
         for i in range(n1):
@@ -102,14 +107,11 @@ def check(w: Workspace, tol: float, it: int) -> int:
         dhi = abs(s - hi) / max(1.0, abs(hi)) if hi < np.inf else np.inf
         if active:
             d = dhi if c == UPPER else dlo
-            if c == FIXED:
-                d = max(dlo, dhi)
+            if c == FIXED:  # an equality, or pinned at one bound
+                d = min(dlo, dhi)
             if d > 2.0 * tol:
-                _note(count, worst, arg, ACTIVE_ROWS, d / tol, j)
-        elif c == DEPENDENT:
-            d = min(dlo, dhi)
-            if d > 2.0 * tol:
-                _note(count, worst, arg, DEPENDENT_ROWS, d / tol, j)
+                kind = ACTIVE_ROWS if w.rpos[j] >= 0 else DEPENDENT_ROWS
+                _note(count, worst, arg, kind, d / tol, j)
         else:
             v = 0.0
             if s < lo:

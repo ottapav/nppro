@@ -11,15 +11,15 @@ independent active affine rows (``rows[:K]``). With ``H̄ = H[F,F] + ρI`` and
 When ``H`` has no rows (shape ``(0, 0)``) the metric is the identity: ``R ≡ I``
 is not stored, ``X = Āᵀ``, and all steps that involve ``R`` are skipped.
 
-The working set ``w.ws`` is the single source of truth about which face is
-wanted. The four update operations change the factor only; :func:`reset` and
-:func:`transition` read ``ws`` (and write ``DEPENDENT`` into it).
-
-A ``DEPENDENT`` row is active: it lies in the span of the factor rows on the
-current face, so every direction of the face keeps it at its bound. It is not in
-the factor and has no multiplier. When the face grows (a variable freed, a row
-removed) it may become independent; :func:`transition` and :func:`reset` re-test
-it and put it into the factor with its active code again.
+The working set ``w.ws`` is the single source of truth about which constraints are
+active and at which bound (``LOWER``, ``UPPER``, ``FIXED``; ``FREE`` = inactive); it is
+coupled to the iterate: an active constraint sits at that bound of ``x``
+(``invariants.check``). The factor is derived from it: the independent active rows, chosen
+canonically (:func:`_add_rows`), are in the factor (``rpos >= 0``); the other active rows
+are *dependent*: they keep their code and their bound, have no multiplier, and ``w.dep``
+says what was measured about them on this face (``workspace.DEP_*``). When the face grows
+(a variable freed, a row removed) a dependent row may become independent; :func:`transition`
+and :func:`reset` re-test it. The four update operations change the factor only.
 
 All functions return a status code and never allocate.
 """
@@ -31,9 +31,12 @@ import math
 import numpy as np
 
 from nppro._core import kernels as k
-from nppro._core._jit import FALSE, PROFILE, TRUE, clock, jit, plain_int
-from nppro._core.workspace import DEPENDENT as WS_DEPENDENT
+from nppro._core._jit import PROFILE, clock, jit, plain_int
 from nppro._core.workspace import (
+    DEP_BLOCKED,
+    DEP_FLOOR,
+    DEP_MEASURED,
+    DEP_NONE,
     FIXED,
     FREE,
     LOWER,
@@ -62,8 +65,34 @@ def row_active(code: int) -> bool:
     return code in (LOWER, UPPER, FIXED)
 
 
+@jit
+def wants_factor(w: Workspace, j: int) -> bool:
+    """Whether active row ``j`` is a candidate for the factor (not measured dependent)."""
+    n1 = w.W.shape[0]
+    return row_active(w.ws[n1 + j]) and (w.dep[j] == DEP_NONE or w.dep[j] == DEP_BLOCKED)
+
+
+@jit
+def _reject(w: Workspace, j: int) -> None:
+    """Record that active row ``j`` was found dependent on this face."""
+    w.dep[j] = DEP_MEASURED if w.dep[j] == DEP_BLOCKED else max(w.dep[j], DEP_FLOOR)
+
+
+@jit
+def forget_measured(w: Workspace) -> None:
+    """Forget the measured dependencies: the face grew, those rows may be independent now."""
+    for j in range(w.dep.shape[0]):
+        if w.dep[j] == DEP_MEASURED:
+            w.dep[j] = DEP_FLOOR
+
+
 # Parts of transition timed with NPPRO_PROFILE=1 (indices into workspace.PROFILE_PARTS).
 P_FIX, P_FREE, P_ADD, P_REMOVE, P_RETEST = map(plain_int, range(15, 20))  # see engine.P_*
+# Candidate classes of _add_rows, in the order every path inserts them (numpy scalars: see
+# engine.P_*): the rows of the factor before a rebuild (w.order, kept in their order), the
+# rows that became active (pivoted), the DEPENDENT rows (pivoted).
+ROWS_KEPT, ROWS_NEW, ROWS_DEPENDENT = map(plain_int, range(3))
+NO_COUNT = plain_int(0)  # the count argument of the classes other than ROWS_KEPT
 NO_COLS = plain_int(0)  # empty column range of givens_sweep (int64: see engine.P_*)
 
 
@@ -124,12 +153,18 @@ def _add_row(A: FloatArray, w: Workspace, j: int, tau: float, hm: bool) -> int:
 
 
 @jit
-def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, budget: int) -> int:
-    """Insert candidate rows into the factor in index order, ``ROW_BLOCK`` at a time.
+def _add_rows(
+    A: FloatArray, w: Workspace, tau: float, hm: bool, kind: int, budget: int, count: int
+) -> int:
+    """Insert one class of candidate rows into the factor, ``ROW_BLOCK`` at a time.
 
-    Candidates are the ``DEPENDENT`` rows (``retest``) or every active and ``DEPENDENT``
-    row (rebuild, empty ``X``).
-    The result is that of :func:`_add_row` called for each candidate in turn: the same
+    ``kind`` is ``ROWS_KEPT`` (the ``count`` rows in ``w.order`` that are still active, in
+    that order: the factor before a rebuild), ``ROWS_NEW`` (active rows not in the factor)
+    or ``ROWS_DEPENDENT``. The last two are inserted rank-revealing, largest relative pivot
+    first, so which rows of a nearly dependent set join the factor is decided by
+    conditioning; every path (``transition``, ``reset``) inserts the classes in this order,
+    so an updated factor and a rebuilt one choose the same rows.
+    For a candidate order, the result is that of :func:`_add_row` called for each in turn: the same
     vectors ``z = R⁻ᵀ āᵀ`` and ``t = R_S⁻ᵀ Xᵀ z``, the same
     pivot ``‖z‖² − ‖t‖²`` against the same threshold ``dependent_tol2·‖z‖²``. A block of rows
     is organized as level-3 work: one pass over ``R`` solves for all its ``z``, one pass
@@ -150,21 +185,28 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
     nF = w.cnt[NF]
     eps = k.machine_eps(W)
     t2 = tau * tau
+    pivot = kind != ROWS_KEPT
+    end = count if kind == ROWS_KEPT else m
     joined = 0
-    j = 0
-    while j < m and joined < budget:
+    idx = 0
+    while idx < end and joined < budget:
         K0 = w.cnt[K]
         room = min(ROW_BLOCK, p - K0)
         b = 0
-        while j < m and b < max(room, 1):
-            c = w.ws[n1 + j]
-            if c == WS_DEPENDENT or (not retest and row_active(c)):
+        while idx < end and b < max(room, 1):
+            j = w.order[idx] if kind == ROWS_KEPT else idx
+            idx += 1
+            candidate = row_active(w.ws[n1 + j]) and w.rpos[j] < 0
+            if kind == ROWS_NEW:
+                candidate = candidate and wants_factor(w, j)
+            elif kind == ROWS_DEPENDENT:
+                candidate = candidate and not wants_factor(w, j)
+            if candidate:
                 if room == 0:  # K = p: the rows already span every direction
-                    w.ws[n1 + j] = WS_DEPENDENT
+                    _reject(w, j)
                 else:
                     w.rows[K0 + b] = j
                     b += 1
-            j += 1
         if b == 0:
             continue
         zb = w.zb
@@ -229,7 +271,13 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
                 if tc != 0.0:
                     for c2 in range(c, b):
                         sb[c, c2] -= tc * tb[q, c2]
-        # pivots with the rank test of _add_row; v[c] = 1 for an accepted column
+        # Pivoted Cholesky of S (rank-revealing): each step takes, among the columns left,
+        # the one with the largest relative pivot S_cc/‖z_c‖², and tests it as _add_row
+        # does (per row: a blocked row has the lower evidenced floor). Which rows of a
+        # nearly dependent set join the factor is decided by conditioning, not by their
+        # index (as QR with column pivoting). v[c] = order of acceptance + 1, 0: dependent;
+        # v[c] = -1: still a candidate. sb is symmetric, upper triangle stored: S[i, j] is
+        # sb[min(i, j), max(i, j)].
         dmax = 0.0
         dmin = 0.0
         if K0 > 0:
@@ -238,14 +286,31 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
             for q in range(1, K0):
                 dmax = max(dmax, RS[q, q])
                 dmin = min(dmin, RS[q, q])
-        kk = K0
         for c in range(b):
-            w.v[c] = 0.0
-            if joined >= budget:
-                continue
+            w.v[c] = -1.0
+        kk = K0
+        accepted = 0
+        while joined < budget:
+            best = b  # none yet
+            ratio = 0.0
+            for c in range(b):
+                if w.v[c] < 0.0 and w.u[c] > 0.0:
+                    rc = sb[c, c] / w.u[c]
+                    if best == b or (pivot and rc > ratio):
+                        best = c
+                        ratio = rc
+            if best == b:
+                break
+            c = best
             piv = sb[c, c]
-            dep2 = t2 if kk == 0 else k.dependent_tol2_from_kappa(dmax / dmin, tau, eps)
+            if kk == 0:
+                dep2 = t2
+            elif w.dep[w.rows[K0 + c]] == DEP_BLOCKED:  # evidence: it blocked a step
+                dep2 = k.evidenced_tol2(dmax / dmin, eps)
+            else:
+                dep2 = k.dependent_tol2_from_kappa(dmax / dmin, tau, eps)
             if not (piv > dep2 * w.u[c]):
+                w.v[c] = 0.0  # dependent; a column with a lower floor may still pass
                 continue
             d = math.sqrt(piv)
             sb[c, c] = d
@@ -257,49 +322,46 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
                 dmin = min(dmin, d)
             kk += 1
             joined += 1
-            w.v[c] = 1.0
+            accepted += 1
+            w.v[c] = float(accepted)
             inv = 1.0 / d
-            for c2 in range(c + 1, b):
-                sb[c, c2] *= inv
-            for c2 in range(c + 1, b):
-                l2 = sb[c, c2]
-                if l2 != 0.0:
-                    for c3 in range(c2, b):
-                        sb[c2, c3] -= l2 * sb[c, c3]
-        # write the accepted columns into the factor at positions K0, K0+1, ...
-        a = 0
+            for x in range(b):
+                if w.v[x] < 0.0:
+                    sb[min(c, x), max(c, x)] = sb[min(c, x), max(c, x)] * inv
+            for x in range(b):
+                if w.v[x] < 0.0:
+                    lx = sb[min(c, x), max(c, x)]
+                    if lx != 0.0:
+                        for y in range(x, b):
+                            if w.v[y] < 0.0:
+                                sb[x, y] -= lx * sb[min(c, y), max(c, y)]
+        # write the accepted columns into the factor at positions K0, K0+1, ... in the order
+        # of acceptance (the candidate rows are read from tmp: rows[K0:] is overwritten)
         for c in range(b):
-            row = w.rows[K0 + c]
-            if w.v[c] == 0.0:
-                w.ws[n1 + row] = WS_DEPENDENT
-                continue
+            w.tmp[c] = float(w.rows[K0 + c])
+        for a in range(accepted):
+            c = b
+            for x in range(b):
+                if w.v[x] == float(a + 1):
+                    c = x
+            row = int(w.tmp[c])
             for r in range(nF):
                 W[r, n1 + K0 + a] = zb[r, c]
             for q in range(K0):
                 RS[q, K0 + a] = tb[q, c]
-            a2 = 0
-            for c2 in range(c + 1):
-                if w.v[c2] != 0.0:
-                    RS[K0 + a2, K0 + a] = sb[c2, c]
-                    a2 += 1
+            for x in range(b):
+                o = w.v[x]
+                if o >= 1.0 and o < float(a + 1):
+                    RS[K0 + int(o) - 1, K0 + a] = sb[min(x, c), max(x, c)]
+            RS[K0 + a, K0 + a] = sb[c, c]
             w.rows[K0 + a] = row
             w.rpos[row] = K0 + a
-            if w.ws[n1 + row] == WS_DEPENDENT or retest:
-                w.ws[n1 + row] = _active_code(w, row)
-            a += 1
-        w.cnt[K] = K0 + a
+            w.dep[row] = DEP_NONE
+        for c in range(b):
+            if w.v[c] < 1.0:
+                _reject(w, int(w.tmp[c]))
+        w.cnt[K] = K0 + accepted
     return joined
-
-
-@jit
-def _active_code(w: Workspace, j: int) -> int:
-    """Working-set code of a row that rejoins the factor: the bound it sits at."""
-    lo = w.lbA[j]
-    hi = w.ubA[j]
-    if lo == hi:
-        return FIXED
-    y = w.y[j]
-    return LOWER if abs(y - lo) <= abs(hi - y) else UPPER
 
 
 @jit
@@ -309,7 +371,7 @@ def _retest_dependent(H: FloatArray, A: FloatArray, w: Workspace, tau: float, bu
     Freeing a variable or removing a row raises the rank of the active rows on the face
     by at most one, so ``budget`` is the number of such changes just made.
     """
-    joined = _add_rows(A, w, tau, H.shape[0] > 0, TRUE, budget)
+    joined = _add_rows(A, w, tau, H.shape[0] > 0, ROWS_DEPENDENT, budget, NO_COUNT)
     for _ in range(joined):
         _count(w)
 
@@ -505,15 +567,21 @@ def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> 
 def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) -> int:
     """Rebuild the factor for the face given by ``w.ws`` (start, refactorization).
 
-    Free variables are those with ``ws == FREE``; active rows are added in index
-    order and written back as ``DEPENDENT`` if they turn out dependent. Rows
-    already marked ``DEPENDENT`` are tested again and rejoin with their active
-    code if they are independent on this face. Returns ``OK``, ``BREAKDOWN``
-    (``H[F,F] + ρI`` is not positive definite) or ``INVALID`` (κ free with the
+    Free variables are those with ``ws == FREE``. The rows go in by class
+    (:func:`_add_rows`): first the rows of the factor before the rebuild that are still
+    active, in their order, then the other active rows that want the factor, then the
+    dependent ones, the last two largest relative pivot first, as :func:`transition` inserts
+    them (the same choice of rows: tests/test_face.py). The rebuild may follow a change of
+    the face, so dependencies measured after a block are forgotten first. Returns ``OK``,
+    ``BREAKDOWN`` (``H[F,F] + ρI`` is not positive definite) or ``INVALID`` (κ free with the
     ``H`` metric).
     """
     hm = H.shape[0] > 0
     n1 = w.W.shape[0]
+    kept = w.cnt[K]  # the rows of the factor go in first, in their order (canonical choice)
+    for q in range(kept):
+        w.order[q] = w.rows[q]
+    forget_measured(w)
     for i in range(n1):
         w.pos[i] = -1
     for j in range(w.rpos.shape[0]):
@@ -532,7 +600,10 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
     w.cnt[K] = 0
     if hm and k.chol_inplace(H, w.perm, nF, rho, w.W) != 0:  # type: ignore[arg-type]
         return BREAKDOWN
-    _add_rows(A, w, tau, hm, FALSE, A.shape[0] + 1)
+    big = A.shape[0] + 1
+    _add_rows(A, w, tau, hm, ROWS_KEPT, big, kept)
+    _add_rows(A, w, tau, hm, ROWS_NEW, big, NO_COUNT)
+    _add_rows(A, w, tau, hm, ROWS_DEPENDENT, big, NO_COUNT)
     w.cnt[REFACTS] += 1
     w.cnt[SINCE_REFACT] = 0
     return OK
@@ -554,7 +625,10 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
         if (w.ws[i] == FREE) != (w.pos[i] >= 0):
             changes += 1
     for j in range(m):
-        if row_active(w.ws[n1 + j]) != (w.rpos[j] >= 0):
+        if w.rpos[j] >= 0:
+            if not row_active(w.ws[n1 + j]):  # released
+                changes += 1
+        elif wants_factor(w, j):  # newly active, or a dependent row that blocked a step
             changes += 1
     if changes == 0:
         return OK
@@ -582,15 +656,13 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
             if code != OK:
                 return reset(H, A, w, rho, tau)
             grown += 1
-    for j in range(m):
-        if row_active(w.ws[n1 + j]) and w.rpos[j] < 0:
-            t0 = timer_start()
-            code = add_row(H, A, w, j, tau)
-            timer_stop(w, P_ADD, t0)
-            if code == DEPENDENT:
-                w.ws[n1 + j] = WS_DEPENDENT
-            elif code != OK:
-                return reset(H, A, w, rho, tau)
+    if grown > 0:
+        forget_measured(w)
+    t0 = timer_start()
+    joined = _add_rows(A, w, tau, H.shape[0] > 0, ROWS_NEW, m + 1, NO_COUNT)
+    for _ in range(joined):
+        _count(w)
+    timer_stop(w, P_ADD, t0)
     if grown > 0:
         t0 = timer_start()
         _retest_dependent(H, A, w, tau, grown)

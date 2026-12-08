@@ -464,12 +464,15 @@ def test_the_data_map_and_postsolve_allocate_a_fixed_amount() -> None:
         vx, vy = np.zeros(n), np.zeros(mr)
         ox, oy, ws = np.zeros(n), np.zeros(m), np.zeros(m + n, dtype=np.int8)
         ws_red = np.zeros(n + 1 + mr, dtype=np.int8)
+        rpos_red = np.full(mr, -1, dtype=np.int32)
         calls = (
             lambda: presolve_map.apply(pre.map, ms, lb, ub, lbA, ubA, olb, oub, olbA, oubA, 1e-9),
             lambda: presolve_map.farkas(pre.map, ms, lbA, 2, 0, n, np.zeros(n + m)),
             lambda: presolve_map.postsolve_dual(pre.map, ms, vx, vy, ox, oy),
             lambda: presolve_map.postsolve_ray(pre.map, vx, vy, ox, oy),
-            lambda: presolve_map.postsolve_ws(pre.map, ms, lb, ub, lbA, ubA, ws_red, n + 1, ws),
+            lambda: presolve_map.postsolve_ws(
+                pre.map, ms, lb, ub, lbA, ubA, ws_red, rpos_red, n + 1, ws
+            ),
         )
         out = []
         for call in calls:

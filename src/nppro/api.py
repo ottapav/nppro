@@ -544,7 +544,7 @@ class Solver:
         assert self._pm is not None
         pm, ms, w, n = self._pm, self._state, self._w, self._n
         lb, ub, lbA, ubA = self._data
-        presolve_map.postsolve_ws(pm, ms, lb, ub, lbA, ubA, w.ws, n + 1, self._ws_out)
+        presolve_map.postsolve_ws(pm, ms, lb, ub, lbA, ubA, w.ws, w.rpos, n + 1, self._ws_out)
         presolve_map.postsolve_dual(
             pm, ms, self._lam_x_red, self._lam_A_red, self._lam_x_out, self._lam_A_out
         )

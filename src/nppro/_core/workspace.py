@@ -29,7 +29,16 @@ FREE: int = 0
 LOWER: int = -1
 UPPER: int = 1
 FIXED: int = 2  # equality: active and never released
-DEPENDENT: int = 3  # active affine row that lies in the span of the factor rows
+DEPENDENT: int = 3  # public code only (Result.working_set): an active row outside the factor
+
+# Workspace.dep: what was measured about an active row on the current face. ws holds only the
+# membership and the bound side; whether the row is in the factor is rpos >= 0 (face.py).
+DEP_NONE: int = 0  # in the factor, or newly active: wants the factor
+DEP_FLOOR: int = 1  # judged dependent by the conditioning floor (kernels.dependent_tol2)
+DEP_BLOCKED: int = 2  # dependent, but blocked a step: insertion under kernels.evidenced_tol2
+DEP_MEASURED: int = (
+    3  # blocked, then measured dependent: ignored by the ratio test until the face grows
+)
 
 # Indices into the integer counter array ``cnt``.
 NF: int = 0  # number of free variables (rows/columns of R)
@@ -127,6 +136,8 @@ class Workspace(NamedTuple):
     pos: NDArray[np.int32]  # variable -> factor position (-1 if not free)
     rows: NDArray[np.int32]  # X column -> affine row
     rpos: NDArray[np.int32]  # affine row -> X column (-1 if not in the factor)
+    order: NDArray[np.int32]  # (p,) rows of the factor before a rebuild (face.reset)
+    dep: NDArray[np.int8]  # (m,) DEP_* of the active rows (meaningless for inactive ones)
     ws: NDArray[np.int8]  # (n'+m) working set
     snap_x: FloatArray  # (n',) iterate at the cycle-detection snapshot
     snap_ws: NDArray[np.int8]  # (n'+m) working set at the snapshot
@@ -159,6 +170,8 @@ class Workspace(NamedTuple):
             pos=np.full(n1, -1, dtype=np.int32),
             rows=np.zeros(p, dtype=np.int32),
             rpos=np.full(m, -1, dtype=np.int32),
+            order=np.zeros(p, dtype=np.int32),
+            dep=np.zeros(m, dtype=np.int8),
             ws=np.zeros(n1 + m, dtype=np.int8),
             snap_x=z(n1), snap_ws=np.zeros(n1 + m, dtype=np.int8),
             cnt=np.zeros(N_COUNTERS, dtype=np.int64),
@@ -173,7 +186,7 @@ class Workspace(NamedTuple):
         n1, p = sizes(n, m)
         floats = m * n1 + n1 * (n1 + p) + p * p + 15 * n1 + 9 * m + 4 * p + n
         floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
-        ints = 2 * (n1 + m) + 4 * (2 * n1 + p + m) + 8 * N_COUNTERS
+        ints = 2 * (n1 + m) + m + 4 * (2 * n1 + 2 * p + m) + 8 * N_COUNTERS
         return s * floats + ints + 8 * 2 * N_PARTS
 
     def total_bytes(self) -> int:

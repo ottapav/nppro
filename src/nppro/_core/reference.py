@@ -76,11 +76,11 @@ class ReferenceFace:
 
     # ----------------------------------------------------------------- face construction
     def reset(self, free: list[int], active_rows: list[int]) -> list[int]:
-        """Build the face; return the active rows found dependent (index order)."""
+        """Build the face, inserting the rows in the given order; return those found dependent."""
         self.free = sorted(free)
         self.rows = []
         dependent: list[int] = []
-        for j in sorted(active_rows):
+        for j in active_rows:
             if self._independent(self.rows, j):
                 self.rows.append(j)
             else:

@@ -14,7 +14,8 @@ from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, ru
 from nppro._core import face
 from nppro._core.reference import ReferenceFace
 from nppro._core.workspace import (
-    DEPENDENT,
+    DEP_FLOOR,
+    DEP_NONE,
     FIXED,
     FREE,
     LOWER,
@@ -88,7 +89,8 @@ class Harness:
     def add(self, j: int) -> int:
         n1 = self.w.W.shape[0]
         code = int(face.add_row(self.H, self.A, self.w, j, self.tau))
-        self.w.ws[n1 + j] = DEPENDENT if code == face.DEPENDENT else UPPER
+        self.w.ws[n1 + j] = UPPER  # active either way; dependent = outside the factor
+        self.w.dep[j] = DEP_FLOOR if code == face.DEPENDENT else DEP_NONE
         return code
 
     def remove(self, j: int) -> int:
@@ -120,10 +122,26 @@ class Harness:
         n1 = self.w.W.shape[0]
         return {i for i in range(n1) if self.w.ws[i] == FREE}
 
-    def ws_rows(self) -> set[int]:
+    def dependent(self, j: int) -> bool:
+        """Row ``j`` is active but outside the factor."""
         n1 = self.w.W.shape[0]
+        return self.w.ws[n1 + j] in (LOWER, UPPER, FIXED) and self.w.rpos[j] < 0
+
+    def ws_rows(self) -> set[int]:
+        """Active rows that want the factor (not found dependent)."""
         m = self.A.shape[0]
-        return {j for j in range(m) if self.w.ws[n1 + j] in (LOWER, UPPER, FIXED)}
+        return {j for j in range(m) if face.wants_factor(self.w, j)}
+
+    def factor_order(self) -> list[int]:
+        """The active rows in the order the factor holds them, then the dependent ones."""
+        kk = int(self.w.cnt[K])
+        rows = [int(self.w.rows[q]) for q in range(kk)]
+        return rows + sorted(j for j in range(self.A.shape[0]) if self.dependent(j))
+
+    def activate(self, j: int) -> None:
+        """Make row ``j`` active at its upper bound, as ``wset.set_row`` does."""
+        self.w.ws[self.w.W.shape[0] + j] = UPPER
+        self.w.dep[j] = DEP_NONE
 
 
 def assert_close(a: dict[int, float], b: dict[int, float], tol: float, what: str) -> None:
@@ -198,7 +216,7 @@ def test_dependent_row_is_flagged_and_leaves_factor_unchanged() -> None:
     assert h.add(2) == face.DEPENDENT
     assert int(h.w.cnt[K]) == 2
     np.testing.assert_array_equal(h.w.RS[:2, :2], before)
-    assert h.w.ws[n + 1 + 2] == DEPENDENT
+    assert h.dependent(2)
 
 
 def test_fix_var_breakdown_when_rows_become_dependent() -> None:
@@ -213,7 +231,7 @@ def test_fix_var_breakdown_when_rows_become_dependent() -> None:
     assert h.fix(2) == face.BREAKDOWN
     assert h.reset() == face.OK
     assert int(h.w.cnt[K]) == 1  # the second row is now dependent
-    assert h.w.ws[n + 1 + 1] == DEPENDENT
+    assert h.dependent(1)
 
 
 def test_free_var_rejects_non_pd_pivot() -> None:
@@ -252,7 +270,10 @@ def test_transition_equals_reset_on_the_target_face(hmetric: bool) -> None:
             ws[i] = FREE if ws[i] != FREE else LOWER
         for _j in range(rng.integers(0, 3)):
             j = n + 1 + int(rng.integers(0, m))
-            ws[j] = FREE if ws[j] in (LOWER, UPPER, FIXED, DEPENDENT) else UPPER
+            if ws[j] in (LOWER, UPPER, FIXED):
+                ws[j] = FREE
+            else:
+                h.activate(j - n - 1)
         assert h.transition() == face.OK
         # a second harness resets from scratch on the same ws
         other = Harness.build(H, A, np.float64)
@@ -311,10 +332,10 @@ class FaceMachine(RuleBasedStateMachine):
     def sync_ref(self) -> None:
         """Rebuild the reference from the (just reset) working set."""
         self.ref.ambiguous = False
-        dep = self.ref.reset(sorted(self.h.ws_free()), sorted(self.h.ws_rows()))
-        n1 = self.n1
+        # the factor chooses rows by pivoting; the reference takes them in the factor's order
+        dep = self.ref.reset(sorted(self.h.ws_free()), self.h.factor_order())
         assume(not self.ref.ambiguous)
-        flagged = {j for j in range(self.m) if self.h.w.ws[n1 + j] == DEPENDENT}
+        flagged = {j for j in range(self.m) if self.h.dependent(j)}
         assert set(dep) <= flagged  # rows already marked stay marked
 
     def recover(self, code: int) -> None:
@@ -345,11 +366,11 @@ class FaceMachine(RuleBasedStateMachine):
         i = data.draw(st.sampled_from(cands))
         code = self.h.free(i)
         assert code == face.OK == self.ref.free_var(i)
-        # DEPENDENT rows may become independent after growing the face; the engine
-        # returns them to "inactive" on release, which is what we do here.
+        # dependent rows may become independent after growing the face; this machine checks
+        # the single-row operations, so it releases them (the engine re-tests them instead)
         n1 = self.n1
         for j in range(self.m):
-            if self.h.w.ws[n1 + j] == DEPENDENT:
+            if self.h.dependent(j):
                 self.h.w.ws[n1 + j] = FREE
 
     @rule(data=st.data())
@@ -409,7 +430,7 @@ def test_a_dependent_row_rejoins_the_factor_when_the_face_grows() -> None:
     h.w.lbA[:] = [-np.inf, 0.0]
     assert h.reset() == face.OK
     assert h.row_set() == {0}
-    assert h.w.ws[n1 + 1] == DEPENDENT  # active, but in the span of row 0
+    assert h.dependent(1)  # active, but in the span of row 0
     h.w.ws[2] = FREE
     assert h.transition() == face.OK
     assert h.row_set() == {0, 1}
@@ -436,3 +457,62 @@ def test_restore_moves_x_back_onto_the_active_rows() -> None:
         assert face.restore(h.H, A, w)
         np.testing.assert_allclose(A @ w.x, w.lbA, atol=1e-14)
         assert not face.restore(h.H, A, w)  # on the bounds now: nothing to do
+
+
+# =========================================================================== canonical row choice
+def _clone(h: Harness) -> Harness:
+    """A harness on a copy of the workspace (same factor, same working set)."""
+    w = Workspace(*[a.copy() for a in h.w])  # type: ignore[arg-type]
+    return Harness(w, h.H, w.A, h.rho, h.tau, h.hmetric)
+
+
+def _dependent(h: Harness) -> set[int]:
+    return {j for j in range(h.A.shape[0]) if h.dependent(j)}
+
+
+@pytest.mark.parametrize("path", ["reset", "transition"])
+def test_rows_of_a_nearly_dependent_set_are_chosen_by_conditioning(path: str) -> None:
+    # r0 = r1 + 1e-3·r2: in index order r0 and r1 would form the factor (relative pivot 1e-6,
+    # above τ² = 1e-8, condition 1e3); rank-revealing insertion keeps r0 and r2 and leaves
+    # r1, the combination with the small coefficient, DEPENDENT
+    A = np.array([[1.0, 1e-3, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]])
+    h = Harness.build(None, A, np.float64)
+    n1 = 4
+    if path == "transition":
+        assert h.reset() == face.OK  # empty face of rows
+    h.w.ws[n1 : n1 + 3] = UPPER
+    assert (h.reset() if path == "reset" else h.transition()) == face.OK
+    assert h.row_set() == {0, 2}
+    assert _dependent(h) == {1}
+
+
+@pytest.mark.parametrize("hmetric", [True, False])
+@pytest.mark.parametrize("seed", range(6))
+def test_a_rebuild_keeps_the_rows_the_updates_chose(hmetric: bool, seed: int) -> None:
+    # the canonical choice: after any sequence of transitions, rebuilding the factor of the
+    # same face gives the same factor rows and the same DEPENDENT rows
+    rng = np.random.default_rng(100 + seed)
+    n, m = 9, 8
+    H = random_psd_inverse_pair(rng, n, 50.0) if hmetric else None
+    A = random_rows(rng, m, n + 1, 0.4)
+    A[3] = A[1] + 1e-3 * A[2]  # a nearly dependent triple
+    h = Harness.build(H, A, np.float64)
+    h.w.ws[[0, 4]] = LOWER
+    assert h.reset() == face.OK
+    for _ in range(25):
+        ws = h.w.ws
+        for _i in range(rng.integers(0, 3)):
+            i = int(rng.integers(0, n + (0 if hmetric else 1)))
+            ws[i] = FREE if ws[i] != FREE else LOWER
+        for _j in range(rng.integers(1, 4)):
+            j = n + 1 + int(rng.integers(0, m))
+            if ws[j] in (LOWER, UPPER, FIXED):
+                ws[j] = FREE
+            else:
+                h.activate(j - n - 1)
+        assert h.transition() == face.OK
+        rebuilt = _clone(h)
+        assert rebuilt.reset() == face.OK
+        assert rebuilt.free_set() == h.free_set()
+        assert rebuilt.row_set() == h.row_set()
+        assert _dependent(rebuilt) == _dependent(h)

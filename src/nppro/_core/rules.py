@@ -18,6 +18,8 @@ from __future__ import annotations
 from nppro._core._jit import jit
 from nppro._core.kernels import gemv, machine_eps, rounding_gamma
 from nppro._core.workspace import (
+    DEP_BLOCKED,
+    DEP_MEASURED,
     FIXED,
     FREE,
     LOWER,
@@ -26,6 +28,7 @@ from nppro._core.workspace import (
     K,
     Workspace,
 )
+from nppro._core.wset import TO_FREE, TO_LOWER, TO_UPPER, off_factor, set_row
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -202,7 +205,7 @@ def release_rows(w: Workspace, n1: int, tol: float) -> int:
         elif c == UPPER:
             v = -w.lam[q]
         if v > tol:
-            w.ws[n1 + j] = FREE
+            set_row(w, j, TO_FREE)
             count += 1
     return count
 
@@ -251,17 +254,6 @@ def release_one(w: Workspace, n1: int, tol: float, lowest: bool) -> int:
         return 0
     w.ws[pick] = FREE
     return 1
-
-
-@jit
-def _moves(code: int) -> bool:
-    """Rows whose value changes along a step: the inactive ones.
-
-    Active rows stay at their bounds, and so do ``DEPENDENT`` ones: they lie in the span
-    of the factor rows, so ``A_j d = 0`` (they are re-tested whenever the face grows,
-    ``face.transition``).
-    """
-    return code == FREE
 
 
 PERTURB: float = 100.0  # size of the bound perturbation, in units of tol·max(1, |bound|)
@@ -319,9 +311,8 @@ def _shift_var(H: FloatArray, w: Workspace, rho: float, i: int, value: float) ->
         for j in range(nh):
             w.g[j] += delta * H[j, i]
         w.g[i] += delta * rho
-    n1 = w.W.shape[0]
     for j in range(w.A.shape[0]):
-        if _moves(w.ws[n1 + j]):
+        if off_factor(w, j):
             w.y[j] += delta * w.A[j, i]
 
 
@@ -356,16 +347,16 @@ def unperturb_bounds(H: FloatArray, w: Workspace, rho: float) -> None:
                 _shift_var(H, w, rho, i, w.ub[i])
                 w.ws[i] = UPPER
     for j in range(w.A.shape[0]):
-        if not _moves(w.ws[n1 + j]):
+        if w.ws[n1 + j] != FREE:
             continue
         lo = w.lbA[j]
         hi = w.ubA[j]
         if w.y[j] < lo:
             w.y[j] = lo
-            w.ws[n1 + j] = FIXED if lo == hi else LOWER
+            set_row(w, j, TO_LOWER)
         elif w.y[j] > hi:
             w.y[j] = hi
-            w.ws[n1 + j] = FIXED if lo == hi else UPPER
+            set_row(w, j, TO_UPPER)
 
 
 @jit
@@ -438,17 +429,33 @@ def max_step_box(w: Workspace, lowest: bool) -> tuple[float, int]:
 
 
 @jit
-def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple[float, int]:
-    """Harris ratio test over the inactive affine rows.
+def _blocks(w: Workspace, j: int) -> bool:
+    """Whether row ``j``, outside the factor, takes part in the ratio test as a blocker.
 
-    Computes ``dy = A d`` for every inactive row into ``w.dy``. A row moves only if
-    ``|dy|`` exceeds ``noise`` times the size of its terms (``face.noise_level``);
-    otherwise it, like every active row, gets ``dy = 0``. Pass 1 finds the largest step that
-    keeps every row within its bound relaxed by ``tol·max(1, |bound|)``. Pass 2
-    takes, among the rows whose exact breakpoint is within that step, the one
-    with the largest ``|dy|``, the best-conditioned pivot for the factor, or,
-    if ``lowest``, the one of lowest index (Bland's rule, used after a stall).
-    The returned step is that row's exact breakpoint, clamped at zero.
+    Inactive rows do; dependent active rows too, except those measured dependent after
+    they blocked a step (``DEP_MEASURED``: their ``A_j d`` is the error of the direction,
+    face.transition).
+    """
+    n1 = w.W.shape[0]
+    return bool(w.ws[n1 + j] == FREE or w.dep[j] != DEP_MEASURED)
+
+
+@jit
+def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple[float, int]:
+    """Harris ratio test over the affine rows outside the factor.
+
+    Computes ``dy = A d`` for every row outside the factor into ``w.dy`` (inactive rows and
+    dependent active ones: ``y`` of both is tracked, ``step_rows``). A row moves only if
+    ``|dy|`` exceeds ``noise`` times the size of its terms (``face.noise_level``); otherwise
+    it, like every row of the factor, gets ``dy = 0``. A dependent row that moves away from
+    its bound into the feasible side leaves the working set here (it has no multiplier, so
+    this changes neither the face nor the optimality conditions), and is then an inactive
+    row like the others. Pass 1 finds the largest step that keeps every row within its
+    bound relaxed by ``tol·max(1, |bound|)``. Pass 2 takes, among the rows whose exact
+    breakpoint is within that step, the one with the largest ``|dy|``, the
+    best-conditioned pivot for the factor, or, if ``lowest``, the one of lowest index
+    (Bland's rule, used after a stall). The returned step is that row's exact breakpoint,
+    clamped at zero.
 
     Returns ``(α, j)`` with the limiting row ``j`` (``-1`` and ``inf`` if none).
     """
@@ -457,7 +464,7 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
     alpha_max = INF
     for j in range(w.A.shape[0]):
         w.dy[j] = 0.0
-        if not _moves(w.ws[n1 + j]):
+        if not off_factor(w, j):
             continue
         s = 0.0
         sabs = 0.0
@@ -468,6 +475,11 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
         if abs(s) <= noise * sabs:
             continue
         w.dy[j] = s
+        c = w.ws[n1 + j]
+        if (c == LOWER and s > 0.0) or (c == UPPER and s < 0.0):
+            set_row(w, j, TO_FREE)  # a dependent row leaves its bound into the feasible side
+        if not _blocks(w, j):
+            continue
         a = INF
         if s < 0.0:
             lo = w.lbA[j]
@@ -488,7 +500,7 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
     best = 0.0
     for j in range(w.A.shape[0]):
         s = w.dy[j]
-        if s == 0.0:
+        if s == 0.0 or not _blocks(w, j):
             continue
         a = INF
         if s < 0.0:
@@ -507,33 +519,39 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
 
 @jit
 def step_rows(w: Workspace, step: float) -> None:
-    """Advance ``y`` of the inactive rows along the step just taken (``y += step·dy``)."""
-    n1 = w.W.shape[0]
+    """Advance ``y`` of the rows outside the factor along the step just taken (``y += step·dy``)."""
     for j in range(w.A.shape[0]):
-        if _moves(w.ws[n1 + j]):
+        if off_factor(w, j):
             w.y[j] += step * w.dy[j]
 
 
 @jit
 def activate_rows(w: Workspace, arg: int, tol: float, single: bool) -> int:
-    """Activate the inactive rows that sit at a bound after a blocked step.
+    """Activate the rows that reached a bound in a blocked step.
 
-    Row ``arg`` is always activated; any other inactive row that moved toward
-    a bound and ended within ``tol·max(1, |bound|)`` of it (or beyond it, by
-    the Harris relaxation) is activated too, unless ``single`` (Bland's rule
-    activates exactly one). ``y`` is snapped to the bound and equalities
-    (``lbA == ubA``) become ``FIXED``. Returns the number activated.
+    An inactive row ``arg`` is always activated; any other inactive row that moved toward
+    a bound and ended within ``tol·max(1, |bound|)`` of it (or beyond it, by the Harris
+    relaxation) is activated too, unless ``single`` (Bland's rule activates exactly one).
+    If ``arg`` is a dependent active row, it travelled ``tol`` beyond its bound along a
+    direction of the face: that is evidence that it is not in the span of the factor rows,
+    and it becomes ``DEP_BLOCKED`` (``face.transition`` tries it under the evidenced
+    floor). ``y`` is snapped to the bound. Returns the number of rows activated or marked.
     """
     n1 = w.W.shape[0]
     count = 0
     for j in range(w.A.shape[0]):
-        if not _moves(w.ws[n1 + j]):
-            continue
         s = w.dy[j]
-        if s == 0.0:
+        if s == 0.0 or not off_factor(w, j):
             continue
         lo = w.lbA[j]
         hi = w.ubA[j]
+        c = w.ws[n1 + j]
+        if c != FREE:  # dependent active row: only as the blocking row
+            if j == arg and w.dep[j] != DEP_MEASURED:
+                w.y[j] = hi if c == UPPER or (c == FIXED and s > 0.0) else lo
+                w.dep[j] = DEP_BLOCKED
+                count += 1
+            continue
         code = 0
         bound = 0.0
         tie = not single
@@ -547,7 +565,7 @@ def activate_rows(w: Workspace, arg: int, tol: float, single: bool) -> int:
             bound = hi
         if code != 0:
             w.y[j] = bound
-            w.ws[n1 + j] = FIXED if lo == hi else code
+            set_row(w, j, code)
             count += 1
     return count
 
@@ -595,7 +613,7 @@ def activate_blocking(
                         w.g[j] += delta * H[j, i]
                     w.g[i] += delta * rho
                 for j in range(w.A.shape[0]):
-                    if _moves(w.ws[w.W.shape[0] + j]):
+                    if off_factor(w, j):
                         w.y[j] += delta * w.A[j, i]
             w.ws[i] = code
             count += 1
@@ -636,7 +654,7 @@ def activate_tied(H: FloatArray, w: Workspace, tol: float) -> int:
                     for j in range(nh):
                         w.g[j] += delta * H[j, i]
                 for j in range(w.A.shape[0]):
-                    if _moves(w.ws[n1 + j]):
+                    if off_factor(w, j):
                         w.y[j] += delta * w.A[j, i]
             w.ws[i] = code
             count += 1
@@ -655,7 +673,7 @@ def activate_tied(H: FloatArray, w: Workspace, tol: float) -> int:
             bound = hi
         if code != 0:
             w.y[j] = bound
-            w.ws[n1 + j] = FIXED if lo == hi else code
+            set_row(w, j, code)
             count += 1
     return count
 

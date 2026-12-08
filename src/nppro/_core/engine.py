@@ -204,6 +204,7 @@ def iterate(
     hnorm = rules.matrix_row_norm(H, rho)  # for the rounding floor of the residuals
     anorm = rules.norm_inf(w.A.ravel(), w.A.size) if m > 0 else 0.0
     perturbed = False  # the engine works on perturbed bounds (rules.perturb_bounds)
+    pending_restore = False  # x must move onto the active rows after the next transition
     perturbations = 0
     status = MAX_ITER
     for _ in range(max_iter):
@@ -254,6 +255,21 @@ def iterate(
             status = NUMERICAL_ERROR
             break
         w.cnt[ITER] += 1
+        if pending_restore:
+            # The true bounds are back and the rows beyond them were activated there (y
+            # snapped); with them in the factor, x moves onto the active rows now, so that
+            # every active constraint sits at its bound (invariants.check).
+            pending_restore = False
+            t0 = timer_start()
+            shifted = face.restore(H, w.A, w)
+            timer_stop(w, P_RESTORE, t0)
+            if shifted:
+                t0 = timer_start()
+                recompute_gradient(H, w, rho)
+                rules.row_activity(w, n1)
+                timer_stop(w, P_GRADIENT, t0)
+                g_exact = True
+                at_min = False
         if CHECK:
             invariants.check(w, tol_primal, w.cnt[ITER])
 
@@ -297,6 +313,7 @@ def iterate(
                 rules.unperturb_bounds(H, w, rho)
                 timer_stop(w, P_PERTURB, t0)
                 perturbed = False
+                pending_restore = True  # rows activated at the true bounds: x follows them
                 restored = False
                 g_exact = False
                 at_min = False
