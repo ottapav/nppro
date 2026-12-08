@@ -7,6 +7,7 @@ import signal
 import sys
 import threading
 import time
+from typing import Any
 
 import numpy as np
 import pytest
@@ -103,6 +104,10 @@ def _long_problem() -> Solver:
     sys.platform == "win32", reason="os.kill(SIGINT) terminates the process on Windows"
 )
 def test_ctrl_c_stops_the_solve_with_status_interrupted() -> None:
+    if signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
+        # e.g. a background job (nohup, `&`) inherits SIGINT ignored: the solver leaves a
+        # handler it did not install alone (test_a_handler_of_the_application_is_left_alone)
+        pytest.skip("SIGINT is not handled by Python's default handler in this process")
     Solver(random_qp(6, 3, seed=0)[0]).solve()  # compile before timing anything
     first = _long_problem().solve()
     assert first.status in (Status.OPTIMAL, Status.OPTIMAL_INACCURATE)
@@ -145,3 +150,31 @@ def test_the_flag_is_cleared_for_the_next_solve() -> None:
     s._w.cnt[INTERRUPT] = 1
     assert s.solve().status is Status.OPTIMAL
     assert s._w.cnt[STALL] >= 0
+
+
+@pytest.mark.parametrize("stop", ["INTERRUPTED", "TIME_LIMIT"])
+def test_a_stop_during_the_refinement_is_not_hidden_by_the_undo_solve(
+    monkeypatch: pytest.MonkeyPatch, stop: str
+) -> None:
+    """A refinement that ends by Ctrl-C or the time limit ends the solve with that status."""
+    from nppro._core import driver, engine
+
+    solver = Solver(random_qp(12, 6, seed=3)[0], Options(tol_dual=1e-14, tol_rel=0.0))
+    real = driver.minimize_with_restart
+    calls: list[int] = []
+
+    def fake(*args: Any) -> int:
+        calls.append(0)
+        if len(calls) == 1:
+            return int(real(*args))  # the main run
+        return int(getattr(engine, stop))  # the refinement is stopped
+
+    monkeypatch.setattr(driver, "minimize_with_restart", fake)
+    # force the refinement: the main run is optimal for the scaled problem, the unscaled
+    # residuals miss the (unreachable) tolerance
+    r = solver.solve()
+    if len(calls) < 2:
+        pytest.skip("no refinement was needed for this problem")
+    assert len(calls) == 2  # no undo solve after the stop
+    assert r.status is Status[stop]
+    assert np.all(np.isfinite(r.x))

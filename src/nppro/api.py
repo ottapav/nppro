@@ -475,6 +475,11 @@ class Solver:
                 self._H, self._H0, self._w, self._rho, self._rho_retry, params, self._max_iter
             )
             self._add_counts()
+            if code in (engine.INTERRUPTED, engine.TIME_LIMIT):
+                # the user's stop applies to the refinement too: do not run another solve
+                # (it could end before it looks at the flag and hide the stop)
+                self._finish(code)
+                return code
             if code != engine.OPTIMAL:
                 # undo the refinement with the original tolerances, then judge that result
                 code = driver.minimize_with_restart(

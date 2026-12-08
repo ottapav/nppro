@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Fixed
+- A Ctrl-C or time limit that arrives during the refinement of an `OPTIMAL` result is no
+  longer hidden by the solve that undoes the refinement (the result was `OPTIMAL_INACCURATE`
+  instead of `INTERRUPTED` / `TIME_LIMIT`).
+
 ### Changed
 - `Problem` accepts a Hessian that is symmetric up to a relative 1e-6 (was 1e-10) and uses its
   symmetric part, as other solvers do with data that went through a file or a product.
