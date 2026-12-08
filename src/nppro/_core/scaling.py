@@ -29,7 +29,7 @@ from nppro._typing import FloatArray
 
 RUIZ_ITERATIONS = 15
 RUIZ_TOL = 0.1  # stop when every row/column norm of the KKT matrix is within 10 % of one
-COST_LIMITS = (1e-6, 1e6)  # range of the cost scaling c
+COST_LIMITS = (2.0**-20, 2.0**20)  # range of the cost scaling c (powers of two: exact)
 SCALE_LIMITS = (2.0**-40, 2.0**40)  # range of the entries of D and E
 
 

@@ -642,11 +642,16 @@ arrays, which numba accepts and plain Python treats as ordinary tuples. With
 line coverage possible. Python classes (`Workspace`, `Solver`) own the arrays,
 validate data and translate results.
 
-*Development caveat.* `cache=True` keys on the source of the cached function
-itself, not on the functions it calls in other modules. After editing a callee,
-clear the on-disk cache (`find . -name '*.nbi' -o -name '*.nbc' | xargs rm`)
-before running compiled code, or stale machine code masks the edit. A clean
-checkout (CI) is not affected, and `NUMBA_DISABLE_JIT=1` never is.
+*Cache freshness.* numba's `cache=True` keys a cached function on its own source
+file only, so after an edit of a callee in another module a caller would run stale
+machine code. `_jit._drop_stale_cache` keeps a SHA-256 digest of all `_core` sources
+next to the cache and empties the cache at import when it differs (M8 review: stale
+code silently produced the results of the previous version during development).
+
+*Division by zero.* Compiled code keeps numba's default `error_model="python"`: a
+division by zero raises `ZeroDivisionError`, in compiled code and with the JIT off
+alike, instead of a silent `inf`/`nan` (`"numpy"` measured no faster). Divisions are
+safe by invariants, not by local guards; §11.3 lists them.
 
 ### 7.2 State
 
@@ -1218,6 +1223,46 @@ others are below the rounding floor of their scale (strict `xfail`).
 
 ### M8 – Speed as the benchmark measures it
 
+- **Results so far (2026-12-08, commits `8e3c7ff`, `64886ba`, `0c175c2`).** All exact: the
+  same quantities and tests, only the order of independent work changed.
+  - *Factor routines:* blocked Cholesky (rank-8 trailing updates), batched row insertion
+    (one forward substitution and one pass over `X` per block of 32 rows, rank tests as
+    pivots of the block's Schur complement), batched row removal, the face solve in three
+    passes over `[R | X]`. Rebuild at nF = 570, K = 400: 86 → 18–31 ms.
+  - *Vectorization:* numba emitted scalar code for every loop of the form
+    `for j in range(i + 1, n)`; over a zero-based slice it vectorizes (AVX). Rewriting
+    the inner loops this way made Cholesky, Givens sweeps, `chud` and the triangular
+    solves 2–3× faster with bitwise the same results (`experiments/rust_kernels`).
+  - *Dyadic reduction* (Peterka's square-root-free rotations) measured on the rotation
+    kernel: at most 2–6 % faster than Givens, which is bound by memory bandwidth; not
+    adopted.
+  - *Periodic rebuilds off* (`refactor_every=None`): a rebuild only after a breakdown or
+    a failed accuracy check.
+  - *Proximal passes* carry `g` (exact shift) and `y = A x` over; no `finalize` between
+    passes.
+  - *Python layers:* one compiled `measure.finish`, result views created once, compiled
+    scaling copies: `Solver.solve` wrapper 19 → 11 µs, construction 44 → 34 µs (GNAR0).
+  - Timings: QUADCMPC1 1000 → 214–250 ms, QUADCMPC2 970 → 72–95 ms, QUADCMPC4 55 →
+    20–25 ms, ICULS1 108 → 61 ms; MPC set geometric mean 0.85 → 0.70 ms (64/64).
+  - *Regression found by the test sets, not by the unit tests:* the M8 changes alter
+    rounding, and degenerate near-LP problems take other paths. Two causes found:
+    (1) a QP stalled at a degenerate point released constraints by proportioning, which
+    the zero-length steps took back, in a cycle (QBRANDY, period 686 iterations): fixed,
+    a stalled QP now releases only at a face minimizer, one constraint by Bland's rule
+    (QE226, QSCSD1, QBANDM solved again); (2) rows declared `DEPENDENT` under the
+    `16·eps·κ²` floor that are not dependent (QBRANDY row 204: relative residual 8.6e-5)
+    leave their bounds, unseen until the exit check, because their activity is not
+    tracked (`dy = 0` for active rows). A linear floor `16·eps·κ` fixes QBRANDY and
+    QGROW15 but loses QPCBLEND and QADLITTL: a threshold cannot fix it (see *Dependent
+    rows* below). Maros–Mészáros at 1e-6: 54/62 (M7: 56/62); MPC 64/64; FFA 21/22
+    (ICULS1: ‖H‖ = 3e14, the dual residual 8e-3 is below the rounding floor).
+- **Dependent rows (next, exact).** Compute `dy = A_j d` for the `DEPENDENT` rows too (it is
+  the ratio test's product, over at most K rows) and compare it with its rounding bound
+  (`noise·Σ|A_ji d_i|`). A row that moves beyond it is not dependent on this face: it
+  enters the factor with the pivot just measured, whatever the conditioning floor said.
+  This replaces a judgement by evidence and leaves the factor's conditioning floor as is.
+  Test: QBRANDY, QGROW15, QPCBLEND, QADLITTL together.
+
 - **Done so far:** two-stage proximal weight (§6.6): 60× to 90× fewer iterations on the
   semidefinite MPC problems, no loss of robustness on the stress set.
 
@@ -1296,10 +1341,24 @@ others are below the rounding floor of their scale (strict `xfail`).
 
 ### M10 – Optional extensions
 
-- Packed triangular storage for `R` (halves `W`).
-- An embedded C port of the kernels (the same in-place, fixed-size design).
-- Sparse KKT with MINRES (3.18)–(3.19).
+- Packed triangular storage for `R` and `R_S` (§11.4: about 20 % of the footprint).
+- A Rust core behind a C ABI (§11.2), for embedded use and a cheaper call boundary;
+  not for speed.
 - The speed-profile QP (2.16) with `c_f` bisection as an example.
+- (Replaced by M11: sparse KKT with MINRES (3.18)–(3.19), an iterative and therefore
+  inexact solve.)
+
+### M11 – Sparse problems (§12)
+
+1. Data-access layer with dense and CSR implementations, dispatched on the type of the
+   matrix (§12.2, step 1). Dense results bitwise unchanged.
+2. Sparse `LDLᵀ` (elimination tree, symbolic then numeric, fixed pivot order) and an
+   ordering at setup; static memory after the symbolic phase.
+3. `face_schur`: the face operations as a Schur-complement update of a reference
+   factorization, with the dense update kernels on the Schur complement.
+4. Sparse scaling and presolve; `Problem` accepts `scipy.sparse` input.
+5. Test sets: Maros–Mészáros sparse (138 problems) through qpbenchmark; the dense test
+   sets must stay as they are.
 
 ## 9. Testing and benchmarking
 
@@ -1342,3 +1401,191 @@ others are below the rounding floor of their scale (strict `xfail`).
 | E11 | Sec. 3.2 (row downdate) | Deleting a column of `R` shifts the entries of *all* rows, not only those below it | `delete_col_triu` (§7.3) |
 | E12 | Sec. 3.2 | No numerical test for dependent rows | Conditioning-aware threshold (§7.5) |
 | E13 | (3.35), Alg. 5 | The proportioning rule cycles at degenerate points: after a multi-release the Newton direction can push a just-released variable outward; it is blocked at α = 0, re-fixed, and the Γ-test releases it again (25 of 300 random cases hit `MAX_ITER`) | `last_zero` guard: no Γ-release directly after a zero-length blocked step; the stall counter then falls back to single release |
+
+## 11. Engineering review (2026-12-08)
+
+### 11.1 Findings
+
+Fixed in `0c175c2` and after:
+
+- *Stale compiled code* (critical for development, invisible to users of a release):
+  numba's cache keys a function on its own file, so an edit of a callee left callers
+  on old machine code; during M8 this silently reproduced results of the previous
+  version. `_jit._drop_stale_cache` now empties the cache when any `_core` source changes.
+- *Memory not accounted:* the solver kept a reference to the caller's `H` (unused since
+  the objective comes from `g`), pinning n² bytes that `memory_footprint` did not report,
+  and a copy of `f`. Both removed; a test checks that no caller array is referenced.
+- *Inexact scaling when a limit binds:* `COST_LIMITS` were `(1e-6, 1e6)`, and `_pow2`
+  clips to the limit, so a cost scale beyond 10⁶ (ICULS1, ‖H‖ = 3e14 before Ruiz moves
+  it to `c`) gave `c = 1e-6`, not a power of two: every scaled entry of `f` and `H` was
+  rounded, against the design (§7.9). Now `(2⁻²⁰, 2²⁰)`; a test checks that every limit
+  is a power of two.
+- *Cycling at a degenerate point:* §M8 results, cause (1).
+- *Duplication:* six hand-written matrix–vector loops (gradient, row activity,
+  multipliers, two residuals, ray activity) are now `kernels.gemv` / `gemv_t_add`;
+  `gemv_x` reuses `gemv`; the transposed products run row-wise instead of striding down
+  the columns of a row-major array; the dependency threshold is one function used by
+  both row-insertion paths.
+- *Vectorization:* §M8 results.
+
+Open, in order of importance:
+
+1. *Rows declared dependent are not watched* (reliability; M8 *Dependent rows*). The
+   failure ends as `NUMERICAL_ERROR` and a retry, never as a wrong `OPTIMAL`: the exit
+   check recomputes `A x` exactly.
+2. *`OPTIMAL` at the rounding floor:* when the requested tolerance is below what the
+   data resolve (ICULS1: ‖H‖ = 3e14, dual residual 8e-3), the status is `OPTIMAL` and only
+   `Result.dual_residual` shows the miss. A separate status (`OPTIMAL_INACCURATE`) or a
+   flag would make it explicit; a decision for the API (M9).
+3. *Remaining products outside the data-access layer:* `max_step_rows` (over the free
+   set), `face.restore`, `certificate.ray_ok` and the Farkas residual need the sum of
+   absolute terms as well (rounding bounds). One more kernel, `gemv_abs`, covers them;
+   needed for §12 anyway.
+4. *Two row-insertion paths:* `_add_row` (single rows in `transition`) and `_add_rows`
+   (blocks: rebuild, retest) compute the same quantities; a test should assert that they
+   agree on random faces (today only the regression set covers it).
+5. *Allocation at construction:* `scaling._compute` allocates two scratch vectors in
+   compiled code (construction time, not the solve; the workspace does not exist yet).
+
+### 11.2 Rust
+
+Measured (`experiments/rust_kernels`): Rust ports of Cholesky, Givens sweep,
+triangular solve and `X λ` with the same arithmetic agree with numba bitwise. Before
+the loop rewrite Rust was 1.5–3× faster; after it (zero-based slices, §M8) the two are
+within 3 % for n ≥ 600 and within 10–25 % at n = 50–200. Rust therefore buys no speed in
+the kernels. What it would buy:
+
+- no JIT warm-up (a cold first solve compiles for seconds; the cache hides it after);
+- a C ABI: the solver usable from C/C++, MATLAB, Julia, and embedded MPC targets, where
+  the static-memory design already fits (`no_std` with a caller-provided buffer);
+- a cheaper call boundary: passing the 44-array `Workspace` costs 3–5 µs per compiled
+  call from Python, 15–25 % of the smallest solves; an opaque handle costs ~0.1 µs.
+
+Costs: a second language and toolchain, wheels per platform (maturin, cibuildwheel), the
+JIT-off line coverage of the core replaced by `cargo test` + `cargo llvm-cov`, and two
+implementations during the transition.
+
+*Interface.* The boundary is the `_core` package as it stands: everything under it
+works on preallocated arrays and scalars only, and Python never reaches inside a
+solve. The C ABI follows from it:
+
+| call | arguments | Python today |
+|---|---|---|
+| `nppro_workspace_size(n, m, kind)` | sizes, dense/sparse | `Workspace.nbytes`, `Solver.nbytes` |
+| `nppro_init(buf, n, m, ...)` | caller's buffer | `Workspace.allocate` |
+| `nppro_set_data(ws, H, f, A)` | arrays (copied, scaled) | `Solver.__init__` (scaling, definiteness) |
+| `nppro_set_bounds(ws, lb, ub, lbA, ubA)` | arrays | `Solver.update` |
+| `nppro_solve(ws, params, x0?)` | `Params` struct | `core.solve` + `Solver._refine` |
+| `nppro_result(ws, out...)` | output arrays | `measure.finish` |
+
+`Problem` validation, `Options`, `Result`, presolve and `kkt_residuals` stay in Python.
+Refinement (`Solver._refine`) moves below the boundary with the solve. Recommendation:
+keep numba while the algorithm still changes (M8 dependent rows, M11); port when the
+core is frozen and a C/embedded user or the warm-up time asks for it (M10).
+
+### 11.3 Division by zero
+
+Every division in `_core` is safe by an invariant, checked where the invariant is made:
+
+| divisor | invariant | established by |
+|---|---|---|
+| diagonals of `R`, `R_S` | > 0 | pivot tests of `chol_inplace`, `free_var`, `_add_row(s)`, `chdd`; Givens and `chud` keep them positive (`hypot` of a positive entry) |
+| Givens `h = hypot(a, b)` | skipped if 0 | `givens_sweep` |
+| scaling `D`, `E`, `c` | powers of two in `[2⁻⁴⁰, 2⁴⁰]` (`SCALE_LIMITS`) and `[2⁻²⁰, 2²⁰]` (`COST_LIMITS`) | `scaling._pow2` (argument > 0: zero norms keep factor 1) |
+| ratio-test slopes `d_i`, `A_j d` | ≠ 0 (`d_i` tested; `|A_j d|` above the noise level) | `max_step_box`, `max_step_rows` |
+| tolerances in `Solver._refine` | > 0 | `Options.__post_init__` |
+| `chdd` scale `α + |s_i|` | α > 0 | the singularity test before it |
+| `gamma(k, eps)` | `k·eps < 1` | holds for k < 4.5e15 (float64), 8.4e6 (float32): any dense problem that fits in memory |
+
+Python-side divisions (presolve, certificates, KKT residuals) guard with `max(·, 1)`,
+`max(·, 1e-300)` or `np.where`. Overflow to `inf` in a ratio test is harmless (it
+compares as no breakpoint). numba's `error_model="python"` turns a broken invariant into
+an exception rather than `nan` (§7.1).
+
+### 11.4 Memory
+
+`Solver.nbytes(n, m)` (bytes, float64):
+
+| n | m | solver | of which data (`H̃`, `Ã`) | ratio to the data |
+|---:|---:|---:|---:|---:|
+| 100 | 50 | 0.3 MB | 0.1 MB | — (vectors dominate) |
+| 1000 | 10 | 16.6 MB | 8.1 MB | 2.0 |
+| 1000 | 1000 | 40.9 MB | 16.0 MB | 2.6 |
+| 500 | 2000 | 16.6 MB | 10.0 MB | 1.7 |
+| 5000 | 5000 | 1004 MB | 400 MB | 2.5 |
+
+For n = m the solver holds about 5n² numbers: the scaled copies of `H` and `A` (2n²),
+`W = [R | X]` (2n²: n×(n + p)) and `R_S` (n²). Every one is needed by the method; what is
+not used is the lower triangles of `R` and `R_S`, about n² of the 5n² (20 %), recoverable
+with packed storage (M10) at the price of index arithmetic in every kernel. A second
+exact saving: since `D` and `c` are powers of two, `c·D_i H_ij D_j` is exact and could be
+formed on access instead of stored (n² less), if the solver may keep a reference to the
+caller's `H` (it may not today: the caller can change it). The footprint is reasonable
+for a dense solver; beyond n ≈ 10⁴ the answer is §12, not a leaner dense layout.
+
+## 12. Sparse problems
+
+### 12.1 What has to change
+
+The method does not care how `H` and `A` are stored; three things do:
+
+1. *Products with the data* (`H x`, `A x`, `Aᵀ y`, single rows of `A` and columns of `H`
+   on the free set, entries `H_ij`, Ruiz norms). Already funnelled through
+   `kernels.gemv` / `gemv_t_add` for whole rows (§11.1); the rest is §11.1 item 3.
+2. *The face factor.* `R = chol(H_FF + ρI)`, `X = R⁻ᵀĀ_Fᵀ`, `R_S = chol(XᵀX)` are dense
+   by nature (`X` fills in). For sparse data the face system
+   `[H_FF + ρI  Ā_Fᵀ; Ā_F  0]` is factored as a sparse `LDLᵀ` instead.
+3. *Workspace sizes* (static memory): known after the symbolic factorization, not from
+   `(n, m)` alone.
+
+Everything else is shared: `engine`, `prox`, `solve`, `start`, `rules` (except the
+ratio test's products), `certificate` (through the data layer), `Options`, `Result`,
+the API.
+
+### 12.2 Minimal code stack for two versions
+
+Exact methods only (no iterative KKT solves): the sparse face factor is the
+Schur-complement method (Gill, Murray, Saunders, Wright 1990; used by SQOPT, qpOASES's
+sparse mode). A reference face `F₀` is factored once, `K₀ = LDLᵀ`; later faces differ
+from it by `s` changes (variables fixed or freed, rows added or removed), which border
+`K₀` with `s` rows and columns, and the bordered system is solved with `K₀`'s factor
+and a dense `s × s` Schur complement `C`. `C` is kept as a Cholesky-type factor and
+updated by the dense kernels that exist today (`chud`, `chdd`, `givens_sweep`, `trsv`).
+When `s` reaches a limit (fill of `C` against a refactorization of `K₀`, the same
+cost model as `refactor_every`) the reference face is moved and `K₀` refactored.
+
+| layer | dense (today) | sparse (new) | shared |
+|---|---|---|---|
+| data access | `gemv`, `gemv_t_add`, row/column gather on dense arrays | the same names on a CSR `NamedTuple` (`indptr`, `indices`, `data`); `H` as CSR of the full symmetric matrix | callers in engine, rules, measure, certificate |
+| face factor | `face.py` (`R`, `X`, `R_S`) | `face_schur.py`: `K₀ = LDLᵀ` + dense `C` | the contract of §7.4: `transition`, `solve`, `restore`, `noise_level`, `reset`, `invalidate` |
+| linear algebra | `kernels.py` | `ldl.py`: elimination tree, symbolic, numeric (up-looking `LDLᵀ`, fixed pivot order), solves | `kernels.py` dense updates reused on `C` |
+| ordering | none | AMD at setup (Python; `scipy` has only RCM: AMD from an optional dependency, RCM as fallback) | — |
+| workspace | `Workspace` | `SparseWorkspace`: vectors as today, `L` sized by the symbolic phase, `C` of `s_max²` | the vector part (one `NamedTuple` of vectors used by both) |
+| scaling, presolve | dense loops | CSR loops | the algorithms |
+| API | `Problem(H, ...)` with arrays | `scipy.sparse` input selects the sparse path; `Solver.nbytes` after the symbolic phase | `Solver`, `Options`, `Result` |
+
+Dispatch without duplicating the engine: numba compiles each function per argument
+type, so `engine.run(H, w, ...)` called with a dense array or a CSR `NamedTuple`
+produces two machine-code versions of the same source. The few functions that differ
+(the data-access kernels and the face module) are selected by type with
+`numba.extending.overload` on a small stub (`gemv(M, ...)` → `_gemv_dense` or
+`_gemv_csr`); `face` is a module-level choice passed down as part of the workspace
+type. No `if sparse:` in the engine.
+
+Sizes of the new code (estimate): data-access CSR kernels 250 lines, `ldl.py` 400,
+`face_schur.py` 600, sparse scaling and presolve 300, workspace and API 200: about
+1700 lines next to today's 6400, with the engine, rules, proximal loop, Phase I and
+certificates unchanged.
+
+### 12.3 Order of work and checks
+
+1. Data-access layer complete for dense (§11.1 item 3), dispatch stub, CSR kernels with
+   tests against dense (bitwise where the summation order is the same: CSR rows in
+   column order are).
+2. `ldl.py` against `scipy`'s dense solves on random quasi-definite systems; symbolic
+   sizes exact (static memory).
+3. `face_schur.py` against `face.py` on the same faces: the same directions and
+   multipliers to rounding, the same dependency decisions (the rank test on the Schur
+   complement uses the same threshold, §11.3).
+4. End-to-end: the dense test sets solved through the sparse path give the same
+   statuses; then the sparse Maros–Mészáros set.

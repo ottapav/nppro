@@ -144,3 +144,15 @@ def test_options_validate_tol_rel_and_cap_the_internal_primal_tolerance() -> Non
     assert Options(tol_dual=1e-7).relative_tolerance(np.float64) == 1e-7
     assert Options(tol_primal=1e-3).internal_primal_tolerance(np.float64) == 1e-9
     assert Options(tol_primal=1e-12).internal_primal_tolerance(np.float64) == 1e-12
+
+
+def test_scaling_limits_are_powers_of_two() -> None:
+    # _pow2 clips to the limits, so a limit that is not a power of two would make the
+    # scaling inexact exactly when it binds (a cost of 1e14, ICULS1)
+    from nppro._core import scaling
+
+    for limit in (*scaling.COST_LIMITS, *scaling.SCALE_LIMITS):
+        mantissa, _ = np.frexp(limit)
+        assert mantissa == 0.5, limit
+    _, _, c = scaling.compute(None, np.zeros((0, 1)), np.array([1e14]))
+    assert c == scaling.COST_LIMITS[0]

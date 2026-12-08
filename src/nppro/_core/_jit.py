@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, cast
 
 import numba
@@ -15,6 +17,40 @@ TRACE: bool = os.environ.get("NPPRO_TRACE", "0") == "1"
 # NPPRO_PROFILE=1 compiles timers around the parts of the engine in (engine.tick/tock): the
 # time and the number of calls of each part add up in Workspace.prof. Cache off, as above.
 PROFILE: bool = os.environ.get("NPPRO_PROFILE", "0") == "1"
+
+
+def _drop_stale_cache() -> None:
+    """Delete the on-disk cache of ``_core`` when any of its sources changed.
+
+    numba keys a cached function on its own source file only, so after an edit of a
+    callee in another module a caller would run stale machine code. A digest of every
+    ``_core`` source is kept next to the cache; on a mismatch the cache is emptied
+    before anything is compiled. Read-only installs are left alone (their sources do
+    not change).
+    """
+    core = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for path in sorted(core.glob("*.py")):
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
+    cache = core / "__pycache__"
+    stamp = cache / "nppro_core.sha256"
+    value = digest.hexdigest()
+    try:
+        if stamp.read_text() == value:
+            return
+    except OSError:
+        pass
+    try:
+        cache.mkdir(exist_ok=True)
+        for f in cache.glob("*.nb[ic]"):
+            f.unlink(missing_ok=True)
+        stamp.write_text(value)
+    except OSError:
+        pass
+
+
+_drop_stale_cache()
 
 
 def jit[F: Callable[..., Any]](fn: F) -> F:

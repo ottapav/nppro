@@ -133,7 +133,7 @@ def gemv_x(W: FloatArray, nF: int, K: int, lam: FloatArray, out: FloatArray) -> 
 
 # --------------------------------------------------------------------------- products with the data
 # Every product with H or A by whole rows goes through these two kernels: they are the
-# data-access layer a sparse storage would replace (ROADMAP §11).
+# data-access layer a sparse storage would replace (ROADMAP §12).
 @jit
 def gemv(M: FloatArray, x: FloatArray, ncols: int, out: FloatArray) -> None:
     """``out[j] = Σ_{i<ncols} M[j, i] x[i]`` for every row ``j`` of ``M``.
