@@ -194,7 +194,7 @@ def test_the_number_of_passes_grows_like_the_inverse_weight() -> None:
 
 @pytest.mark.parametrize(
     ("seed", "n", "m", "rank", "active"),
-    [(142, 34, 59, 6, 0.766562507401492), (166, 47, 39, 12, 0.5446171921794859)],
+    [(166, 55, 79, 3, 0.6642212477183713), (2477, 14, 18, 7, 0.5270912944512182)],
 )
 def test_a_numerical_error_at_the_small_weight_is_retried_with_the_safe_one(
     seed: int, n: int, m: int, rank: int, active: float

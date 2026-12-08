@@ -31,7 +31,7 @@ import math
 import numpy as np
 
 from nppro._core import kernels as k
-from nppro._core._jit import FALSE, PROFILE, TRUE, clock, jit, plain_int
+from nppro._core._jit import FALSE, PROFILE, TRACE, TRUE, clock, jit, plain_int
 from nppro._core.workspace import DEPENDENT as WS_DEPENDENT
 from nppro._core.workspace import (
     FIXED,
@@ -110,8 +110,18 @@ def _add_row(A: FloatArray, w: Workspace, j: int, tau: float, hm: bool) -> int:
     for q in range(kk):
         tt += t[q] * t[q]
     rho2 = zz - tt
-    if not (rho2 > k.dependent_tol2(w.RS, kk, tau, k.machine_eps(W)) * zz):
+    eps = k.machine_eps(W)
+    if w.moved[j] != 0 and kk > 0:  # proven independent (rules.activate_rows)
+        tol2 = k.evidenced_tol2(k.diag_ratio(w.RS, kk), eps)
+    else:
+        tol2 = k.dependent_tol2(w.RS, kk, tau, eps)
+    if not (rho2 > tol2 * zz):
+        if TRACE and w.moved[j] != 0:
+            print("ADD reject moved", j, "rho2/zz", rho2 / zz, "tol2", tol2, "K", kk)
+        if w.moved[j] > 0:
+            w.moved[j] = -1  # measured dependent on this face (rules.max_step_rows)
         return DEPENDENT
+    w.moved[j] = 0
     for r in range(nF):
         W[r, n1 + kk] = z[r]
     for q in range(kk):
@@ -244,9 +254,15 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
             if joined >= budget:
                 continue
             piv = sb[c, c]
-            dep2 = t2 if kk == 0 else k.dependent_tol2_from_kappa(dmax / dmin, tau, eps)
+            if kk == 0:
+                dep2 = t2
+            elif w.moved[w.rows[K0 + c]] != 0:  # proven independent (rules.activate_rows)
+                dep2 = k.evidenced_tol2(dmax / dmin, eps)
+            else:
+                dep2 = k.dependent_tol2_from_kappa(dmax / dmin, tau, eps)
             if not (piv > dep2 * w.u[c]):
                 continue
+            w.moved[w.rows[K0 + c]] = 0
             d = math.sqrt(piv)
             sb[c, c] = d
             if kk == 0:
@@ -272,6 +288,8 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
             row = w.rows[K0 + c]
             if w.v[c] == 0.0:
                 w.ws[n1 + row] = WS_DEPENDENT
+                if w.moved[row] > 0:
+                    w.moved[row] = -1  # measured dependent on this face (rules.max_step_rows)
                 continue
             for r in range(nF):
                 W[r, n1 + K0 + a] = zb[r, c]
@@ -289,6 +307,18 @@ def _add_rows(A: FloatArray, w: Workspace, tau: float, hm: bool, retest: bool, b
             a += 1
         w.cnt[K] = K0 + a
     return joined
+
+
+@jit
+def _forget_measured(w: Workspace) -> None:
+    """Drop the dependencies measured on the current face (``w.moved < 0``).
+
+    A row in the span of the factor rows stays in it when rows are added or variables
+    fixed; only a growing face (a variable freed, a row removed) can make it independent.
+    """
+    for j in range(w.moved.shape[0]):
+        if w.moved[j] < 0:
+            w.moved[j] = 0
 
 
 @jit
@@ -562,6 +592,7 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
     if limit < 1:
         limit = 1
     if changes > limit:
+        _forget_measured(w)
         return reset(H, A, w, rho, tau)
     grown = 0  # variables freed and rows removed: each may make one DEPENDENT row independent
     t0 = timer_start()
@@ -582,6 +613,8 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
             if code != OK:
                 return reset(H, A, w, rho, tau)
             grown += 1
+    if grown > 0:
+        _forget_measured(w)
     for j in range(m):
         if row_active(w.ws[n1 + j]) and w.rpos[j] < 0:
             t0 = timer_start()

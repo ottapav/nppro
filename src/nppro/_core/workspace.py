@@ -130,6 +130,9 @@ class Workspace(NamedTuple):
     ws: NDArray[np.int8]  # (n'+m) working set
     snap_x: FloatArray  # (n',) iterate at the cycle-detection snapshot
     snap_ws: NDArray[np.int8]  # (n'+m) working set at the snapshot
+    moved: NDArray[
+        np.int8
+    ]  # (m,) 1: DEPENDENT row that blocked a step; -1: then measured dependent
     cnt: NDArray[np.int64]  # counters, see the index constants (int64: one compiled signature)
     prof: FloatArray  # (2·N_PARTS,) float64: time and calls of the engine parts (NPPRO_PROFILE)
     # outputs
@@ -160,7 +163,7 @@ class Workspace(NamedTuple):
             rows=np.zeros(p, dtype=np.int32),
             rpos=np.full(m, -1, dtype=np.int32),
             ws=np.zeros(n1 + m, dtype=np.int8),
-            snap_x=z(n1), snap_ws=np.zeros(n1 + m, dtype=np.int8),
+            snap_x=z(n1), snap_ws=np.zeros(n1 + m, dtype=np.int8), moved=np.zeros(m, dtype=np.int8),
             cnt=np.zeros(N_COUNTERS, dtype=np.int64),
             prof=np.zeros(2 * N_PARTS),
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
@@ -173,7 +176,7 @@ class Workspace(NamedTuple):
         n1, p = sizes(n, m)
         floats = m * n1 + n1 * (n1 + p) + p * p + 15 * n1 + 9 * m + 4 * p + n
         floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
-        ints = 2 * (n1 + m) + 4 * (2 * n1 + p + m) + 8 * N_COUNTERS
+        ints = 2 * (n1 + m) + m + 4 * (2 * n1 + p + m) + 8 * N_COUNTERS
         return s * floats + ints + 8 * 2 * N_PARTS
 
     def total_bytes(self) -> int:

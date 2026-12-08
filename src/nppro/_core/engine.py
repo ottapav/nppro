@@ -187,6 +187,8 @@ def iterate(
     w.cnt[REFACTS] = 0
     w.cnt[STALL] = 0
     cycle.reset(w)
+    for j in range(m):
+        w.moved[j] = 0
     if fresh:
         t0 = timer_start()
         recompute_gradient(H, w, rho)
@@ -254,6 +256,8 @@ def iterate(
             status = NUMERICAL_ERROR
             break
         w.cnt[ITER] += 1
+        if TRACE:
+            rules.trace_rows(w, n1, w.cnt[ITER])
 
         if at_min:
             phi = (
