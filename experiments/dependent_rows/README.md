@@ -73,3 +73,30 @@ The blocking rows are mostly *not* independent: they move because the factor row
 - Measure the evidence properly: compare `|A_j d|` with the residuals `|a_i d|` of the factor
   rows weighted by the combination coefficients `t = R_S⁻ᵀXᵀz` already computed when the row
   was declared dependent (`|A_j d| ≤ Σ|t_q|·|x_qᵀd̃| + ρ‖d̃‖`); only the excess is evidence.
+
+## Third fix tried: rank-revealing insertion (branch `pivoted-rows`)
+
+`face._add_rows` (rebuild and re-test of `DEPENDENT` rows) becomes a pivoted Cholesky of the
+block's Schur complement: each step takes the column with the largest relative pivot
+`S_cc/‖z_c‖²` and tests it against the floor (QR with column pivoting, on the factor's own
+numbers; no extra work beyond one comparison per candidate).
+
+| Maros–Mészáros at 1e-6 | solved | gained | lost |
+|---|---|---|---|
+| index order (main) | 57/62 | | |
+| pivoting alone | 56/62 | QBRANDY, QGROW15, QSHARE1B | QPCBLEND, QGROW7, QSCSD1, QSHARE2B |
+| pivoting + following `DEPENDENT` rows | (11 targeted) | QBRANDY, QGROW15, QSHARE1B, QSHARE2B kept | QPCBLEND, QGROW7, QSCSD1 |
+
+MPC 64/64 and FFA 21/22 unchanged; MPC geometric mean 0.78 ms. Pivoting alone also brings
+QADLITTL at 1e-9 back to `OPTIMAL` (gap 1.2e-10).
+
+**Why it loses QPCBLEND:** the run cycles (no row violation). Rows join the factor in two
+ways: one at a time in `transition` (index order) and in blocks at a rebuild (now pivoted,
+every `refactor_every` updates). The two choose different `DEPENDENT` rows for the same
+working set, so the invariant "`transition` equals `reset` on the target face" (M1) no
+longer holds, and on a degenerate problem the alternation is a cycle.
+
+**Next:** make the choice canonical: pivot in `transition` as well (rows that become active
+in one step, together with the `DEPENDENT` ones, are inserted as one pivoted block), and let a
+rebuild keep the rows of the old factor first (pivot only among the others), so both paths
+pick the same basis.
