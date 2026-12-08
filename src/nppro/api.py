@@ -12,7 +12,7 @@ from time import perf_counter
 import numpy as np
 from numpy.typing import ArrayLike
 
-from nppro._core import engine, face, kernels, measure, premap, scaling
+from nppro._core import engine, kernels, measure, premap, scaling
 from nppro._core import solve as core
 from nppro._core.workspace import (
     ITER,
@@ -113,15 +113,16 @@ class Solver:
         self._H_user = problem.H  # for the objective, in the units of the problem
         self._f_user = problem.f.copy()
         # H is copied (scaled), so the solver does not depend on the caller's array
-        self._H: FloatArray = (
-            self._H0
-            if problem.H is None
-            else (c * (D[:, None] * problem.H * D[None, :])).astype(dt)
-        )
+        # (D, E and c are powers of two: the scaled entries are exact)
+        if problem.H is None:
+            self._H: FloatArray = self._H0
+        else:
+            self._H = np.empty((n, n), dtype=dt)
+            kernels.scale_into(problem.H, D, D, c, self._H)
         self._w = Workspace.allocate(n, m_red, dt)
         w = self._w
         w.f[:n] = c * D * problem.f
-        w.A[:, :n] = E[:, None] * A * D[None, :]
+        kernels.scale_into(A, E, D, 1.0, w.A)
         self._tol_p = self._opts.internal_primal_tolerance(dt)
         self._tol_d = self._opts.dual_tolerance(dt)
         self._tau = engine.TAU_DEP[dt.__name__]
@@ -170,7 +171,15 @@ class Solver:
             refactor_every=2**62 if o.refactor_every is None else int(o.refactor_every),
         )
         self._residuals = (math.inf, math.inf, math.inf)
+        self._obj = math.inf
+        self._has_cert = False
         self._counts = (0, 0, 0, 0, 0)
+        # read-only views of the output buffers, made once (the buffers are static)
+        self._x_view: FloatArray = _readonly(self._x_out)
+        self._lam_x_view: FloatArray = _readonly(self._lam_x_out)
+        self._lam_A_view: FloatArray = _readonly(self._lam_A_out)
+        self._ws_view = _readonly(self._ws_out)
+        self._cert_view: FloatArray = _readonly(self._cert_out)
         self._run_params = self._params
 
     # ------------------------------------------------------------------ public
@@ -293,8 +302,9 @@ class Solver:
         self._run_params = params
         code = core.solve(self._H, self._H0, w, self._rho, self._rho_retry, params, self._max_iter)
         self._counts = self._read_counts()
+        scales = self._finish(code)
         if code == engine.OPTIMAL:
-            code = self._refine()
+            code = self._refine(scales)
         return self._result(code, perf_counter() - t0)
 
     # ------------------------------------------------------------------ internals
@@ -350,16 +360,16 @@ class Solver:
         decides whether the problem is positive definite with a condition number the
         direct solve handles (no proximal term, a single pass); ``H + ρI`` whether it
         is convex to within the tolerance. Raises ``ValueError`` if it is not.
+
+        Called once, on the fresh workspace: its factor is empty (``NF = K = 0``), so
+        ``W`` and ``perm`` are scratch and the face needs no invalidation afterwards.
         """
-        w, n = self._w, self._n
-        scale = float(np.max(np.abs(self._H)))
+        w = self._w
+        scale = kernels.max_abs(self._H)
         first, rho = (r * scale for r in self._opts.proximal_weights(self._dtype))
         rho = max(first, rho)
-        for i in range(n):
-            w.perm[i] = i
-        strict = kernels.chol_inplace(self._H, w.perm, n, -PD_MARGIN * rho, w.W) == 0
-        convex = strict or kernels.chol_inplace(self._H, w.perm, n, rho, w.W) == 0
-        face.invalidate(w)
+        kind = kernels.definiteness(self._H, w.perm, -PD_MARGIN * rho, rho, w.W)
+        strict, convex = kind == 0, kind <= 1
         if not convex:
             raise ValueError(
                 "H is not positive semidefinite: it has an eigenvalue below "
@@ -383,27 +393,47 @@ class Solver:
             a + b for a, b in zip(self._counts, self._read_counts(), strict=True)
         )
 
-    def _refine(self) -> int:
+    def _finish(self, code: int) -> tuple[float, float]:
+        """Unscale the solution into the output buffers and measure it (one compiled call).
+
+        Stores the residuals, the objective and whether the certificate is non-zero; returns
+        the scales ``(dual_scale, gap_scale)`` of the relative tolerance.
+        """
+        w = self._w
+        presolved = self._pm is not None
+        out = (
+            (self._lam_x_red, self._lam_A_red, self._cert_red)
+            if presolved
+            else (self._lam_x_out, self._lam_A_out, self._cert_out)
+        )
+        primal, dual, gap, dscale, gscale, obj, has_cert = measure.finish(
+            w, self._D, self._E, self._c, code == engine.UNBOUNDED, self._x_out, out[0], out[1],
+            out[2], self._ws_out, not presolved,
+        )  # fmt: skip
+        self._residuals = (primal, dual, gap)
+        self._obj = obj
+        self._has_cert = has_cert
+        return dscale, gscale
+
+    def _refine(self, scales: tuple[float, float]) -> int:
         """Check an optimal result in the units of the problem; tighten and re-solve if needed.
 
         The engine stops on the residuals of the scaled problem. Their unscaled values
-        (``measure.residuals``) are compared with the tolerances of :class:`Options`; if
+        (``measure.finish``) are compared with the tolerances of :class:`Options`; if
         the stationarity or the duality gap misses, the solve is repeated from the current
         point and working set with the dual tolerances divided by four times the miss (at
-        least ten), at most
-        ``REFINE_TRIES`` times, and only while each attempt at least halves the miss
-        (it cannot go below the rounding floor of the problem). A refinement that does
-        not end optimal is undone by one more solve with the original tolerances.
+        least ten), at most ``REFINE_TRIES`` times, and only while each attempt at least
+        halves the miss (it cannot go below the rounding floor of the problem). A
+        refinement that does not end optimal is undone by one more solve with the original
+        tolerances.
         """
         p = self._run_params
         tol, rel = self._tol_user
         params = p
         miss = math.inf
         for attempt in range(REFINE_TRIES + 1):
-            primal, dual, gap, dscale, gscale = measure.residuals(
-                self._w, self._D, self._E, self._c
-            )
-            self._residuals = (primal, dual, gap)
+            _, dual, gap = self._residuals
+            dscale, gscale = scales
             # how far the worse of the two misses its threshold (≤ 1: met)
             ratio = max(dual / (tol + rel * dscale), gap / (tol + rel * gscale))
             if ratio <= 1.0:
@@ -427,59 +457,43 @@ class Solver:
                     self._H, self._H0, self._w, self._rho, self._rho_retry, p, self._max_iter
                 )
                 self._add_counts()
-                if code == engine.OPTIMAL:
-                    self._residuals = measure.residuals(self._w, self._D, self._E, self._c)[:3]
+                self._finish(code)
                 return code
+            scales = self._finish(code)
         return engine.OPTIMAL
 
     def _result(self, code: int, seconds: float) -> Result:
-        w, n = self._w, self._n
         status, message = _STATUS[code]
-        has_cert = status in (Status.INFEASIBLE, Status.UNBOUNDED, Status.OPTIMAL) and bool(
-            np.any(w.cert)
-        )
+        has_cert = self._has_cert and status in (
+            Status.INFEASIBLE, Status.UNBOUNDED, Status.OPTIMAL
+        )  # fmt: skip
         if status is Status.INFEASIBLE and not has_cert:
             message = "the bounds are inconsistent (lb > ub or lbA > ubA)"
         wants_cert = has_cert or status is Status.OPTIMAL
-        ray = status is Status.UNBOUNDED
-        D, E, c = self._D, self._E, self._c
-        if self._pm is None:
-            scaling.unscale(
-                D, E, c, w.x, w.lam_x, w.lam_A, self._x_out, self._lam_x_out, self._lam_A_out
-            )
-            self._ws_out[:n] = w.ws[:n]
-            self._ws_out[n:] = w.ws[n + 1 :]
-            if wants_cert:
-                scaling.unscale_certificate(D, E, c, ray, w.cert, self._cert_out)
-        else:
-            scaling.unscale(
-                D, E, c, w.x, w.lam_x, w.lam_A, self._x_out, self._lam_x_red, self._lam_A_red
-            )
-            if wants_cert:
-                scaling.unscale_certificate(D, E, c, ray, w.cert, self._cert_red)
+        if self._pm is not None:
             self._postsolve(status, wants_cert)
-        if status in (Status.MAX_ITER, Status.NUMERICAL_ERROR, Status.TIME_LIMIT):
-            self._residuals = measure.residuals(w, D, E, c)[:3]
-        elif status is not Status.OPTIMAL:
+        if status in (Status.INFEASIBLE, Status.UNBOUNDED):
             self._residuals = (math.inf, math.inf, math.inf)
-        certificate = _readonly(self._cert_out) if wants_cert else None
         iterations, passes, updates, refacts, phase1 = self._counts
         if status is Status.INFEASIBLE and phase1 > 0:
             iterations = 0
         primal, dual, gap = self._residuals
+        obj = math.inf if status is Status.INFEASIBLE else self._obj
+        if status is Status.UNBOUNDED:
+            obj = -math.inf
         return Result(
             status=status,
-            x=_readonly(self._x_out),
-            lam_x=_readonly(self._lam_x_out),
-            lam_A=_readonly(self._lam_A_out),
-            obj=self._objective(status),
+            x=self._x_view,
+            lam_x=self._lam_x_view,
+            lam_A=self._lam_A_view,
+            obj=obj,
             iterations=iterations,
             outer_iterations=passes,
             updates=updates,
             refactorizations=refacts,
             phase1_iterations=phase1,
-            working_set=_readonly(self._ws_out),
-            certificate=certificate,
+            working_set=self._ws_view,
+            certificate=self._cert_view if wants_cert else None,
             primal_residual=primal,
             dual_residual=dual,
             duality_gap=gap,
@@ -504,16 +518,6 @@ class Solver:
             premap.postsolve_ray(pm, z, y, out_z, out_y)
         else:
             premap.postsolve_dual(pm, ms, z, y, out_z, out_y)
-
-    def _objective(self, status: Status) -> float:
-        if status is Status.INFEASIBLE:
-            return math.inf
-        if status is Status.UNBOUNDED:
-            return -math.inf
-        x = self._x_out
-        if self._H_user is None:
-            return float(x @ self._f_user)
-        return float(0.5 * x @ (self._H_user @ x) + x @ self._f_user)
 
 
 def _readonly[T: np.ndarray](a: T) -> T:

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from nppro import Options, Result, Solver, Status
-from nppro._core import engine, measure, start
+from nppro._core import engine, start
 from nppro._core import solve as core
 from nppro._core.workspace import OUTER_ITER, Params, Workspace
 from nppro.testing import (
@@ -141,15 +141,7 @@ def test_certificate_paths_allocate_like_any_other_solve() -> None:
     unbounded, r_unb = measured_solve(Solver(random_unbounded_lp(n, m, seed=4)[0]))
     assert r_inf.status is Status.INFEASIBLE
     assert r_unb.status is Status.UNBOUNDED
-    assert infeasible == unbounded
-    # an optimal result is checked once more in the units of the problem (measure.residuals):
-    # one compiled call with the workspace, which costs its argument headers and nothing else
-    solver = Solver(random_lp(n, m, seed=4)[0])
-    solver.solve()
-    before = int(rtsys.get_allocation_stats().alloc)
-    measure.residuals(solver._w, solver._D, solver._E, solver._c)
-    check = int(rtsys.get_allocation_stats().alloc) - before
-    assert optimal == infeasible + check
+    assert optimal == infeasible == unbounded
 
 
 def test_updating_and_resolving_allocates_the_same_every_time() -> None:
@@ -183,9 +175,6 @@ def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
 def test_the_unbounded_semidefinite_path_allocates_like_the_others() -> None:
     n, m = 30, 15
     optimal, _ = measured_solve(Solver(random_psd_qp(n, m, rank=10, seed=2)[0]))
-    solver = Solver(random_unbounded_psd_qp(n, m, rank=10, seed=2)[0])
-    unbounded, r = measured_solve(solver)
+    unbounded, r = measured_solve(Solver(random_unbounded_psd_qp(n, m, rank=10, seed=2)[0]))
     assert r.status is Status.UNBOUNDED
-    before = int(rtsys.get_allocation_stats().alloc)
-    measure.residuals(solver._w, solver._D, solver._E, solver._c)  # the check of an optimum
-    assert optimal == unbounded + int(rtsys.get_allocation_stats().alloc) - before
+    assert optimal == unbounded

@@ -9,6 +9,10 @@ caller wants them in the units of its own problem, as benchmarks measure them.
 
 from __future__ import annotations
 
+import numpy as np
+from numpy.typing import NDArray
+
+from nppro._core import scaling
 from nppro._core._jit import jit
 from nppro._core.workspace import Workspace
 from nppro._typing import FloatArray
@@ -67,3 +71,48 @@ def residuals(
             bound_terms += lam * w.lbA[j]
     gap = abs(lin + quad + bound_terms) / c
     return primal, dual, gap, max(fnorm, gnorm), max(abs(lin), abs(quad)) / c
+
+
+@jit
+def finish(
+    w: Workspace,
+    D: FloatArray,
+    E: FloatArray,
+    c: float,
+    ray: bool,
+    out_x: FloatArray,
+    out_lam_x: FloatArray,
+    out_lam_A: FloatArray,
+    out_cert: FloatArray,
+    out_ws: NDArray[np.int8],
+    copy_ws: bool,
+) -> tuple[float, float, float, float, float, float, bool]:
+    """Everything the API needs after a solve, in one compiled call.
+
+    Unscales ``x``, the multipliers and the certificate into the output buffers, copies
+    the working set (``copy_ws``, without the κ slot) and returns
+    ``(primal, dual, gap, dual_scale, gap_scale, objective, has_certificate)``. The
+    objective is ``(½ x̃ᵀH̃x̃ + f̃ᵀx̃)/c`` from the gradient that the residuals use; with
+    scaling by powers of two it equals ``½xᵀHx + fᵀx`` of the problem (no product with
+    ``H`` here).
+    """
+    n = D.shape[0]
+    scaling.unscale(D, E, c, w.x, w.lam_x, w.lam_A, out_x, out_lam_x, out_lam_A)
+    has_cert = False
+    for i in range(w.cert.shape[0]):
+        if w.cert[i] != 0.0:
+            has_cert = True
+            break
+    scaling.unscale_certificate(D, E, c, ray, w.cert, out_cert)
+    if copy_ws:
+        for i in range(n):
+            out_ws[i] = w.ws[i]
+        for j in range(E.shape[0]):
+            out_ws[n + j] = w.ws[n + 1 + j]
+    primal, dual, gap, dscale, gscale = residuals(w, D, E, c)
+    lin = 0.0
+    quad = 0.0
+    for i in range(n):
+        lin += w.f[i] * w.x[i]
+        quad += (w.g[i] - w.f[i]) * w.x[i]
+    return primal, dual, gap, dscale, gscale, (0.5 * quad + lin) / c, has_cert

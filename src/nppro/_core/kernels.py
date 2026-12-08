@@ -327,3 +327,45 @@ def chdd(RS: FloatArray, K: int, x: FloatArray, c: FloatArray, s: FloatArray, ta
             RS[i, j] = c[i] * RS[i, j] - s[i] * xx
             xx = t
     return 0
+
+
+@jit
+def max_abs(M: FloatArray) -> float:
+    """Return ``max |M_ij|`` (0 for an empty matrix)."""
+    r = 0.0
+    for i in range(M.shape[0]):
+        for j in range(M.shape[1]):
+            a = abs(M[i, j])
+            if a > r:
+                r = a
+    return r
+
+
+@jit
+def definiteness(
+    H: FloatArray, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
+) -> int:
+    """Classify ``H`` by two Cholesky attempts on the scratch ``W`` (``perm`` set to identity).
+
+    Returns ``0`` if ``H + shift_strict·I`` factors, else ``1`` if ``H + shift·I`` factors,
+    else ``2``.
+    """
+    n = H.shape[0]
+    for i in range(n):
+        perm[i] = i
+    if chol_inplace(H, perm, n, shift_strict, W) == 0:
+        return 0
+    if chol_inplace(H, perm, n, shift, W) == 0:
+        return 1
+    return 2
+
+
+@jit
+def scale_into(
+    M: FloatArray, left: FloatArray, right: FloatArray, c: float, out: FloatArray
+) -> None:
+    """``out[i, j] = c·left[i]·M[i, j]·right[j]`` for the shape of ``M`` (``out`` may be wider)."""
+    for i in range(M.shape[0]):
+        li = c * left[i]
+        for j in range(M.shape[1]):
+            out[i, j] = (li * M[i, j]) * right[j]
