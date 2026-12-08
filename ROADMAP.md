@@ -814,7 +814,7 @@ convex: an eigenvalue below `−ρ`, with `ρ = prox_rho·max|H|`). Everything n
 - Tags: `v0.1.0` after M4 (QP and LP behind the public API), `v0.2.0` after M6
   (semidefinite QP and separate presolve), `v1.0.0` after M8 (benchmarked and robust).
 - Releases: the version lives in `src/nppro/__init__.py` (hatch reads it). Publishing a GitHub
-  release runs `.github/workflows/release.yml`, which builds and uploads to PyPI through trusted
+  release runs `.github/workflows/workflow.yml`, which builds and uploads to PyPI through trusted
   publishing (configure the publisher on PyPI once; no token is stored). CI builds the wheel and
   installs it in a clean environment on every push.
 
@@ -1376,7 +1376,7 @@ Python 3.13 suite, the edge-case probes and the test sets.
    continuing to the iteration limit; (b) interruptibility: the clock check every
    `TIME_CHECK` iterations already enters object mode, so it can test a flag set by a
    SIGINT handler and return `INTERRUPTED`.
-5. *Reliability regression since M7* (Maros–Mészáros 56 → 54 at 1e-6): watch the
+5. *Reliability regression since M7* (Maros–Mészáros 56 → 54 at 1e-6): watch the **Root cause found** (`experiments/dependent_rows/README.md`): in all five unsolved problems a row declared `DEPENDENT` leaves its bound unseen, because `y` of `DEPENDENT` rows is not tracked and the ratio test skips them; the κ² floor admits independent rows, and truly dependent rows move with the drift of the factor rows. A first fix (follow them in the ratio test, branch `dependent-rows`) removes the unseen violations but is neutral on the test set (57/62, +QBRANDY −QSCSD1) and loses QADLITTL at 1e-9: not merged. Next: restore onto the active rows when a `DEPENDENT` row blocks, or weigh `|A_j d|` against the factor rows' residuals with the coefficients `t`.
    `DEPENDENT` rows (M8 *Dependent rows*). The release should not solve fewer problems
    than the previous milestone.
 6. *Release hygiene.* README still says "milestone M5" and "presolve follows in M6"; **Done** (README, CHANGELOG, Alpha, `dist/` removed, benchmark job blocking on `main` with 54/64/21).
