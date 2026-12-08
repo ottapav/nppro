@@ -20,6 +20,7 @@ from nppro._core.kernels import gemv, machine_eps, rounding_gamma
 from nppro._core.workspace import (
     DEP_BLOCKED,
     DEP_MEASURED,
+    DEP_NONE,
     FIXED,
     FREE,
     LOWER,
@@ -28,7 +29,7 @@ from nppro._core.workspace import (
     K,
     Workspace,
 )
-from nppro._core.wset import TO_FREE, TO_LOWER, TO_UPPER, set_row
+from nppro._core.wset import TO_FREE, set_code
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -47,12 +48,15 @@ def norm_inf(v: FloatArray, n: int) -> float:
 
 @jit
 def reduced_gradient(A: FloatArray, w: Workspace, n: int) -> None:
-    """Write ``ĝ = g + Āᵀλ`` (indexed by variable) into ``w.tmp``.
+    """Write ``ĝ = g + Āᵀλ`` (indexed by variable) into ``w.tmp`` and the multipliers into ``w.mu``.
 
     ``λ`` is ``w.lam`` from the last :func:`face.newton_direction`. On the free variables
-    ``ĝ`` is the free residual ``φ``; on the fixed ones it is minus their
-    multiplier.
+    ``ĝ`` is the free residual ``φ``; on the fixed ones it is minus their multiplier. ``mu``
+    holds the multiplier of every constraint in the unified index: ``−ĝ_i`` of a fixed
+    variable, ``λ`` of a factor row, 0 for the others (free variables, inactive and
+    dependent rows).
     """
+    n1 = w.W.shape[0]
     for i in range(n):
         w.tmp[i] = w.g[i]
     for q in range(w.cnt[K]):
@@ -61,6 +65,13 @@ def reduced_gradient(A: FloatArray, w: Workspace, n: int) -> None:
             row = w.rows[q]
             for i in range(n):
                 w.tmp[i] += A[row, i] * lq
+    for k in range(w.mu.shape[0]):
+        w.mu[k] = 0.0
+    for i in range(n):
+        if w.ws[i] != FREE:
+            w.mu[i] = -w.tmp[i]
+    for q in range(w.cnt[K]):
+        w.mu[n1 + w.rows[q]] = w.lam[q]
 
 
 @jit
@@ -136,123 +147,70 @@ def objective_scale(w: Workspace, n: int) -> float:
 
 
 @jit
-def chopped_residual_norm(w: Workspace, n: int) -> float:
-    """Return ``‖β_x‖∞``, the largest wrong-sign reduced gradient at an active bound."""
+def _wrong_sign(code: int, mu: float) -> float:
+    """By how much the multiplier ``mu`` of an active constraint has the wrong sign (else 0).
+
+    ``mu`` must be ``≤ 0`` at a lower bound and ``≥ 0`` at an upper bound; an equality
+    (``FIXED``) takes either sign.
+    """
+    if code == LOWER:
+        return mu
+    if code == UPPER:
+        return -mu
+    return 0.0
+
+
+@jit
+def chopped_residual(w: Workspace, k0: int, k1: int) -> float:
+    """Return ``‖β‖∞`` over the constraints ``k0 ≤ k < k1``: the largest wrong-sign multiplier.
+
+    ``(0, n')`` gives ``β_x`` of the variables, ``(n', n'+m)`` ``β_A`` of the affine rows
+    (multipliers ``w.mu`` from :func:`reduced_gradient`).
+    """
     out = 0.0
-    for i in range(n):
-        c = w.ws[i]
-        v = 0.0
-        if c == LOWER:
-            v = -w.tmp[i]
-        elif c == UPPER:
-            v = w.tmp[i]
+    for k in range(k0, k1):
+        v = _wrong_sign(w.ws[k], w.mu[k])
         if v > out:
             out = v
     return out
 
 
 @jit
-def chopped_residual_rows(w: Workspace, n1: int) -> float:
-    """Return ``‖β_A‖∞``: the largest wrong-sign multiplier of an active affine row."""
-    out = 0.0
-    for q in range(w.cnt[K]):
-        c = w.ws[n1 + w.rows[q]]
-        v = 0.0
-        if c == LOWER:
-            v = w.lam[q]
-        elif c == UPPER:
-            v = -w.lam[q]
-        if v > out:
-            out = v
-    return out
+def release(w: Workspace, k0: int, k1: int, tol: float) -> int:
+    """Release the constraints ``k0 ≤ k < k1`` whose multiplier is wrong by more than ``tol``.
 
-
-@jit
-def release_box(w: Workspace, n: int, tol: float) -> int:
-    """Release every variable whose reduced gradient has the wrong sign by more than ``tol``.
-
-    Returns the number of released variables.
+    Returns the number of released constraints.
     """
     count = 0
-    for i in range(n):
-        c = w.ws[i]
-        v = 0.0
-        if c == LOWER:
-            v = -w.tmp[i]
-        elif c == UPPER:
-            v = w.tmp[i]
-        if v > tol:
-            w.ws[i] = FREE
+    for k in range(k0, k1):
+        if _wrong_sign(w.ws[k], w.mu[k]) > tol:
+            set_code(w, k, TO_FREE)
             count += 1
     return count
 
 
 @jit
-def release_rows(w: Workspace, n1: int, tol: float) -> int:
-    """Release every active affine row whose multiplier has the wrong sign by more than ``tol``.
-
-    Returns the number of released rows.
-    """
-    count = 0
-    for j in range(w.rpos.shape[0]):
-        q = w.rpos[j]
-        if q < 0:
-            continue
-        c = w.ws[n1 + j]
-        v = 0.0
-        if c == LOWER:
-            v = w.lam[q]
-        elif c == UPPER:
-            v = -w.lam[q]
-        if v > tol:
-            set_row(w, j, TO_FREE)
-            count += 1
-    return count
-
-
-@jit
-def release_one(w: Workspace, n1: int, tol: float, lowest: bool) -> int:
-    """Release a single wrongly signed constraint, variables and rows together.
+def release_one(w: Workspace, tol: float, lowest: bool) -> int:
+    """Release a single wrongly signed constraint.
 
     This is the release of the identity metric (an LP vertex must not lose
     several constraints at once) and the anti-cycling rule after a stall.
-    ``lowest`` picks the violator of lowest index (variables first, then rows;
+    ``lowest`` picks the violator of lowest index (variables before rows;
     Bland's rule), otherwise the one with the largest violation. Returns 1 if
     a constraint was released, else 0.
     """
     best = tol
-    pick = -1  # unified index
-    for i in range(n1):
-        c = w.ws[i]
-        v = 0.0
-        if c == LOWER:
-            v = -w.tmp[i]
-        elif c == UPPER:
-            v = w.tmp[i]
+    pick = -1
+    for k in range(w.ws.shape[0]):
+        v = _wrong_sign(w.ws[k], w.mu[k])
         if v > best:
             best = v
-            pick = i
+            pick = k
             if lowest:
                 break
-    if not (lowest and pick >= 0):
-        for j in range(w.rpos.shape[0]):
-            q = w.rpos[j]
-            if q < 0:
-                continue
-            c = w.ws[n1 + j]
-            v = 0.0
-            if c == LOWER:
-                v = w.lam[q]
-            elif c == UPPER:
-                v = -w.lam[q]
-            if v > best:
-                best = v
-                pick = n1 + j
-                if lowest:
-                    break
     if pick < 0:
         return 0
-    w.ws[pick] = FREE
+    set_code(w, pick, TO_FREE)
     return 1
 
 
@@ -271,92 +229,73 @@ def perturb_bounds(w: Workspace, tol: float, salt: int) -> None:
     (the count of perturbations in the run). The constraints get distinct
     positive slacks, so steps have positive length and ties are broken. The
     current point stays feasible: active constraints, equalities and κ keep their
-    bounds. The bounds of the problem are
-    kept in ``lb0, ub0, lbA0, ubA0`` for :func:`unperturb_bounds`.
+    bounds. The bounds of the problem are kept in ``lo0, hi0`` for :func:`unperturb_bounds`.
     """
-    n1 = w.W.shape[0]
-    for i in range(n1):
-        w.lb0[i] = w.lb[i]
-        w.ub0[i] = w.ub[i]
-    for j in range(w.A.shape[0]):
-        w.lbA0[j] = w.lbA[j]
-        w.ubA0[j] = w.ubA[j]
-    for i in range(n1 - 1):
-        if w.ws[i] != FREE or w.lb[i] == w.ub[i]:
+    nk = w.ws.shape[0]
+    kappa = w.W.shape[0] - 1
+    for k in range(nk):
+        w.lo0[k] = w.lo[k]
+        w.hi0[k] = w.hi[k]
+    for k in range(nk):
+        if k == kappa or w.ws[k] != FREE or w.lo[k] == w.hi[k]:
             continue
-        frac = ((i + salt * (n1 + w.A.shape[0])) * _GOLDEN) % 1.0
-        if w.lb[i] > -INF:
-            w.lb[i] -= PERTURB * tol * max(1.0, abs(w.lb[i])) * (1.0 + frac)
-        if w.ub[i] < INF:
-            w.ub[i] += PERTURB * tol * max(1.0, abs(w.ub[i])) * (1.0 + frac)
-    for j in range(w.A.shape[0]):
-        if w.ws[n1 + j] != FREE or w.lbA[j] == w.ubA[j]:
-            continue
-        frac = ((n1 + j + salt * (n1 + w.A.shape[0])) * _GOLDEN) % 1.0
-        if w.lbA[j] > -INF:
-            w.lbA[j] -= PERTURB * tol * max(1.0, abs(w.lbA[j])) * (1.0 + frac)
-        if w.ubA[j] < INF:
-            w.ubA[j] += PERTURB * tol * max(1.0, abs(w.ubA[j])) * (1.0 + frac)
+        frac = ((k + salt * nk) * _GOLDEN) % 1.0
+        if w.lo[k] > -INF:
+            w.lo[k] -= PERTURB * tol * max(1.0, abs(w.lo[k])) * (1.0 + frac)
+        if w.hi[k] < INF:
+            w.hi[k] += PERTURB * tol * max(1.0, abs(w.hi[k])) * (1.0 + frac)
 
 
 @jit
-def _shift_var(H: FloatArray, w: Workspace, rho: float, i: int, value: float) -> None:
-    """Set ``x_i = value`` and correct ``g`` (metric ``H + ρI``) and ``y`` of the inactive rows."""
-    delta = value - w.x[i]
+def _move_to(H: FloatArray, w: Workspace, rho: float, k: int, value: float) -> None:
+    """Set the value of constraint ``k``: ``x_k`` (``g`` and ``y`` follow) or ``y_j``.
+
+    Moving a variable is exact; ``y`` of the rows outside the factor follows it (those in the
+    factor stay at their bound, ``face._left``). A row's ``y`` is only snapped: the rounding
+    gap to ``A_j x`` is closed by :func:`face.restore` and the refresh of ``y`` at the exit.
+    """
+    n1 = w.W.shape[0]
+    delta = value - w.val[k]
     if delta == 0.0:
         return
-    w.x[i] = value
+    w.val[k] = value
+    if k >= n1:
+        return
     nh = H.shape[0]
-    if i < nh:
-        for j in range(nh):
-            w.g[j] += delta * H[j, i]
-        w.g[i] += delta * rho
+    if k < nh:
+        for i in range(nh):
+            w.g[i] += delta * H[i, k]
+        w.g[k] += delta * rho
     for j in range(w.A.shape[0]):
         if w.rpos[j] < 0:
-            w.y[j] += delta * w.A[j, i]
+            w.y[j] += delta * w.A[j, k]
 
 
 @jit
 def unperturb_bounds(H: FloatArray, w: Workspace, rho: float) -> None:
     """Put the bounds of the problem back after :func:`perturb_bounds`.
 
-    Active variables move onto their original bound, free variables beyond one
-    are moved onto it and become active (``g`` and ``y`` follow). Inactive rows
-    beyond a bound become active at it; active rows are left to
-    :func:`face.restore`, which projects ``x`` back onto them at the exit. The
-    corrections are of the size of the perturbation.
+    Inactive constraints beyond a bound become active at it; active variables move onto
+    their original bound (``g`` and ``y`` follow). Active rows are left to
+    :func:`face.restore`, which projects ``x`` back onto them. The corrections are of the
+    size of the perturbation.
     """
     n1 = w.W.shape[0]
-    for i in range(n1):
-        w.lb[i] = w.lb0[i]
-        w.ub[i] = w.ub0[i]
-    for j in range(w.A.shape[0]):
-        w.lbA[j] = w.lbA0[j]
-        w.ubA[j] = w.ubA0[j]
-    for i in range(n1):
-        c = w.ws[i]
-        if c == LOWER:
-            _shift_var(H, w, rho, i, w.lb[i])
-        elif c == UPPER:
-            _shift_var(H, w, rho, i, w.ub[i])
-        elif c == FREE:
-            if w.x[i] < w.lb[i]:
-                _shift_var(H, w, rho, i, w.lb[i])
-                w.ws[i] = LOWER
-            elif w.x[i] > w.ub[i]:
-                _shift_var(H, w, rho, i, w.ub[i])
-                w.ws[i] = UPPER
-    for j in range(w.A.shape[0]):
-        if w.ws[n1 + j] != FREE:
-            continue
-        lo = w.lbA[j]
-        hi = w.ubA[j]
-        if w.y[j] < lo:
-            w.y[j] = lo
-            set_row(w, j, TO_LOWER)
-        elif w.y[j] > hi:
-            w.y[j] = hi
-            set_row(w, j, TO_UPPER)
+    for k in range(w.ws.shape[0]):
+        w.lo[k] = w.lo0[k]
+        w.hi[k] = w.hi0[k]
+        c = w.ws[k]
+        code = 0
+        if c == FREE:
+            if w.val[k] < w.lo[k]:
+                code = LOWER
+            elif w.val[k] > w.hi[k]:
+                code = UPPER
+        elif k < n1 and c in (LOWER, UPPER):
+            code = c
+        if code != 0:
+            _move_to(H, w, rho, k, w.lo[k] if code == LOWER else w.hi[k])
+            set_code(w, k, code)
 
 
 @jit
@@ -398,72 +337,24 @@ def row_violation(w: Workspace, n: int) -> float:
 
 
 @jit
-def max_step_box(w: Workspace, lowest: bool) -> tuple[float, int]:
-    """Largest ``α ≥ 0`` with ``x + α d`` inside the box, over the free variables.
+def directions(w: Workspace, noise: float) -> None:
+    """Write the direction of every constraint into ``dv``: ``d_i`` of a free variable, ``A_j d``.
 
-    Returns ``(α, r)`` where ``r`` is the factor position of the variable that
-    limits the step (``-1`` and ``inf`` if none does). Among exact ties
-    ``lowest`` picks the variable of lowest index (Bland's rule), else the
-    first in factor order.
-    """
-    alpha = INF
-    arg = -1
-    for r in range(w.cnt[NF]):
-        i = w.perm[r]
-        dr = w.d[r]
-        a = INF
-        if dr < 0.0:
-            lo = w.lb[i]
-            if lo > -INF:
-                a = (lo - w.x[i]) / dr
-        elif dr > 0.0:
-            hi = w.ub[i]
-            if hi < INF:
-                a = (hi - w.x[i]) / dr
-        if a < 0.0:
-            a = 0.0
-        if a < alpha or (lowest and a == alpha and a < INF and i < w.perm[arg]):
-            alpha = a
-            arg = r
-    return alpha, arg
-
-
-@jit
-def _blocks(code: int, dep: int) -> bool:
-    """Whether row ``j``, outside the factor, takes part in the ratio test as a blocker.
-
-    Inactive rows do; dependent active rows too, except those measured dependent after
-    they blocked a step (``DEP_MEASURED``: their ``A_j d`` is the error of the direction,
-    face.transition).
-    """
-    return bool(code == FREE or dep != DEP_MEASURED)
-
-
-@jit
-def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple[float, int]:
-    """Harris ratio test over the affine rows outside the factor.
-
-    Computes ``dy = A d`` for every row outside the factor into ``w.dy`` (inactive rows and
-    dependent active ones: ``y`` of both is tracked, ``step_rows``). A row moves only if
-    ``|dy|`` exceeds ``noise`` times the size of its terms (``face.noise_level``); otherwise
-    it, like every row of the factor, gets ``dy = 0``. A dependent row that moves away from
-    its bound into the feasible side leaves the working set here (it has no multiplier, so
-    this changes neither the face nor the optimality conditions), and is then an inactive
-    row like the others. Pass 1 finds the largest step that keeps every row within its
-    bound relaxed by ``tol·max(1, |bound|)``. Pass 2 takes, among the rows whose exact
-    breakpoint is within that step, the one with the largest ``|dy|``, the
-    best-conditioned pivot for the factor, or, if ``lowest``, the one of lowest index
-    (Bland's rule, used after a stall). The returned step is that row's exact breakpoint,
-    clamped at zero.
-
-    Returns ``(α, j)`` with the limiting row ``j`` (``-1`` and ``inf`` if none).
+    The constraints of the face do not move: fixed variables and the rows of the factor get
+    0 (``A_j d = 0`` is what the direction solves for). A row outside the factor gets
+    ``A_j d`` if it exceeds ``noise`` times the size of its terms (``face.noise_level``);
+    below that it is rounding noise and the row gets 0. A constraint moves with the step
+    exactly when its ``dv`` is not 0.
     """
     n1 = w.W.shape[0]
     nF = w.cnt[NF]
-    alpha_max = INF
+    for i in range(n1):
+        w.dv[i] = 0.0
+    for r in range(nF):
+        w.dv[w.perm[r]] = w.d[r]
     for j in range(w.A.shape[0]):
         w.dy[j] = 0.0
-        if not w.rpos[j] < 0:
+        if w.rpos[j] >= 0:
             continue
         s = 0.0
         sabs = 0.0
@@ -471,25 +362,70 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
             t = w.A[j, w.perm[r]] * w.d[r]
             s += t
             sabs += abs(t)
-        if abs(s) <= noise * sabs:
+        w.dy[j] = 0.0 if abs(s) <= noise * sabs else s
+
+
+@jit
+def _blocks(code: int, dep: int) -> bool:
+    """Whether a moving constraint takes part in the ratio test as a blocker.
+
+    Inactive constraints do (every moving variable is one); dependent active rows too,
+    except those measured dependent after they blocked a step (``DEP_MEASURED``: their
+    ``A_j d`` is the error of the direction, face.transition).
+    """
+    return bool(code == FREE or dep != DEP_MEASURED)
+
+
+@jit
+def _breakpoint(value: float, lo: float, hi: float, s: float, relax: float) -> float:
+    """Step at which a constraint of value ``value`` moving at rate ``s`` reaches a bound.
+
+    The bound is relaxed outward by ``relax·max(1, |bound|)`` (0 for an exact breakpoint).
+    ``inf`` if it moves toward no finite bound; clamped at zero. Both passes of
+    :func:`ratio_test` compute breakpoints here, with the same operations in the same
+    precision, so a breakpoint of pass 2 never exceeds the identical one of pass 1.
+    """
+    if s < 0.0:
+        if lo == -INF:
+            return INF
+        a = (lo - relax * max(1.0, abs(lo)) - value) / s
+    else:
+        if hi == INF:
+            return INF
+        a = (hi + relax * max(1.0, abs(hi)) - value) / s
+    return a if a > 0.0 else 0.0
+
+
+@jit
+def ratio_test(w: Workspace, tol: float, lowest: bool) -> tuple[float, int]:
+    """Harris ratio test over the moving constraints (``dv`` from :func:`directions`).
+
+    A dependent row that moves away from its bound into the feasible side leaves the
+    working set first (it has no multiplier, so this changes neither the face nor the
+    optimality conditions), and is then an inactive row like the others. Pass 1 finds
+    the largest step that keeps every constraint within its bound relaxed by ``tol_k``:
+    ``tol·max(1, |bound|)`` for a row, 0 for a variable (the box is kept exactly). Pass 2
+    takes, among the constraints whose exact breakpoint is within that step, the one with
+    the largest ``|dv|``, the best-conditioned pivot for the factor, or, if ``lowest``,
+    the one of lowest index (Bland's rule, used after a stall). The returned step is that
+    constraint's exact breakpoint.
+
+    Returns ``(α, k)`` with the limiting constraint ``k`` (``-1`` and ``inf`` if none).
+    """
+    n1 = w.W.shape[0]
+    nk = w.ws.shape[0]
+    alpha_max = INF
+    for k in range(nk):
+        s = w.dv[k]
+        if s == 0.0:
             continue
-        w.dy[j] = s
-        c = w.ws[n1 + j]
+        c = w.ws[k]
         if (c == LOWER and s > 0.0) or (c == UPPER and s < 0.0):
-            set_row(w, j, TO_FREE)  # a dependent row leaves its bound into the feasible side
-        if not _blocks(w.ws[n1 + j], w.dep[j]):
+            set_code(w, k, TO_FREE)  # a dependent row leaves its bound into the feasible side
+        if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE):
             continue
-        a = INF
-        if s < 0.0:
-            lo = w.lbA[j]
-            if lo > -INF:
-                a = (lo - tol * max(1.0, abs(lo)) - w.y[j]) / s
-        else:
-            hi = w.ubA[j]
-            if hi < INF:
-                a = (hi + tol * max(1.0, abs(hi)) - w.y[j]) / s
-        if a < 0.0:
-            a = 0.0
+        relax = tol if k >= n1 else 0.0
+        a = _breakpoint(w.val[k], w.lo[k], w.hi[k], s, relax)
         if a < alpha_max:
             alpha_max = a
     alpha = INF
@@ -497,182 +433,106 @@ def max_step_rows(w: Workspace, tol: float, noise: float, lowest: bool) -> tuple
     if alpha_max == INF:
         return alpha, arg
     best = 0.0
-    for j in range(w.A.shape[0]):
-        s = w.dy[j]
-        if s == 0.0 or not _blocks(w.ws[n1 + j], w.dep[j]):
+    for k in range(nk):
+        s = w.dv[k]
+        if s == 0.0:
             continue
-        a = INF
-        if s < 0.0:
-            if w.lbA[j] > -INF:
-                a = (w.lbA[j] - w.y[j]) / s
-        elif w.ubA[j] < INF:
-            a = (w.ubA[j] - w.y[j]) / s
-        if a < 0.0:
-            a = 0.0
+        if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE):
+            continue
+        a = _breakpoint(w.val[k], w.lo[k], w.hi[k], s, 0.0)
         if a <= alpha_max and (abs(s) > best if not lowest else arg < 0):
             best = abs(s)
             alpha = a
-            arg = j
+            arg = k
     return alpha, arg
 
 
 @jit
-def step_rows(w: Workspace, step: float) -> None:
-    """Advance ``y`` of the rows outside the factor along the step just taken (``y += step·dy``)."""
-    for j in range(w.A.shape[0]):
-        if w.rpos[j] < 0:
-            w.y[j] += step * w.dy[j]
+def step(H: FloatArray, w: Workspace, length: float) -> None:
+    """Advance the constraints along the direction (``val += length·dv``) and ``g``."""
+    for k in range(w.ws.shape[0]):
+        w.val[k] += length * w.dv[k]
+    nh = H.shape[0]
+    if nh == 0:
+        return
+    nF = w.cnt[NF]
+    for r in range(nF):
+        w.g[w.perm[r]] += length * w.hd[r]
+    for i in range(nh):
+        if w.pos[i] < 0:
+            s = 0.0
+            for r in range(nF):
+                s += H[i, w.perm[r]] * w.d[r]
+            w.g[i] += length * s
 
 
 @jit
-def activate_rows(w: Workspace, arg: int, tol: float, single: bool) -> int:
-    """Activate the rows that reached a bound in a blocked step.
+def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, single: bool) -> int:
+    """Activate the constraints that reached a bound in a blocked step.
 
-    An inactive row ``arg`` is always activated; any other inactive row that moved toward
-    a bound and ended within ``tol·max(1, |bound|)`` of it (or beyond it, by the Harris
-    relaxation) is activated too, unless ``single`` (Bland's rule activates exactly one).
-    If ``arg`` is a dependent active row, it travelled ``tol`` beyond its bound along a
-    direction of the face: that is evidence that it is not in the span of the factor rows,
-    and it becomes ``DEP_BLOCKED`` (``face.transition`` tries it under the evidenced
-    floor). ``y`` is snapped to the bound. Returns the number of rows activated or marked.
+    The blocking constraint ``arg`` is always activated; any other inactive moving
+    constraint that moved toward a bound and ended within ``tol·max(1, |bound|)`` of it
+    (or beyond it, by the Harris relaxation) is activated too, unless ``single`` (Bland's
+    rule activates exactly one). Each is snapped to its bound (:func:`_move_to`). If ``arg``
+    is a dependent active row, it travelled ``tol`` beyond its bound along a direction of
+    the face: that is evidence that it is not in the span of the factor rows, and it
+    becomes ``DEP_BLOCKED`` (``face.transition`` tries it under the evidenced floor).
+    Returns the number of constraints activated or marked.
     """
     n1 = w.W.shape[0]
     count = 0
-    for j in range(w.A.shape[0]):
-        s = w.dy[j]
-        if s == 0.0 or not w.rpos[j] < 0:
+    for k in range(w.ws.shape[0]):
+        s = w.dv[k]
+        if s == 0.0:
             continue
-        lo = w.lbA[j]
-        hi = w.ubA[j]
-        c = w.ws[n1 + j]
-        if c != FREE:  # dependent active row: only as the blocking row
-            if j == arg and w.dep[j] != DEP_MEASURED:
-                w.y[j] = hi if c == UPPER or (c == FIXED and s > 0.0) else lo
-                w.dep[j] = DEP_BLOCKED
+        lo = w.lo[k]
+        hi = w.hi[k]
+        c = w.ws[k]
+        if c != FREE:  # dependent active row: only as the blocking constraint
+            if k == arg and w.dep[k - n1] != DEP_MEASURED:
+                w.val[k] = hi if c == UPPER or (c == FIXED and s > 0.0) else lo
+                w.dep[k - n1] = DEP_BLOCKED
                 count += 1
             continue
         code = 0
-        bound = 0.0
         tie = not single
-        if s < 0.0 and lo > -INF and (j == arg or (tie and w.y[j] - lo <= tol * max(1.0, abs(lo)))):
+        v = w.val[k]
+        if s < 0.0 and lo > -INF and (k == arg or (tie and v - lo <= tol * max(1.0, abs(lo)))):
             code = LOWER
-            bound = lo
-        elif (
-            s > 0.0 and hi < INF and (j == arg or (tie and hi - w.y[j] <= tol * max(1.0, abs(hi))))
-        ):
+        elif s > 0.0 and hi < INF and (k == arg or (tie and hi - v <= tol * max(1.0, abs(hi)))):
             code = UPPER
-            bound = hi
         if code != 0:
-            w.y[j] = bound
-            set_row(w, j, code)
+            _move_to(H, w, rho, k, lo if code == LOWER else hi)
+            set_code(w, k, code)
             count += 1
     return count
 
 
 @jit
-def activate_blocking(
-    H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, single: bool
-) -> int:
-    """Fix the free variables that sit at a bound after a blocked step.
-
-    The variable at position ``arg`` is always fixed; any other free variable
-    that moved toward a bound and ended within ``tol·max(1, |bound|)`` of it is
-    fixed too (ties), unless ``single`` (Bland's rule fixes exactly one).
-    Each fixed variable is snapped to its bound, and the gradient is corrected
-    for the snap (the metric is ``H + ρI``). Returns the number of fixed variables.
-    """
-    count = 0
-    for r in range(w.cnt[NF]):
-        i = w.perm[r]
-        dr = w.d[r]
-        code = 0
-        bound = 0.0
-        lo = w.lb[i]
-        hi = w.ub[i]
-        tie = not single
-        if (
-            dr < 0.0
-            and lo > -INF
-            and (r == arg or (tie and w.x[i] - lo <= tol * max(1.0, abs(lo))))
-        ):
-            code = LOWER
-            bound = lo
-        elif (
-            dr > 0.0 and hi < INF and (r == arg or (tie and hi - w.x[i] <= tol * max(1.0, abs(hi))))
-        ):
-            code = UPPER
-            bound = hi
-        if code != 0:
-            delta = bound - w.x[i]
-            if delta != 0.0:
-                w.x[i] = bound
-                nh = H.shape[0]
-                if i < nh:
-                    for j in range(nh):
-                        w.g[j] += delta * H[j, i]
-                    w.g[i] += delta * rho
-                for j in range(w.A.shape[0]):
-                    if w.rpos[j] < 0:
-                        w.y[j] += delta * w.A[j, i]
-            w.ws[i] = code
-            count += 1
-    return count
-
-
-@jit
-def activate_tied(H: FloatArray, w: Workspace, tol: float) -> int:
+def activate_tied(H: FloatArray, w: Workspace, rho: float, tol: float) -> int:
     """Activate every inactive constraint that sits at a bound, whatever the direction.
 
     A stalled LP is at a degenerate point where many constraints are tied.
     Activating all of them makes the working set a maximal independent subset
     of the tied constraints (the face factor drops the dependent ones), so the
     next pivots are those of Bland's rule on a vertex, which cannot cycle.
-    Variables are snapped to their bound with the gradient and the row values
-    corrected, as in :func:`activate_blocking`. Returns the number activated.
+    Each is snapped to its bound, as in :func:`activate`. Returns the number activated.
     """
-    n1 = w.W.shape[0]
     count = 0
-    for r in range(w.cnt[NF]):
-        i = w.perm[r]
-        lo = w.lb[i]
-        hi = w.ub[i]
-        code = 0
-        bound = 0.0
-        if lo > -INF and w.x[i] - lo <= tol * max(1.0, abs(lo)):
-            code = LOWER
-            bound = lo
-        elif hi < INF and hi - w.x[i] <= tol * max(1.0, abs(hi)):
-            code = UPPER
-            bound = hi
-        if code != 0:
-            delta = bound - w.x[i]
-            if delta != 0.0:
-                w.x[i] = bound
-                nh = H.shape[0]
-                if i < nh:
-                    for j in range(nh):
-                        w.g[j] += delta * H[j, i]
-                for j in range(w.A.shape[0]):
-                    if w.rpos[j] < 0:
-                        w.y[j] += delta * w.A[j, i]
-            w.ws[i] = code
-            count += 1
-    for j in range(w.A.shape[0]):
-        if w.ws[n1 + j] != FREE:
+    for k in range(w.ws.shape[0]):
+        if w.ws[k] != FREE:
             continue
-        lo = w.lbA[j]
-        hi = w.ubA[j]
+        lo = w.lo[k]
+        hi = w.hi[k]
+        v = w.val[k]
         code = 0
-        bound = 0.0
-        if lo > -INF and w.y[j] - lo <= tol * max(1.0, abs(lo)):
+        if lo > -INF and v - lo <= tol * max(1.0, abs(lo)):
             code = LOWER
-            bound = lo
-        elif hi < INF and hi - w.y[j] <= tol * max(1.0, abs(hi)):
+        elif hi < INF and hi - v <= tol * max(1.0, abs(hi)):
             code = UPPER
-            bound = hi
         if code != 0:
-            w.y[j] = bound
-            set_row(w, j, code)
+            _move_to(H, w, rho, k, lo if code == LOWER else hi)
+            set_code(w, k, code)
             count += 1
     return count
 

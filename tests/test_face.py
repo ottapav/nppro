@@ -143,7 +143,7 @@ class Harness:
         return rows + sorted(j for j in range(self.A.shape[0]) if self.dependent(j))
 
     def activate(self, j: int) -> None:
-        """Make row ``j`` active at its upper bound, as ``wset.set_row`` does."""
+        """Make row ``j`` active at its upper bound, as ``wset.set_code`` does."""
         self.w.ws[self.w.W.shape[0] + j] = UPPER
         self.w.dep[j] = DEP_NONE
 
@@ -466,7 +466,7 @@ def test_restore_moves_x_back_onto_the_active_rows() -> None:
 # =========================================================================== canonical row choice
 def _clone(h: Harness) -> Harness:
     """A harness on a copy of the workspace (same factor, same working set)."""
-    w = Workspace(*[a.copy() for a in h.w])  # type: ignore[arg-type]
+    w = h.w.copy()
     return Harness(w, h.H, w.A, h.rho, h.tau, h.hmetric)
 
 

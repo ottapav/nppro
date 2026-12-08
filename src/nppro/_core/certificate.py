@@ -254,7 +254,7 @@ def force_row(w: Workspace, j: int, upper: bool) -> None:
     n1 = n + 1
     sign = 1.0 if upper else -1.0
     w.cert[n1 + j] += sign
-    wset.set_row(w, j, wset.TO_FIXED)  # pinned at the bound the range touches
+    wset.set_code(w, n1 + j, wset.TO_FIXED)  # pinned at the bound the range touches
     for i in range(n):
         a = w.A[j, i]
         if a == 0.0:

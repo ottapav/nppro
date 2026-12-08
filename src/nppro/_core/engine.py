@@ -22,8 +22,9 @@ Each pass of the loop does exactly one of
 
 * an optimality exit (all residuals below tolerance, gradient verified exact),
 * a release (the proportioning test of the paper, or the LP rule), or
-* a step, capped at the first breakpoint (box: exact, affine rows: Harris);
-  if blocked, the blocking constraints join the working set.
+* a step, capped at the first breakpoint (one ratio test over variables and rows:
+  the box exact, the rows Harris); if blocked, the blocking constraints join the
+  working set.
 
 The reduced gradient ``ĝ = g + Āᵀλ`` carries the free residual ``φ`` (on free
 variables) and the multipliers of the fixed variables; the multipliers of the
@@ -84,6 +85,7 @@ P_STEP, P_ACTIVATE, P_RELEASE, P_RESTORE, P_PERTURB, P_FINALIZE, P_OUTER, P_STAR
     plain_int, range(7, 15)
 )
 P_RETEST = plain_int(19)
+VARS = plain_int(0)  # first constraint index of the variables (not a literal: see above)
 
 
 timer_start = face.timer_start
@@ -99,23 +101,6 @@ def recompute_gradient(H: FloatArray, w: Workspace, rho: float) -> None:
         w.g[i] = w.g[i] + rho * w.x[i] + w.fk[i]
     for i in range(nh, w.g.shape[0]):
         w.g[i] = w.fk[i]
-
-
-@jit
-def _update_gradient(H: FloatArray, w: Workspace, step: float) -> None:
-    """Update ``g += step · H d`` after ``x_F += step · d`` (free part from ``hd``)."""
-    nh = H.shape[0]
-    if nh == 0:
-        return
-    nF = w.cnt[NF]
-    for r in range(nF):
-        w.g[w.perm[r]] += step * w.hd[r]
-    for i in range(nh):
-        if w.pos[i] < 0:
-            s = 0.0
-            for r in range(nF):
-                s += H[i, w.perm[r]] * w.d[r]
-            w.g[i] += step * s
 
 
 @jit
@@ -291,8 +276,8 @@ def iterate(
             phi = 0.0 if w.cnt[NF] == w.cnt[K] else rules.free_residual_norm(w)
             timer_stop(w, P_RESIDUALS, t0)
         t0 = timer_start()
-        beta_x = rules.chopped_residual_norm(w, n1)
-        beta_a = rules.chopped_residual_rows(w, n1)
+        beta_x = rules.chopped_residual(w, VARS, n1)
+        beta_a = rules.chopped_residual(w, n1, n1 + m)
         noise = face.noise_level(H, w)
         thresh = dual_threshold(p, max(fnorm, rules.norm_inf(w.g, n1)))
         # The face is minimized when φ and its part of the duality gap are small, or below
@@ -364,12 +349,12 @@ def iterate(
             same_face = 0
             t0 = timer_start()
             if lp or stalled:
-                rules.release_one(w, n1, thresh, stalled)
+                rules.release_one(w, thresh, stalled)
             else:
                 if release_x:
-                    rules.release_box(w, n1, thresh)
+                    rules.release(w, VARS, n1, thresh)
                 if release_a:
-                    rules.release_rows(w, n1, thresh)
+                    rules.release(w, n1, n1 + m, thresh)
             timer_stop(w, P_RELEASE, t0)
             at_min = False
             last_zero = False
@@ -377,14 +362,9 @@ def iterate(
 
         bland = w.cnt[STALL] >= N_STALL
         t0 = timer_start()
-        alpha, arg = rules.max_step_box(w, bland)
-        alpha_rows, arg_row = rules.max_step_rows(w, tol_primal, noise, bland)
+        rules.directions(w, noise)
+        alpha, arg = rules.ratio_test(w, tol_primal, bland)
         timer_stop(w, P_RATIO, t0)
-        if alpha_rows < alpha:
-            alpha = alpha_rows
-            arg = -1
-        elif alpha < alpha_rows or bland:  # Bland: the variable, if any, precedes the rows
-            arg_row = -1
         if lp:
             if alpha == INF:  # no breakpoint along a descent direction
                 ok = certificate.fill_ray(w) and certificate.ray_ok(
@@ -396,22 +376,17 @@ def iterate(
         else:
             step = 1.0 if alpha > 1.0 else alpha
         if TRACE:
-            print("  step", step, "alpha", alpha, "box", arg, "row", arg_row, "stall", w.cnt[STALL])
+            print("  step", step, "alpha", alpha, "blocking", arg, "stall", w.cnt[STALL])
         t0 = timer_start()
-        nF = w.cnt[NF]
         progress = step > 0.0 if not lp else rules.lp_progress(w, n1, step, tol_dual)
-        for r in range(nF):
-            w.x[w.perm[r]] += step * w.d[r]
-        _update_gradient(H, w, step)
-        rules.step_rows(w, step)
+        rules.step(H, w, step)
         timer_stop(w, P_STEP, t0)
         g_exact = lp
         restored = False
         if lp or alpha <= 1.0:
             same_face = 0
             t0 = timer_start()
-            rules.activate_blocking(H, w, rho, arg, tol_primal, bland)
-            rules.activate_rows(w, arg_row, tol_primal, bland)
+            rules.activate(H, w, rho, arg, tol_primal, bland)
             timer_stop(w, P_ACTIVATE, t0)
             last_zero = step == 0.0
             w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
@@ -424,7 +399,8 @@ def iterate(
                 perturbations += 1
                 w.cnt[STALL] = 0
             elif lp and w.cnt[STALL] == N_STALL:
-                rules.activate_tied(H, w, tol_primal)  # a degenerate vertex: pivot by Bland's rule
+                # a degenerate vertex: pivot by Bland's rule
+                rules.activate_tied(H, w, rho, tol_primal)
             at_min = False
         else:
             last_zero = False

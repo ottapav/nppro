@@ -135,7 +135,7 @@ def row_start(w: Workspace, tol: float) -> int:
     for j in range(m):
         if w.lbA[j] > w.ubA[j]:
             return ROWS_INCONSISTENT
-        wset.set_row(w, j, wset.TO_FREE)
+        wset.set_code(w, n1 + j, wset.TO_FREE)
     if _forcing_rows(w, n, tol) == ROWS_INFEASIBLE:
         return ROWS_INFEASIBLE
     if not certificate.is_zero(w) and certificate.farkas_ok(w, tol):
@@ -159,7 +159,7 @@ def row_start(w: Workspace, tol: float) -> int:
             code = LOWER
         elif hi < INF and yj >= hi - tol * max(1.0, abs(hi)):
             code = UPPER
-        wset.set_row(w, j, code)
+        wset.set_code(w, n1 + j, code)
     return out
 
 
@@ -187,10 +187,10 @@ def phase1_setup(w: Workspace, tol: float) -> None:
         r = 0.0
         if lo > -INF and yj < lo - tol * max(1.0, abs(lo)):
             r = lo - yj
-            wset.set_row(w, j, wset.TO_LOWER)
+            wset.set_code(w, n1 + j, wset.TO_LOWER)
         elif hi < INF and yj > hi + tol * max(1.0, abs(hi)):
             r = hi - yj
-            wset.set_row(w, j, wset.TO_UPPER)
+            wset.set_code(w, n1 + j, wset.TO_UPPER)
         w.A[j, n] = r
     size = 0.0
     for j in range(w.A.shape[0]):

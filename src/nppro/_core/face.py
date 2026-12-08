@@ -399,6 +399,23 @@ def add_row(H: FloatArray, A: FloatArray, w: Workspace, j: int, tau: float) -> i
 
 
 @jit
+def _left(w: Workspace, j: int) -> None:
+    """Row ``j`` left the factor: if it was released, recompute ``y_j = A_j x`` exactly.
+
+    In the factor a row does not move (``rules.directions`` gives it ``dv = 0``) and its
+    ``y`` stays at the bound it was activated at, as a fixed variable stays at its bound.
+    A row that is still active (now dependent) keeps that value; a released row takes up
+    its exact activity, from which ``y`` is advanced with every step.
+    """
+    if row_active(w.ws[w.x.shape[0] + j]):
+        return
+    s = 0.0
+    for i in range(w.x.shape[0]):
+        s += w.A[j, i] * w.x[i]
+    w.y[j] = s
+
+
+@jit
 def remove_row(H: FloatArray, w: Workspace, j: int) -> int:
     """Affine row ``j`` is released: delete its column of ``X`` and of ``RS``."""
     kk = w.cnt[K]
@@ -414,6 +431,7 @@ def remove_row(H: FloatArray, w: Workspace, j: int) -> int:
     k.delete_col_triu(w.RS, q, kk)
     k.givens_sweep(w.RS, q, kk - 1, kk - 1, w.RS, NO_COLS, NO_COLS)
     w.rpos[j] = -1
+    _left(w, j)
     for qq in range(q, kk - 1):
         jj = w.rows[qq + 1]
         w.rows[qq] = jj
@@ -467,6 +485,7 @@ def remove_rows(w: Workspace) -> int:
             a += 1
         else:
             w.rpos[j] = -1
+            _left(w, j)
     w.cnt[K] = kk
     return removed
 
@@ -607,6 +626,9 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
     _add_rows(A, w, tau, hm, ROWS_KEPT, big, kept)
     _add_rows(A, w, tau, hm, ROWS_NEW, big, NO_COUNT)
     _add_rows(A, w, tau, hm, ROWS_DEPENDENT, big, NO_COUNT)
+    for q in range(kept):
+        if w.rpos[w.order[q]] < 0:
+            _left(w, w.order[q])
     w.cnt[REFACTS] += 1
     w.cnt[SINCE_REFACT] = 0
     return OK

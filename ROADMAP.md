@@ -348,10 +348,18 @@ first breakpoint, after which the blockers join `ws`. The engine only edits
   sets `φ = 0` by definition. (Testing `φ` on the incrementally updated
   gradient would be circular, because `hd = −g_F − Āᵀλ` makes it zero up to
   rounding. The exit check on an exact gradient is the real verification.)
-- Box breakpoints are exact. Inactive rows use the Harris test of §7.5
-  (`rules.max_step_rows`, which also fills `dy`). The smaller of the two steps
-  wins, and ties keep both blockers. `activate_blocking` and `activate_rows`
-  then snap and activate everything within `tol_primal` of its bound.
+- Variables and rows are one family of constraints in the unified index `k` (§6.7): each
+  has a value `val = [x | y]`, bounds `lo, hi`, a direction `dv = [d | A d]`
+  (`rules.directions`), a code in `ws` and a multiplier `mu = [−ĝ | λ]`
+  (`rules.reduced_gradient`). A constraint of the face does not move: a fixed variable
+  and a factor row get `dv = 0`, and a factor row's `y` stays at the bound it was
+  activated at, as a fixed variable's `x` does; when a released row leaves the factor its
+  `y` is recomputed exactly (`face._left`). One ratio test (`rules.ratio_test`) runs over
+  all moving constraints, Harris-relaxed by `tol_primal` for rows and exact for the box
+  (relaxation 0, so `x` never leaves its box); pass 2 picks the largest `|dv|` among the
+  candidates. One `rules.activate` then snaps and activates everything within
+  `tol_primal` of its bound, and one `rules.release` (over a range of `k`) and
+  `rules.chopped_residual` serve both families.
 - Exit (M7): `φ, β_x, β_A ≤ tol_dual + tol_rel·s` (`s = max(‖f‖∞, ‖g‖∞)`), the part of the
   duality gap that `φ` makes, `|x_Fᵀφ|`, below `tol_dual + tol_rel·max(|fᵀx|, |xᵀHx|)` plus
   its rounding floor `16·eps·Σ_F|x_i g_i|` (`rules.free_gap`; a small `φ` is not enough when
@@ -405,9 +413,9 @@ rule.
   decrease `−step·fkᵀd` must exceed `tol_dual·max(1, |obj|)`), not only zero
   steps. After `N_stall` of them the engine is in *Bland mode* (for an LP, and for a QP with
   `ρ > 0`, §6.6) until progress
-  resumes: the lowest-index violator is released (`release_one`), exact ties in
-  `max_step_box` and `max_step_rows` go to the lowest index (variables before
-  rows), and one constraint is activated per blocked step. Once, when the counter
+  resumes: the lowest-index violator is released (`release_one`), the ratio test
+  picks the lowest index among its candidates (variables before rows), and one
+  constraint is activated per blocked step. Once, when the counter
   reaches `N_stall`, `rules.activate_tied` activates every constraint that sits at
   a bound; the face factor drops the dependent ones, so the working set becomes a
   maximal independent subset of the tied constraints, that is a vertex, where
@@ -764,10 +772,13 @@ oracle, and the tests discard those cases: either answer is acceptable there.
   size of its terms do not move and are skipped. The level is
   `16·eps·max(1, κ_R², κ_S²)` with `κ_R`, `κ_S` the diagonal ratios of `R` and
   `R_S` (measured noise of `A_j d` on active rows: median 1e-2 of it, 99.9 % of
-  rows below it for cond ≤ 1e8). Box breakpoints are exact. Inactive affine rows use a
-  two-pass Harris test with relaxation `tol_primal`: pass 1 finds the largest
-  step that stays within the relaxed bounds, and pass 2 picks the candidate
-  with the largest `|dy_j|` below it. The step is clamped to `≥ 0`.
+  rows below it for cond ≤ 1e8). One two-pass Harris test over variables and rows (since
+  M9; before, the box had its own exact test): pass 1 finds the largest step that stays
+  within the bounds relaxed by `tol_primal` (rows) or 0 (variables), and pass 2 picks the
+  candidate with the largest `|dv_k|` below it. Both passes compute breakpoints with the
+  same function (`rules._breakpoint`): in float32 an expression that differs only by a
+  float64 constant rounds differently, and pass 2 could then find no candidate. The step is
+  clamped to `≥ 0`.
 - **Gradient:** `g` is updated incrementally (§6.3) and recomputed as `Hx + f`
   after every `reset` and before the final KKT check, so factor drift and
   gradient drift are handled by the same refresh.
@@ -1505,7 +1516,7 @@ Open, in order of importance:
    data resolve (ICULS1: ‖H‖ = 3e14, dual residual 8e-3), the status is `OPTIMAL` and only
    `Result.dual_residual` shows the miss. A separate status (`OPTIMAL_INACCURATE`) or a
    flag would make it explicit; a decision for the API (M9).
-3. *Remaining products outside the data-access layer:* `max_step_rows` (over the free
+3. *Remaining products outside the data-access layer:* `rules.directions` (over the free
    set), `face.restore`, `certificate.ray_ok` and the Farkas residual need the sum of
    absolute terms as well (rounding bounds). One more kernel, `gemv_abs`, covers them;
    needed for §12 anyway.
@@ -1560,7 +1571,7 @@ Every division in `_core` is safe by an invariant, checked where the invariant i
 | diagonals of `R`, `R_S` | > 0 | pivot tests of `chol_inplace`, `free_var`, `_add_row(s)`, `chol_downdate`; Givens and `chol_update` keep them positive (`hypot` of a positive entry) |
 | Givens `h = hypot(a, b)` | skipped if 0 | `givens_sweep` |
 | scaling `D`, `E`, `c` | powers of two in `[2⁻⁴⁰, 2⁴⁰]` (`SCALE_LIMITS`) and `[2⁻²⁰, 2²⁰]` (`COST_LIMITS`) | `scaling._pow2` (argument > 0: zero norms keep factor 1) |
-| ratio-test slopes `d_i`, `A_j d` | ≠ 0 (`d_i` tested; `|A_j d|` above the noise level) | `max_step_box`, `max_step_rows` |
+| ratio-test slopes `dv_k` (`d_i`, `A_j d`) | ≠ 0 (`|A_j d|` above the noise level) | `rules.directions`, `rules.ratio_test` |
 | tolerances in `Solver._refine` | > 0 | `Options.__post_init__` |
 | `chol_downdate` scale `α + |s_i|` | α > 0 | the singularity test before it |
 | `gamma(k, eps)` | `k·eps < 1` | holds for k < 4.5e15 (float64), 8.4e6 (float32): any dense problem that fits in memory |

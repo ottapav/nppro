@@ -13,6 +13,11 @@ Conventions
   not by variable.
 * The face factor ``[R | X]`` lives in ``W``: ``R = W[:nF, :nF]`` and
   ``X = W[:nF, n':n'+K]``.
+* Constraints share one index ``k`` (ROADMAP §6.7): ``k < n'`` is variable ``k``,
+  ``k = n' + j`` is affine row ``j``. Each constraint has a value (``x_k`` or ``y_j = A_j x``),
+  two bounds, a direction (``d`` of the variable or ``A_j d``) and a code in ``ws``: ``val``,
+  ``lo``, ``hi``, ``dv`` hold them in that index. ``x, y, lb, ub, lbA, ubA, dy`` are views
+  of their two parts (the same memory), for the code that works on one family.
 """
 
 from __future__ import annotations
@@ -104,11 +109,14 @@ class Workspace(NamedTuple):
     lbA: FloatArray
     ubA: FloatArray
     A: FloatArray  # (m, n'): reduced A plus the κ column
-    # the bounds of the problem while the engine works on perturbed ones (rules.perturb_bounds)
-    lb0: FloatArray
-    ub0: FloatArray
-    lbA0: FloatArray
-    ubA0: FloatArray
+    # constraints in the unified index (n'+m); the per-family arrays are views of these
+    val: FloatArray  # [x | y]
+    lo: FloatArray  # [lb | lbA]
+    hi: FloatArray  # [ub | ubA]
+    dv: FloatArray  # [d by variable (0 if fixed) | A d] of the last ratio test
+    mu: FloatArray  # multipliers [−ĝ of the fixed variables | λ of the factor rows], else 0
+    lo0: FloatArray  # the bounds of the problem while the engine works on perturbed ones
+    hi0: FloatArray  # (rules.perturb_bounds)
     # iterate and step data (n' vectors, position-indexed where noted above)
     x: FloatArray
     g: FloatArray
@@ -118,7 +126,7 @@ class Workspace(NamedTuple):
     tmp: FloatArray
     xk: FloatArray  # proximal centre
     fk: FloatArray  # shifted objective f − ρ·xk (Phase I: e_κ)
-    y: FloatArray  # (m,) A x
+    y: FloatArray  # (m,) A x, kept for every row (rules.step)
     dy: FloatArray  # (m,) A d
     r: FloatArray  # (m,) Phase I direction
     # face factor
@@ -159,11 +167,12 @@ class Workspace(NamedTuple):
         def z(*shape: int) -> FloatArray:
             return np.zeros(shape, dtype=dtype)
 
+        val, lo, hi, dv = z(n1 + m), z(n1 + m), z(n1 + m), z(n1 + m)
         return cls(
-            f=z(n1), lb=z(n1), ub=z(n1), lbA=z(m), ubA=z(m), A=z(m, n1),
-            lb0=z(n1), ub0=z(n1), lbA0=z(m), ubA0=z(m),
-            x=z(n1), g=z(n1), d=z(n1), hd=z(n1), w=z(n1), tmp=z(n1), xk=z(n1), fk=z(n1),
-            y=z(m), dy=z(m), r=z(m),
+            f=z(n1), lb=lo[:n1], ub=hi[:n1], lbA=lo[n1:], ubA=hi[n1:], A=z(m, n1),
+            val=val, lo=lo, hi=hi, dv=dv, mu=z(n1 + m), lo0=z(n1 + m), hi0=z(n1 + m),
+            x=val[:n1], g=z(n1), d=z(n1), hd=z(n1), w=z(n1), tmp=z(n1), xk=z(n1), fk=z(n1),
+            y=val[n1:], dy=dv[n1:], r=z(m),
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
             zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
             perm=np.zeros(n1, dtype=np.int32),
@@ -184,11 +193,20 @@ class Workspace(NamedTuple):
         """Total size in bytes of a workspace for ``(n, m, dtype)`` (ROADMAP §5.1)."""
         s = np.dtype(dtype).itemsize
         n1, p = sizes(n, m)
-        floats = m * n1 + n1 * (n1 + p) + p * p + 15 * n1 + 9 * m + 4 * p + n
+        floats = m * n1 + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 10 * n1 + 3 * m + 4 * p + n
         floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
         ints = 2 * (n1 + m) + m + 4 * (2 * n1 + 2 * p + m) + 8 * N_COUNTERS
         return s * floats + ints + 8 * 2 * N_PARTS
 
     def total_bytes(self) -> int:
-        """Sum of the actual array sizes (equals :meth:`nbytes`; used by tests)."""
-        return sum(int(a.nbytes) for a in self)
+        """Sum of the actual array sizes, views counted once (equals :meth:`nbytes`)."""
+        return sum(int(a.nbytes) for a in self if a.base is None)
+
+    def copy(self) -> Self:
+        """Return an independent copy with the same views (used by tests)."""
+        v, lo, hi, dv = self.val.copy(), self.lo.copy(), self.hi.copy(), self.dv.copy()
+        n1 = self.x.shape[0]
+        new = {k: a.copy() for k, a in self._asdict().items() if a.base is None}
+        new.update(val=v, lo=lo, hi=hi, dv=dv, x=v[:n1], y=v[n1:], lb=lo[:n1], lbA=lo[n1:],
+                   ub=hi[:n1], ubA=hi[n1:], dy=dv[n1:])  # fmt: skip
+        return type(self)(**new)
