@@ -2,7 +2,7 @@ name: Release
 
 # Publishes to PyPI when a GitHub release is published.
 # One-time setup on PyPI: add a trusted publisher for this repository
-# (workflow: release.yml, environment: pypi). No token is stored in GitHub.
+# (workflow: workflow.yml, environment: pypi). No token is stored in GitHub.
 
 on:
   release:
