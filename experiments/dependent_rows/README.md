@@ -73,3 +73,31 @@ The blocking rows are mostly *not* independent: they move because the factor row
 - Measure the evidence properly: compare `|A_j d|` with the residuals `|a_i d|` of the factor
   rows weighted by the combination coefficients `t = R_S⁻ᵀXᵀz` already computed when the row
   was declared dependent (`|A_j d| ≤ Σ|t_q|·|x_qᵀd̃| + ρ‖d̃‖`); only the excess is evidence.
+
+## Second fix tried: restore instead of insert (refuted)
+
+When a `DEPENDENT` row blocks, `face.restore` projects `x` onto the active rows and the
+iteration restarts from there (at most once per step); only if nothing needed restoring does the
+row join the factor. Hypothesis: the row moves with the drift of the factor rows.
+
+| problem | result | restores | rows | evidenced rejections |
+|---|---|---|---|---|
+| QFORPLAN | `MAX_ITER` (23 720 it) | 4285 | 17 (row 148: 3950) | 1949 |
+| QSCSD1 | `NUMERICAL_ERROR` | 675 | 45 | 142 |
+| QBRANDY | `OPTIMAL` (6.4 s) | 2670 | 16 (row 204: 1999) | 1454 |
+
+QE226 and QPCBLEND solve, QADLITTL at 1e-9 stays inaccurate (gap 3.6e-7). The hypothesis is
+refuted: with the active rows exactly on their bounds the same rows block again, so the
+movement is their own along `d`, while their measured pivot is below even the rounding floor
+`16·eps·κ`. These rows are on the numerical boundary of dependence: inserting them ruins the
+conditioning of the factor, ignoring them lets them leave their bounds.
+
+## What this points to
+
+The factor takes the active rows **in index order** (`face._add_rows`, `face.reset`): which of a
+nearly dependent set becomes `DEPENDENT` is decided by position, not by conditioning. A
+rank-revealing choice (Schur-complement pivots with column pivoting: insert the row with the
+largest pivot first, as in QR with column pivoting) keeps the best-conditioned basis of the
+active rows in the factor and leaves as `DEPENDENT` the rows that are combinations of it with
+small coefficients, which then stay on their bounds. The block insertion already forms the
+Schur complement of each block, so the pivoting costs one comparison per pivot.

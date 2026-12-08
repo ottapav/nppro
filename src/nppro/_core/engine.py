@@ -36,6 +36,7 @@ import numpy as np
 
 from nppro._core import certificate, cycle, face, kernels, rules
 from nppro._core._jit import TRACE, clock, jit, plain_int
+from nppro._core.workspace import DEPENDENT as WS_DEPENDENT
 from nppro._core.workspace import (
     FREE,
     INTERRUPT,
@@ -370,6 +371,27 @@ def iterate(
             arg = -1
         elif alpha < alpha_rows or bland:  # Bland: the variable, if any, precedes the rows
             arg_row = -1
+        if arg_row >= 0 and w.ws[n1 + arg_row] == WS_DEPENDENT and not restored:
+            # A DEPENDENT row blocks: it moves with the drift of the factor rows it is a
+            # combination of (the direction carries their residuals). Put x back onto the
+            # active rows (face.restore) and start the iteration again from there; a truly
+            # dependent row comes back with them. Only if the active rows are already on
+            # their bounds is the movement the row's own, and it joins the factor
+            # (rules.activate_rows, kernels.evidenced_tol2).
+            t0 = timer_start()
+            shifted = face.restore(H, w.A, w)
+            timer_stop(w, P_RESTORE, t0)
+            if shifted:
+                if TRACE:
+                    print("  engine: DEPENDENT row", arg_row, "blocks: restore")
+                t0 = timer_start()
+                recompute_gradient(H, w, rho)
+                rules.row_activity(w, n1)
+                timer_stop(w, P_GRADIENT, t0)
+                g_exact = True
+                at_min = False
+                restored = True
+                continue
         if lp:
             if alpha == INF:  # no breakpoint along a descent direction
                 ok = certificate.fill_ray(w) and certificate.ray_ok(
