@@ -1349,8 +1349,9 @@ others are below the rounding floor of their scale (strict `xfail`).
 
 ### M9 – Release and external benchmarks
 
-**Status (2026-12-08): items 1–4 and 6–11 resolved (below); item 5 is deferred to a root cause
-analysis.** Test sets at 1e-6 after the work: Maros–Mészáros dense 57/62 (cycle detection and the
+**Status (2026-12-08): items 1–11 resolved (below). Item 5 after the release: the working-set
+model, evidence against the direction and stalls judged by the objective (see item 5);
+Maros–Mészáros dense 60/62 at 1e-6.** At the release: Test sets at 1e-6 after the work: Maros–Mészáros dense 57/62 (cycle detection and the
 restart recovered QSCAGR25, QSCFXM1 and others; was 54), MPC 64/64 (0.85 ms geometric mean), free-for-all 21/22.
 Solved by status: 57 `OPTIMAL`, 2 `OPTIMAL_INACCURATE`, 3 `NUMERICAL_ERROR`.
 
@@ -1387,7 +1388,7 @@ Python 3.13 suite, the edge-case probes and the test sets.
    continuing to the iteration limit; (b) interruptibility: the clock check every
    `TIME_CHECK` iterations already enters object mode, so it can test a flag set by a
    SIGINT handler and return `INTERRUPTED`.
-5. *Reliability regression since M7* (Maros–Mészáros 56 → 54 at 1e-6): watch the **Root cause found** (`experiments/dependent_rows/README.md`): in all five unsolved problems a row declared `DEPENDENT` leaves its bound unseen, because `y` of `DEPENDENT` rows is not tracked and the ratio test skips them; the κ² floor admits independent rows, and truly dependent rows move with the drift of the factor rows. A first fix (follow them in the ratio test, branch `dependent-rows`) removes the unseen violations but is neutral on the test set (57/62, +QBRANDY −QSCSD1) and loses QADLITTL at 1e-9: not merged. Next: restore onto the active rows when a `DEPENDENT` row blocks, or weigh `|A_j d|` against the factor rows' residuals with the coefficients `t`.
+5. *Reliability regression since M7* (Maros–Mészáros 56 → 54 at 1e-6): watch the **Root cause found** (`experiments/dependent_rows/README.md`): in all five unsolved problems a row declared `DEPENDENT` leaves its bound unseen, because `y` of `DEPENDENT` rows is not tracked and the ratio test skips them; the κ² floor admits independent rows, and truly dependent rows move with the drift of the factor rows. A first fix (follow them in the ratio test, branch `dependent-rows`) removes the unseen violations but is neutral on the test set (57/62, +QBRANDY −QSCSD1) and loses QADLITTL at 1e-9: not merged. **Resolved after the release (60/62):** the working set is a property of the iterate (`ws` membership and side, `dep` measured per face, canonical rank-revealing insertion); a row measured dependent that the direction moves is checked against its coefficients over the factor rows and joins the factor if its motion is its own (`face.prove`); a step that does not lower the objective counts as a stall (`rules.step`). Open: QFORPLAN (degenerate cycle after the perturbations) and QSCSD1 (lost to the stall rule). Details in `experiments/dependent_rows/README.md`.
    `DEPENDENT` rows (M8 *Dependent rows*). The release should not solve fewer problems
    than the previous milestone.
 6. *Release hygiene.* README still says "milestone M5" and "presolve follows in M6"; **Done** (README, CHANGELOG, Alpha, `dist/` removed, benchmark job blocking on `main` with 54/64/21).

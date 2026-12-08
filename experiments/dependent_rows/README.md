@@ -73,3 +73,28 @@ The blocking rows are mostly *not* independent: they move because the factor row
 - Measure the evidence properly: compare `|A_j d|` with the residuals `|a_i d|` of the factor
   rows weighted by the combination coefficients `t = R_S⁻ᵀXᵀz` already computed when the row
   was declared dependent (`|A_j d| ≤ Σ|t_q|·|x_qᵀd̃| + ρ‖d̃‖`); only the excess is evidence.
+
+## Outcome (2026-12-08, merged)
+
+1. **Working-set model** (`ws` = membership and side, `dep` = what was measured on the
+   face, canonical rank-revealing insertion, one family of constraints): Maros–Mészáros
+   59/62.
+2. **Evidence against the direction** (`face.prove`, the second item above): a row measured
+   dependent (`DEP_MEASURED`, pivot below `16·eps·κ`) that the direction moves is solved for
+   its coefficients `c` over the factor rows; a motion `A_j d − Σ c_q A_q d` beyond the noise
+   of both products is its own, and the row joins the factor (`DEP_PROVEN`, pivot tested
+   against rounding alone). On QFORPLAN the factor rows had `|A_q d| ≤ 8e-12` while four
+   rows marked dependent moved at 49–413 per unit step, clean of cancellation: a pivot below
+   the floor meant "cannot tell", not "dependent", and the ratio test let the step carry
+   them 2e8 tolerances past their bounds.
+3. **Stalls are judged by the objective** (`rules.step` reports progress): a full Newton step
+   that does not lower the objective by `tol·max(1, |obj|)` no longer resets the stall
+   counter. QFORPLAN cycled through nine iterations (release all, seven zero steps back to
+   the same face, a full step of no consequence) for 23 000 iterations without ever reaching
+   the perturbation or Bland's rule.
+
+Maros–Mészáros 60/62 at 1e-6 (+QCAPRI, +QGROW15, −QSCSD1), MPC and FFA unchanged, same
+speed. Left: QFORPLAN cycles at a degenerate point after the perturbations are used up (an
+exact cycle, caught by the detector, also after the restart); QSCSD1 needs its many small
+blocked steps counted as progress (with `step > 0` for blocked QP steps it is solved, but
+QCAPRI and QGROW15 are lost again; a rounding-level threshold loses three of the four).

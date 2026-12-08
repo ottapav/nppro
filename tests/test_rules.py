@@ -241,16 +241,44 @@ def test_activate_tied_leaves_constraints_off_their_bounds_alone() -> None:
     assert w.ws[:2].tolist() == [FREE, FREE]
 
 
-def test_lp_progress_counts_only_a_real_decrease_of_the_objective() -> None:
-    w = make(2, [-INF, -INF], [INF, INF], [1.0, 2.0])
-    w.fk[:3] = [1.0, 1.0, 0.0]
-    set_free(w, [0, 1])
-    w.d[:2] = [-1.0, -1.0]  # decrease of 2 per unit step, objective 3
-    assert rules.lp_progress(w, 3, 1.0, 1e-9)
-    assert not rules.lp_progress(w, 3, 0.0, 1e-9)  # a zero step
-    assert not rules.lp_progress(w, 3, 1e-12, 1e-9)  # a step of rounding-error length
-    w.d[:2] = [1.0, 1.0]
-    assert not rules.lp_progress(w, 3, 1.0, 1e-9)  # an increase is no progress either
+def test_step_reports_only_a_real_decrease_of_the_objective_as_progress() -> None:
+    lp = np.zeros((0, 0))
+
+    def lp_step(d: list[float], length: float) -> bool:
+        w = make(2, [-INF, -INF], [INF, INF], [1.0, 2.0])
+        w.fk[:3] = [1.0, 1.0, 0.0]
+        w.g[:3] = w.fk[:3]  # identity metric: g = fk
+        set_free(w, [0, 1])
+        w.d[:2] = d
+        rules.directions(w, 0.0)
+        return rules.step(lp, w, length, 1e-9)
+
+    assert lp_step([-1.0, -1.0], 1.0)  # a decrease of 2, objective 3
+    assert not lp_step([-1.0, -1.0], 0.0)  # a zero step
+    assert not lp_step([-1.0, -1.0], 1e-12)  # a step of rounding-error length
+    assert not lp_step([1.0, 1.0], 1.0)  # an increase is no progress either
+
+
+def test_step_progress_of_a_qp_includes_the_curvature() -> None:
+    # ½x² − 2x from x = 0 along d = 2: the Newton step (length 1) lowers it by 2; a step of
+    # length 2 comes back to 0 (no progress), although gᵀd < 0
+    H = np.eye(1)
+
+    def qp_step(length: float) -> bool:
+        w = make(1, [-INF], [INF], [0.0])
+        w.fk[0] = -2.0
+        w.g[0] = -2.0
+        set_free(w, [0])
+        w.d[0] = 2.0
+        w.hd[0] = 2.0  # (H + ρI)d
+        rules.directions(w, 0.0)
+        ok = rules.step(H, w, length, 1e-9)
+        assert w.x[0] == 2.0 * length
+        assert w.g[0] == -2.0 + 2.0 * length
+        return ok
+
+    assert qp_step(1.0)
+    assert not qp_step(2.0)
 
 
 def test_perturbation_relaxes_only_inactive_bounds_and_is_undone_exactly() -> None:

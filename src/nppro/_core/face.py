@@ -29,6 +29,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from numpy.typing import NDArray
 
 from nppro._core import kernels as k
 from nppro._core._jit import PROFILE, clock, jit, plain_int
@@ -37,6 +38,7 @@ from nppro._core.workspace import (
     DEP_FLOOR,
     DEP_MEASURED,
     DEP_NONE,
+    DEP_PROVEN,
     FIXED,
     FREE,
     LOWER,
@@ -51,6 +53,8 @@ from nppro._core.workspace import (
     Workspace,
 )
 from nppro._typing import FloatArray
+
+type DepArray = NDArray[np.int8]
 
 # Return codes.
 OK: int = 0
@@ -72,13 +76,14 @@ def wants_factor(code: int, dep: int) -> bool:
     Scalar arguments, not the workspace: helpers called once per row must not take the
     ``Workspace`` tuple, which numba passes by value (about 45 array descriptors).
     """
-    return row_active(code) and dep in (DEP_NONE, DEP_BLOCKED)
+    return row_active(code) and dep in (DEP_NONE, DEP_BLOCKED, DEP_PROVEN)
 
 
 @jit
 def _reject(w: Workspace, j: int) -> None:
     """Record that active row ``j`` was found dependent on this face."""
-    w.dep[j] = DEP_MEASURED if w.dep[j] == DEP_BLOCKED else max(w.dep[j], DEP_FLOOR)
+    d = w.dep[j]
+    w.dep[j] = DEP_MEASURED if d in (DEP_BLOCKED, DEP_PROVEN) else max(d, DEP_FLOOR)
 
 
 @jit
@@ -87,6 +92,80 @@ def forget_measured(w: Workspace) -> None:
     for j in range(w.dep.shape[0]):
         if w.dep[j] == DEP_MEASURED:
             w.dep[j] = DEP_FLOOR
+
+
+@jit
+def any_measured(dep: DepArray) -> bool:
+    """Whether some row is ``DEP_MEASURED`` (the array alone: cheap to call every iteration)."""
+    for j in range(dep.shape[0]):  # noqa: SIM110  (a loop: no generator, no allocation)
+        if dep[j] == DEP_MEASURED:
+            return True
+    return False
+
+
+@jit
+def prove(H: FloatArray, A: FloatArray, w: Workspace, noise: float) -> int:
+    """Check the rows measured dependent against the direction ``d`` of :func:`newton_direction`.
+
+    A row is measured dependent (``DEP_MEASURED``) when its pivot is below the rounding
+    floor ``16·eps·κ``: on an ill-conditioned face that means the pivot cannot be told from
+    0, not that it is 0. The direction tells: if ``A_j = Σ c_q A_q`` over the factor rows,
+    then ``A_j d = Σ c_q (A_q d)``, the error of ``d`` on the factor rows carried over. ``c``
+    is the least-squares solution ``R_S⁻¹R_S⁻ᵀXᵀR⁻ᵀa_j`` (exact for a dependent row), and a
+    motion ``A_j d − Σ c_q A_q d`` beyond the noise of both products (``noise`` times the
+    sizes of their terms, ``noise_level``) is the row's own: it is not in the span. Such a
+    row becomes ``DEP_PROVEN`` and joins the factor under the rounding test of its pivot
+    alone (``_add_rows``); ignored, the step would carry it past its bound. Only rows that
+    move are solved for (one solve with the factor each). Returns the number proven.
+    """
+    nF = w.cnt[NF]
+    kk = w.cnt[K]
+    hm = H.shape[0] > 0
+    z = w.w  # scratch (position-indexed), free after the direction
+    c = w.t
+    e = w.u  # A_q d of the factor rows, computed once when needed
+    ea = w.v  # sizes of their terms
+    have_e = False
+    proven = 0
+    for j in range(A.shape[0]):
+        if w.dep[j] != DEP_MEASURED or w.rpos[j] >= 0:
+            continue
+        s = 0.0
+        sa = 0.0
+        for r in range(nF):
+            t = A[j, w.perm[r]] * w.d[r]
+            s += t
+            sa += abs(t)
+        if abs(s) <= noise * sa:
+            continue  # not moving
+        if not have_e:
+            for q in range(kk):
+                row = w.rows[q]
+                eq = 0.0
+                eqa = 0.0
+                for r in range(nF):
+                    t = A[row, w.perm[r]] * w.d[r]
+                    eq += t
+                    eqa += abs(t)
+                e[q] = eq
+                ea[q] = eqa
+            have_e = True
+        for r in range(nF):
+            z[r] = A[j, w.perm[r]]
+        if hm:
+            k.trsv_upper_t(w.W, nF, z)
+        k.gemv_xt(w.W, nF, kk, z, c)
+        k.trsv_upper_t(w.RS, kk, c)
+        k.trsv_upper(w.RS, kk, c)
+        carried = 0.0
+        size = sa
+        for q in range(kk):
+            carried += c[q] * e[q]
+            size += abs(c[q]) * ea[q]
+        if abs(s - carried) > noise * size:
+            w.dep[j] = DEP_PROVEN
+            proven += 1
+    return proven
 
 
 # Parts of transition timed with NPPRO_PROFILE=1 (indices into workspace.PROFILE_PARTS).
@@ -310,6 +389,8 @@ def _add_rows(
                 dep2 = t2
             elif w.dep[w.rows[K0 + c]] == DEP_BLOCKED:  # evidence: it blocked a step
                 dep2 = k.evidenced_tol2(dmax / dmin, eps)
+            elif w.dep[w.rows[K0 + c]] == DEP_PROVEN:  # proof: the direction moves it (prove)
+                dep2 = eps
             else:
                 dep2 = k.dependent_tol2_from_kappa(dmax / dmin, tau, eps)
             if not (piv > dep2 * w.u[c]):

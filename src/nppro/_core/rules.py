@@ -448,14 +448,34 @@ def ratio_test(w: Workspace, tol: float, lowest: bool) -> tuple[float, int]:
 
 
 @jit
-def step(H: FloatArray, w: Workspace, length: float) -> None:
-    """Advance the constraints along the direction (``val += length·dv``) and ``g``."""
+def step(H: FloatArray, w: Workspace, length: float, tol: float) -> bool:
+    """Advance the constraints along the direction (``val += length·dv``) and ``g``.
+
+    Returns whether the step lowered the objective by more than ``tol·max(1, |obj|)``. A
+    step of rounding-error length, or one that barely moves the objective, is a stall like a
+    zero step, and the stall counter must not reset on it (anti-cycling, ROADMAP §6.4): a QP
+    can return to the same face again and again with full Newton steps of no consequence in
+    between (QFORPLAN). The decrease is ``−(length·gᵀd + ½·length²·dᵀ(H + ρI)d)`` over the
+    free variables (``hd = (H + ρI)d``; no quadratic term in the identity metric), the
+    objective ``½(fk + g)ᵀx``, both before the step.
+    """
+    n1 = w.W.shape[0]
+    nF = w.cnt[NF]
+    nh = H.shape[0]
+    obj = 0.0
+    for i in range(n1):
+        obj += 0.5 * (w.fk[i] + w.g[i]) * w.x[i]
+    gd = 0.0
+    dhd = 0.0
+    for r in range(nF):
+        gd += w.g[w.perm[r]] * w.d[r]
+        if nh > 0:
+            dhd += w.d[r] * w.hd[r]
+    progress = -(length * gd + 0.5 * length * length * dhd) > tol * max(1.0, abs(obj))
     for k in range(w.ws.shape[0]):
         w.val[k] += length * w.dv[k]
-    nh = H.shape[0]
     if nh == 0:
-        return
-    nF = w.cnt[NF]
+        return progress
     for r in range(nF):
         w.g[w.perm[r]] += length * w.hd[r]
     for i in range(nh):
@@ -464,6 +484,7 @@ def step(H: FloatArray, w: Workspace, length: float) -> None:
             for r in range(nF):
                 s += H[i, w.perm[r]] * w.d[r]
             w.g[i] += length * s
+    return progress
 
 
 @jit
@@ -535,20 +556,3 @@ def activate_tied(H: FloatArray, w: Workspace, rho: float, tol: float) -> int:
             set_code(w, k, code)
             count += 1
     return count
-
-
-@jit
-def lp_progress(w: Workspace, n1: int, step: float, tol: float) -> bool:
-    """Return True if the LP step lowers the objective by more than ``tol·max(1, |obj|)``.
-
-    A step of rounding-error length is a stall like a zero step, and the
-    stall counter must not reset on it (anti-cycling, ROADMAP §6.4). The
-    decrease is ``-step·fkᵀd`` over the free variables.
-    """
-    obj = 0.0
-    for i in range(n1):
-        obj += w.fk[i] * w.x[i]
-    gd = 0.0
-    for r in range(w.cnt[NF]):
-        gd += w.fk[w.perm[r]] * w.d[r]
-    return -step * gd > tol * max(1.0, abs(obj))

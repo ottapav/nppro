@@ -360,6 +360,11 @@ def iterate(
             last_zero = False
             continue
 
+        # Rows measured dependent that the direction moves are independent after all: they
+        # join the factor before any step could carry them past their bounds
+        if face.any_measured(w.dep) and face.prove(H, w.A, w, noise) > 0:
+            at_min = False
+            continue
         bland = w.cnt[STALL] >= N_STALL
         t0 = timer_start()
         rules.directions(w, noise)
@@ -378,33 +383,22 @@ def iterate(
         if TRACE:
             print("  step", step, "alpha", alpha, "blocking", arg, "stall", w.cnt[STALL])
         t0 = timer_start()
-        progress = step > 0.0 if not lp else rules.lp_progress(w, n1, step, tol_dual)
-        rules.step(H, w, step)
+        blocked = lp or alpha <= 1.0
+        # Every step that does not lower the objective counts as a stall, blocked or not
+        progress = rules.step(H, w, step, tol_dual)
         timer_stop(w, P_STEP, t0)
         g_exact = lp
         restored = False
-        if lp or alpha <= 1.0:
+        w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
+        if blocked:
             same_face = 0
             t0 = timer_start()
             rules.activate(H, w, rho, arg, tol_primal, bland)
             timer_stop(w, P_ACTIVATE, t0)
             last_zero = step == 0.0
-            w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
-            if w.cnt[STALL] == N_STALL and not perturbed and perturbations < N_PERTURB:
-                # a degenerate point: break the ties by perturbing the inactive bounds
-                t0 = timer_start()
-                rules.perturb_bounds(w, tol_primal, np.int64(perturbations))  # type: ignore[arg-type]  # not a literal
-                timer_stop(w, P_PERTURB, t0)
-                perturbed = True
-                perturbations += 1
-                w.cnt[STALL] = 0
-            elif lp and w.cnt[STALL] == N_STALL:
-                # a degenerate vertex: pivot by Bland's rule
-                rules.activate_tied(H, w, rho, tol_primal)
             at_min = False
         else:
             last_zero = False
-            w.cnt[STALL] = 0
             at_min = True
             same_face += 1
             if same_face > N_SAME_FACE:
@@ -414,6 +408,17 @@ def iterate(
                     print("  engine: stagnation")
                 status = NUMERICAL_ERROR
                 break
+        if w.cnt[STALL] == N_STALL and not perturbed and perturbations < N_PERTURB:
+            # a degenerate point: break the ties by perturbing the inactive bounds
+            t0 = timer_start()
+            rules.perturb_bounds(w, tol_primal, np.int64(perturbations))  # type: ignore[arg-type]  # not a literal
+            timer_stop(w, P_PERTURB, t0)
+            perturbed = True
+            perturbations += 1
+            w.cnt[STALL] = 0
+        elif lp and w.cnt[STALL] == N_STALL:
+            # a degenerate vertex: pivot by Bland's rule
+            rules.activate_tied(H, w, rho, tol_primal)
     t0 = timer_start()
     if perturbed:
         rules.unperturb_bounds(H, w, rho)

@@ -69,9 +69,8 @@ def dependent_tol2_from_kappa(kappa: float, tau: float, eps: float) -> float:
     is deliberately larger, so the rows kept in the factor stay well conditioned.
     Measured (M8): ``16·eps·κ`` solves QBRANDY and QGROW15, whose rows with a relative
     residual near 1e-4 are otherwise declared dependent and leave their bounds, but loses
-    QPCBLEND and QADLITTL to stalling on the worse conditioned factor. The fix is not a
-    threshold but a check of the rows declared dependent against the direction
-    (ROADMAP M8, dependent rows).
+    QPCBLEND and QADLITTL to stalling on the worse conditioned factor. Rows declared
+    dependent are checked against the direction instead (``face.prove``).
     """
     t2 = tau * tau
     floor = 16.0 * eps * kappa * kappa
@@ -86,8 +85,9 @@ def evidenced_tol2(kappa: float, eps: float) -> float:
     (``rules.activate``): either it is not in the span of the factor rows, or the
     direction carries the error of the factor rows it is built from. Its pivot is measured
     under the rounding floor alone (relative error ``O(eps·κ)``), without the conditioning
-    margin of :func:`dependent_tol2_from_kappa` (the square): a pivot above it is accepted, one
-    below it proves the dependency on this face (``DEP_MEASURED``, ``face._add_rows``).
+    margin of :func:`dependent_tol2_from_kappa` (the square): a pivot above it is accepted. One
+    below it cannot be told from 0 (``DEP_MEASURED``, ``face._add_rows``); the direction then
+    decides (``face.prove``).
     """
     return 16.0 * eps * kappa
 

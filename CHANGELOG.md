@@ -9,6 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The working set is a property of the iterate: `ws` holds only membership and bound side,
   dependency is measured per face (`dep`), rows are inserted into the face factor in one
   canonical, rank-revealing order (fixes the dependent-row failures of M9 item 5).
+- A row judged dependent by its pivot that the search direction moves is checked against its
+  combination of the factor rows and joins the factor when its motion is its own (before,
+  the step could carry it past its bound). A step that does not lower the objective counts
+  toward the stall limit, full Newton steps included. Maros–Mészáros dense: 60/62 at 1e-6.
 - Variables and affine rows are treated as one family of constraints: one ratio test, one
   activation, one release and one bound perturbation (internal; same results on the
   benchmark sets at 1e-6, same speed).

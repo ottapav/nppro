@@ -44,6 +44,7 @@ DEP_BLOCKED: int = 2  # dependent, but blocked a step: insertion under kernels.e
 DEP_MEASURED: int = (
     3  # blocked, then measured dependent: ignored by the ratio test until the face grows
 )
+DEP_PROVEN: int = 4  # measured dependent, but the direction moves it: independent (face.prove)
 
 # Indices into the integer counter array ``cnt``.
 NF: int = 0  # number of free variables (rows/columns of R)
