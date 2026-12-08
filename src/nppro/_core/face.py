@@ -58,7 +58,9 @@ type DepArray = NDArray[np.int8]
 
 # Return codes.
 OK: int = 0
-DEPENDENT: int = 1  # add_row: the row lies in the span of the factor rows (factor unchanged)
+DEPENDENT: int = (
+    1  # a row insertion: the row lies in the span of the factor rows (factor unchanged)
+)
 BREAKDOWN: int = 2  # numerical failure: the caller must call reset()
 INVALID: int = 3  # the requested change does not match the factor state
 
@@ -196,45 +198,6 @@ def timer_stop(w: Workspace, part: int, t0: float) -> None:
 
 # --------------------------------------------------------------------------- internal operations
 @jit
-def _add_row(A: FloatArray, w: Workspace, j: int, tau: float, hm: bool) -> int:
-    """Add affine row ``j`` to the factor, or report it dependent (no counters)."""
-    W = w.W
-    nF = w.cnt[NF]
-    kk = w.cnt[K]
-    n1 = W.shape[0]
-    if j < 0 or j >= A.shape[0] or w.rpos[j] >= 0:
-        return INVALID
-    if kk >= w.RS.shape[0]:
-        return DEPENDENT  # K = p = n': the rows already span every direction
-    z = w.tmp
-    for r in range(nF):
-        z[r] = A[j, w.perm[r]]
-    if hm:
-        k.trsv_upper_t(W, nF, z)
-    zz = 0.0
-    for r in range(nF):
-        zz += z[r] * z[r]
-    t = w.t
-    k.gemv_xt(W, nF, kk, z, t)
-    k.trsv_upper_t(w.RS, kk, t)
-    tt = 0.0
-    for q in range(kk):
-        tt += t[q] * t[q]
-    rho2 = zz - tt
-    if not (rho2 > k.dependent_tol2(w.RS, kk, tau, k.machine_eps(W)) * zz):
-        return DEPENDENT
-    for r in range(nF):
-        W[r, n1 + kk] = z[r]
-    for q in range(kk):
-        w.RS[q, kk] = t[q]
-    w.RS[kk, kk] = math.sqrt(rho2)
-    w.rows[kk] = j
-    w.rpos[j] = kk
-    w.cnt[K] = kk + 1
-    return OK
-
-
-@jit
 def _add_rows(
     A: FloatArray, w: Workspace, tau: float, hm: bool, kind: int, budget: int, count: int
 ) -> int:
@@ -246,7 +209,7 @@ def _add_rows(
     first, so which rows of a nearly dependent set join the factor is decided by
     conditioning; every path (``transition``, ``reset``) inserts the classes in this order,
     so an updated factor and a rebuilt one choose the same rows.
-    For a candidate order, the result is that of :func:`_add_row` called for each in turn: the same
+    For a candidate order, the result is that of inserting the rows one at a time: the same
     vectors ``z = R⁻ᵀ āᵀ`` and ``t = R_S⁻ᵀ Xᵀ z``, the same
     pivot ``‖z‖² − ‖t‖²`` against the same threshold ``dependent_tol2·‖z‖²``. A block of rows
     is organized as level-3 work: one pass over ``R`` solves for all its ``z``, one pass
@@ -354,7 +317,7 @@ def _add_rows(
                     for c2 in range(c, b):
                         sb[c, c2] -= tc * tb[q, c2]
         # Pivoted Cholesky of S (rank-revealing): each step takes, among the columns left,
-        # the one with the largest relative pivot S_cc/‖z_c‖², and tests it as _add_row
+        # the one with the largest relative pivot S_cc/‖z_c‖², and tests it as a single insertion
         # does (per row: a blocked row has the lower evidenced floor). Which rows of a
         # nearly dependent set join the factor is decided by conditioning, not by their
         # index (as QR with column pivoting). v[c] = order of acceptance + 1, 0: dependent;
@@ -467,18 +430,6 @@ def _count(w: Workspace) -> None:
 
 
 # --------------------------------------------------------------------------- public operations
-@jit
-def add_row(H: FloatArray, A: FloatArray, w: Workspace, j: int, tau: float) -> int:
-    """Affine row ``j`` becomes active.
-
-    Returns ``OK``, ``DEPENDENT`` (factor unchanged) or ``INVALID``.
-    """
-    code = _add_row(A, w, j, tau, H.shape[0] > 0)
-    if code == OK:
-        _count(w)
-    return code
-
-
 @jit
 def _left(w: Workspace, j: int) -> None:
     """Row ``j`` left the factor: if it was released, recompute ``y_j = A_j x`` exactly.

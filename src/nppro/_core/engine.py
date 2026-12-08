@@ -104,6 +104,13 @@ def recompute_gradient(H: FloatArray, w: Workspace, rho: float) -> None:
 
 
 @jit
+def refresh(H: FloatArray, w: Workspace, rho: float) -> None:
+    """Exact gradient and exact row activity ``y = A x`` from the current ``x``."""
+    recompute_gradient(H, w, rho)
+    rules.row_activity(w)
+
+
+@jit
 def finalize(H: FloatArray, w: Workspace, rho: float, optimal: bool) -> None:
     """Exact gradient and the output multipliers.
 
@@ -177,7 +184,7 @@ def iterate(
         recompute_gradient(H, w, rho)
         timer_stop(w, P_GRADIENT, t0)
         t0 = timer_start()
-        rules.row_activity(w, n1)
+        rules.row_activity(w)
         timer_stop(w, P_ROWS, t0)
     fnorm = rules.norm_inf(w.fk, n1)
     g_exact = True
@@ -225,8 +232,7 @@ def iterate(
                 status = NUMERICAL_ERROR
                 break
             t0 = timer_start()
-            recompute_gradient(H, w, rho)
-            rules.row_activity(w, n1)
+            refresh(H, w, rho)
             timer_stop(w, P_GRADIENT, t0)
             g_exact = True
             at_min = False
@@ -250,8 +256,7 @@ def iterate(
             timer_stop(w, P_RESTORE, t0)
             if shifted:
                 t0 = timer_start()
-                recompute_gradient(H, w, rho)
-                rules.row_activity(w, n1)
+                refresh(H, w, rho)
                 timer_stop(w, P_GRADIENT, t0)
                 g_exact = True
                 at_min = False
@@ -263,14 +268,14 @@ def iterate(
                 0.0  # a full step lands on the face minimizer, and λ of the last solve still holds
             )
             t0 = timer_start()
-            rules.reduced_gradient(w.A, w, n1)
+            rules.reduced_gradient(w.A, w)
             timer_stop(w, P_RESIDUALS, t0)
         else:
             t0 = timer_start()
             face.newton_direction(H, w.A, w)
             timer_stop(w, P_SOLVE, t0)
             t0 = timer_start()
-            rules.reduced_gradient(w.A, w, n1)
+            rules.reduced_gradient(w.A, w)
             # No free direction (the free variables are pinned by the rows): the residual is
             # rounding noise, and a step along it, unbounded in an LP, would be garbage.
             phi = 0.0 if w.cnt[NF] == w.cnt[K] else rules.free_residual_norm(w)
@@ -313,20 +318,19 @@ def iterate(
                     g_exact = False
             if not g_exact:
                 t0 = timer_start()
-                recompute_gradient(H, w, rho)  # verify with a fresh gradient before the exit
-                rules.row_activity(w, n1)
+                refresh(H, w, rho)  # verify with a fresh gradient before the exit
                 timer_stop(w, P_GRADIENT, t0)
                 g_exact = True
                 at_min = False
                 continue
             if m > 0:
                 t0 = timer_start()
-                rules.row_activity(w, n1)
-                violation = rules.row_violation(w, n1)
+                rules.row_activity(w)
+                violation = rules.row_violation(w)
                 timer_stop(w, P_ROWS, t0)
                 if violation > ROW_VIOLATION * tol_primal:
                     if TRACE:
-                        print("  engine: row violation at exit", rules.row_violation(w, n1))
+                        print("  engine: row violation at exit", rules.row_violation(w))
                     status = NUMERICAL_ERROR
                     break
             status = OPTIMAL

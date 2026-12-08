@@ -33,3 +33,9 @@ def set_code(w: Workspace, k: int, code: int) -> None:
     n1 = w.W.shape[0]
     if k >= n1:
         w.dep[k - n1] = DEP_NONE
+
+
+@jit
+def margin(tol: float, bound: float) -> float:
+    """Distance within which a value counts as "at" ``bound``: ``tol·max(1, |bound|)``."""
+    return tol * max(1.0, abs(bound))

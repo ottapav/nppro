@@ -29,7 +29,7 @@ from nppro._core.workspace import (
     K,
     Workspace,
 )
-from nppro._core.wset import TO_FREE, set_code
+from nppro._core.wset import TO_FREE, margin, set_code
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -47,7 +47,7 @@ def norm_inf(v: FloatArray, n: int) -> float:
 
 
 @jit
-def reduced_gradient(A: FloatArray, w: Workspace, n: int) -> None:
+def reduced_gradient(A: FloatArray, w: Workspace) -> None:
     """Write ``ĝ = g + Āᵀλ`` (indexed by variable) into ``w.tmp`` and the multipliers into ``w.mu``.
 
     ``λ`` is ``w.lam`` from the last :func:`face.newton_direction`. On the free variables
@@ -57,6 +57,7 @@ def reduced_gradient(A: FloatArray, w: Workspace, n: int) -> None:
     dependent rows).
     """
     n1 = w.W.shape[0]
+    n = n1
     for i in range(n):
         w.tmp[i] = w.g[i]
     for q in range(w.cnt[K]):
@@ -299,19 +300,20 @@ def unperturb_bounds(H: FloatArray, w: Workspace, rho: float) -> None:
 
 
 @jit
-def row_activity(w: Workspace, n: int) -> None:
+def row_activity(w: Workspace) -> None:
     """Recompute ``y = A x`` exactly for every affine row."""
-    gemv(w.A, w.x, n, w.y)
+    gemv(w.A, w.x, w.x.shape[0], w.y)
 
 
 @jit
-def row_violation(w: Workspace, n: int) -> float:
+def row_violation(w: Workspace) -> float:
     """Largest violation of ``lbA ≤ A x ≤ ubA`` beyond rounding, relative to the bound.
 
     ``y`` must be exact. From each violation the rounding error of evaluating
     ``y_j``, ``16·eps·‖A_j‖₁‖x‖∞``, is deducted, and the rest is divided by
     ``max(1, |bound|)``, so the result is comparable to a tolerance.
     """
+    n = w.x.shape[0]
     xmax = norm_inf(w.x, n)
     eps = machine_eps(w.W)
     out = 0.0
@@ -388,11 +390,11 @@ def _breakpoint(value: float, lo: float, hi: float, s: float, relax: float) -> f
     if s < 0.0:
         if lo == -INF:
             return INF
-        a = (lo - relax * max(1.0, abs(lo)) - value) / s
+        a = (lo - margin(relax, lo) - value) / s
     else:
         if hi == INF:
             return INF
-        a = (hi + relax * max(1.0, abs(hi)) - value) / s
+        a = (hi + margin(relax, hi) - value) / s
     return a if a > 0.0 else 0.0
 
 
@@ -471,7 +473,7 @@ def step(H: FloatArray, w: Workspace, length: float, tol: float) -> bool:
         gd += w.g[w.perm[r]] * w.d[r]
         if nh > 0:
             dhd += w.d[r] * w.hd[r]
-    progress = -(length * gd + 0.5 * length * length * dhd) > tol * max(1.0, abs(obj))
+    progress = -(length * gd + 0.5 * length * length * dhd) > margin(tol, obj)
     for k in range(w.ws.shape[0]):
         w.val[k] += length * w.dv[k]
     if nh == 0:
@@ -518,9 +520,9 @@ def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, sing
         code = 0
         tie = not single
         v = w.val[k]
-        if s < 0.0 and lo > -INF and (k == arg or (tie and v - lo <= tol * max(1.0, abs(lo)))):
+        if s < 0.0 and lo > -INF and (k == arg or (tie and v - lo <= margin(tol, lo))):
             code = LOWER
-        elif s > 0.0 and hi < INF and (k == arg or (tie and hi - v <= tol * max(1.0, abs(hi)))):
+        elif s > 0.0 and hi < INF and (k == arg or (tie and hi - v <= margin(tol, hi))):
             code = UPPER
         if code != 0:
             _move_to(H, w, rho, k, lo if code == LOWER else hi)
@@ -547,9 +549,9 @@ def activate_tied(H: FloatArray, w: Workspace, rho: float, tol: float) -> int:
         hi = w.hi[k]
         v = w.val[k]
         code = 0
-        if lo > -INF and v - lo <= tol * max(1.0, abs(lo)):
+        if lo > -INF and v - lo <= margin(tol, lo):
             code = LOWER
-        elif hi < INF and hi - v <= tol * max(1.0, abs(hi)):
+        elif hi < INF and hi - v <= margin(tol, hi):
             code = UPPER
         if code != 0:
             _move_to(H, w, rho, k, lo if code == LOWER else hi)

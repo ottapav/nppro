@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from nppro._core import kernels, wset
 from nppro._core._jit import jit
-from nppro._core.workspace import FIXED, NF, Workspace
+from nppro._core.workspace import NF, Workspace
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -264,4 +264,4 @@ def force_row(w: Workspace, j: int, upper: bool) -> None:
         at_ub = (a > 0.0) != upper
         if w.lb[i] != w.ub[i]:
             w.x[i] = w.ub[i] if at_ub else w.lb[i]
-            w.ws[i] = FIXED
+            wset.set_code(w, i, wset.TO_FIXED)

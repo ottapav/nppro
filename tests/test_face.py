@@ -11,10 +11,9 @@ from hypothesis import HealthCheck, assume, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule
 
-from nppro._core import face
+from nppro._core import face, wset
 from nppro._core.reference import ReferenceFace
 from nppro._core.workspace import (
-    DEP_FLOOR,
     DEP_NONE,
     FIXED,
     FREE,
@@ -88,10 +87,14 @@ class Harness:
 
     def add(self, j: int) -> int:
         n1 = self.w.W.shape[0]
-        code = int(face.add_row(self.H, self.A, self.w, j, self.tau))
-        self.w.ws[n1 + j] = UPPER  # active either way; dependent = outside the factor
-        self.w.dep[j] = DEP_FLOOR if code == face.DEPENDENT else DEP_NONE
-        return code
+        wset.set_code(self.w, n1 + j, wset.TO_UPPER)  # a candidate; dependent = outside the factor
+        # the rows already outside the factor are DEP_FLOOR (not candidates): only j joins
+        hm = self.H.shape[0] > 0
+        face._add_rows(self.A, self.w, self.tau, hm, face.ROWS_NEW, 1, face.NO_COUNT)
+        if self.w.rpos[j] < 0:
+            return face.DEPENDENT
+        face._count(self.w)
+        return face.OK
 
     def remove(self, j: int) -> int:
         self.w.ws[self.w.W.shape[0] + j] = FREE

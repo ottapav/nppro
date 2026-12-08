@@ -70,8 +70,8 @@ src/nppro/
   _core/
     workspace.py    all buffers, footprint formula, ws codes (§5)           (M1)
     kernels.py      numba kernels (§4.4)                                    (M1)
-    face.py         reset, solve, fix_var, free_var, add_row, remove_row,
-                    transition; metric H or identity (§7.4)                 (M1)
+    face.py         reset, solve, fix_var, free_var, remove_row,
+                    transition (rows in: _add_rows); metric H or identity (§7.4)                 (M1)
     reference.py    ReferenceFace – dense numpy test oracle (§7.4)          (M1)
     rules.py        pure functions: breakpoints (3.22), residuals (3.32),
                     proportioning test (3.35), release selection (3.36)    ✅ M2 box, ✅ M3 affine

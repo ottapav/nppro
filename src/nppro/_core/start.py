@@ -10,6 +10,7 @@ from __future__ import annotations
 from nppro._core import certificate, rules, wset
 from nppro._core._jit import FALSE, TRUE, jit
 from nppro._core.workspace import FIXED, FREE, LOWER, UPPER, Workspace
+from nppro._core.wset import margin
 
 INF = float("inf")
 
@@ -36,18 +37,18 @@ def box_start(w: Workspace, n: int, tol: float) -> bool:
         code = FREE
         if lo == hi:
             code = FIXED
-        elif lo > -INF and xi <= lo + tol * max(1.0, abs(lo)):
+        elif lo > -INF and xi <= lo + margin(tol, lo):
             code = LOWER
             xi = lo
-        elif hi < INF and xi >= hi - tol * max(1.0, abs(hi)):
+        elif hi < INF and xi >= hi - margin(tol, hi):
             code = UPPER
             xi = hi
         w.x[i] = xi
-        w.ws[i] = code
+        wset.set_code(w, i, code)
     w.x[n] = 0.0
     w.lb[n] = 0.0
     w.ub[n] = 0.0
-    w.ws[n] = FIXED
+    wset.set_code(w, n, wset.TO_FIXED)
     return True
 
 
@@ -140,7 +141,7 @@ def row_start(w: Workspace, tol: float) -> int:
         return ROWS_INFEASIBLE
     if not certificate.is_zero(w) and certificate.farkas_ok(w, tol):
         return ROWS_INFEASIBLE  # forced variables contradict each other
-    rules.row_activity(w, n1)
+    rules.row_activity(w)
     out = ROWS_OK
     for j in range(m):
         if w.ws[n1 + j] == FIXED:  # forced above
@@ -149,15 +150,15 @@ def row_start(w: Workspace, tol: float) -> int:
         hi = w.ubA[j]
         yj = w.y[j]
         code = FREE
-        below = lo > -INF and yj < lo - tol * max(1.0, abs(lo))
-        above = hi < INF and yj > hi + tol * max(1.0, abs(hi))
+        below = lo > -INF and yj < lo - margin(tol, lo)
+        above = hi < INF and yj > hi + margin(tol, hi)
         if below or above:
             out = ROWS_VIOLATED
         elif lo == hi:
             code = FIXED
-        elif lo > -INF and yj <= lo + tol * max(1.0, abs(lo)):
+        elif lo > -INF and yj <= lo + margin(tol, lo):
             code = LOWER
-        elif hi < INF and yj >= hi - tol * max(1.0, abs(hi)):
+        elif hi < INF and yj >= hi - margin(tol, hi):
             code = UPPER
         wset.set_code(w, n1 + j, code)
     return out
@@ -179,16 +180,16 @@ def phase1_setup(w: Workspace, tol: float) -> None:
     """
     n1 = w.W.shape[0]
     n = n1 - 1
-    rules.row_activity(w, n1)  # κ = 0 here, so this is A x
+    rules.row_activity(w)  # κ = 0 here, so this is A x
     for j in range(w.A.shape[0]):
         yj = w.y[j]
         lo = w.lbA[j]
         hi = w.ubA[j]
         r = 0.0
-        if lo > -INF and yj < lo - tol * max(1.0, abs(lo)):
+        if lo > -INF and yj < lo - margin(tol, lo):
             r = lo - yj
             wset.set_code(w, n1 + j, wset.TO_LOWER)
-        elif hi < INF and yj > hi + tol * max(1.0, abs(hi)):
+        elif hi < INF and yj > hi + margin(tol, hi):
             r = hi - yj
             wset.set_code(w, n1 + j, wset.TO_UPPER)
         w.A[j, n] = r
@@ -203,7 +204,7 @@ def phase1_setup(w: Workspace, tol: float) -> None:
     w.x[n] = size
     w.lb[n] = 0.0
     w.ub[n] = size
-    w.ws[n] = UPPER
+    wset.set_code(w, n, wset.TO_UPPER)
     for i in range(n1):
         w.fk[i] = 0.0
     w.fk[n] = 1.0
@@ -236,6 +237,6 @@ def phase1_restore(w: Workspace) -> None:
     w.x[n] = 0.0
     w.lb[n] = 0.0
     w.ub[n] = 0.0
-    w.ws[n] = FIXED
+    wset.set_code(w, n, wset.TO_FIXED)
     for i in range(n1):
         w.fk[i] = w.f[i]

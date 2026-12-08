@@ -22,7 +22,7 @@ Conventions
 
 from __future__ import annotations
 
-from typing import NamedTuple, Self
+from typing import Any, NamedTuple, Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -79,6 +79,14 @@ def sizes(n: int, m: int) -> tuple[int, int]:
     """Return ``(n', p)`` for a problem with ``n`` variables and ``m`` affine rows."""
     n1 = n + 1
     return n1, min(m, n1)
+
+
+def _counts(n: int, m: int) -> tuple[int, int, int]:
+    """Return the float, int32 and int8 entry counts of a workspace (layout of ``_carve``)."""
+    n1, p = sizes(n, m)
+    floats = m * n1 + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 10 * n1 + 3 * m + 4 * p + n
+    floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
+    return floats, 2 * n1 + 2 * p + m, 2 * n1 + 3 * m
 
 
 class Params(NamedTuple):
@@ -156,6 +164,10 @@ class Workspace(NamedTuple):
     lam_x: FloatArray  # (n,)
     lam_A: FloatArray  # (m,)
     cert: FloatArray  # (n'+m): certificate in the unified index (ROADMAP §6.7)
+    # the three buffers every array above (except cnt and prof) is a view of
+    fbuf: FloatArray
+    ibuf: NDArray[np.int32]
+    bbuf: NDArray[np.int8]
 
     @classmethod
     def allocate(cls, n: int, m: int, dtype: DType = np.float64) -> Self:
@@ -163,12 +175,41 @@ class Workspace(NamedTuple):
         if n < 0 or m < 0:
             msg = f"n and m must be non-negative, got n={n}, m={m}"
             raise ValueError(msg)
+        nf, ni, nb = _counts(n, m)
+        return cls._carve(
+            n, m, np.zeros(nf, dtype=dtype), np.zeros(ni, dtype=np.int32),
+            np.zeros(nb, dtype=np.int8), np.zeros(N_COUNTERS, dtype=np.int64),
+            np.zeros(2 * N_PARTS),
+        )  # fmt: skip
+
+    @classmethod
+    def _carve(
+        cls, n: int, m: int, fbuf: FloatArray, ibuf: NDArray[np.int32], bbuf: NDArray[np.int8],
+        cnt: NDArray[np.int64], prof: FloatArray,
+    ) -> Self:  # fmt: skip
+        """Build the arrays as views of the three buffers (one layout for allocate and copy)."""
         n1, p = sizes(n, m)
+        at = {"f": 0, "i": 0, "b": 0}
+
+        def take(kind: str, buf: NDArray[Any], *shape: int) -> NDArray[Any]:
+            size = int(np.prod(shape))
+            out = buf[at[kind] : at[kind] + size].reshape(shape)
+            at[kind] += size
+            return out
 
         def z(*shape: int) -> FloatArray:
-            return np.zeros(shape, dtype=dtype)
+            return take("f", fbuf, *shape)
+
+        def i32(*shape: int) -> NDArray[np.int32]:
+            return take("i", ibuf, *shape)
+
+        def i8(*shape: int) -> NDArray[np.int8]:
+            return take("b", bbuf, *shape)
 
         val, lo, hi, dv = z(n1 + m), z(n1 + m), z(n1 + m), z(n1 + m)
+        perm, pos, rows, rpos, order = i32(n1), i32(n1), i32(p), i32(m), i32(p)
+        pos[:] = -1
+        rpos[:] = -1
         return cls(
             f=z(n1), lb=lo[:n1], ub=hi[:n1], lbA=lo[n1:], ubA=hi[n1:], A=z(m, n1),
             val=val, lo=lo, hi=hi, dv=dv, mu=z(n1 + m), lo0=z(n1 + m), hi0=z(n1 + m),
@@ -176,38 +217,27 @@ class Workspace(NamedTuple):
             y=val[n1:], dy=dv[n1:], r=z(m),
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
             zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
-            perm=np.zeros(n1, dtype=np.int32),
-            pos=np.full(n1, -1, dtype=np.int32),
-            rows=np.zeros(p, dtype=np.int32),
-            rpos=np.full(m, -1, dtype=np.int32),
-            order=np.zeros(p, dtype=np.int32),
-            dep=np.zeros(m, dtype=np.int8),
-            ws=np.zeros(n1 + m, dtype=np.int8),
-            snap_x=z(n1), snap_ws=np.zeros(n1 + m, dtype=np.int8),
-            cnt=np.zeros(N_COUNTERS, dtype=np.int64),
-            prof=np.zeros(2 * N_PARTS),
+            perm=perm, pos=pos, rows=rows, rpos=rpos, order=order,
+            dep=i8(m), ws=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
+            cnt=cnt, prof=prof,
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
+            fbuf=fbuf, ibuf=ibuf, bbuf=bbuf,
         )  # fmt: skip
 
     @staticmethod
     def nbytes(n: int, m: int, dtype: DType = np.float64) -> int:
         """Total size in bytes of a workspace for ``(n, m, dtype)`` (ROADMAP §5.1)."""
-        s = np.dtype(dtype).itemsize
-        n1, p = sizes(n, m)
-        floats = m * n1 + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 10 * n1 + 3 * m + 4 * p + n
-        floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
-        ints = 2 * (n1 + m) + m + 4 * (2 * n1 + 2 * p + m) + 8 * N_COUNTERS
-        return s * floats + ints + 8 * 2 * N_PARTS
+        nf, ni, nb = _counts(n, m)
+        return np.dtype(dtype).itemsize * nf + 4 * ni + nb + 8 * N_COUNTERS + 8 * 2 * N_PARTS
 
     def total_bytes(self) -> int:
-        """Sum of the actual array sizes, views counted once (equals :meth:`nbytes`)."""
-        return sum(int(a.nbytes) for a in self if a.base is None)
+        """Sum of the actual buffer sizes (equals :meth:`nbytes`)."""
+        return sum(int(a.nbytes) for a in (self.fbuf, self.ibuf, self.bbuf, self.cnt, self.prof))
 
     def copy(self) -> Self:
         """Return an independent copy with the same views (used by tests)."""
-        v, lo, hi, dv = self.val.copy(), self.lo.copy(), self.hi.copy(), self.dv.copy()
         n1 = self.x.shape[0]
-        new = {k: a.copy() for k, a in self._asdict().items() if a.base is None}
-        new.update(val=v, lo=lo, hi=hi, dv=dv, x=v[:n1], y=v[n1:], lb=lo[:n1], lbA=lo[n1:],
-                   ub=hi[:n1], ubA=hi[n1:], dy=dv[n1:])  # fmt: skip
-        return type(self)(**new)
+        return self._carve(
+            n1 - 1, self.y.shape[0], self.fbuf.copy(), self.ibuf.copy(), self.bbuf.copy(),
+            self.cnt.copy(), self.prof.copy(),
+        )  # fmt: skip

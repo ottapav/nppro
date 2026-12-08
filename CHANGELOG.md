@@ -16,6 +16,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Variables and affine rows are treated as one family of constraints: one ratio test, one
   activation, one release and one bound perturbation (internal; same results on the
   benchmark sets at 1e-6, same speed).
+- Internal tidy-up with identical results (all 148 benchmark problems: same iterations and
+  residuals): the workspace is carved from three buffers instead of 44 allocations, every
+  working-set change goes through `wset.set_code`, one row-insertion routine, one "at a
+  bound" margin (`wset.margin`). CI requires 58 of 62 Maros–Mészáros problems (was 56).
 
 ## [0.1.0] - alpha
 

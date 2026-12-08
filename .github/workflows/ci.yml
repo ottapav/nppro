@@ -90,7 +90,7 @@ jobs:
       - name: Maros-Meszaros (dense subset)
         run: >
           uv run python benchmarks/testsets.py maros_meszaros_dense /tmp/maros_meszaros_qpbenchmark
-          --tol 1e-6 --timeout 60 --min-solved 56 --out maros_meszaros_dense.json
+          --tol 1e-6 --timeout 60 --min-solved 58 --out maros_meszaros_dense.json
       - name: MPC
         run: >
           uv run python benchmarks/testsets.py mpc /tmp/mpc_qpbenchmark

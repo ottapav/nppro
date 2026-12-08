@@ -50,7 +50,7 @@ def test_reduced_gradient_collects_the_multipliers_of_all_constraints() -> None:
     set_free(w, [1])
     w.rows[0], w.rpos[1], w.cnt[1] = 1, 0, 1  # row 1 in the factor, row 0 outside it
     w.lam[0] = 0.5
-    rules.reduced_gradient(w.A, w, 3)
+    rules.reduced_gradient(w.A, w)
     # ĝ = g + 0.5·A_1 = [2.5, 3]; variable 0 fixed: −2.5; row 1 in the factor: λ = 0.5
     assert w.mu.tolist() == [-2.5, 0.0, -0.0, 0.0, 0.5]
 
@@ -319,7 +319,7 @@ def test_unperturb_activates_what_ended_beyond_a_true_bound() -> None:
     w.ws[3] = FREE
     rules.perturb_bounds(w, 1e-3, 0)
     w.x[:2] = [w.lb[0], 0.5]  # the first variable sits on its perturbed (lower) bound
-    rules.row_activity(w, 3)
+    rules.row_activity(w)
     rules.unperturb_bounds(np.zeros((0, 0)), w, 0.0)
     assert w.x[0] == 0.0
     assert w.ws[0] == LOWER
