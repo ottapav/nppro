@@ -17,11 +17,12 @@ subject to  lb  ≤ x  ≤ ub
             lbA ≤ A x ≤ ubA          equalities: lbA = ubA
 ```
 
-This package is a Python implementation of the method of
-P. Otta, O. Šantin and V. Havlena, *NPPro: a Newton projection with proportioning solver for
-quadratic programming with affine constraints*, Optimization Methods and Software 40(3),
-525–556 (2025), [doi:10.1080/10556788.2024.2436180](https://doi.org/10.1080/10556788.2024.2436180)
-(BibTeX in [Citing](#citing)).
+This package is a Python implementation of the NPPro method:
+
+> P. Otta, O. Šantin, V. Havlena,
+> [*NPPro: a Newton projection with proportioning solver for quadratic programming with affine constraints*](https://doi.org/10.1080/10556788.2024.2436180),
+> Optimization Methods and Software 40(3), 525–556, 2025. ([BibTeX](#citing))
+
 It is written for the setting where active-set methods excel: small and medium dense problems
 solved many times with changing data, as in model predictive control (MPC). Each solve
 returns an exact vertex-type solution with its multipliers, or a certified reason why there is none.
