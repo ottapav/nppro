@@ -20,3 +20,7 @@ Result (2026-12-09):
 The dyadic factor is never less accurate, and up to twice as accurate in float32. Both are
 backward stable; the dyadic rotations also need no square roots. Outcome: the engine's
 factor is dyadic (`nppro._core.kernels`, `nppro._core.face`).
+
+![Solve error, dyadic vs Cholesky + Givens](stability.png)
+
+`plot.py` redraws the figure from the table above.
