@@ -19,15 +19,17 @@ class Options:
     Parameters
     ----------
     max_iter : int or None
-        Limit on active-set iterations (one Newton solve each), shared by all
-        proximal passes. ``None`` chooses ``10 (n + m) + 100``, and four times
-        that for a semidefinite ``H``, where every pass costs a few iterations.
+        Limit on active-set iterations (one Newton solve each) of one run: the
+        proximal passes of a run share it; the Phase I run, the restart after a
+        numerical error and each refinement solve get it anew. ``None`` chooses
+        ``10 (n + m) + 100``, and four times that for a semidefinite ``H``, where
+        every pass costs a few iterations.
     tol_primal : float or None
         Tolerance on constraint violation and on "at a bound", relative to
         ``max(1, |bound|)``. ``None`` chooses ``1e-9`` (float64) or ``1e-4`` (float32).
-        The decisions inside the solver (which constraints sit at a bound, ties, the
-        Harris ratio test) never use more than that default: a looser value only
-        loosens the final acceptance checks.
+        The solver never uses more than that default, in its decisions (which
+        constraints sit at a bound, ties, the Harris ratio test) or its checks: a
+        looser value has no effect, a tighter one tightens both.
     tol_dual : float or None
         Absolute tolerance on the dual residuals: the free and chopped residuals of
         the paper (stationarity and the sign of the multipliers) and the duality gap.
@@ -38,10 +40,11 @@ class Options:
         and ``max(|fᵀx|, |xᵀHx|)`` for the duality gap. ``None`` takes ``tol_dual``. Set
         ``tol_rel=0`` for absolute tolerances, as benchmarks measure them.
     prox_rho : float or None
-        Weight of the proximal term for a semidefinite ``H``, relative to
-        ``max(1, max|H|)``. ``H`` is solved directly if ``H ⪰ ρ/100·I``
-        and treated as semidefinite (solved by a proximal loop, ROADMAP §6.6) down to
-        eigenvalues ``−ρ``; below that it is rejected as not convex. Smaller
+        Weight of the proximal term for a semidefinite ``H``, relative to the largest
+        entry of ``H`` after scaling (``max|H|`` itself with ``scaling=False``). ``H`` is
+        solved directly if ``H ⪰ ρ/100·I`` and treated as semidefinite (solved by a
+        proximal loop, ROADMAP §6.6) down to eigenvalues ``−ρ``; below that it is rejected
+        as not convex. Smaller
         values need fewer proximal passes (their number grows like ``1/ρ``) but give a
         worse conditioned subproblem. ``None`` starts with ``1e-6`` (float64) or
         ``1e-3`` (float32) and, if that ends in a numerical error, restarts once with

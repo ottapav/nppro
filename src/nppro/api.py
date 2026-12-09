@@ -88,7 +88,8 @@ class Solver:
     ------
     ValueError
         If ``H`` is not convex: it has an eigenvalue below ``−ρ``, where ``ρ``
-        is the proximal weight (``Options.prox_rho`` times ``max|H|``).
+        is the proximal weight (``Options.prox_rho`` times the largest entry of the
+        scaled ``H``).
 
     Examples
     --------
@@ -120,7 +121,6 @@ class Solver:
         self._D: FloatArray = D.astype(dt)
         self._E: FloatArray = E.astype(dt)
         self._c = float(c)
-        self._scaled = bool(np.any(D != 1.0) or np.any(E != 1.0) or c != 1.0)
         # H is copied (scaled), so the solver does not depend on the caller's array
         # (D, E and c are powers of two: the scaled entries are exact)
         if problem.H is None:
@@ -214,7 +214,7 @@ class Solver:
 
     @property
     def memory_footprint(self) -> int:
-        """Bytes held by the solver's arrays (known before solving: :meth:`nbytes`).
+        """Bytes held by the solver's arrays (known before solving: :meth:`estimate_footprint`).
 
         For a presolved problem this includes the buffers of the data map; the
         :class:`~nppro.PresolvedProblem` itself is shared and not counted.
@@ -353,17 +353,12 @@ class Solver:
         np.multiply(w.x[:n], self._D, out=self._x_out)
         return Result(
             status=Status.INFEASIBLE,
-            x=_readonly(self._x_out),
-            lam_x=_readonly(self._lam_x_out),
-            lam_A=_readonly(self._lam_A_out),
+            x=self._x_view,
+            lam_x=self._lam_x_view,
+            lam_A=self._lam_A_view,
             objective=math.inf,
-            iterations=0,
-            outer_iterations=0,
-            updates=0,
-            refactorizations=0,
-            phase1_iterations=0,
-            working_set=_readonly(self._ws_out),
-            certificate=_readonly(self._cert_out) if proved else None,
+            working_set=self._ws_view,
+            certificate=self._cert_view if proved else None,
             solve_time=seconds,
             message=message,
         )
@@ -456,11 +451,7 @@ class Solver:
         miss = math.inf
         self._inaccuracy = ""
         for attempt in range(REFINE_TRIES + 1):
-            _, dual, gap = self._residuals
-            dscale, gscale = scales
-            # how far each term misses its threshold (≤ 1: met)
-            dual_ratio = dual / (tol + rel * dscale)
-            gap_ratio = gap / (tol + rel * gscale)
+            dual_ratio, gap_ratio = self._misses(scales)
             ratio = max(dual_ratio, gap_ratio)
             if ratio <= 1.0:
                 return engine.OPTIMAL
@@ -492,14 +483,13 @@ class Solver:
                 scales = self._finish(code)
                 if code != engine.OPTIMAL:
                     return code
-                _, dual, gap = self._residuals
-                dscale, gscale = scales
-                dual_ratio = dual / (tol + rel * dscale)
-                gap_ratio = gap / (tol + rel * gscale)
+                dual_ratio, gap_ratio = self._misses(scales)
                 if max(dual_ratio, gap_ratio) <= 1.0:
                     return engine.OPTIMAL
                 break
             scales = self._finish(code)
+        _, dual, gap = self._residuals
+        dscale, gscale = scales
         if dual_ratio >= gap_ratio:
             name, value, limit = "dual residual (stationarity)", dual, tol + rel * dscale
         else:
@@ -509,6 +499,13 @@ class Solver:
             f"tolerance {limit:.2e}: the problem is too badly scaled for that tolerance"
         )
         return OPTIMAL_INACCURATE
+
+    def _misses(self, scales: tuple[float, float]) -> tuple[float, float]:
+        """How far the stationarity and the duality gap miss their tolerances (≤ 1: met)."""
+        tol, rel = self._tol_user
+        _, dual, gap = self._residuals
+        dscale, gscale = scales
+        return dual / (tol + rel * dscale), gap / (tol + rel * gscale)
 
     def _result(self, code: int, seconds: float) -> Result:
         status, message = _STATUS[code]
@@ -602,7 +599,7 @@ def solve_qp(
     Parameters
     ----------
     H, f
-        Hessian (symmetric positive definite) and linear term.
+        Hessian (symmetric positive semidefinite) and linear term.
     A, lbA, ubA
         Affine constraints ``lbA ≤ A x ≤ ubA`` (default: unbounded rows).
     lb, ub
@@ -629,7 +626,7 @@ def solve_qp(
     ------
     ValueError
         For inconsistent or non-finite data (see :class:`~nppro.Problem`), or
-        if ``H`` is not positive definite.
+        if ``H`` is not positive semidefinite (see :class:`Solver`).
 
     Examples
     --------

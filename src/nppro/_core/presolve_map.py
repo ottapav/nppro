@@ -84,11 +84,6 @@ def state_nbytes(n: int, m: int, m_red: int, dtype: DType) -> int:
     return 4 * (2 * n + 2 * m_red) + int(np.dtype(dtype).itemsize) * (3 * n + 3 * m)
 
 
-def map_nbytes(m: int, dtype: DType) -> int:
-    """Bytes of a :class:`PresolveMap` for ``m`` original rows."""
-    return m + 4 * m + int(np.dtype(dtype).itemsize) * m
-
-
 # ------------------------------------------------------------------------ data map
 @jit
 def apply(

@@ -73,9 +73,10 @@ class Result:
     restarts : int
         Number of restarts (0 or 1 per solve; a refinement solve that restarts adds one).
     updates : int
-        Number of factor updates (add/remove of a variable or row).
+        Number of factor updates (add/remove of a variable or row) of the main run of
+        the last attempt (as ``iterations``).
     refactorizations : int
-        Number of factor rebuilds from scratch.
+        Number of factor rebuilds from scratch (same run as ``updates``).
     working_set : ndarray of int8, shape (n + m,), or None
         Final working set: variables first, then affine rows. Codes: 0 free,
         -1 at lower bound, +1 at upper bound, 2 equality, 3 dependent row.
