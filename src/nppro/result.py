@@ -73,10 +73,10 @@ class Result:
     restarts : int
         Number of restarts (0 or 1 per solve; a refinement solve that restarts adds one).
     updates : int
-        Number of factor updates (add/remove of a variable or row) of the main run of
-        the last attempt (as ``iterations``).
+        Number of factor updates (add/remove of a variable or row) over every engine
+        run of the solve: Phase I, the proximal passes, a discarded attempt, refinement.
     refactorizations : int
-        Number of factor rebuilds from scratch (same run as ``updates``).
+        Number of factor rebuilds from scratch, over the same runs as ``updates``.
     working_set : ndarray of int8, shape (n + m,), or None
         Final working set: variables first, then affine rows. Codes: 0 free,
         -1 at lower bound, +1 at upper bound, 2 equality, 3 dependent row.
@@ -151,6 +151,20 @@ class Result:
         ``dual_residual`` and ``duality_gap`` and decide whether that accuracy suffices.
         """
         return self.status is Status.OPTIMAL
+
+    def summary(self) -> str:
+        """One line: status, objective, the work of the solve, residuals and time."""
+        work = f"{self.iterations} it"
+        if self.phase1_iterations:
+            work += f" + {self.phase1_iterations} Phase I"
+        if self.restarts:
+            work += f" + {self.restart_iterations} discarded ({self.restarts} restart)"
+        return (
+            f"nppro: {self.status.name}, objective {self.objective:.10g}, {work}, "
+            f"{self.updates} updates, {self.refactorizations} rebuilds, residuals "
+            f"{self.primal_residual:.1e} / {self.dual_residual:.1e} / {self.duality_gap:.1e}, "
+            f"{1e3 * self.solve_time:.3g} ms"
+        )
 
     def __repr__(self) -> str:
         return (

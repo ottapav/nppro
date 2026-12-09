@@ -15,7 +15,7 @@ import numpy as np
 # NPPRO_TRACE=1 compiles the engine's iteration log in (engine.TRACE) and, because a
 # cached compilation would not see the switch, turns the on-disk cache off.
 TRACE: bool = os.environ.get("NPPRO_TRACE", "0") == "1"
-# NPPRO_PROFILE=1 compiles timers around the parts of the engine in (face.timer_start and
+# NPPRO_PROFILE=1 compiles timers around the parts of the engine in (profile.timer_start and
 # timer_stop): the time and the number of calls of each part add up in Workspace.prof.
 # Cache off, as above.
 PROFILE: bool = os.environ.get("NPPRO_PROFILE", "0") == "1"

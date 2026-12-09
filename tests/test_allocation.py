@@ -36,7 +36,7 @@ def drive(H, A, w, tau, reps, i, j):  # type: ignore[no-untyped-def]
         face.newton_direction(H, A, w)
         face.fix_var(H, w, i, tau)
         face.free_var(H, A, w, i, 0.0)
-        face.remove_row(H, w, j)
+        face.remove_rows(w)
         face._add_rows(A, w, tau, H.shape[0] > 0, face.ROWS_NEW, 1, face.NO_COUNT)
         face.transition(H, A, w, 0.0, tau)
     face.reset(H, A, w, 0.0, tau)

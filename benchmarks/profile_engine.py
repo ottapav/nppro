@@ -1,7 +1,7 @@
 """Where does a solve spend its time? (ROADMAP M7, M8)
 
 The engine carries its own timers, compiled in only with ``NPPRO_PROFILE=1``
-(``engine.timer_start``/``timer_stop``, a clock read in object mode, about 0.3 µs): the time and
+(``profile.timer_start``/``timer_stop``, a clock read in object mode, about 0.3 µs): the time and
 the number
 of calls of each part add up in ``Workspace.prof``. This driver measures the real solve time
 in this process (no timers) and the breakdown in a child process built with the timers, so the
@@ -46,7 +46,7 @@ def load(path: str) -> Any:
 def run(path: str, profiled: bool) -> dict[str, Any]:
     """Solve ``REPS`` times from scratch; the median time and (with timers) the breakdown."""
     from nppro import Options, Solver
-    from nppro._core.workspace import N_PARTS, PROFILE_PARTS
+    from nppro._core.profile import N_PARTS, PROFILE_PARTS
 
     problem = load(path)
     opts = Options()

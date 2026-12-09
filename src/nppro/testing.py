@@ -73,6 +73,9 @@ def random_qp(
     equality_fraction: float = 0.0,
     infinite_fraction: float = 0.3,
     implicit_fraction: float = 0.0,
+    dependent_rows: int = 0,
+    near_rows: int = 0,
+    coupling: str = "random",
     dtype: DType = np.float64,
 ) -> tuple[Problem, PlantedSolution]:
     """Strictly convex QP with a planted solution.
@@ -99,16 +102,30 @@ def random_qp(
         the extreme of its activity over the box, so that its variables are
         forced onto their bounds (implicit equalities). The planted solution
         sits there and the row has multiplier zero.
+    dependent_rows : int
+        Inactive rows replaced by combinations of two active rows: active at the solution as
+        well, with multiplier zero (more active constraints than independent ones: primal
+        degeneracy).
+    near_rows : int
+        Inactive rows given a slack between 1e-9 and 1e-5 at the solution, at or below the
+        tolerances.
+    coupling : {"random", "mmatrix", "mixed"}
+        ``H`` with random eigenvectors (every variable coupled), or ``s·I − B`` with ``B``
+        dense: ``B ≥ 0`` (an M-matrix, all couplings of one sign) or ``B`` of mixed signs.
     dtype : numpy.float64 or numpy.float32
         Precision of the returned problem.
     """
     _check_sizes(n, m)
     rng = np.random.default_rng(seed)
-
-    Q, _ = np.linalg.qr(rng.standard_normal((n, n)))
-    eig = np.logspace(0.0, np.log10(cond), n) if n > 1 else np.ones(1)
-    H = (Q * rng.permutation(eig)) @ Q.T
-    H = 0.5 * (H + H.T)
+    if coupling not in ("random", "mmatrix", "mixed"):
+        raise ValueError(f"coupling must be 'random', 'mmatrix' or 'mixed', got {coupling!r}")
+    if coupling != "random":
+        H = _coupled_matrix(rng, n, cond, coupling == "mixed")
+    else:
+        Q, _ = np.linalg.qr(rng.standard_normal((n, n)))
+        eig = np.logspace(0.0, np.log10(cond), n) if n > 1 else np.ones(1)
+        H = (Q * rng.permutation(eig)) @ Q.T
+        H = 0.5 * (H + H.T)
 
     n_active = min(n, round(active_fraction * (n + m)))
     return _assemble(
@@ -122,6 +139,8 @@ def random_qp(
         infinite_fraction,
         implicit_fraction,
         dtype,
+        dependent_rows,
+        near_rows,
     )
 
 
@@ -252,6 +271,52 @@ def _force_rows(
         hi[n + j] = np.inf
 
 
+def _coupled_matrix(rng: np.random.Generator, n: int, cond: float, mixed: bool) -> FloatArray:
+    """``s·I − B``, ``B`` dense symmetric (``B ≥ 0`` unless ``mixed``), of condition ``cond``."""
+    B = np.abs(rng.standard_normal((n, n)))
+    B = 0.5 * (B + B.T)
+    np.fill_diagonal(B, 0.0)
+    if mixed:
+        S = np.triu(rng.choice([-1.0, 1.0], (n, n)), 1)
+        B *= S + S.T
+    ev = np.linalg.eigvalsh(B)
+    s = (cond * ev[-1] - ev[0]) / (cond - 1.0) if n > 1 else 1.0  # (s − ev₀)/(s − ev₋₁) = cond
+    return np.asarray(s * np.eye(n) - B)
+
+
+def _degenerate_rows(
+    rng: np.random.Generator,
+    A: FloatArray,
+    x: FloatArray,
+    lo: FloatArray,
+    hi: FloatArray,
+    active: NDArray[np.int_],
+    dependent: int,
+    near: int,
+) -> None:
+    """Make inactive rows dependent active ones or nearly active ones (in place).
+
+    A dependent row is a combination of two active rows, active at ``x`` with multiplier
+    zero; a near row keeps its coefficients and gets a slack in ``[1e-9, 1e-5]`` at ``x``.
+    Neither changes the planted ``f``: their multipliers are zero.
+    """
+    if dependent == 0 and near == 0:
+        return  # draw nothing: the problems of a seed stay those of earlier versions
+    n = x.shape[0]
+    rows_on = [int(k) - n for k in active if k >= n]
+    free = [j for j in range(A.shape[0]) if j not in rows_on and np.isfinite(lo[n + j])]
+    rng.shuffle(free)
+    if len(rows_on) >= 2:
+        for j in free[:dependent]:
+            i, k = rng.choice(rows_on, size=2, replace=False)
+            A[j] = rng.uniform(0.5, 1.5) * A[i] - rng.uniform(0.5, 1.5) * A[k]
+            lo[n + j] = float(A[j] @ x)
+            hi[n + j] = lo[n + j] + rng.uniform(0.1, 1.0)
+        free = free[dependent:]
+    for j in free[:near]:
+        lo[n + j] = float(A[j] @ x) - 10.0 ** rng.uniform(-9.0, -5.0)
+
+
 def _psd_matrix(rng: np.random.Generator, n: int, rank: int, scale: float) -> FloatArray:
     """Random symmetric ``H`` of the given rank, non-zero eigenvalues in ``[scale, 10·scale]``."""
     Q, _ = np.linalg.qr(rng.standard_normal((n, n)))
@@ -277,6 +342,8 @@ def _assemble(
     infinite_fraction: float,
     implicit_fraction: float,
     dtype: DType,
+    dependent_rows: int = 0,
+    near_rows: int = 0,
 ) -> tuple[Problem, PlantedSolution]:
     x = rng.standard_normal(n)
     A = rng.standard_normal((m, n)) / np.sqrt(n)
@@ -313,6 +380,7 @@ def _assemble(
         f -= H @ x
 
     _force_rows(rng, A, x, lo, hi, active, upper, implicit_fraction)
+    _degenerate_rows(rng, A, x, lo, hi, active, dependent_rows, near_rows)
 
     problem = Problem(H, f, A, lo[:n], hi[:n], lo[n:], hi[n:], dtype=dtype)
     solution = PlantedSolution(

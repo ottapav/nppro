@@ -92,28 +92,25 @@ def certificate_residuals(problem: Problem, result: Result) -> CertificateResidu
     stationarity = float(np.max(np.abs(z + (A.T @ y if m else 0.0)), initial=0.0)) / max(
         1.0, float(np.max(np.abs(z) + terms, initial=0.0))
     )
-    sigma, tsum = _support(z, lb, ub), 0.0
-    sigma += _support(y, lbA, ubA)
-    tsum = _support_size(z, lb, ub) + _support_size(y, lbA, ubA)
+    sz, tz = _support(z, lb, ub)
+    sy, ty = _support(y, lbA, ubA)
+    sigma, tsum = sz + sy, tz + ty
     scale = max(1.0, tsum)
     if result.status is Status.INFEASIBLE:
         return CertificateResiduals("infeasible", stationarity, -sigma / scale, 0.0)
     return CertificateResiduals("implicit_equalities", stationarity, sigma / scale, 0.0)
 
 
-def _support(v: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
-    """``Σ_{v>0} hi·v + Σ_{v<0} lo·v``, ``+inf`` if weight sits on an infinite bound."""
+def _support(v: FloatArray, lo: FloatArray, hi: FloatArray) -> tuple[float, float]:
+    """``(Σ_{v>0} hi·v + Σ_{v<0} lo·v, the sum of the absolute terms)``.
+
+    ``(+inf, 0)`` if weight sits on an infinite bound.
+    """
     pos, neg = v > 0, v < 0
     if np.any(np.isinf(hi[pos])) or np.any(np.isinf(lo[neg])):
-        return float("inf")
-    return float(np.sum(hi[pos] * v[pos]) + np.sum(lo[neg] * v[neg]))
-
-
-def _support_size(v: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
-    pos, neg = v > 0, v < 0
-    if np.any(np.isinf(hi[pos])) or np.any(np.isinf(lo[neg])):
-        return 0.0
-    return float(np.sum(np.abs(hi[pos] * v[pos])) + np.sum(np.abs(lo[neg] * v[neg])))
+        return float("inf"), 0.0
+    terms = np.concatenate([hi[pos] * v[pos], lo[neg] * v[neg]])
+    return float(np.sum(terms)), float(np.sum(np.abs(terms)))
 
 
 def _ray(

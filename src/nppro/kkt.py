@@ -117,7 +117,9 @@ def kkt_residuals(
     gap = float(x_ @ problem.f.astype(np.float64))
     if problem.H is not None:
         gap += float(x_ @ (problem.H.astype(np.float64) @ x_))
-    gap += _support(lx, problem.lb, problem.ub) + _support(la, problem.lbA, problem.ubA)
+    gap += _finite_support(lx, problem.lb, problem.ub) + _finite_support(
+        la, problem.lbA, problem.ubA
+    )
 
     return KKTResiduals(primal, stationarity, dual_sign, complementarity, abs(gap))
 
@@ -149,8 +151,9 @@ def _sign_violation(lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
     return float(max(np.max(bad_pos), np.max(bad_neg)))
 
 
-def _support(lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
-    # Σ lam⁺·hi + lam⁻·lo over the finite bounds (an infinite bound has no term).
+def _finite_support(lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
+    # Σ lam⁺·hi + lam⁻·lo over the finite bounds: a multiplier on an infinite bound is
+    # measured by the dual sign residual, not here (certificates._support returns inf for it).
     up = np.where(np.isfinite(hi), np.maximum(lam, 0.0) * np.where(np.isfinite(hi), hi, 0.0), 0.0)
     low = np.where(np.isfinite(lo), np.minimum(lam, 0.0) * np.where(np.isfinite(lo), lo, 0.0), 0.0)
     return float(np.sum(up) + np.sum(low))

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from nppro._core import certificate, engine, face, prox, start
 from nppro._core._jit import TRACE, TRUE, jit
+from nppro._core.profile import P_START, timer_start, timer_stop
 from nppro._core.workspace import (
     ATTEMPTS,
     ITER,
@@ -35,11 +36,11 @@ def _attempt(
     w.cnt[OUTER_ITER] = 0
     for i in range(w.fk.shape[0]):
         w.fk[i] = w.f[i]
-    t0 = engine.timer_start()
+    t0 = timer_start()
     if not start.box_start(w, n, tol_primal):
         return engine.INFEASIBLE
     rows = start.row_start(w, tol_primal)
-    engine.timer_stop(w, engine.P_START, t0)
+    timer_stop(w, P_START, t0)
     if rows == start.ROWS_INCONSISTENT:
         return engine.INFEASIBLE
     if rows == start.ROWS_INFEASIBLE:

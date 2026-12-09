@@ -7,6 +7,25 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [0.1.2] - 2026-12-09
 
+### Changed (code review, no change of results)
+- Every iteration count and status of the three dense test sets is identical to 0.1.1 with the
+  dyadic factor; times are within noise.
+- `Result.updates` and `Result.refactorizations` count every engine run of a solve (Phase I,
+  proximal passes, a discarded attempt, refinement): the engine adds them up in one place
+  instead of the proximal loop and the solver summing per-run counters.
+- The release decision is one function (`rules.release_constraints`) instead of a block of the
+  engine loop.
+- The profiled engine parts, their indices and the timers live in one module
+  (`_core/profile.py`) instead of three.
+- `nppro.testing.random_qp` gains `dependent_rows` (active rows that are combinations of
+  other active rows), `near_rows` (inactive rows with a slack at or below the tolerances) and
+  `coupling` (`"mmatrix"` or `"mixed"`: `s·I − B` with dense `B`); the defaults draw exactly
+  the problems of earlier versions.
+- `Options(verbose=True)` prints `Result.summary()`, one line per solve (the option did
+  nothing before); `Result.summary()` is new.
+- Removed: the single-row `face.remove_row` (the engine uses `remove_rows`), the dense
+  reference factor moved from the package to `tests/`.
+
 ### Fixed
 - Documentation that contradicted the code: a `tol_primal` looser than the default has no
   effect (it was said to loosen the acceptance checks); `max_iter` is a budget per run (Phase

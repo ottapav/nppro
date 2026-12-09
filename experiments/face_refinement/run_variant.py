@@ -23,7 +23,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "benchmarks"))
 import nppro
 import testsets
-from nppro._core.workspace import N_PARTS
+from nppro._core.profile import N_PARTS
 
 
 def load(path: Path) -> nppro.Problem:

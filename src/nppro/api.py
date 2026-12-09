@@ -20,9 +20,9 @@ from nppro._core.workspace import (
     ITER,
     OUTER_ITER,
     PHASE1_ITER,
-    REFACTS,
     RESTART_ITER,
-    UPDATES,
+    TOTAL_REFACTS,
+    TOTAL_UPDATES,
     Params,
     Workspace,
 )
@@ -183,7 +183,7 @@ class Solver:
         self._obj = math.inf
         self._has_cert = False
         self._inaccuracy = ""  # message of Status.OPTIMAL_INACCURATE
-        self._counts = (0, 0, 0, 0, 0, 0, 0)
+        self._counts = (0, 0, 0, 0, 0)
         # read-only views of the output buffers, made once (the buffers are static)
         self._x_view: FloatArray = _readonly(self._x_out)
         self._lam_x_view: FloatArray = _readonly(self._lam_x_out)
@@ -308,6 +308,8 @@ class Solver:
         if self._opts.time_limit is not None:
             params = params._replace(deadline=t0 + self._opts.time_limit)
         w.cnt[INTERRUPT] = 0
+        w.cnt[TOTAL_UPDATES] = 0
+        w.cnt[TOTAL_REFACTS] = 0
         # small problems finish in microseconds: not worth installing a handler (1.7 µs)
         with sigint_flag(
             w.cnt, enabled=self._n + self._m >= INTERRUPTIBLE_MIN_SIZE
@@ -321,7 +323,10 @@ class Solver:
             scales = self._finish(code)
             if code == engine.OPTIMAL:
                 code = self._refine(scales)
-        return self._result(code, perf_counter() - t0)
+        result = self._result(code, perf_counter() - t0)
+        if self._opts.verbose:
+            print(result.summary())
+        return result
 
     # ------------------------------------------------------------------ internals
     def _remap(self) -> None:
@@ -389,15 +394,16 @@ class Solver:
             )
         return (0.0, 0.0) if strict else (first, rho)
 
-    def _read_counts(self) -> tuple[int, int, int, int, int, int, int]:
-        """Return the counters of the last compiled solve.
+    def _read_counts(self) -> tuple[int, int, int, int, int]:
+        """Return the counters of the last engine run of the solve (its last attempt).
 
-        ``(iterations, passes, updates, refactorizations, Phase I iterations,
-        iterations of discarded attempts, restarts)``.
+        ``(iterations, passes, Phase I iterations, iterations of discarded attempts,
+        restarts)``. The factor updates and rebuilds are totals over all runs of the solve
+        (``TOTAL_*``, added by the engine).
         """
         c = self._w.cnt
-        return (int(c[ITER]), int(c[OUTER_ITER]), int(c[UPDATES]), int(c[REFACTS]),
-                int(c[PHASE1_ITER]), int(c[RESTART_ITER]), int(c[ATTEMPTS]) - 1)  # fmt: skip
+        return (int(c[ITER]), int(c[OUTER_ITER]), int(c[PHASE1_ITER]), int(c[RESTART_ITER]),
+                int(c[ATTEMPTS]) - 1)  # fmt: skip
 
     def _add_counts(self) -> None:
         """Add the counters of a refinement solve to those of the solve it refines."""
@@ -526,7 +532,8 @@ class Solver:
             self._postsolve(status, wants_cert)
         if status in (Status.INFEASIBLE, Status.UNBOUNDED):
             self._residuals = (math.inf, math.inf, math.inf)
-        iterations, passes, updates, refacts, phase1, discarded, restarts = self._counts
+        iterations, passes, phase1, discarded, restarts = self._counts
+        updates, refacts = int(self._w.cnt[TOTAL_UPDATES]), int(self._w.cnt[TOTAL_REFACTS])
         if status is Status.INFEASIBLE and phase1 > 0:
             iterations = 0
         primal, dual, gap = self._residuals

@@ -23,7 +23,8 @@ from __future__ import annotations
 
 from nppro._core import certificate, engine, kernels, rules
 from nppro._core._jit import FALSE, TRUE, jit
-from nppro._core.workspace import ITER, OUTER_ITER, REFACTS, UPDATES, Params, Workspace
+from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
+from nppro._core.workspace import ITER, OUTER_ITER, Params, Workspace
 from nppro._typing import FloatArray
 
 
@@ -32,7 +33,7 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
     """Minimize ``½xᵀHx + fᵀx`` (``f`` in ``w.f``) from the feasible ``w.x`` and ``w.ws``.
 
     All passes share the budget ``max_iter``. On return ``w.cnt`` holds the
-    engine counters summed over the passes and ``w.cnt[OUTER_ITER]`` their
+    ``w.cnt[ITER]`` summed over the passes and ``w.cnt[OUTER_ITER]`` their
     number; the multipliers belong to the original problem, not to the last
     subproblem. For ``UNBOUNDED`` the ray is in ``w.cert``.
     """
@@ -42,8 +43,6 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
         w.cnt[OUTER_ITER] = 1
         return engine.iterate(H, w, 0.0, p, max_iter, TRUE, TRUE)
     iters = 0
-    updates = 0
-    refacts = 0
     status = engine.MAX_ITER
     for i in range(n1):
         w.xk[i] = w.x[i]
@@ -56,11 +55,9 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
         status = engine.iterate(H, w, rho, p, max_iter - iters, fresh, FALSE)
         passes += 1
         iters += w.cnt[ITER]
-        updates += w.cnt[UPDATES]
-        refacts += w.cnt[REFACTS]
         if status != engine.OPTIMAL:
             break
-        t0 = engine.timer_start()
+        t0 = timer_start()
         step = 0.0
         gap = 0.0  # the duality gap of the original problem is about ρ|(x − x_k)ᵀx|
         xsum = 0.0
@@ -79,7 +76,7 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
         floor_gap = kernels.rounding_gamma(n, eps) * size + xsum * floor
         thresh = engine.dual_threshold(p, max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n)))
         thresh_gap = engine.dual_threshold(p, rules.objective_scale(w, n))
-        engine.timer_stop(w, engine.P_OUTER, t0)
+        timer_stop(w, P_OUTER, t0)
         if rho * step <= max(thresh, floor) and rho * abs(gap) <= thresh_gap + floor_gap:
             break
         for i in range(n):
@@ -104,11 +101,9 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
     for i in range(n1):
         w.fk[i] = w.f[i]
     if status != engine.UNBOUNDED:
-        t0 = engine.timer_start()
+        t0 = timer_start()
         engine.finalize(H, w, 0.0, status == engine.OPTIMAL)
-        engine.timer_stop(w, engine.P_FINALIZE, t0)
+        timer_stop(w, P_FINALIZE, t0)
     w.cnt[ITER] = iters
-    w.cnt[UPDATES] = updates
-    w.cnt[REFACTS] = refacts
     w.cnt[OUTER_ITER] = passes
     return status

@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from nppro import Options, Result, Status
+from nppro import Options, Problem, Result, Solver, Status
 
 
 def test_options_defaults_are_valid() -> None:
@@ -75,3 +75,9 @@ def test_time_limit_is_validated_and_stops_the_solve() -> None:
     problem, _ = random_lp(60, 40, seed=1)
     assert Solver(problem, Options(time_limit=1e-12)).solve().status is Status.TIME_LIMIT
     assert Solver(problem, Options(time_limit=60.0)).solve().status is Status.OPTIMAL
+
+
+def test_verbose_prints_one_summary_line(capsys: pytest.CaptureFixture[str]) -> None:
+    Solver(Problem(np.eye(2), [-2.0, -2.0], ub=1.0), Options(verbose=True)).solve()
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 1 and out[0].startswith("nppro: OPTIMAL, objective -3,")

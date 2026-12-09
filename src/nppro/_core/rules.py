@@ -15,7 +15,7 @@ A violation of such a sign is the chopped residual ``β``.
 
 from __future__ import annotations
 
-from nppro._core._jit import jit
+from nppro._core._jit import TRACE, jit, plain_int
 from nppro._core.kernels import gemv, machine_eps, rounding_gamma
 from nppro._core.workspace import (
     DEP_BLOCKED,
@@ -27,6 +27,7 @@ from nppro._core.workspace import (
     NF,
     UPPER,
     K,
+    Params,
     Workspace,
 )
 from nppro._core.wset import TO_FREE, margin, set_code
@@ -213,6 +214,48 @@ def release_one(w: Workspace, tol: float, lowest: bool) -> int:
         return 0
     set_code(w, pick, TO_FREE)
     return 1
+
+
+# first constraint index of the variables (not a literal: numba would compile a copy per call)
+VARS = plain_int(0)
+
+
+@jit
+def release_constraints(
+    w: Workspace, p: Params, thresh: float, phi: float, phi_ok: bool, beta_x: float,
+    beta_a: float, lp: bool, stalled: bool, moved: bool,
+) -> bool:  # fmt: skip
+    """Release constraints from the working set if the rule says so; return whether it did.
+
+    ``phi`` is the free residual, ``phi_ok`` whether the face is minimized, ``beta_x`` and
+    ``beta_a`` the largest wrong-sign multiplier of the variables and of the rows, ``moved``
+    that the last step had positive length.
+
+    QP: the proportioning test, one per constraint family: release the wrongly signed
+    constraints of the family when the face is minimized, or when the free residual is small
+    against the chopped one (``γ·φ < β``). A release right after a zero-length step would
+    only undo that step, so it waits until ``x`` has moved, unless the face is minimized. LP,
+    and a QP stalled at a degenerate point (``stalled``): only at a face minimizer, one
+    constraint at a time, the lowest index (Bland). Releases by proportioning while stalled
+    would let the zero-length steps take them back, in a cycle (QBRANDY: period 686
+    iterations).
+    """
+    proportion = not lp and not stalled and moved
+    release_x = beta_x > thresh and (phi_ok or (proportion and p.gamma_x * phi < beta_x))
+    release_a = beta_a > thresh and (phi_ok or (proportion and p.gamma_y * phi < beta_a))
+    if not (release_x or release_a):
+        return False
+    if TRACE:
+        print("  release", release_x, release_a)
+    if lp or stalled:
+        release_one(w, thresh, stalled)
+    else:
+        n1 = w.W.shape[0]
+        if release_x:
+            release(w, VARS, n1, thresh)
+        if release_a:
+            release(w, n1, w.ws.shape[0], thresh)
+    return True
 
 
 PERTURB: float = 100.0  # size of the bound perturbation, in units of tol·max(1, |bound|)

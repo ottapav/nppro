@@ -38,7 +38,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from nppro._core import kernels as k
-from nppro._core._jit import PROFILE, clock, jit, plain_int
+from nppro._core._jit import jit, plain_int
+from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro._core.workspace import (
     DEP_BLOCKED,
     DEP_FLOOR,
@@ -48,7 +49,6 @@ from nppro._core.workspace import (
     FIXED,
     FREE,
     LOWER,
-    N_PARTS,
     NF,
     REFACTS,
     ROW_BLOCK,
@@ -175,30 +175,12 @@ def prove(H: FloatArray, A: FloatArray, w: Workspace, noise: float) -> int:
     return proven
 
 
-# Parts of transition timed with NPPRO_PROFILE=1 (indices into workspace.PROFILE_PARTS).
-P_FIX, P_FREE, P_ADD, P_REMOVE, P_RETEST = map(plain_int, range(15, 20))  # see engine.P_*
 # Candidate classes of _add_rows, in the order every path inserts them (numpy scalars: see
-# engine.P_*): the rows of the factor before a rebuild (w.order, kept in their order), the
+# profile.py): the rows of the factor before a rebuild (w.order, kept in their order), the
 # rows that became active (pivoted), the DEPENDENT rows (pivoted).
 ROWS_KEPT, ROWS_NEW, ROWS_DEPENDENT = map(plain_int, range(3))
 NO_COUNT = plain_int(0)  # the count argument of the classes other than ROWS_KEPT
-NO_COLS = plain_int(0)  # empty column range of dyadic_delete (int64: see engine.P_*)
-
-
-@jit
-def timer_start() -> float:
-    """Start a timer (``NPPRO_PROFILE=1``; otherwise compiled to nothing)."""
-    if PROFILE:
-        return clock()
-    return 0.0
-
-
-@jit
-def timer_stop(w: Workspace, part: int, t0: float) -> None:
-    """Add the time since ``t0`` and one call to ``part`` of ``w.prof`` (``NPPRO_PROFILE=1``)."""
-    if PROFILE:
-        w.prof[part] += clock() - t0
-        w.prof[N_PARTS + part] += 1.0
+NO_COLS = plain_int(0)  # empty column range of dyadic_delete (int64: see profile.py)
 
 
 # --------------------------------------------------------------------------- internal operations
@@ -451,38 +433,13 @@ def _left(w: Workspace, j: int) -> None:
 
 
 @jit
-def remove_row(H: FloatArray, w: Workspace, j: int) -> int:
-    """Affine row ``j`` is released: delete its column of ``X`` and of ``RS``."""
-    kk = w.cnt[K]
-    nF = w.cnt[NF]
-    q = w.rpos[j] if 0 <= j < w.rpos.shape[0] else -1
-    if q < 0:
-        return INVALID
-    W = w.W
-    c0 = W.shape[0]
-    for r in range(nF):
-        for qq in range(q, kk - 1):
-            W[r, c0 + qq] = W[r, c0 + qq + 1]
-    k.dyadic_delete(w.RS, q, kk, w.RS, NO_COLS, NO_COLS)
-    w.rpos[j] = -1
-    _left(w, j)
-    for qq in range(q, kk - 1):
-        jj = w.rows[qq + 1]
-        w.rows[qq] = jj
-        w.rpos[jj] = qq
-    w.cnt[K] = kk - 1
-    _count(w)
-    return OK
-
-
-@jit
 def remove_rows(w: Workspace) -> int:
     """Release every factor row whose working-set code is no longer active, in one pass.
 
-    The result is that of :func:`remove_row` for each such row in decreasing factor
-    position: ``R_S`` gets the same column deletions and dyadic rotations in the same order,
-    and ``X`` loses the same columns. The columns of ``X`` are compacted in one pass over
-    ``W`` instead of one shift per removed row. Returns the number of removed rows.
+    Each such row is deleted from ``R_S`` (a column deletion with dyadic rotations, in
+    decreasing factor position), the columns of ``X`` are compacted in one pass over ``W``,
+    and a released row takes up its exact activity (:func:`_left`). Returns the number of
+    removed rows.
     """
     W = w.W
     c0 = W.shape[0]

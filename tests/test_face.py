@@ -12,7 +12,6 @@ from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule
 
 from nppro._core import face, wset
-from nppro._core.reference import ReferenceFace
 from nppro._core.workspace import (
     DEP_NONE,
     FIXED,
@@ -23,6 +22,7 @@ from nppro._core.workspace import (
     K,
     Workspace,
 )
+from reference import ReferenceFace
 
 TAU: dict[Any, float] = {np.float64: 1e-4, np.float32: 3e-2}
 TOL: dict[Any, float] = {np.float64: 1e-7, np.float32: 3e-2}
@@ -97,8 +97,11 @@ class Harness:
         return face.OK
 
     def remove(self, j: int) -> int:
+        if self.w.rpos[j] < 0:
+            return face.INVALID
         self.w.ws[self.w.W.shape[0] + j] = FREE
-        return int(face.remove_row(self.H, self.w, j))
+        face.remove_rows(self.w)
+        return face.OK
 
     def transition(self) -> int:
         return int(face.transition(self.H, self.A, self.w, self.rho, self.tau))

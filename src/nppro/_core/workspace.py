@@ -27,6 +27,7 @@ from typing import Any, NamedTuple, Self
 import numpy as np
 from numpy.typing import NDArray
 
+from nppro._core.profile import N_PARTS
 from nppro._typing import DType, FloatArray
 
 # Working-set codes (int8, one entry per variable and per affine row).
@@ -50,8 +51,8 @@ DEP_PROVEN: int = 4  # measured dependent, but the direction moves it: independe
 NF: int = 0  # number of free variables (rows/columns of R)
 K: int = 1  # number of independent active affine rows (columns of X)
 ITER: int = 2  # engine iterations (solves)
-UPDATES: int = 3  # factor updates of the current run (summed over proximal passes)
-REFACTS: int = 4  # factor rebuilds (reset) of the current run (same)
+UPDATES: int = 3  # factor updates of the current engine run
+REFACTS: int = 4  # factor rebuilds (reset) of the current engine run
 SINCE_REFACT: int = 5  # updates since the last rebuild
 STALL: int = 6  # consecutive zero-length steps
 PHASE1_ITER: int = 7  # engine iterations spent in the Phase I run of the last solve
@@ -64,16 +65,10 @@ CYCLED: int = 13  # the run ended because the state repeated (cycle.observe)
 INTERRUPT: int = 14  # set by the SIGINT handler of Solver.solve; read by the engine
 RESTART_ITER: int = 15  # engine iterations (Phase I included) of attempts that were discarded
 ATTEMPTS: int = 16  # attempts of the last solve: 1, or 2 after a restart
-N_COUNTERS: int = 17
+TOTAL_UPDATES: int = 17  # factor updates of every engine run of the solve (engine.iterate adds)
+TOTAL_REFACTS: int = 18  # factor rebuilds of every engine run of the solve (same)
+N_COUNTERS: int = 19
 
-# Parts of the engine timed with NPPRO_PROFILE=1 (timer_start/timer_stop): Workspace.prof holds
-# the seconds at [k] and the number of calls at [N_PARTS + k].
-PROFILE_PARTS: tuple[str, ...] = (
-    "transition", "rebuild", "solve", "residuals", "gradient", "row_activity", "ratio_test",
-    "step", "activate", "release", "restore", "perturbation", "finalize", "outer_loop", "start",
-    "fix_var", "free_var", "add_row", "remove_row", "retest",
-)  # fmt: skip
-N_PARTS: int = len(PROFILE_PARTS)
 ROW_BLOCK: int = 32  # rows inserted together into the factor (face._add_rows)
 
 

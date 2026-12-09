@@ -36,7 +36,24 @@ from __future__ import annotations
 import numpy as np
 
 from nppro._core import certificate, cycle, face, invariants, kernels, rules
-from nppro._core._jit import CHECK, TRACE, clock, jit, plain_int
+from nppro._core._jit import CHECK, TRACE, clock, jit
+from nppro._core.profile import (
+    P_ACTIVATE,
+    P_FINALIZE,
+    P_GRADIENT,
+    P_PERTURB,
+    P_RATIO,
+    P_REBUILD,
+    P_RELEASE,
+    P_RESIDUALS,
+    P_RESTORE,
+    P_ROWS,
+    P_SOLVE,
+    P_STEP,
+    P_TRANSITION,
+    timer_start,
+    timer_stop,
+)
 from nppro._core.workspace import (
     FREE,
     INTERRUPT,
@@ -45,6 +62,8 @@ from nppro._core.workspace import (
     REFACTS,
     SINCE_REFACT,
     STALL,
+    TOTAL_REFACTS,
+    TOTAL_UPDATES,
     UPDATES,
     K,
     Params,
@@ -75,21 +94,7 @@ ROW_VIOLATION: float = 100.0  # accepted row violation at exit, in units of tol_
 TAU_DEP = {"float64": 1e-6, "float32": 3e-3}
 
 
-# Parts timed with NPPRO_PROFILE=1 (indices into workspace.PROFILE_PARTS).
-# numpy scalars, not Python ints: numba types an int constant passed as an argument as a
-# literal, and timer_stop() would compile one copy per part (see test_compile.py)
-P_TRANSITION, P_REBUILD, P_SOLVE, P_RESIDUALS, P_GRADIENT, P_ROWS, P_RATIO = map(
-    plain_int, range(7)
-)
-P_STEP, P_ACTIVATE, P_RELEASE, P_RESTORE, P_PERTURB, P_FINALIZE, P_OUTER, P_START = map(
-    plain_int, range(7, 15)
-)
-P_RETEST = plain_int(19)
-VARS = plain_int(0)  # first constraint index of the variables (not a literal: see above)
-
-
-timer_start = face.timer_start
-timer_stop = face.timer_stop
+VARS = rules.VARS
 
 
 @jit
@@ -168,8 +173,6 @@ def iterate(
     tau_dep = p.tau_dep
     tol_primal = p.tol_primal
     tol_dual = p.tol_dual
-    gamma_x = p.gamma_x
-    gamma_y = p.gamma_y
     refactor_every = p.refactor_every
     n1 = w.W.shape[0]
     m = w.A.shape[0]
@@ -335,31 +338,13 @@ def iterate(
                     break
             status = OPTIMAL
             break
-        # Release. QP: the proportioning test, one test per constraint family: release when the
-        # free residual is small against the chopped one. A release right after a zero-length
-        # step would only undo that step, so it waits until x has moved, unless the face is
-        # already minimized. LP, and a QP stalled at a degenerate point: only at a face
-        # minimizer, one constraint at a time, the lowest index (Bland). Releases by
-        # proportioning while stalled would let the zero-length steps take them back, in a
-        # cycle (QBRANDY: period 686 iterations).
-        moved = not last_zero
-        stalled = w.cnt[STALL] >= N_STALL
-        proportion = not lp and not stalled and moved
-        release_x = beta_x > thresh and (phi_ok or (proportion and gamma_x * phi < beta_x))
-        release_a = beta_a > thresh and (phi_ok or (proportion and gamma_y * phi < beta_a))
-        if release_x or release_a:
-            if TRACE:
-                print("  release", release_x, release_a)
+        t0 = timer_start()
+        released = rules.release_constraints(
+            w, p, thresh, phi, phi_ok, beta_x, beta_a, lp, w.cnt[STALL] >= N_STALL, not last_zero
+        )
+        timer_stop(w, P_RELEASE, t0)
+        if released:
             same_face = 0
-            t0 = timer_start()
-            if lp or stalled:
-                rules.release_one(w, thresh, stalled)
-            else:
-                if release_x:
-                    rules.release(w, VARS, n1, thresh)
-                if release_a:
-                    rules.release(w, n1, n1 + m, thresh)
-            timer_stop(w, P_RELEASE, t0)
             at_min = False
             last_zero = False
             continue
@@ -429,4 +414,6 @@ def iterate(
     if final or status != OPTIMAL:
         finalize(H, w, rho, status == OPTIMAL)
     timer_stop(w, P_FINALIZE, t0)
+    w.cnt[TOTAL_UPDATES] += w.cnt[UPDATES]
+    w.cnt[TOTAL_REFACTS] += w.cnt[REFACTS]
     return status

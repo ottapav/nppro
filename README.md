@@ -296,7 +296,7 @@ src/nppro/
     prox.py         proximal loop for semidefinite H
     certificate.py  Farkas and ray certificates, implicit equalities
     scaling.py      exact Ruiz scaling
-    reference.py    dense reference factor (test oracle)
+    profile.py      timers of the engine parts (NPPRO_PROFILE=1)
 ```
 
 The design and its rationale are in [ROADMAP.md](ROADMAP.md), the changes in

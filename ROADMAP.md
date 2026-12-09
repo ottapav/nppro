@@ -70,14 +70,15 @@ src/nppro/
   _core/
     workspace.py    all buffers, footprint formula, ws codes (§5)           (M1)
     kernels.py      numba kernels (§4.4)                                    (M1)
-    face.py         reset, solve, fix_var, free_var, remove_row,
+    face.py         reset, solve, fix_var, free_var, remove_rows,
                     transition (rows in: _add_rows); metric H or identity (§7.4)                 (M1)
-    reference.py    ReferenceFace – dense numpy test oracle (§7.4)          (M1)
+    (tests/reference.py: ReferenceFace – dense numpy test oracle, §7.4)  (M1)
     rules.py        pure functions: breakpoints (3.22), residuals (3.32),
                     proportioning test (3.35), release selection (3.36)    ✅ M2 box, ✅ M3 affine
     engine.py       run(): the active-set loop (§6.3): QP, LP, Phase I      ✅ M4
     start.py        box_start(), row_start(), Phase I setup / restore (§6.5) ✅ M4
     certificate.py  Farkas / ray checks, multiplier repair (§6.7)           ✅ M4
+    profile.py      engine part names, their indices, timers (NPPRO_PROFILE=1)
     solve.py        solve(): start, Phase I, main run, repair, one restart  ✅ M4
     prox.py         the proximal loop around engine.iterate() (§6.6); one pass
                     when ρ = 0                                              ✅ M5
@@ -166,7 +167,7 @@ structural link the thesis exploits with its "reduction / augmentation" and
 | `fix_var(i)` | box constraint becomes active (step) | Delete column `p = pos[i]` of `U` (the columns to its right shift left in **all** rows). Dyadic rotations on rows `p…n_F−1` of `W` restore the form of `U` and transform `X` with them. The dropped last row `x_drop` of `X`, with its weight `g`, gives the downdate `R_S ← downdate(R_S, g, x_drop)`; if that fails the remaining rows became dependent (`BREAKDOWN`) | O(n_F² + (n_F−p)·k + k²) |
 | `free_var(i)` | box constraint released (proportioning) | Append at position n_F: `y = U⁻ᵀH[F,i]`, weight `g = H_ii − yᵀD⁻¹y`, new column `D⁻¹y` of `U`, new `X` row `x = (A[W_A,i] − Xᵀy)/g`, then `R_S ← update(R_S, g, x)` | O(n_F² + n_F k + k²) |
 | `add_row(j)` | affine constraint becomes active (step) | `z = R⁻ᵀ A[j,F]` becomes a new column of `X`; `R_S` is bordered: `R_Sᵀt = Xᵀz`, `ρ² = zᵀz − tᵀt`. If `ρ² ≤ θ²·zᵀz` the row is **dependent** (threshold `θ²` in §7.5): the factor stays unchanged and the caller marks it `DEPENDENT` | O(n_F² + n_F k + k²) |
-| `remove_row(j)` | affine constraint released | Delete column `q` of `X` and of `R_S`; dyadic rotations restore `R_S` | O(n_F k + k²) |
+| `remove_rows()` | affine constraints released | For each released row (decreasing position): delete its column of `R_S`, dyadic rotations restore `R_S`; the columns of `X` are compacted in one pass | O(n_F k + k²) per row |
 | `reset(ws)` | start, refactorization | In-place `UᵀDU` of `H[F,F] + ρI` into `W`, then the active rows are added one by one in index order (`X = R⁻ᵀĀᵀ`, `R_S` bordered), which also finds dependent rows | O(n_F³/3 + n_F² k + n_F k² ) |
 
 **Identity metric (LP mode, Phase I).** With `H = 0`, the factor runs with
@@ -217,7 +218,7 @@ there is no option for it.
 | Kernel | Used by |
 |---|---|
 | `trsv_unit(M, n, b)` / `trsv_unit_t(M, n, b)` / `ldl_solve(M, n, b)` – in place; `M` is `U` (a block of `W`) or `R_S` | `solve`, `free_var`, `add_row`, `R_S` solves |
-| `dyadic_delete(M, p, n, X, xc0, xc1) → g` – delete column `p` and restore the form by dyadic rotations of rows `r, r+1`, applying them to a second block; returns the weight of the dropped row | `fix_var` (U and X together), `remove_row` (R_S) |
+| `dyadic_delete(M, p, n, X, xc0, xc1) → g` – delete column `p` and restore the form by dyadic rotations of rows `r, r+1`, applying them to a second block; returns the weight of the dropped row | `fix_var` (U and X together), `remove_rows` (R_S) |
 | `ldl_update(RS, K, v, g)` / `ldl_downdate(RS, K, x, g, q, σ, tol²) → int` (dyadic rotations; method C2 of Gill, Golub, Murray and Saunders, the dyadic form of LINPACK `dchdd`, breakdown flag) | `free_var`, `fix_var` |
 | `ldl_inplace(H, perm, nF, ρ, W) → int` | `reset` |
 | `gemv_xt` / `gemv_x` – `Xᵀw` and `Xλ` on the `X` block of `W` | `solve`, `add_row`, `free_var` |
@@ -735,7 +736,7 @@ it, and they write `DEPENDENT` into it. The engine updates `ws` itself.
 | `fix_var(H, w, i, τ) → code` | `pos[i]` | `W`, `RS`, `perm`, `pos`, `cnt`; `BREAKDOWN` if rows became dependent |
 | `free_var(H, A, w, i, ρ) → code` | `H[F,i]`, `A[rows,i]` | same, appended at position `nF`; `BREAKDOWN` on a non-positive pivot (factor unchanged) |
 | `add_row(H, A, w, j, τ) → code` | `A[j,F]` | `W` (new X column), `RS`, `rows`, `rpos`, `cnt`; `DEPENDENT` leaves them unchanged |
-| `remove_row(H, w, j) → code` | `rpos` | `W`, `RS`, `rows`, `rpos`, `cnt` |
+| `remove_rows(w) → count` | `ws` of the factor rows | `W`, `RS`, `rows`, `rpos`, `cnt`; `y` of each released row recomputed |
 | `transition(H, A, w, ρ, τ) → code` | `ws` and the factor's own face | the factor for the face in `ws` |
 
 Functions that read `H` also take the scalar `ρ` and use `H + ρI`: it
@@ -891,7 +892,7 @@ generators, 41 tests, CI.
   along rows.
 - `face.py`: the operations of §4.2 with the contracts of §7.4, both metrics,
   dependency detection and `transition`.
-- `reference.py`: `ReferenceFace` (numpy, rebuilds on every operation).
+- `tests/reference.py`: `ReferenceFace` (numpy, rebuilds on every operation).
 - **Tests:**
   - Hypothesis state machine: random sequences of the five operations, with
     `solve` results equal to the reference after every step, in float64 and

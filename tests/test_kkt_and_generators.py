@@ -95,3 +95,28 @@ def test_generator_rejects_bad_sizes() -> None:
         random_qp(0, 1)
     with pytest.raises(ValueError, match="m >= 0"):
         random_lp(2, -1)
+
+
+@pytest.mark.parametrize("coupling", ["random", "mmatrix", "mixed"])
+def test_degenerate_rows_and_couplings_keep_the_planted_solution(coupling: str) -> None:
+    problem, sol = random_qp(
+        15, 12, seed=4, cond=1e3, coupling=coupling, dependent_rows=3, near_rows=3
+    )
+    assert np.linalg.eigvalsh(problem.H)[0] > 0
+    assert np.linalg.cond(problem.H) == pytest.approx(1e3, rel=1e-6)
+    assert kkt_residuals(problem, sol.x, sol.lam_x, sol.lam_A).max < 1e-10
+    slack = np.minimum(problem.A @ sol.x - problem.lbA, problem.ubA - problem.A @ sol.x)
+    assert np.sum(np.abs(slack) < 1e-12) > np.sum(sol.lam_A != 0)  # dependent rows are active
+    assert np.sum((slack > 0) & (slack <= 1e-5)) >= 1  # near rows
+
+
+def test_default_draws_are_unchanged_by_the_degeneracy_knobs() -> None:
+    a, _ = random_qp(10, 8, seed=7)
+    b, _ = random_qp(10, 8, seed=7, dependent_rows=0, near_rows=0)
+    np.testing.assert_array_equal(a.f, b.f)
+    np.testing.assert_array_equal(a.A, b.A)
+
+
+def test_unknown_coupling_raises() -> None:
+    with pytest.raises(ValueError, match="coupling"):
+        random_qp(5, 2, coupling="diagonal")
