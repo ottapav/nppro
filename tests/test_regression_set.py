@@ -96,7 +96,7 @@ def test_benchmark_problem(name: str, accuracy: str) -> None:
 def test_the_work_of_a_restart_is_reported() -> None:
     # CVXQP3_S cycles in its first attempt and is solved after the restart (2026-12-09);
     # if a later change avoids the restart, pick another problem that restarts
-    problem, reference = load("CVXQP3_S")
+    problem, _ = load("CVXQP3_S")
     r = Solver(problem, benchmark_options(ACCURACY["mid"])).solve()
     assert r.status is Status.OPTIMAL
     if r.restarts == 0:
