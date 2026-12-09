@@ -76,6 +76,27 @@ def reduced_gradient(A: FloatArray, w: Workspace) -> None:
 
 
 @jit
+def minimizer_multipliers(H: FloatArray, w: Workspace) -> None:
+    """Move the multipliers of the fixed variables in ``w.mu`` to the face minimizer ``x + d``.
+
+    The Newton step ``d`` of the face lands on its minimizer, where the gradient is
+    ``g + (H + ρI)d``. The row multipliers ``λ`` of the face solve already belong to that
+    point (``H_FF d + Āᵀλ = −g_F``), but ``μ_i = −ĝ_i`` of a fixed variable is taken at
+    ``x``: at the minimizer it is ``μ_i − H_iF d_F``. Releasing a bound whose multiplier
+    is wrong at ``x`` but right at the minimizer would be undone by the next step, which
+    moves the free variables there and pushes the bound back (a zero-length step). The
+    term is the one :func:`step` adds to ``g_i``; no ``ρ`` (``i`` is not free).
+    """
+    nF = w.cnt[NF]
+    for i in range(H.shape[0]):
+        if w.pos[i] < 0 and w.ws[i] != FREE:
+            s = 0.0
+            for r in range(nF):
+                s += H[i, w.perm[r]] * w.d[r]
+            w.mu[i] -= s
+
+
+@jit
 def free_residual_norm(w: Workspace) -> float:
     """Return ``‖φ‖∞``: the largest ``|ĝ_i|`` over the free variables."""
     out = 0.0

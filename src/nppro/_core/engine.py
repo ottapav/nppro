@@ -70,6 +70,8 @@ CYCLE_START: int = 32  # iterations of a run before the cycle detector starts lo
 # Experimental (branch undone-release): hold proportioning after a release that the next
 # zero-length step takes back. Read at compile time; off by default.
 HOLD: bool = os.environ.get("NPPRO_HOLD", "0") == "1"
+# Experimental: proportioning reads the multipliers of the bounds at the face minimizer.
+MINMULT: bool = os.environ.get("NPPRO_MINMULT", "0") == "1"
 N_STALL: int = 20  # zero-length steps before the single-release (Bland) rule
 N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up (stagnation)
 N_PERTURB: int = 3  # bound perturbations per run (a new one at each stall)
@@ -201,6 +203,7 @@ def iterate(
     # face is minimized (a full step, or a release at the minimizer), which is the release
     # rule of the classical method and needs no new parameter.
     released = False  # a proportioning release, and no step of positive length since
+    rel_kind = 0  # trace only: 1 proportioning, 2 minimizer release, no positive step since
     hold = False  # proportioning suspended until the face is minimized
     restored = False  # the active rows were put back onto their bounds since the last step
     restores = 0
@@ -362,6 +365,9 @@ def iterate(
         # minimizer, one constraint at a time, the lowest index (Bland). Releases by
         # proportioning while stalled would let the zero-length steps take them back, in a
         # cycle (QBRANDY: period 686 iterations).
+        if MINMULT and not at_min and not lp and not phi_ok:
+            rules.minimizer_multipliers(H, w)
+            beta_x = rules.chopped_residual(w, VARS, n1)
         moved = not last_zero
         stalled = w.cnt[STALL] >= N_STALL
         proportion = not lp and not stalled and moved and not (HOLD and hold)
@@ -375,6 +381,7 @@ def iterate(
             if lp or stalled:
                 rules.release_one(w, thresh, stalled)
                 released = False
+                rel_kind = 0
             else:
                 w.rel[:] = 0
                 if release_x:
@@ -382,6 +389,7 @@ def iterate(
                 if release_a:
                     rules.release(w, n1, n1 + m, thresh)
                 released = not phi_ok  # a release at the minimizer is not proportioning
+                rel_kind = 1 if released else 2
                 hold = False
                 if TRACE:
                     print("  released", "proportioning" if released else "minimizer")
@@ -425,6 +433,9 @@ def iterate(
         w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
         if step > 0.0:
             released = False
+            rel_kind = 0
+        elif TRACE and rel_kind != 0 and arg >= 0 and w.rel[arg] != 0:
+            print("  undone", rel_kind)
         if blocked:
             same_face = 0
             t0 = timer_start()
