@@ -65,6 +65,13 @@ class Result:
     phase1_iterations : int
         Iterations of the Phase I run that found a feasible start (0 if the
         starting point was already feasible).
+    restart_iterations : int
+        Iterations (Phase I included) of the attempts that failed numerically and were
+        discarded for a restart from the last iterate. ``iterations`` counts only the last
+        attempt, so the work of the solve is ``iterations + phase1_iterations +
+        restart_iterations``.
+    restarts : int
+        Number of restarts (0 or 1 per solve; a refinement solve that restarts adds one).
     updates : int
         Number of factor updates (add/remove of a variable or row).
     refactorizations : int
@@ -110,6 +117,8 @@ class Result:
     updates: int = 0
     refactorizations: int = 0
     phase1_iterations: int = 0
+    restart_iterations: int = 0
+    restarts: int = 0
     working_set: NDArray[np.int8] | None = None
     certificate: FloatArray | None = None
     primal_residual: float = float("inf")

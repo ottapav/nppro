@@ -14,6 +14,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   to half in float32 (`experiments/dyadic`).
 
 ### Added
+- `Result.restart_iterations` and `Result.restarts`: the iterations of a first attempt that
+  failed numerically and was discarded for a restart, and how many restarts there were.
+  `Result.iterations` still counts the last attempt only, so the work of a solve is
+  `iterations + phase1_iterations + restart_iterations`. `benchmarks/testsets.py` reports
+  it (`it=445+2659`): on Maros–Mészáros the discarded attempts were most of the work of the
+  restarted problems.
 - `benchmarks/oscillating_masses.py`: the closed-loop MPC benchmark of the NPPro paper
   (oscillating masses, horizons 5 to 50, warm start through `Solver.update`), with maximum
   and mean iterations and solve time against the solvers available through qpsolvers.

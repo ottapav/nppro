@@ -14,12 +14,14 @@ from numpy.typing import ArrayLike
 
 from nppro._core import driver, engine, kernels, measure, presolve_map, scaling
 from nppro._core.workspace import (
+    ATTEMPTS,
     CYCLED,
     INTERRUPT,
     ITER,
     OUTER_ITER,
     PHASE1_ITER,
     REFACTS,
+    RESTART_ITER,
     UPDATES,
     Params,
     Workspace,
@@ -181,7 +183,7 @@ class Solver:
         self._obj = math.inf
         self._has_cert = False
         self._inaccuracy = ""  # message of Status.OPTIMAL_INACCURATE
-        self._counts = (0, 0, 0, 0, 0)
+        self._counts = (0, 0, 0, 0, 0, 0, 0)
         # read-only views of the output buffers, made once (the buffers are static)
         self._x_view: FloatArray = _readonly(self._x_out)
         self._lam_x_view: FloatArray = _readonly(self._lam_x_out)
@@ -392,14 +394,15 @@ class Solver:
             )
         return (0.0, 0.0) if strict else (first, rho)
 
-    def _read_counts(self) -> tuple[int, int, int, int, int]:
+    def _read_counts(self) -> tuple[int, int, int, int, int, int, int]:
         """Return the counters of the last compiled solve.
 
-        ``(iterations, passes, updates, refactorizations, Phase I iterations)``.
+        ``(iterations, passes, updates, refactorizations, Phase I iterations,
+        iterations of discarded attempts, restarts)``.
         """
         c = self._w.cnt
         return (int(c[ITER]), int(c[OUTER_ITER]), int(c[UPDATES]), int(c[REFACTS]),
-                int(c[PHASE1_ITER]))  # fmt: skip
+                int(c[PHASE1_ITER]), int(c[RESTART_ITER]), int(c[ATTEMPTS]) - 1)  # fmt: skip
 
     def _add_counts(self) -> None:
         """Add the counters of a refinement solve to those of the solve it refines."""
@@ -526,7 +529,7 @@ class Solver:
             self._postsolve(status, wants_cert)
         if status in (Status.INFEASIBLE, Status.UNBOUNDED):
             self._residuals = (math.inf, math.inf, math.inf)
-        iterations, passes, updates, refacts, phase1 = self._counts
+        iterations, passes, updates, refacts, phase1, discarded, restarts = self._counts
         if status is Status.INFEASIBLE and phase1 > 0:
             iterations = 0
         primal, dual, gap = self._residuals
@@ -544,6 +547,8 @@ class Solver:
             updates=updates,
             refactorizations=refacts,
             phase1_iterations=phase1,
+            restart_iterations=discarded,
+            restarts=restarts,
             working_set=self._ws_view,
             certificate=self._cert_view if wants_cert else None,
             primal_residual=primal,

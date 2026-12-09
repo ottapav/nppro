@@ -62,7 +62,9 @@ CYC_HITS: int = 11  # times the state equalled the snapshot
 CYC_KEY: int = 12  # discrete state of the snapshot (see cycle.state_key)
 CYCLED: int = 13  # the run ended because the state repeated (cycle.observe)
 INTERRUPT: int = 14  # set by the SIGINT handler of Solver.solve; read by the engine
-N_COUNTERS: int = 15
+RESTART_ITER: int = 15  # engine iterations (Phase I included) of attempts that were discarded
+ATTEMPTS: int = 16  # attempts of the last solve: 1, or 2 after a restart
+N_COUNTERS: int = 17
 
 # Parts of the engine timed with NPPRO_PROFILE=1 (timer_start/timer_stop): Workspace.prof holds
 # the seconds at [k] and the number of calls at [N_PARTS + k].

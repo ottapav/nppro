@@ -11,7 +11,15 @@ from __future__ import annotations
 
 from nppro._core import certificate, engine, face, prox, start
 from nppro._core._jit import TRACE, TRUE, jit
-from nppro._core.workspace import ITER, OUTER_ITER, PHASE1_ITER, Params, Workspace
+from nppro._core.workspace import (
+    ATTEMPTS,
+    ITER,
+    OUTER_ITER,
+    PHASE1_ITER,
+    RESTART_ITER,
+    Params,
+    Workspace,
+)
 from nppro._typing import FloatArray
 
 
@@ -85,12 +93,18 @@ def minimize_with_restart(
     in rows the factor had judged dependent. The restart uses the proximal
     weight ``rho_retry``, normally the larger and better conditioned one
     (``rho`` is the first attempt's: few proximal passes, but a subproblem
-    that is closer to singular). The counters are those of the last pass.
+    that is closer to singular). The counters are those of the last attempt;
+    ``RESTART_ITER`` holds the iterations of the discarded first one (Phase I
+    included) and ``ATTEMPTS`` the number of attempts.
     """
+    w.cnt[RESTART_ITER] = 0
+    w.cnt[ATTEMPTS] = 1
     status = _attempt(H, H0, w, rho, p, max_iter)
     if TRACE:
         print("first attempt:", status)
     if status == engine.NUMERICAL_ERROR:
+        w.cnt[RESTART_ITER] = w.cnt[PHASE1_ITER] + w.cnt[ITER]  # the work the restart discards
+        w.cnt[ATTEMPTS] = 2
         face.invalidate(w)
         status = _attempt(H, H0, w, rho_retry, p, max_iter)
     return status

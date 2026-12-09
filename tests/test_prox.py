@@ -205,8 +205,18 @@ def test_a_numerical_error_at_the_small_weight_is_retried_with_the_safe_one(
     )
     # borderline by construction: whether the small weight fails depends on the order of the
     # sums (compiled or not, platform), so the retry is checked where it does fail
-    if Solver(problem, Options(prox_rho=1e-6)).solve().status is not Status.NUMERICAL_ERROR:
+    failed = Solver(problem, Options(prox_rho=1e-6)).solve()
+    if failed.status is not Status.NUMERICAL_ERROR:
         pytest.skip("the small weight succeeds here: no retry to check")
     result = Solver(problem).solve()
     assert result.status is Status.OPTIMAL
     assert result.objective == pytest.approx(planted.objective, abs=1e-6)
+    # the work of the discarded attempt is reported, apart from that of the last one
+    assert result.restarts >= 1 and result.restart_iterations > 0
+
+
+def test_a_solve_without_restart_reports_none() -> None:
+    problem, _ = random_psd_qp(20, 10, rank=20, seed=3)
+    result = Solver(problem).solve()
+    assert result.status is Status.OPTIMAL
+    assert result.restarts == 0 and result.restart_iterations == 0

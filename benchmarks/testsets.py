@@ -100,11 +100,19 @@ def _child(path: str, kwargs: dict[str, Any], via_qpsolvers: bool, conn: Any) ->
     r = nppro.Solver(_to_nppro(problem), options).solve()  # setup + solve, like the benchmark
     wall = time.perf_counter() - t0
     out = {"status": r.status.name, "iter": r.iterations, "time": wall,
-           "found": r.status is nppro.Status.OPTIMAL}  # fmt: skip
+           "found": r.status is nppro.Status.OPTIMAL, "phase1": r.phase1_iterations,
+           "restart_iter": r.restart_iterations, "restarts": r.restarts,
+           "work": r.iterations + r.phase1_iterations + r.restart_iterations}  # fmt: skip
     if out["found"]:
         k = nppro.kkt_residuals(_to_nppro(problem), r.x, r.lam_x, r.lam_A)  # qpbenchmark's measures
         out |= {"primal": k.primal, "dual": k.stationarity, "gap": k.gap}
     conn.send(out)
+
+
+def _iters(r: dict[str, Any]) -> str:
+    """``iterations`` of the last attempt, ``+N`` discarded by a restart (Phase I left out)."""
+    it = str(r.get("iter", "-"))
+    return it + (f"+{r['restart_iter']}" if r.get("restarts") else "")
 
 
 def run_one(
@@ -177,7 +185,7 @@ def main() -> None:
         res = f"p {r['primal']:.1e} d {r['dual']:.1e} gap {r['gap']:.1e}" if r.get("found") else ""
         t = f"{r['time'] * 1e3:10.2f} ms" if "time" in r else " " * 13
         print(
-            f"{problem.name:<12} n={n:<5} m={m:<5} {r['status']:<16} it={r.get('iter', '-')!s:<6}"
+            f"{problem.name:<12} n={n:<5} m={m:<5} {r['status']:<16} it={_iters(r):<12}"
             f"{t}  [{marks}]  {res}",
             flush=True,
         )
