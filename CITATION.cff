@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use NPPro, please cite the software and the paper below."
 title: "NPPro: Newton Projection with Proportioning solver for convex QP and LP"
 type: software
-version: 0.1.1
+version: 0.1.2
 license: MIT
 repository-code: "https://github.com/ottapav/nppro"
 authors:

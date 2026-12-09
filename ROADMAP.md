@@ -1426,9 +1426,9 @@ Python 3.13 suite, the edge-case probes and the test sets.
 
 **After the release**
 
-- qpsolvers PR (branch `nppro-python-interface`, waiting on push access) with the
-  `eps_abs`/`eps_rel` mapping of M7 item 3; qpbenchmark result PRs for the three dense
-  test sets.
+- qpsolvers PR (branch `nppro-python-interface`) with the `eps_abs`/`eps_rel` mapping of
+  M7 item 3: **open** (2026-12-09); then the qpbenchmark settings PR
+  (`add-nppro-python-settings`) and result PRs for the three dense test sets.
 - Implicit equalities missed by §6.7; float32 runs of the test sets.
 - Rust core (§11.2), sparse problems (M11).
 
@@ -1447,7 +1447,7 @@ largest number of iterations of a warm-started step exceeds that of a cold start
 configurations (horizon 20, q = 1e3: 113 against 63; horizon 50: 216 against 122). For
 embedded use the worst case sets the time budget: the old working set can be far from the new
 one after a large disturbance, and every one of its wrong constraints is released by
-proportioning on the way.
+proportioning on the way. **Analysed (2026-12-09), not solved:** see M12 item 2.
 
 (c) A feasible start by one projection (the NPPro paper's eq. 7, 2026-12-09): the rows
 `x₀` violates are held at the bound they miss and `x₀` moves to the nearest point that meets
@@ -1479,6 +1479,63 @@ no MPC problem (every variable is boxed).
 4. Sparse scaling and presolve; `Problem` accepts `scipy.sparse` input.
 5. Test sets: Maros–Mészáros sparse (138 problems) through qpbenchmark; the dense test
    sets must stay as they are.
+
+### M12 – Algorithm flow on small random problems, and profiling
+
+The large test sets say *that* a change helps or hurts, not *why*: a change of the release
+rule moves QSCFXM1 from 93 to 31 880 iterations while it is active in 3 % of them, a path
+change that cannot be judged there. Changes to the engine's rules come from phenomena
+understood on small problems whose solution and difficulty are known, and are then checked on
+the test sets, never tuned on them (no constants fitted to a problem class).
+
+**Tools** (`experiments/flow`, branch `undone-release`): a generator of QPs built from their
+KKT conditions (known `x*`, active set and multipliers), with one knob per phenomenon — dual
+degeneracy (zero multipliers), dependent tight rows, inactive constraints with tiny slack,
+conditioning, rank of `H` (semidefinite, LP), number of tight constraints, M-matrix versus
+mixed coupling; starts from the origin, from a corner of the box and warm along drifting
+sequences. The engine's trace (`NPPRO_TRACE=1`) marks every release with the constraints it
+frees, every activation and every *undone* release; a parser turns a trace into event counts
+per solve; `Result.restart_iterations` exposes the work of discarded attempts.
+
+**Findings so far** (2026-12-09, 6 560 solves, all at the constructed optimum)
+
+- Releasing several constraints at once is what the next step undoes: undone fraction 4 %
+  for one constraint, 18 % for two, 48 % for three, 77 % for six or more. Zero-length steps are
+  12 % of all steps; 43 % of proportioning releases are followed by at least one. The
+  mechanism: after releasing ``R`` the step moves the released constraints by
+  ``−S⁻¹ĝ_R`` (``S`` the reduced Hessian on ``R``): for one constraint the sign is that of its
+  multiplier, for several ``S⁻¹`` mixes them.
+- Bound multipliers taken at the current point rather than at the face minimizer are not the
+  cause (correcting them changes nothing measurable).
+- Conditioning costs through this path: iterations per tight constraint 2.9 (plain) against
+  5.6 (cond 1e8) and 4.5 (semidefinite), with more zero-length steps and undone releases.
+- The closed-loop worst case is the extreme of the same mechanism (about 25 coupled bounds
+  released together, taken back 23 times in one step).
+
+**Work items**
+
+1. *Failure-mode generators.* None of the 6 560 solves restarted or cycled, unlike
+   QSCFXM1, QSCSD1, QFORPLAN, QCAPRI, CVXQP3_S. Build families that reproduce them at
+   n ≤ 30: degenerate near-LP vertices (semidefinite ``H`` of low rank, dependent tight rows,
+   ties), and trace them to the event that starts the failure.
+2. *Release rule with a merit (warm-start worst case).* Block releases while they reduce the
+   number of wrongly signed constraints; after a block release is undone, single releases
+   until the face is minimized — the safeguard of block principal pivoting for LCPs (Júdice
+   and Pires), which item 1 of the findings justifies. The experimental "hold" rule
+   (`NPPRO_HOLD=1`) is a first version: closed loop 113 → 50 and 142 → 64 worst warm
+   iterations, Maros–Mészáros +QSTAIR but QSCFXM1 to the iteration limit. Accept only when
+   neutral on the random families and the three test sets.
+3. *Engine event counters in `Result`* (or a `Solver.stats()`): releases (block, single,
+   at minimizer), zero-length steps, undone releases, perturbations, Bland steps, rebuilds,
+   so that the analysis does not need the trace build.
+4. *Profiling.* `NPPRO_PROFILE=1` times the engine parts; add a profiling run of the random
+   families and the test sets that reports the share of each part against problem size and
+   the cost per iteration (factor update, Newton solve, ratio test, residuals). Targets: the
+   iteration cost model that decides between update and rebuild (§4.5), the shares the C++/Rust
+   port must preserve, and the overhead of the Python boundary on small problems.
+5. *Regression problems from the study.* Every phenomenon found becomes a small,
+   deterministic test (the generator with a seed), so that a later rule change shows its
+   effect in the test suite in seconds.
 
 ## 9. Testing and benchmarking
 
