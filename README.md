@@ -20,7 +20,8 @@ subject to  lb  ≤ x  ≤ ub
 This package is a Python implementation of the method of
 P. Otta, O. Šantin and V. Havlena, *NPPro: a Newton projection with proportioning solver for
 quadratic programming with affine constraints*, Optimization Methods and Software 40(3),
-525–556 (2025), [doi:10.1080/10556788.2024.2436180](https://doi.org/10.1080/10556788.2024.2436180).
+525–556 (2025), [doi:10.1080/10556788.2024.2436180](https://doi.org/10.1080/10556788.2024.2436180)
+(BibTeX in [Citing](#citing)).
 It is written for the setting where active-set methods excel: small and medium dense problems
 solved many times with changing data, as in model predictive control (MPC). Each solve
 returns an exact vertex-type solution with its multipliers, or a certified reason why there is none.
@@ -318,7 +319,23 @@ on-disk cache off.
 
 ## Citing
 
-See [CITATION.cff](CITATION.cff), or *Cite this repository* on GitHub.
+If you use NPPro, please cite the paper:
+
+```bibtex
+@article{otta2025nppro,
+  author  = {Otta, Pavel and {\v S}antin, Ond{\v r}ej and Havlena, Vladim{\'\i}r},
+  title   = {{NPPro}: a {N}ewton projection with proportioning solver for quadratic
+             programming with affine constraints},
+  journal = {Optimization Methods and Software},
+  volume  = {40},
+  number  = {3},
+  pages   = {525--556},
+  year    = {2025},
+  doi     = {10.1080/10556788.2024.2436180},
+}
+```
+
+The software itself: [CITATION.cff](CITATION.cff), or *Cite this repository* on GitHub.
 
 ## License
 
