@@ -102,6 +102,7 @@ def test_degenerate_rows_and_couplings_keep_the_planted_solution(coupling: str) 
     problem, sol = random_qp(
         15, 12, seed=4, cond=1e3, coupling=coupling, dependent_rows=3, near_rows=3
     )
+    assert problem.H is not None
     assert np.linalg.eigvalsh(problem.H)[0] > 0
     assert np.linalg.cond(problem.H) == pytest.approx(1e3, rel=1e-6)
     assert kkt_residuals(problem, sol.x, sol.lam_x, sol.lam_A).max < 1e-10
