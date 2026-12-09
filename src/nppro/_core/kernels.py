@@ -3,12 +3,17 @@
 Every kernel works on views of the workspace, takes all sizes as arguments and
 never allocates. ``W`` is row-major and every loop streams along rows.
 
-Two triangular blocks share the same kernels:
+The factors are *dyadic* (square-root free, ``UᵀDU``; V. Peterka's dyadic reduction, as in
+the NPPro paper, appendix A): a unit upper-triangular ``U`` whose diagonal entries store the
+weights ``D`` instead of the ones. A matrix is the dyadic sum ``Σ_i d_i u_iᵀu_i`` of the rows
+``u_i`` of ``U``; rotations combine two rows and their weights and keep that sum. Two blocks
+share the kernels:
 
-* ``R`` is ``W[:nF, :nF]`` (upper triangular), and
-* ``RS`` is a separate ``K × K`` upper-triangular array.
+* ``U, D`` in ``W[:nF, :nF]`` (``UᵀDU = H̄``), and
+* ``U_S, D_S`` in the separate ``K × K`` array ``RS``.
 
-The right-hand block ``X`` of ``W`` starts at column ``W.shape[0]`` (= n').
+The right-hand block ``X`` of ``W`` starts at column ``W.shape[0]`` (= n'). The Cholesky
+factor of the same matrix is ``R = D^½ U``; the kernels never form it.
 """
 
 from __future__ import annotations
@@ -45,7 +50,7 @@ def rounding_gamma(k: int, eps: float) -> float:
 def diag_ratio(M: FloatArray, n: int) -> float:
     """Return ``max M_ii / min M_ii`` over the first ``n`` diagonal entries (1 for ``n = 0``).
 
-    For a triangular factor this is a lower bound of its condition number.
+    For a dyadic factor the diagonal holds ``D``: the ratio is ``κ²`` of :func:`kappa`.
     """
     if n == 0:
         return 1.0
@@ -61,12 +66,22 @@ def diag_ratio(M: FloatArray, n: int) -> float:
 
 
 @jit
+def kappa(M: FloatArray, n: int) -> float:
+    """Diagonal ratio of ``R = D^½U`` for the dyadic factor ``M[:n,:n]``: ``√(max d / min d)``.
+
+    A lower bound of the condition number of ``R`` (of ``UᵀDU`` it is the square).
+    """
+    return math.sqrt(diag_ratio(M, n))
+
+
+@jit
 def dependent_tol2_from_kappa(kappa: float, tau: float, eps: float) -> float:
     """``max(tau², 16·eps·κ²)``: squared relative pivot below which a row counts as dependent.
 
-    The pivot of a new row is ``ρ² = ‖z‖² − ‖t‖²`` with ``t = R_S⁻ᵀXᵀz``; ``κ`` estimates
-    ``cond(R_S)``. The rounding error of ``ρ²/‖z‖²`` is ``O(eps·κ)``; the floor ``eps·κ²``
-    is deliberately larger, so the rows kept in the factor stay well conditioned.
+    The pivot of a new row is ``ρ² = ‖z‖² − ‖t‖²``, its Schur complement on the face
+    (``d`` of the new row of ``R_S``); ``κ`` estimates ``cond(R_S)``. The rounding error of
+    ``ρ²/‖z‖²`` is ``O(eps·κ)``; the floor ``eps·κ²`` is deliberately larger, so the rows
+    kept in the factor stay well conditioned.
     Measured (M8): ``16·eps·κ`` solves QBRANDY and QGROW15, whose rows with a relative
     residual near 1e-4 are otherwise declared dependent and leave their bounds, but loses
     QPCBLEND and QADLITTL to stalling on the worse conditioned factor. Rows declared
@@ -94,33 +109,50 @@ def evidenced_tol2(kappa: float, eps: float) -> float:
 
 @jit
 def dependent_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
-    """:func:`dependent_tol2_from_kappa` with ``κ`` the diagonal ratio of ``RS[:K,:K]``."""
+    """:func:`dependent_tol2_from_kappa` with ``κ`` of :func:`kappa` for ``RS[:K,:K]``."""
     if K == 0:
         return tau * tau
-    return dependent_tol2_from_kappa(diag_ratio(RS, K), tau, eps)
+    return dependent_tol2_from_kappa(kappa(RS, K), tau, eps)
 
 
 # --------------------------------------------------------------------------- triangular solves
 @jit
-def trsv_upper(M: FloatArray, n: int, b: FloatArray) -> None:
-    """Solve ``M[:n,:n] x = b`` in place (back substitution, row dot form)."""
+def trsv_unit(M: FloatArray, n: int, b: FloatArray) -> None:
+    """Solve ``U x = b`` in place, ``U`` the unit upper triangle of ``M[:n,:n]``.
+
+    Back substitution, row dot form; the diagonal of ``M`` holds ``D`` and is not read.
+    """
     for i in range(n - 1, -1, -1):
         s = float(b[i])
         for j in range(i + 1, n):
             s -= M[i, j] * b[j]
-        b[i] = s / M[i, i]
+        b[i] = s
 
 
 @jit
-def trsv_upper_t(M: FloatArray, n: int, b: FloatArray) -> None:
-    """Solve ``M[:n,:n]ᵀ x = b`` in place (forward substitution, row axpy form)."""
+def trsv_unit_t(M: FloatArray, n: int, b: FloatArray) -> None:
+    """Solve ``Uᵀ x = b`` in place (forward substitution, row axpy form; unit diagonal)."""
     for i in range(n):
-        bi = b[i] / M[i, i]
-        b[i] = bi
+        bi = b[i]
         row = M[i, i + 1 : n]
         tail = b[i + 1 : n]
         for j in range(tail.shape[0]):
             tail[j] -= row[j] * bi
+
+
+@jit
+def div_diag(M: FloatArray, n: int, b: FloatArray) -> None:
+    """``b ← D⁻¹ b`` with ``D`` the diagonal of ``M[:n,:n]``."""
+    for i in range(n):
+        b[i] = b[i] / M[i, i]
+
+
+@jit
+def ldl_solve(M: FloatArray, n: int, b: FloatArray) -> None:
+    """``b ← (UᵀDU)⁻¹ b`` for the dyadic factor in ``M[:n,:n]``."""
+    trsv_unit_t(M, n, b)
+    div_diag(M, n, b)
+    trsv_unit(M, n, b)
 
 
 # --------------------------------------------------------------------------- products with X
@@ -204,23 +236,22 @@ def gemv_t_add(M: FloatArray, y: FloatArray, ncols: int, out: FloatArray) -> Non
             acc[i] += row[i] * yj
 
 
-# --------------------------------------------------------------------------- Cholesky of H[F,F]
-CHOL_BLOCK = 8  # rows of the pivot block of chol_inplace
+# --------------------------------------------------------------------------- UᵀDU of H[F,F]
+CHOL_BLOCK = 8  # rows of the pivot block of ldl_inplace
 
 
 @jit
-def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
-    """Write the upper Cholesky factor of ``H[F,F] + rho I`` into ``W[:nF,:nF]``.
+def ldl_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+    """Write the dyadic factor ``U, D`` of ``H[F,F] + rho I`` into ``W[:nF,:nF]``.
 
-    ``F = perm[:nF]``. Returns ``0`` on success or ``i + 1`` if the pivot ``i`` is
-    not positive relative to its diagonal entry (matrix not positive definite
-    to working precision).
+    ``F = perm[:nF]``; ``U`` is unit upper triangular, its diagonal holds ``D``. Returns
+    ``0`` on success or ``i + 1`` if the pivot ``d_i`` is not positive relative to its
+    diagonal entry (matrix not positive definite to working precision).
 
     Right-looking and blocked: ``CHOL_BLOCK`` pivot rows are factored, then their
-    rank-``CHOL_BLOCK`` update is applied to the trailing triangle in one pass, so the
-    trailing rows are read once per block instead of once per pivot. The arithmetic of
-    each entry is that of the unblocked algorithm (the same products, the same pivot
-    test); only the order of the subtractions changes.
+    rank-``CHOL_BLOCK`` update ``a_kj −= Σ_q (d_q u_qk) u_qj`` is applied to the trailing
+    triangle in one pass, so the trailing rows are read once per block instead of once per
+    pivot. No square roots: the pivot is ``d_i`` itself.
     """
     eps = machine_eps(W)
     for i in range(nF):
@@ -238,17 +269,15 @@ def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArr
         for i in range(i0, i1):
             rowi = W[i, i:nF]
             for q in range(i0, i):  # updates from the earlier pivot rows of this block
-                rqi = W[q, i]
+                a = W[q, i] * W[q, q]
                 rowq = W[q, i:nF]
                 for j in range(rowi.shape[0]):
-                    rowi[j] -= rqi * rowq[j]
+                    rowi[j] -= a * rowq[j]
             d0 = H[perm[i], perm[i]] + rho
             piv = W[i, i]
             if not (d0 > 0.0 and piv > eps * d0):
                 return i + 1
-            rii = math.sqrt(piv)
-            W[i, i] = rii
-            inv = 1.0 / rii
+            inv = 1.0 / piv
             right = W[i, i + 1 : nF]
             for j in range(right.shape[0]):
                 right[j] *= inv
@@ -257,14 +286,14 @@ def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArr
         for kk in range(i1, nF):
             rowk = W[kk, kk:nF]
             if nb == CHOL_BLOCK:
-                a0 = W[i0, kk]
-                a1 = W[i0 + 1, kk]
-                a2 = W[i0 + 2, kk]
-                a3 = W[i0 + 3, kk]
-                a4 = W[i0 + 4, kk]
-                a5 = W[i0 + 5, kk]
-                a6 = W[i0 + 6, kk]
-                a7 = W[i0 + 7, kk]
+                a0 = W[i0, kk] * W[i0, i0]
+                a1 = W[i0 + 1, kk] * W[i0 + 1, i0 + 1]
+                a2 = W[i0 + 2, kk] * W[i0 + 2, i0 + 2]
+                a3 = W[i0 + 3, kk] * W[i0 + 3, i0 + 3]
+                a4 = W[i0 + 4, kk] * W[i0 + 4, i0 + 4]
+                a5 = W[i0 + 5, kk] * W[i0 + 5, i0 + 5]
+                a6 = W[i0 + 6, kk] * W[i0 + 6, i0 + 6]
+                a7 = W[i0 + 7, kk] * W[i0 + 7, i0 + 7]
                 r0 = W[i0, kk:nF]
                 r1 = W[i0 + 1, kk:nF]
                 r2 = W[i0 + 2, kk:nF]
@@ -280,7 +309,7 @@ def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArr
                     )  # fmt: skip
             else:
                 for q in range(i0, i1):
-                    a = W[q, kk]
+                    a = W[q, kk] * W[q, q]
                     rowq = W[q, kk:nF]
                     for j in range(rowk.shape[0]):
                         rowk[j] -= a * rowq[j]
@@ -288,111 +317,129 @@ def chol_inplace(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArr
     return 0
 
 
-# ----------------------------------------------------------- column deletion, Givens
+# ------------------------------------------------------ dyadic rotations (paper, appendix A)
 @jit
-def delete_col_triu(M: FloatArray, p: int, n: int) -> None:
-    """Delete column ``p`` of the upper-triangular ``M[:n,:n]``, shifting columns left.
+def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: int) -> float:
+    """Delete column ``p`` of the dyadic factor ``M[:n,:n]`` and restore its form.
 
-    The result has ``n - 1`` columns and sub-diagonal entries ``(r+1, r)`` for
-    ``r = p .. n-2``; :func:`givens_sweep` removes them.
+    Row ``p`` loses its leading entry and becomes the *carry* (weight ``d_p``, leading entry
+    in column ``p``). For ``r = p .. n-2`` one dyadic rotation (the paper's algorithm 4,
+    without recursion) combines the carry (row ``r``, weight ``g_i``, leading ``a``) with
+    row ``r+1`` (leading 1, weight ``g_j``) into a factor row with leading 1 and weight
+    ``h_i = g_i a² + g_j`` and a new carry ``x_i − a x_j`` of weight ``h_j = g_i g_j / h_i``
+    with leading 0. The dyadic sum of all rows, hence ``UᵀDU`` and ``UᵀD X``, is unchanged.
+    The same rotation is applied to columns ``xc0..xc1-1`` of ``X`` (``M`` itself for the
+    right-hand block of ``W``, or an empty range). Returns the weight ``g`` of the last
+    carry, row ``n - 1``: its ``U`` part is zero, its ``X`` part ``x`` is the term that left
+    the Schur complement, ``XᵀDX`` lost ``g xxᵀ``.
     """
-    for i in range(n):
-        j0 = p if p > i - 1 else i - 1
-        for j in range(j0, n - 1):
+    for i in range(p):  # the rows above lose column p
+        for j in range(p, n - 1):
             M[i, j] = M[i, j + 1]
-
-
-@jit
-def givens_sweep(
-    M: FloatArray, p: int, rend: int, ncols: int, X: FloatArray, xc0: int, xc1: int
-) -> None:
-    """Restore triangular form after :func:`delete_col_triu`.
-
-    For ``r = p .. rend-1`` rotate rows ``r, r+1`` of ``M`` (columns ``r..ncols-1``)
-    to zero ``M[r+1, r]`` and apply the same rotation to columns ``xc0..xc1-1`` of
-    ``X``. ``X`` may be ``M`` itself (the right-hand block of ``W``) or a dummy
-    with an empty column range.
-    """
-    for r in range(p, rend):
+    gi = M[p, p]
+    for j in range(p, n - 1):
+        M[p, j] = M[p, j + 1]
+    for r in range(p, n - 1):
+        gj = M[r + 1, r + 1]
+        for j in range(r + 1, n - 1):
+            M[r + 1, j] = M[r + 1, j + 1]
         a = M[r, r]
-        b = M[r + 1, r]
-        h = math.hypot(a, b)
-        if h == 0.0:
-            continue
-        c = a / h
-        s = b / h
-        top = M[r, r:ncols]
-        bot = M[r + 1, r:ncols]
+        hi = gi * a * a + gj
+        hj = gi * (gj / hi)
+        nu = a * gi
+        top = M[r, r + 1 : n - 1]
+        bot = M[r + 1, r + 1 : n - 1]
         for j in range(top.shape[0]):
-            t = c * top[j] + s * bot[j]
-            bot[j] = c * bot[j] - s * top[j]
-            top[j] = t
+            xi = top[j]
+            xj = bot[j]
+            bot[j] = xi - xj * a
+            top[j] = (gj * xj + nu * xi) / hi
+        M[r, r] = hi
         M[r + 1, r] = 0.0
         xtop = X[r, xc0:xc1]
         xbot = X[r + 1, xc0:xc1]
         for j in range(xtop.shape[0]):
-            t = c * xtop[j] + s * xbot[j]
-            xbot[j] = c * xbot[j] - s * xtop[j]
-            xtop[j] = t
+            xi = xtop[j]
+            xj = xbot[j]
+            xbot[j] = xi - xj * a
+            xtop[j] = (gj * xj + nu * xi) / hi
+        gi = hj
+    return float(gi)
 
 
 # --------------------------------------------------------------------------- rank-one up/downdate
 @jit
-def chol_update(RS: FloatArray, K: int, v: FloatArray) -> None:
-    """Rank-one update: ``RS ← chol(RSᵀRS + v vᵀ)``. ``v[:K]`` is destroyed."""
+def ldl_update(RS: FloatArray, K: int, v: FloatArray, g: float) -> None:
+    """Rank-one update ``U_SᵀD_SU_S ← U_SᵀD_SU_S + g v vᵀ`` (``g > 0``). ``v[:K]`` is destroyed.
+
+    The row ``v`` with weight ``g`` is the carry of a chain of dyadic rotations against the
+    rows of the factor (:func:`dyadic_delete`): all weights stay positive.
+    """
     for i in range(K):
-        a = RS[i, i]
-        b = v[i]
-        h = math.hypot(a, b)
-        c = a / h
-        s = b / h
-        RS[i, i] = h
+        a = v[i]
+        if a == 0.0:
+            continue
+        d = RS[i, i]
+        hi = g * a * a + d
+        hj = g * (d / hi)
+        nu = a * g
         row = RS[i, i + 1 : K]
         vt = v[i + 1 : K]
         for j in range(row.shape[0]):
-            t = c * row[j] + s * vt[j]
-            vt[j] = c * vt[j] - s * row[j]
-            row[j] = t
+            xi = vt[j]
+            xj = row[j]
+            vt[j] = xi - xj * a
+            row[j] = (d * xj + nu * xi) / hi
+        RS[i, i] = hi
+        g = hj
 
 
 @jit
-def chol_downdate(
-    RS: FloatArray, K: int, x: FloatArray, c: FloatArray, s: FloatArray, tau2: float
+def ldl_downdate(
+    RS: FloatArray, K: int, x: FloatArray, g: float, q: FloatArray, sig: FloatArray, tau2: float
 ) -> int:
-    """Rank-one downdate: ``RS ← chol(RSᵀRS − x xᵀ)`` (LINPACK ``dchdd`` scheme).
+    """Rank-one downdate ``U_SᵀD_SU_S ← U_SᵀD_SU_S − g x xᵀ`` (``g > 0``), square-root free.
 
-    ``x[:K]`` is read only; ``c`` and ``s`` are scratch vectors of length ``K``.
-    Returns ``0`` on success. Returns ``1`` and leaves ``RS`` unchanged if the
-    result would be singular to working precision (``1 − ‖RS⁻ᵀx‖² ≤ tau2``).
+    ``x[:K]`` is read only; ``q`` and ``sig`` are scratch vectors of length ``K``. Returns
+    ``0`` on success. Returns ``1`` and leaves ``RS`` unchanged if the result would be
+    singular to working precision: ``α² = 1 − g xᵀS⁻¹x ≤ tau2`` (the test of LINPACK
+    ``dchdd``, of which this is the dyadic form).
+
+    With ``q = U⁻ᵀx`` and ``σ_k = α²/g + Σ_{j≥k} q_j²/d_j`` (sums of positive terms, from
+    the last row back; Gill, Golub, Murray and Saunders 1974, method C2), the new factor is
+    ``d̄_k = d_k σ_{k+1}/σ_k`` and ``ū_k = (σ_k u_k − (q_k/d_k) y⁽ᵏ⁾)/σ_{k+1}``, where
+    ``y⁽¹⁾ = x`` and ``y⁽ᵏ⁺¹⁾ = y⁽ᵏ⁾ − q_k u_k``. Every ``d̄_k`` is a ratio of positive
+    numbers: rounding cannot make it negative.
     """
     for i in range(K):
-        s[i] = x[i]
-    for i in range(K):  # s = RS⁻ᵀ x
-        si = s[i] / RS[i, i]
-        s[i] = si
-        for j in range(i + 1, K):
-            s[j] -= RS[i, j] * si
-    nrm2 = 0.0
+        q[i] = x[i]
+    trsv_unit_t(RS, K, q)
+    s2 = 0.0
     for i in range(K):
-        nrm2 += s[i] * s[i]
-    alpha2 = 1.0 - nrm2
+        s2 += q[i] * q[i] / RS[i, i]
+    alpha2 = 1.0 - g * s2
     if not (alpha2 > tau2):
         return 1
-    alpha = math.sqrt(alpha2)
+    last = alpha2 / g
+    acc = last
     for i in range(K - 1, -1, -1):
-        scale = alpha + abs(s[i])
-        a = alpha / scale
-        b = s[i] / scale
-        nn = math.sqrt(a * a + b * b)
-        c[i] = a / nn
-        s[i] = b / nn
-        alpha = scale * nn
-    for j in range(K):
-        xx = 0.0
-        for i in range(j, -1, -1):
-            t = c[i] * xx + s[i] * RS[i, j]
-            RS[i, j] = c[i] * RS[i, j] - s[i] * xx
-            xx = t
+        acc += q[i] * q[i] / RS[i, i]
+        sig[i] = acc
+    for i in range(K):
+        q[i] = x[i]  # y⁽¹⁾
+    for kk in range(K):
+        dk = RS[kk, kk]
+        sk = sig[kk]
+        sk1 = sig[kk + 1] if kk + 1 < K else last
+        qk = q[kk]
+        coef = qk / dk
+        row = RS[kk, kk + 1 : K]
+        yt = q[kk + 1 : K]
+        for j in range(row.shape[0]):
+            u = row[j]
+            row[j] = (sk * u - coef * yt[j]) / sk1
+            yt[j] -= qk * u
+        RS[kk, kk] = dk * (sk1 / sk)
     return 0
 
 
@@ -412,7 +459,7 @@ def max_abs(M: FloatArray) -> float:
 def definiteness(
     H: FloatArray, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
 ) -> int:
-    """Classify ``H`` by two Cholesky attempts on the scratch ``W`` (``perm`` set to identity).
+    """Classify ``H`` by two factorization attempts on the scratch ``W`` (``perm`` set to identity).
 
     Returns ``0`` if ``H + shift_strict·I`` factors, else ``1`` if ``H + shift·I`` factors,
     else ``2``.
@@ -420,9 +467,9 @@ def definiteness(
     n = H.shape[0]
     for i in range(n):
         perm[i] = i
-    if chol_inplace(H, perm, n, shift_strict, W) == 0:
+    if ldl_inplace(H, perm, n, shift_strict, W) == 0:
         return 0
-    if chol_inplace(H, perm, n, shift, W) == 0:
+    if ldl_inplace(H, perm, n, shift, W) == 0:
         return 1
     return 2
 

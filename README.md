@@ -128,30 +128,41 @@ Every operation of the method is served by a single factorization of the face. W
 the free variables, `H̄ = H[F,F] + ρI` and `Ā` the active rows restricted to `F`:
 
 ```
-W  = [ R | X ]    RᵀR = H̄           (Cholesky of the face Hessian)
-                  RᵀX = Āᵀ          (the active rows in the R-metric)
-R_S               R_SᵀR_S = XᵀX = Ā H̄⁻¹ Āᵀ   (Schur complement of the rows)
+W  = [ U | X ]    UᵀDU  = H̄          (dyadic factor of the face Hessian)
+                  UᵀD X = Āᵀ         (the active rows in the metric of H̄)
+U_S, D_S          U_SᵀD_SU_S = XᵀDX = Ā H̄⁻¹ Āᵀ   (Schur complement of the rows)
 ```
 
-`R` and `X` share rows, so every row operation on the Hessian factor carries the row factor
-along. One solve with `W` and `R_S` gives the Newton direction `d`, the multipliers `λ`
-and `(Hd)_F`. The gradient is therefore updated without a product with `H`, and the
-multipliers need no separate least-squares problem. Working-set changes are rank-one
+The factors are *dyadic* (square-root free): `U` is unit upper triangular and the weights
+`D` are kept on its diagonal, so they cost no extra memory. A matrix is the dyadic sum
+`Σ dᵢ uᵢᵀuᵢ` of the rows of its factor, and every update is a sequence of dyadic rotations
+(V. Peterka's dyadic reduction, the paper's appendix A) that keeps that sum. The rotations
+need no square roots and are at least as accurate as Givens rotations on a Cholesky factor:
+on face factors kept through long random update sequences, they give the same or smaller
+reconstruction and solve errors, from well-conditioned to `cond = 1e14` matrices, and up to
+half the error in float32 (`experiments/dyadic`).
+
+`U` and `X` share rows, so every row operation on the Hessian factor carries the row factor
+along. One solve with `W` and the Schur factor gives the Newton direction `d`, the
+multipliers `λ` and `(Hd)_F`. The gradient is therefore updated without a product with `H`,
+and the multipliers need no separate least-squares problem. Working-set changes are rank-one
 updates:
 
 | Event | Operation | Cost |
 |---|---|---|
-| a variable hits a bound | delete a column of `R`, Givens sweep over `[R \| X]`, downdate `R_S` | O(n_F² + n_F k + k²) |
-| a variable is released | append a row and column to `R` and a row to `X`, update `R_S` | O(n_F² + n_F k + k²) |
-| a row becomes active | border `X` and `R_S`; the pivot decides linear dependence | O(n_F² + n_F k + k²) |
-| a row is released | delete a column of `X` and `R_S`, Givens on `R_S` | O(n_F k + k²) |
-| many changes, or a breakdown | rebuild in place: Cholesky, then the rows in blocks | O(n_F³/3 + n_F² k + n_F k²) |
+| a variable hits a bound | delete a column of `U`, dyadic rotations over `[U \| X]`, downdate the Schur factor | O(n_F² + n_F k + k²) |
+| a variable is released | append a row and column to `U` and a row to `X`, update the Schur factor | O(n_F² + n_F k + k²) |
+| a row becomes active | border `X` and the Schur factor; the pivot decides linear dependence | O(n_F² + n_F k + k²) |
+| a row is released | delete a column of `X` and of the Schur factor, dyadic rotations on it | O(n_F k + k²) |
+| many changes, or a breakdown | rebuild in place: `UᵀDU`, then the rows in blocks | O(n_F³/3 + n_F² k + n_F k²) |
 
-In the identity metric (LP, Phase I) `R` is the identity and is not stored. The same code
-then maintains the Gram factor of the active rows.
+The downdate of the Schur factor computes its new weights as ratios of sums of positive
+terms, so rounding cannot make a weight negative. In the identity metric (LP, Phase I) `U`
+and `D` are the identity and are not stored. The same code then maintains the Gram factor of
+the active rows.
 
 **Linearly dependent rows.** A row whose pivot falls below a threshold set by the
-conditioning of `R_S` stays active but outside the factor. Rows enter the factor in one
+conditioning of the Schur factor stays active but outside the factor. Rows enter the factor in one
 canonical order: rows already in the factor keep their place, and new rows are chosen
 rank-revealing, largest relative pivot first. An updated factor and a rebuilt one therefore
 choose the same rows. A row judged dependent that the direction nevertheless
@@ -268,7 +279,7 @@ src/nppro/
   problem.py, options.py, result.py, presolve.py, kkt.py, certificates.py, testing.py
   _core/
     workspace.py    the static workspace and its footprint
-    kernels.py      in-place numba kernels: triangular solves, Givens, Cholesky up/downdates
+    kernels.py      in-place numba kernels: UᵀDU, dyadic rotations, up/downdates, solves
     face.py         the face factor and its update operations
     rules.py        ratio test, activation, release, residuals, bound perturbation
     engine.py       the active-set loop shared by QP, LP and Phase I

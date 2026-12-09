@@ -205,7 +205,9 @@ def main() -> None:
     if args.quick:
         args.horizons, args.steps = [5, 20], 100
     solvers = tuple(
-        s for s in (args.solvers or OTHERS) if s in qpsolvers.available_solvers and s != "nppro"
+        s
+        for s in (OTHERS if args.solvers is None else args.solvers)
+        if s in qpsolvers.available_solvers and s != "nppro"
     )
     nppro.compile()
     run(5, 1.0, 3, solvers, args.seed)  # warm-up: first calls of every solver and code path

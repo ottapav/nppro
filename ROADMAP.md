@@ -133,10 +133,24 @@ The face is defined by the free variables `F` (n_F of them) and the active
 affine rows `W_A` (k of them), with `H̄ = H[F,F]` and `Ā = A[W_A, F]`.
 
 ```
-W   = [ R | X ]   R: n_F × n_F upper triangular, RᵀR = H̄
-                  X: n_F × k,  RᵀX = Āᵀ           (X = R⁻ᵀĀᵀ)
-R_S               k × k upper triangular, R_SᵀR_S = XᵀX = Ā H̄⁻¹ Āᵀ   (Schur complement)
+W   = [ U | X ]   U: n_F × n_F unit upper triangular, weights D on its diagonal, UᵀDU = H̄
+                  X: n_F × k,  UᵀD X = Āᵀ          (X = D⁻¹U⁻ᵀĀᵀ)
+R_S = U_S, D_S    k × k, U_SᵀD_SU_S = XᵀDX = Ā H̄⁻¹ Āᵀ   (Schur complement)
 ```
+
+**Dyadic factors (2026-12-09).** The factors are square-root free: a matrix is the dyadic
+sum `Σ dᵢ uᵢᵀuᵢ` of the rows of its factor, and every update is a chain of dyadic rotations
+(V. Peterka's dyadic reduction; the NPPro paper's appendix A, algorithm 4 without
+recursion) that keeps the sum, so `UᵀDU = H̄` and `UᵀD X = Āᵀ` hold through all updates. The
+Cholesky factors of the same matrices are `R = D^½U`, `D^½X` and `D_S^½U_S`; the formulas
+below written with `R` are those of the Cholesky form, which the code no longer forms.
+Measured before the switch (`experiments/dyadic/stability.py`, face factors kept through 300
+random fixes and frees): the dyadic factor's reconstruction and solve errors are equal to or
+smaller than those of Cholesky + Givens at every condition number from 1e2 to 1e14 in
+float64 (e.g. solve error 5.4e-4 against 6.7e-4 at 1e14), and up to half in float32
+(reconstruction 1.2e-7 against 2.3e-7). The weights of the Schur factor's downdate are ratios
+of sums of positive terms (Gill, Golub, Murray and Saunders 1974, method C2), so rounding
+cannot make one negative.
 
 `R` and `X` share rows: row `r` of `W` belongs to the free variable at factor
 position `r` (`perm[r]`). Every row operation on the Hessian factor therefore
@@ -149,11 +163,11 @@ structural link the thesis exploits with its "reduction / augmentation" and
 | Operation | Method event | What happens | Cost |
 |---|---|---|---|
 | `solve(g_F)` | Newton direction, projected direction, multipliers | `w = R⁻ᵀ(−g_F)`; `R_SᵀR_S λ = Xᵀw`; `d = R⁻¹(w − Xλ)`; `(Hd)_F = −g_F − Āᵀλ` | O(n_F² + n_F k + k²) |
-| `fix_var(i)` | box constraint becomes active (step) | Delete column `p = pos[i]` of `R` (the columns to its right shift left in **all** rows). Givens rotations on rows `p…n_F−1` of `W` restore triangularity of `R` and transform `X` with them. The dropped last row `x_drop` of `X` gives the downdate `R_S ← downdate(R_S, x_drop)`; if that fails the remaining rows became dependent (`BREAKDOWN`) | O(n_F² + (n_F−p)·k + k²) |
-| `free_var(i)` | box constraint released (proportioning) | Append at position n_F: `Rᵀu = H[F,i]`, `v = √(H_ii − uᵀu)`, new `X` row `x = (A[W_A,i] − Xᵀu)/v`, then `R_S ← update(R_S, x)` | O(n_F² + n_F k + k²) |
+| `fix_var(i)` | box constraint becomes active (step) | Delete column `p = pos[i]` of `U` (the columns to its right shift left in **all** rows). Dyadic rotations on rows `p…n_F−1` of `W` restore the form of `U` and transform `X` with them. The dropped last row `x_drop` of `X`, with its weight `g`, gives the downdate `R_S ← downdate(R_S, g, x_drop)`; if that fails the remaining rows became dependent (`BREAKDOWN`) | O(n_F² + (n_F−p)·k + k²) |
+| `free_var(i)` | box constraint released (proportioning) | Append at position n_F: `y = U⁻ᵀH[F,i]`, weight `g = H_ii − yᵀD⁻¹y`, new column `D⁻¹y` of `U`, new `X` row `x = (A[W_A,i] − Xᵀy)/g`, then `R_S ← update(R_S, g, x)` | O(n_F² + n_F k + k²) |
 | `add_row(j)` | affine constraint becomes active (step) | `z = R⁻ᵀ A[j,F]` becomes a new column of `X`; `R_S` is bordered: `R_Sᵀt = Xᵀz`, `ρ² = zᵀz − tᵀt`. If `ρ² ≤ θ²·zᵀz` the row is **dependent** (threshold `θ²` in §7.5): the factor stays unchanged and the caller marks it `DEPENDENT` | O(n_F² + n_F k + k²) |
-| `remove_row(j)` | affine constraint released | Delete column `q` of `X` and of `R_S`; Givens restore `R_S` | O(n_F k + k²) |
-| `reset(ws)` | start, refactorization | In-place Cholesky of `H[F,F] + ρI` into `R`, then the active rows are added one by one in index order (`X = R⁻ᵀĀᵀ`, `R_S` bordered), which also finds dependent rows | O(n_F³/3 + n_F² k + n_F k² ) |
+| `remove_row(j)` | affine constraint released | Delete column `q` of `X` and of `R_S`; dyadic rotations restore `R_S` | O(n_F k + k²) |
+| `reset(ws)` | start, refactorization | In-place `UᵀDU` of `H[F,F] + ρI` into `W`, then the active rows are added one by one in index order (`X = R⁻ᵀĀᵀ`, `R_S` bordered), which also finds dependent rows | O(n_F³/3 + n_F² k + n_F k² ) |
 
 **Identity metric (LP mode, Phase I).** With `H = 0`, the factor runs with
 `R ≡ I` (not stored): `X = Āᵀ`, `fix_var` just drops row `p` of `X`,
@@ -202,11 +216,10 @@ there is no option for it.
 
 | Kernel | Used by |
 |---|---|
-| `trsv_upper(M, n, b)` / `trsv_upper_t(M, n, b)` – in place; `M` is `R` (a block of `W`) or `R_S` | `solve`, `free_var`, `add_row`, `R_S` solves |
-| `delete_col_triu(M, p, n)` – delete a column of an upper-triangular block, shifting columns left | `fix_var` (R), `remove_row` (R_S) |
-| `givens_sweep(M, p, rend, ncols, X, xc0, xc1)` – rotate rows `r, r+1` for `r = p…rend−1` to remove the sub-diagonal and apply the same rotation to a second block | `fix_var` (R and X together), `remove_row` (R_S) |
-| `chol_update(RS, K, v)` / `chol_downdate(RS, K, x, c, s, tol²) → int` (LINPACK `dchud`/`dchdd` scheme, breakdown flag) | `free_var`, `fix_var` |
-| `chol_inplace(H, perm, nF, ρ, W) → int` | `reset` |
+| `trsv_unit(M, n, b)` / `trsv_unit_t(M, n, b)` / `ldl_solve(M, n, b)` – in place; `M` is `U` (a block of `W`) or `R_S` | `solve`, `free_var`, `add_row`, `R_S` solves |
+| `dyadic_delete(M, p, n, X, xc0, xc1) → g` – delete column `p` and restore the form by dyadic rotations of rows `r, r+1`, applying them to a second block; returns the weight of the dropped row | `fix_var` (U and X together), `remove_row` (R_S) |
+| `ldl_update(RS, K, v, g)` / `ldl_downdate(RS, K, x, g, q, σ, tol²) → int` (dyadic rotations; method C2 of Gill, Golub, Murray and Saunders, the dyadic form of LINPACK `dchdd`, breakdown flag) | `free_var`, `fix_var` |
+| `ldl_inplace(H, perm, nF, ρ, W) → int` | `reset` |
 | `gemv_xt` / `gemv_x` – `Xᵀw` and `Xλ` on the `X` block of `W` | `solve`, `add_row`, `free_var` |
 | `dependent_tol2(RS, K, τ, eps)`, `machine_eps(a)` – dependence threshold, machine epsilon | `add_row`, `fix_var` |
 
@@ -693,14 +706,14 @@ All arrays are views, all sizes are passed in, and nothing is allocated.
 
 | Kernel | Effect |
 |---|---|
-| `trsv_upper(M, n, b)` | `b ← M⁻¹ b` (dot form, along rows) |
-| `trsv_upper_t(M, n, b)` | `b ← M⁻ᵀ b` (axpy form: after `b_i` is final, subtract `M[i, i+1:]·b_i` from the rest, so it also streams along rows) |
+| `trsv_unit(M, n, b)` | `b ← U⁻¹ b` (dot form, along rows; unit diagonal, `D` not read) |
+| `trsv_unit_t(M, n, b)` | `b ← U⁻ᵀ b` (axpy form: after `b_i` is final, subtract `M[i, i+1:]·b_i` from the rest, so it also streams along rows) |
+| `ldl_solve(M, n, b)` | `b ← (UᵀDU)⁻¹ b` |
 | `gemv_xt(W, nF, K, w, out)` / `gemv_x(W, nF, K, lam, out)` | `out = Xᵀw` / `out = Xλ` |
-| `chol_inplace(H, perm, nF, ρ, W) → int` | `R ← chol(H[F,F] + ρI)`; returns `0` or the failing pivot + 1 |
-| `delete_col_triu(M, p, n)` | delete column `p` of the upper-triangular `M[:n,:n]` in **all** rows |
-| `givens_sweep(M, p, rend, ncols, X, xc0, xc1)` | zero the sub-diagonal `(r+1, r)` for `r = p…rend−1`, rotating `X[:, xc0:xc1]` along |
-| `chol_update(RS, K, v)` | rank-one update (destroys `v`) |
-| `chol_downdate(RS, K, x, c, s, tol²) → int` | rank-one downdate; returns `1` and leaves `RS` unchanged if `1 − ‖RS⁻ᵀx‖² ≤ tol²` |
+| `ldl_inplace(H, perm, nF, ρ, W) → int` | `U, D ← H[F,F] + ρI = UᵀDU`; returns `0` or the failing pivot + 1 |
+| `dyadic_delete(M, p, n, X, xc0, xc1) → g` | delete column `p` of `M[:n,:n]` in **all** rows and restore the form by dyadic rotations, rotating `X[:, xc0:xc1]` along; returns the weight of the dropped row |
+| `ldl_update(RS, K, v, g)` | rank-one update `+ g vvᵀ` (destroys `v`) |
+| `ldl_downdate(RS, K, x, g, q, σ, tol²) → int` | rank-one downdate `− g xxᵀ`; returns `1` and leaves `RS` unchanged if `1 − g xᵀS⁻¹x ≤ tol²` |
 
 ### 7.4 Face operations – contracts
 
@@ -708,7 +721,7 @@ Functions in `face.py`. `H` is passed first (a `0 × 0` array selects the identi
 metric), then `A`, then the workspace `w`. Return codes: `OK = 0`,
 `DEPENDENT = 1`, `BREAKDOWN = 2`, `INVALID = 3` (the request does not match the
 factor state, or κ is free with the `H` metric). A `BREAKDOWN` makes the engine
-call `reset`; if `reset` fails as well (the Cholesky of `H[F,F] + ρI` breaks, which can
+call `reset`; if `reset` fails as well (the `UᵀDU` of `H[F,F] + ρI` breaks, which can
 only happen through rounding), the run ends with `NUMERICAL_ERROR`.
 
 The four update operations change the factor only. The working set `ws` is the
@@ -726,7 +739,7 @@ it, and they write `DEPENDENT` into it. The engine updates `ws` itself.
 | `transition(H, A, w, ρ, τ) → code` | `ws` and the factor's own face | the factor for the face in `ws` |
 
 Functions that read `H` also take the scalar `ρ` and use `H + ρI`: it
-adds `ρ` to the diagonal in `chol_inplace` and to `H_ii` in `free_var`, so no
+adds `ρ` to the diagonal in `ldl_inplace` and to `H_ii` in `free_var`, so no
 shifted copy of `H` exists. `H.shape[0] == 0` selects the identity metric: `R ≡ I` is not stored and
 the `R`-related steps are skipped. This is the only metric switch.
 
@@ -1428,6 +1441,15 @@ re-choose the factor rows in the canonical order. Cheaper rebuilds belong to M11
 (b) `A_j d` as one contiguous pass over the row (`dv[:n']`) instead of the gather over
 the free positions: no measurable speed-up (geomean within 1 %), and the changed rounding
 loses QSCFXM1.
+(c) A feasible start by one projection (the NPPro paper's eq. 7, 2026-12-09): the rows
+`x₀` violates are held at the bound they miss and `x₀` moves to the nearest point that meets
+them (identity metric, one factor of the active rows and `face.restore`); the Phase I LP runs
+only if that point is not feasible. It removes most Phase I runs (MPC 33 → 19, free-for-all
+15 → 2), but the total iterations stay exactly the same (MPC 453, free-for-all 227): the rows
+the projection holds at their bounds are released again in the main run, which moves cheap
+identity-metric iterations into expensive ones. Maros–Mészáros loses three problems (60 →
+57). The paper applies it only when all constraints are linearly independent, which holds for
+no MPC problem (every variable is boxed).
 
 ### M10 – Optional extensions
 
@@ -1579,12 +1601,11 @@ Every division in `_core` is safe by an invariant, checked where the invariant i
 
 | divisor | invariant | established by |
 |---|---|---|
-| diagonals of `R`, `R_S` | > 0 | pivot tests of `chol_inplace`, `free_var`, `_add_row(s)`, `chol_downdate`; Givens and `chol_update` keep them positive (`hypot` of a positive entry) |
-| Givens `h = hypot(a, b)` | skipped if 0 | `givens_sweep` |
+| weights `D`, `D_S` (diagonals of `W`, `R_S`) | > 0 | pivot tests of `ldl_inplace`, `free_var`, `_add_rows`; dyadic rotations keep them positive (`h_i = g_i a² + g_j` with `g_j > 0`, `h_j = g_i g_j / h_i`) |
+| `ldl_downdate` `σ_k`, `σ_{k+1}` | > 0 | sums of positive terms from `α²/g > 0`, the singularity test before them |
 | scaling `D`, `E`, `c` | powers of two in `[2⁻⁴⁰, 2⁴⁰]` (`SCALE_LIMITS`) and `[2⁻²⁰, 2²⁰]` (`COST_LIMITS`) | `scaling._pow2` (argument > 0: zero norms keep factor 1) |
 | ratio-test slopes `dv_k` (`d_i`, `A_j d`) | ≠ 0 (`|A_j d|` above the noise level) | `rules.directions`, `rules.ratio_test` |
 | tolerances in `Solver._refine` | > 0 | `Options.__post_init__` |
-| `chol_downdate` scale `α + |s_i|` | α > 0 | the singularity test before it |
 | `gamma(k, eps)` | `k·eps < 1` | holds for k < 4.5e15 (float64), 8.4e6 (float32): any dense problem that fits in memory |
 
 Python-side divisions (presolve, certificates, KKT residuals) guard with `max(·, 1)`,
@@ -1668,7 +1689,7 @@ sparse mode). A reference face `F₀` is factored once, `K₀ = LDLᵀ`; later f
 from it by `s` changes (variables fixed or freed, rows added or removed), which border
 `K₀` with `s` rows and columns, and the bordered system is solved with `K₀`'s factor
 and a dense `s × s` Schur complement `C`. `C` is kept as a Cholesky-type factor and
-updated by the dense kernels that exist today (`chol_update`, `chol_downdate`, `givens_sweep`, `trsv`).
+updated by the dense kernels that exist today (`ldl_update`, `ldl_downdate`, `dyadic_delete`, `ldl_solve`).
 When `s` reaches a limit (fill of `C` against a refactorization of `K₀`, the same
 cost model as `refactor_every`) the reference face is moved and `K₀` refactored.
 

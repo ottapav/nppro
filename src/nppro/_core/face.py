@@ -1,15 +1,21 @@
-"""The face factor ``W = [R | X]`` with ``R_S`` and its operations (ROADMAP §4, §7.4).
+"""The dyadic face factor ``W = [U | X]`` with ``R_S`` and its operations (ROADMAP §4, §7.4).
 
 The face is described by the free variables ``F`` (``perm[:nF]``) and the
 independent active affine rows (``rows[:K]``). With ``H̄ = H[F,F] + ρI`` and
-``Ā = A[rows, F]`` the factor stores
+``Ā = A[rows, F]`` the factor is square-root free (``UᵀDU``, the NPPro paper's
+appendix A; :mod:`nppro._core.kernels`) and stores
 
-* ``R``  (``nF × nF`` upper triangular), ``RᵀR = H̄``,
-* ``X``  (``nF × K``), ``RᵀX = Āᵀ`` (``X = R⁻ᵀĀᵀ``), sharing its rows with ``R``,
-* ``RS`` (``K × K`` upper triangular), ``RSᵀRS = XᵀX = Ā H̄⁻¹ Āᵀ``.
+* ``U, D`` (``nF × nF``, unit upper triangular, ``D`` on its diagonal), ``UᵀDU = H̄``,
+* ``X``  (``nF × K``), ``UᵀD X = Āᵀ`` (``X = D⁻¹U⁻ᵀĀᵀ``, the paper's eq. 17b), sharing its
+  rows with ``U``,
+* ``RS`` (``K × K``, the dyadic factor ``U_S, D_S``), ``U_SᵀD_SU_S = XᵀDX = Ā H̄⁻¹ Āᵀ``.
 
-When ``H`` has no rows (shape ``(0, 0)``) the metric is the identity: ``R ≡ I``
-is not stored, ``X = Āᵀ``, and all steps that involve ``R`` are skipped.
+The rows of ``[U | X]`` with their weights form a dyadic sum; every update is a sequence of
+dyadic rotations that keeps it, so ``UᵀDU = H̄`` and ``UᵀD X = Āᵀ`` hold through all
+updates. The Cholesky factors of the same matrices are ``D^½U``, ``D^½X`` and ``D_S^½U_S``.
+
+When ``H`` has no rows (shape ``(0, 0)``) the metric is the identity: ``U ≡ I``, ``D ≡ I``
+are not stored, ``X = Āᵀ``, and all steps that involve ``U`` are skipped.
 
 The working set ``w.ws`` is the single source of truth about which constraints are
 active and at which bound (``LOWER``, ``UPPER``, ``FIXED``; ``FREE`` = inactive); it is
@@ -113,7 +119,7 @@ def prove(H: FloatArray, A: FloatArray, w: Workspace, noise: float) -> int:
     floor ``16·eps·κ``: on an ill-conditioned face that means the pivot cannot be told from
     0, not that it is 0. The direction tells: if ``A_j = Σ c_q A_q`` over the factor rows,
     then ``A_j d = Σ c_q (A_q d)``, the error of ``d`` on the factor rows carried over. ``c``
-    is the least-squares solution ``R_S⁻¹R_S⁻ᵀXᵀR⁻ᵀa_j`` (exact for a dependent row), and a
+    is the least-squares solution ``(XᵀDX)⁻¹XᵀU⁻ᵀa_j`` (exact for a dependent row), and a
     motion ``A_j d − Σ c_q A_q d`` beyond the noise of both products (``noise`` times the
     sizes of their terms, ``noise_level``) is the row's own: it is not in the span. Such a
     row becomes ``DEP_PROVEN`` and joins the factor under the rounding test of its pivot
@@ -155,10 +161,9 @@ def prove(H: FloatArray, A: FloatArray, w: Workspace, noise: float) -> int:
         for r in range(nF):
             z[r] = A[j, w.perm[r]]
         if hm:
-            k.trsv_upper_t(w.W, nF, z)
+            k.trsv_unit_t(w.W, nF, z)
         k.gemv_xt(w.W, nF, kk, z, c)
-        k.trsv_upper_t(w.RS, kk, c)
-        k.trsv_upper(w.RS, kk, c)
+        k.ldl_solve(w.RS, kk, c)
         carried = 0.0
         size = sa
         for q in range(kk):
@@ -177,7 +182,7 @@ P_FIX, P_FREE, P_ADD, P_REMOVE, P_RETEST = map(plain_int, range(15, 20))  # see 
 # rows that became active (pivoted), the DEPENDENT rows (pivoted).
 ROWS_KEPT, ROWS_NEW, ROWS_DEPENDENT = map(plain_int, range(3))
 NO_COUNT = plain_int(0)  # the count argument of the classes other than ROWS_KEPT
-NO_COLS = plain_int(0)  # empty column range of givens_sweep (int64: see engine.P_*)
+NO_COLS = plain_int(0)  # empty column range of dyadic_delete (int64: see engine.P_*)
 
 
 @jit
@@ -210,12 +215,14 @@ def _add_rows(
     conditioning; every path (``transition``, ``reset``) inserts the classes in this order,
     so an updated factor and a rebuilt one choose the same rows.
     For a candidate order, the result is that of inserting the rows one at a time: the same
-    vectors ``z = R⁻ᵀ āᵀ`` and ``t = R_S⁻ᵀ Xᵀ z``, the same
-    pivot ``‖z‖² − ‖t‖²`` against the same threshold ``dependent_tol2·‖z‖²``. A block of rows
-    is organized as level-3 work: one pass over ``R`` solves for all its ``z``, one pass
-    over ``X`` forms all its ``t``, and the rank tests are the pivots of a Cholesky
-    factorization of the block's Schur complement ``ZᵀZ − TᵀT`` in which a rejected
-    column (a dependent row) is skipped. ``Z``, ``T`` and the Schur complement live in
+    vectors ``y = U⁻ᵀ āᵀ`` (the new column of ``X`` is ``D⁻¹y``) and ``s = U_S⁻ᵀ Xᵀ y`` (the
+    new column of ``U_S`` is ``D_S⁻¹s``), the same pivot ``‖z‖² − ‖t‖² = yᵀD⁻¹y − sᵀD_S⁻¹s``
+    against the same threshold ``dependent_tol2·‖z‖²``; the pivot is the weight of the new
+    row of ``R_S`` (no square root). A block of rows is organized as level-3 work: one pass
+    over ``U`` solves for all its ``y``, one pass over ``X`` forms all its ``s``, and the rank
+    tests are the pivots of a pivoted ``LDLᵀ`` factorization of the block's Schur complement
+    ``YᵀD⁻¹Y − SᵀD_S⁻¹S`` in which a rejected column (a dependent row) is skipped. ``Y``,
+    ``S`` and the Schur complement live in
     the contiguous buffers ``zb``, ``tb``, ``sb`` (columns of ``W`` are a page apart: the
     block's rows would cost a TLB miss each); accepted columns are then written into the
     factor, rejected ones marked ``DEPENDENT``;
@@ -257,18 +264,15 @@ def _add_rows(
         zb = w.zb
         tb = w.tb
         sb = w.sb
-        # Z = R⁻ᵀ Āᵀ for the block, in the contiguous buffer zb (one forward substitution
-        # for all columns; R is read once per block)
+        # Y = U⁻ᵀ Āᵀ for the block, in the contiguous buffer zb (one forward substitution
+        # for all columns; U is read once per block)
         for r in range(nF):
             pr = w.perm[r]
             for c in range(b):
                 zb[r, c] = A[w.rows[K0 + c], pr]
         if hm:
             for i in range(nF):
-                inv = 1.0 / W[i, i]
                 zi = zb[i]
-                for c in range(b):
-                    zi[c] *= inv
                 rowi = W[i]
                 for r in range(i + 1, nF):
                     rir = rowi[r]
@@ -276,7 +280,7 @@ def _add_rows(
                         zr = zb[r]
                         for c in range(b):
                             zr[c] -= rir * zi[c]
-        # T = R_S⁻ᵀ Xᵀ Z in tb (X is read once per block)
+        # S = U_S⁻ᵀ Xᵀ Y in tb (X is read once per block; Xᵀ Y = XᵀD z)
         for q in range(K0):
             for c in range(b):
                 tb[q, c] = 0.0
@@ -289,40 +293,39 @@ def _add_rows(
                     for c in range(b):
                         tq[c] += x * zr[c]
         for q in range(K0):
-            inv = 1.0 / RS[q, q]
-            for c in range(b):
-                tb[q, c] *= inv
             for q2 in range(q + 1, K0):
                 v = RS[q, q2]
                 if v != 0.0:
                     for c in range(b):
                         tb[q2, c] -= v * tb[q, c]
-        # Schur complement S = ZᵀZ − TᵀT of the block (upper triangle) and ‖z‖², each sum
-        # in the order of the column-wise formula
+        # Schur complement YᵀD⁻¹Y − SᵀD_S⁻¹S of the block (upper triangle) and
+        # ‖z‖² = yᵀD⁻¹y, each sum in the order of the column-wise formula
         for c in range(b):
             for c2 in range(c, b):
                 sb[c, c2] = 0.0
         for r in range(nF):
+            dinv = 1.0 / W[r, r] if hm else 1.0
             for c in range(b):
-                zc = zb[r, c]
+                zc = zb[r, c] * dinv
                 if zc != 0.0:
                     for c2 in range(c, b):
                         sb[c, c2] += zc * zb[r, c2]
         for c in range(b):
             w.u[c] = sb[c, c]  # ‖z_c‖²
         for q in range(K0):
+            dinv = 1.0 / RS[q, q]
             for c in range(b):
-                tc = tb[q, c]
+                tc = tb[q, c] * dinv
                 if tc != 0.0:
                     for c2 in range(c, b):
                         sb[c, c2] -= tc * tb[q, c2]
-        # Pivoted Cholesky of S (rank-revealing): each step takes, among the columns left,
+        # Pivoted LDLᵀ of the block (rank-revealing): each step takes, among the columns left,
         # the one with the largest relative pivot S_cc/‖z_c‖², and tests it as a single insertion
         # does (per row: a blocked row has the lower evidenced floor). Which rows of a
         # nearly dependent set join the factor is decided by conditioning, not by their
         # index (as QR with column pivoting). v[c] = order of acceptance + 1, 0: dependent;
         # v[c] = -1: still a candidate. sb is symmetric, upper triangle stored: S[i, j] is
-        # sb[min(i, j), max(i, j)].
+        # sb[min(i, j), max(i, j)]. dmax, dmin: extreme weights of R_S (κ² = dmax/dmin).
         dmax = 0.0
         dmin = 0.0
         if K0 > 0:
@@ -351,16 +354,15 @@ def _add_rows(
             if kk == 0:
                 dep2 = t2
             elif w.dep[w.rows[K0 + c]] == DEP_BLOCKED:  # evidence: it blocked a step
-                dep2 = k.evidenced_tol2(dmax / dmin, eps)
+                dep2 = k.evidenced_tol2(math.sqrt(dmax / dmin), eps)
             elif w.dep[w.rows[K0 + c]] == DEP_PROVEN:  # proof: the direction moves it (prove)
                 dep2 = eps
             else:
-                dep2 = k.dependent_tol2_from_kappa(dmax / dmin, tau, eps)
+                dep2 = k.dependent_tol2_from_kappa(math.sqrt(dmax / dmin), tau, eps)
             if not (piv > dep2 * w.u[c]):
                 w.v[c] = 0.0  # dependent; a column with a lower floor may still pass
                 continue
-            d = math.sqrt(piv)
-            sb[c, c] = d
+            d = piv  # the weight of the new row of R_S
             if kk == 0:
                 dmax = d
                 dmin = d
@@ -372,16 +374,17 @@ def _add_rows(
             accepted += 1
             w.v[c] = float(accepted)
             inv = 1.0 / d
-            for x in range(b):
+            for x in range(b):  # eliminate: S_xy −= S_cx S_cy / d (row c still unscaled)
                 if w.v[x] < 0.0:
-                    sb[min(c, x), max(c, x)] = sb[min(c, x), max(c, x)] * inv
-            for x in range(b):
-                if w.v[x] < 0.0:
-                    lx = sb[min(c, x), max(c, x)]
-                    if lx != 0.0:
+                    sx = sb[min(c, x), max(c, x)]
+                    if sx != 0.0:
+                        lx = sx * inv
                         for y in range(x, b):
                             if w.v[y] < 0.0:
                                 sb[x, y] -= lx * sb[min(c, y), max(c, y)]
+            for x in range(b):  # row c becomes the row of U_S: l_cx = S_cx / d
+                if w.v[x] < 0.0:
+                    sb[min(c, x), max(c, x)] = sb[min(c, x), max(c, x)] * inv
         # write the accepted columns into the factor at positions K0, K0+1, ... in the order
         # of acceptance (the candidate rows are read from tmp: rows[K0:] is overwritten)
         for c in range(b):
@@ -393,9 +396,9 @@ def _add_rows(
                     c = x
             row = int(w.tmp[c])
             for r in range(nF):
-                W[r, n1 + K0 + a] = zb[r, c]
+                W[r, n1 + K0 + a] = zb[r, c] / W[r, r] if hm else zb[r, c]
             for q in range(K0):
-                RS[q, K0 + a] = tb[q, c]
+                RS[q, K0 + a] = tb[q, c] / RS[q, q]
             for x in range(b):
                 o = w.v[x]
                 if o >= 1.0 and o < float(a + 1):
@@ -460,8 +463,7 @@ def remove_row(H: FloatArray, w: Workspace, j: int) -> int:
     for r in range(nF):
         for qq in range(q, kk - 1):
             W[r, c0 + qq] = W[r, c0 + qq + 1]
-    k.delete_col_triu(w.RS, q, kk)
-    k.givens_sweep(w.RS, q, kk - 1, kk - 1, w.RS, NO_COLS, NO_COLS)
+    k.dyadic_delete(w.RS, q, kk, w.RS, NO_COLS, NO_COLS)
     w.rpos[j] = -1
     _left(w, j)
     for qq in range(q, kk - 1):
@@ -478,7 +480,7 @@ def remove_rows(w: Workspace) -> int:
     """Release every factor row whose working-set code is no longer active, in one pass.
 
     The result is that of :func:`remove_row` for each such row in decreasing factor
-    position: ``R_S`` gets the same column deletions and Givens sweeps in the same order,
+    position: ``R_S`` gets the same column deletions and dyadic rotations in the same order,
     and ``X`` loses the same columns. The columns of ``X`` are compacted in one pass over
     ``W`` instead of one shift per removed row. Returns the number of removed rows.
     """
@@ -495,8 +497,7 @@ def remove_rows(w: Workspace) -> int:
             keep[q] = 1.0
             continue
         keep[q] = 0.0
-        k.delete_col_triu(w.RS, q, kk)
-        k.givens_sweep(w.RS, q, kk - 1, kk - 1, w.RS, NO_COLS, NO_COLS)
+        k.dyadic_delete(w.RS, q, kk, w.RS, NO_COLS, NO_COLS)
         kk -= 1
         removed += 1
         _count(w)
@@ -526,6 +527,8 @@ def remove_rows(w: Workspace) -> int:
 def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
     """Variable ``i`` becomes active (leaves the free set).
 
+    Its column leaves ``U`` (dyadic rotations, :func:`kernels.dyadic_delete`); the row of
+    ``X`` left over with its weight ``g`` leaves the Schur complement (``ldl_downdate``).
     Returns ``OK``, ``BREAKDOWN`` (the remaining active rows became dependent: the
     caller must :func:`reset`) or ``INVALID``.
     """
@@ -539,11 +542,11 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
         return INVALID
     t = w.t
     if hm:
-        k.delete_col_triu(W, p, nF)
-        k.givens_sweep(W, p, nF - 1, nF - 1, W, c0, c0 + kk)
+        g = k.dyadic_delete(W, p, nF, W, c0, c0 + kk)
         for q in range(kk):
             t[q] = W[nF - 1, c0 + q]
     else:
+        g = 1.0
         for q in range(kk):
             t[q] = W[p, c0 + q]
         for r in range(p, nF - 1):
@@ -558,8 +561,8 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
     _count(w)
     if (
         kk > 0
-        and k.chol_downdate(
-            w.RS, kk, t, w.u, w.v, k.dependent_tol2(w.RS, kk, tau, k.machine_eps(W))
+        and k.ldl_downdate(
+            w.RS, kk, t, g, w.u, w.v, k.dependent_tol2(w.RS, kk, tau, k.machine_eps(W))
         )
         != 0
     ):
@@ -571,6 +574,8 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
 def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> int:
     """Variable ``i`` is released: append it to the free set (position ``nF``).
 
+    The new row of ``[U | X]`` has weight ``g``, the pivot of ``H̄`` bordered by the new
+    column; its ``X`` part adds ``g xxᵀ`` to the Schur complement (``ldl_update``).
     Returns ``OK``, ``BREAKDOWN`` (the new pivot is not positive; the factor is
     unchanged) or ``INVALID``.
     """
@@ -582,25 +587,25 @@ def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> 
     if i < 0 or i >= w.pos.shape[0] or w.pos[i] >= 0 or nF >= c0 or (hm and i >= H.shape[0]):
         return INVALID
     t = w.t
+    g = 1.0
     if hm:
-        u = w.tmp
+        u = w.tmp  # U⁻ᵀ h = D u (u the new column of U)
         for r in range(nF):
             u[r] = H[w.perm[r], i]
-        k.trsv_upper_t(W, nF, u)
+        k.trsv_unit_t(W, nF, u)
         d0 = H[i, i] + rho
         uu = 0.0
         for r in range(nF):
-            uu += u[r] * u[r]
-        v2 = d0 - uu
-        if not (d0 > 0.0 and v2 > k.machine_eps(W) * d0):
+            uu += u[r] * u[r] / W[r, r]
+        g = d0 - uu
+        if not (d0 > 0.0 and g > k.machine_eps(W) * d0):
             return BREAKDOWN
-        v = math.sqrt(v2)
+        k.gemv_xt(W, nF, kk, u, t)  # XᵀD u
         for r in range(nF):
-            W[r, nF] = u[r]
-        W[nF, nF] = v
-        k.gemv_xt(W, nF, kk, u, t)
+            W[r, nF] = u[r] / W[r, r]
+        W[nF, nF] = g
         for q in range(kk):
-            xq = (A[w.rows[q], i] - t[q]) / v
+            xq = (A[w.rows[q], i] - t[q]) / g
             W[nF, c0 + q] = xq
             t[q] = xq
     else:
@@ -612,7 +617,7 @@ def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> 
     w.pos[i] = nF
     w.cnt[NF] = nF + 1
     if kk > 0:
-        k.chol_update(w.RS, kk, t)
+        k.ldl_update(w.RS, kk, t, g)
     _count(w)
     return OK
 
@@ -640,7 +645,7 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
         w.pos[i] = -1
     for j in range(w.rpos.shape[0]):
         w.rpos[j] = -1
-    nF = np.int64(0)  # not a literal: chol_inplace below compiles once
+    nF = np.int64(0)  # not a literal: ldl_inplace below compiles once
     for i in range(n1):
         if w.ws[i] == FREE:
             if hm and i >= H.shape[0]:
@@ -652,7 +657,7 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
             nF += 1
     w.cnt[NF] = nF
     w.cnt[K] = 0
-    if hm and k.chol_inplace(H, w.perm, nF, rho, w.W) != 0:  # type: ignore[arg-type]
+    if hm and k.ldl_inplace(H, w.perm, nF, rho, w.W) != 0:  # type: ignore[arg-type]
         return BREAKDOWN
     big = A.shape[0] + 1
     _add_rows(A, w, tau, hm, ROWS_KEPT, big, kept)
@@ -738,15 +743,15 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     ``−g_F − Āᵀλ``; ``d`` itself in the identity metric) and ``w.lam`` (the
     multipliers of the active rows).
 
-    With ``ŵ = R⁻ᵀ(−g_F)``: ``λ = (XᵀX)⁻¹Xᵀŵ``, ``d̃ = ŵ − Xλ``, one more projection
-    of ``d̃`` onto the null space of ``Xᵀ`` ("twice is enough": the projection goes
-    through the normal equations, so ``Xᵀd̃`` keeps an error of ``eps·κ`` that an LP step
-    of unbounded length would turn into drift; ``λ`` takes the same correction), and
-    ``d = R⁻¹d̃``. The work is organized as three passes over the rows of ``W = [R | X]``,
-    which at the sizes of interest does not fit in the cache: forward substitution
-    with ``Xᵀŵ`` accumulated alongside, ``d̃`` with ``Xᵀd̃`` alongside, and back
-    substitution with the correction ``X t`` inside. Each entry is computed with the
-    same operations in the same order as by the separate kernels.
+    With ``y = U⁻ᵀ(−g_F)``: ``λ = (XᵀDX)⁻¹Xᵀy``, ``d̃ = D⁻¹y − Xλ``, one more projection
+    of ``d̃`` onto the ``D``-orthogonal complement of ``X`` (``t = (XᵀDX)⁻¹XᵀDd̃``; "twice
+    is enough": the projection goes through the normal equations, so ``XᵀDd̃`` keeps an
+    error of ``eps·κ`` that an LP step of unbounded length would turn into drift; ``λ``
+    takes the same correction), and ``d = U⁻¹(d̃ − Xt)``. In the Cholesky form
+    (``R = D^½U``) these are the same ``λ`` and ``d``. The work is organized as three passes
+    over the rows of ``W = [U | X]``, which at the sizes of interest does not fit in the
+    cache: forward substitution with ``Xᵀy`` accumulated alongside, ``d̃`` with ``XᵀDd̃``
+    alongside, and back substitution with the correction ``X t`` inside.
     """
     hm = H.shape[0] > 0
     W = w.W
@@ -762,25 +767,23 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
         ww[r] = -g[w.perm[r]]
     for q in range(kk):
         lam[q] = 0.0
-    # pass 1: ŵ = R⁻ᵀ(−g_F) (row axpy form) and Xᵀŵ
+    # pass 1: y = U⁻ᵀ(−g_F) (row axpy form), Xᵀy, and ww ← D⁻¹y
     for i in range(nF):
+        wi = ww[i]
         if hm:
-            wi = ww[i] / W[i, i]
-            ww[i] = wi
             rowi = W[i, i + 1 : nF]
             tail = ww[i + 1 : nF]
             for j in range(tail.shape[0]):
                 tail[j] -= rowi[j] * wi
-        else:
-            wi = ww[i]
         xi = W[i, c0 : c0 + kk]
         lk = lam[:kk]
         for q in range(xi.shape[0]):
             lk[q] += xi[q] * wi
+        if hm:
+            ww[i] = wi / W[i, i]
     if kk > 0:
-        k.trsv_upper_t(w.RS, kk, lam)
-        k.trsv_upper(w.RS, kk, lam)
-        # pass 2: d̃ = ŵ − Xλ and Xᵀd̃
+        k.ldl_solve(w.RS, kk, lam)
+        # pass 2: d̃ = D⁻¹y − Xλ and XᵀDd̃
         for q in range(kk):
             t[q] = 0.0
         i = 0
@@ -807,6 +810,11 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
             d[i + 1] = d1
             d[i + 2] = d2
             d[i + 3] = d3
+            if hm:
+                d0 *= W[i, i]
+                d1 *= W[i + 1, i + 1]
+                d2 *= W[i + 2, i + 2]
+                d3 *= W[i + 3, i + 3]
             for q in range(kk):
                 tq = t[q] + x0[q] * d0
                 tq += x1[q] * d1
@@ -820,16 +828,17 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
                 s += xi[q] * lam[q]
             di = ww[i2] - s
             d[i2] = di
+            if hm:
+                di *= W[i2, i2]
             for q in range(kk):
                 t[q] += xi[q] * di
-        k.trsv_upper_t(w.RS, kk, t)
-        k.trsv_upper(w.RS, kk, t)
+        k.ldl_solve(w.RS, kk, t)
         for q in range(kk):
             lam[q] += t[q]
     else:
         for i in range(nF):
             d[i] = ww[i]
-    # pass 3: d = R⁻¹(d̃ − X t) (back substitution, row dot form)
+    # pass 3: d = U⁻¹(d̃ − X t) (back substitution, row dot form, unit diagonal)
     for i in range(nF - 1, -1, -1):
         s = d[i]
         if kk > 0:
@@ -841,7 +850,6 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
         if hm:
             for j in range(i + 1, nF):
                 s -= W[i, j] * d[j]
-            s /= W[i, i]
         d[i] = s
     if hm:
         hd = w.hd
@@ -863,7 +871,7 @@ def restore(H: FloatArray, A: FloatArray, w: Workspace) -> bool:
 
     Rows activated within the Harris tolerance, and the rounding of long steps,
     leave ``Ā x`` off the bounds ``b̄``. The correction ``δ`` of least ``H̄``-norm with
-    ``Ā δ = b̄ − Ā x`` is ``δ = H̄⁻¹Āᵀ(Ā H̄⁻¹Āᵀ)⁻¹(b̄ − Ā x) = R⁻¹ X (R_SᵀR_S)⁻¹(b̄ − Ā x)``,
+    ``Ā δ = b̄ − Ā x`` is ``δ = H̄⁻¹Āᵀ(Ā H̄⁻¹Āᵀ)⁻¹(b̄ − Ā x) = U⁻¹ X (U_SᵀD_SU_S)⁻¹(b̄ − Ā x)``,
     one solve with the factor. Free variables are clipped into their box
     afterwards (the correction is of the size of the tolerance). ``w.y`` is not
     updated: the caller recomputes it. Returns ``False``, and leaves ``x`` alone,
@@ -891,12 +899,11 @@ def restore(H: FloatArray, A: FloatArray, w: Workspace) -> bool:
             off = True
     if not off:
         return False
-    k.trsv_upper_t(w.RS, kk, t)
-    k.trsv_upper(w.RS, kk, t)
+    k.ldl_solve(w.RS, kk, t)
     v = w.w
     k.gemv_x(w.W, nF, kk, t, v)
     if H.shape[0] > 0:
-        k.trsv_upper(w.W, nF, v)
+        k.trsv_unit(w.W, nF, v)
     for r in range(nF):
         i = w.perm[r]
         xi = w.x[i] + v[r]
@@ -928,13 +935,14 @@ def noise_level(H: FloatArray, w: Workspace) -> float:
     """Relative size of the rounding noise in ``A d`` for a direction from :func:`solve`.
 
     ``16·eps·max(1, κ_R², κ_S²)``, where ``κ_R`` and ``κ_S`` are the diagonal
-    ratios of ``R`` and ``R_S`` (lower bounds of their condition numbers). The
+    ratios of ``D^½U`` and ``D_S^½U_S`` (lower bounds of their condition numbers; the
+    ratio of the weights ``D`` is ``κ²``). The
     direction is ``H̄⁻¹`` applied to the gradient, and ``Ā d = 0`` is enforced
     through the Schur complement, whose conditioning is that of ``R_S``
     squared. Rows whose ``|A_j d|`` is below this fraction of the size of its
     terms do not move (ROADMAP §7.5).
     """
-    kr = k.diag_ratio(w.W, w.cnt[NF]) if H.shape[0] > 0 else 1.0
-    ks = k.diag_ratio(w.RS, w.cnt[K])
-    c = max(1.0, kr * kr, ks * ks)
+    kr2 = k.diag_ratio(w.W, w.cnt[NF]) if H.shape[0] > 0 else 1.0
+    ks2 = k.diag_ratio(w.RS, w.cnt[K])
+    c = max(1.0, kr2, ks2)
     return 16.0 * k.machine_eps(w.W) * c

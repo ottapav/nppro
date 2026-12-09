@@ -5,6 +5,19 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed
+- The face factor is dyadic (square-root free, `UᵀDU`, the weights on the diagonal) and is
+  kept up to date by dyadic rotations (V. Peterka's dyadic reduction, the NPPro paper's
+  appendix A) instead of a Cholesky factor and Givens rotations; the Schur factor's downdate
+  computes its weights from sums of positive terms. Measured on maintained face factors: the
+  same or smaller reconstruction and solve errors at every condition number up to 1e14, up
+  to half in float32 (`experiments/dyadic`).
+
+### Added
+- `benchmarks/oscillating_masses.py`: the closed-loop MPC benchmark of the NPPro paper
+  (oscillating masses, horizons 5 to 50, warm start through `Solver.update`), with maximum
+  and mean iterations and solve time against the solvers available through qpsolvers.
+
 ## [0.1.1] - 2026-12-08
 
 ### Fixed
