@@ -1441,6 +1441,14 @@ re-choose the factor rows in the canonical order. Cheaper rebuilds belong to M11
 (b) `A_j d` as one contiguous pass over the row (`dv[:n']`) instead of the gather over
 the free positions: no measurable speed-up (geomean within 1 %), and the changed rounding
 loses QSCFXM1.
+*Open: worst case of warm starts (closed-loop benchmark, 2026-12-09).* In
+`benchmarks/oscillating_masses.py` warm starts lower the mean iterations by 25–45 % but the
+largest number of iterations of a warm-started step exceeds that of a cold start in 7 of 20
+configurations (horizon 20, q = 1e3: 113 against 63; horizon 50: 216 against 122). For
+embedded use the worst case sets the time budget: the old working set can be far from the new
+one after a large disturbance, and every one of its wrong constraints is released by
+proportioning on the way.
+
 (c) A feasible start by one projection (the NPPro paper's eq. 7, 2026-12-09): the rows
 `x₀` violates are held at the bound they miss and `x₀` moves to the nearest point that meets
 them (identity metric, one factor of the active rows and `face.restore`); the Phase I LP runs

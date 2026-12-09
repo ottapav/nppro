@@ -239,6 +239,15 @@ judged by the benchmark's own absolute primal, dual and gap measures (0.1.1):
 On the MPC set the geometric mean time of a solve, setup included, is about 1 ms. The
 unsolved problems and the open work are listed in the [roadmap](ROADMAP.md).
 
+**Closed loop.** `benchmarks/oscillating_masses.py` runs the paper's oscillating-masses MPC
+(horizons 5 to 50, up to 450 variables and 300 rows, 1000 steps each) and warm-starts every
+step through `Solver.update`. Warm-started NPPro has the lowest mean solve time from horizon 10
+upward: at horizon 50, 6.3 ms against 17 ms for OSQP (at its looser default tolerance), 30 ms
+for quadprog and 44 ms for DAQP, all through qpsolvers. No solver failed, and the exact
+solvers agree on the objective to 1e-13 (`benchmarks/results/oscillating_masses_20261209.*`).
+Warm starts lower the mean iteration count by 25–45 %, but on some steps they need more
+iterations than a cold start would. That worst case is open work in the roadmap.
+
 The test suite checks every `OPTIMAL` result against an independent KKT oracle and every
 certificate with `certificate_residuals`. It also checks the factor updates operation by
 operation against a dense reference factor, generates random problems and operation
