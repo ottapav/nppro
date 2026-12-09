@@ -33,6 +33,8 @@ active rows come straight from the face solve.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from nppro._core import certificate, cycle, face, invariants, kernels, rules
@@ -65,6 +67,9 @@ INTERRUPTED: int = 6
 TIME_CHECK: int = 16  # iterations between two reads of the clock (when a deadline is set)
 CYCLE_START: int = 32  # iterations of a run before the cycle detector starts looking
 
+# Experimental (branch undone-release): hold proportioning after a release that the next
+# zero-length step takes back. Read at compile time; off by default.
+HOLD: bool = os.environ.get("NPPRO_HOLD", "0") == "1"
 N_STALL: int = 20  # zero-length steps before the single-release (Bland) rule
 N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up (stagnation)
 N_PERTURB: int = 3  # bound perturbations per run (a new one at each stall)
@@ -190,6 +195,13 @@ def iterate(
     g_exact = True
     at_min = False  # x is the minimizer on the current face: no solve needed
     last_zero = False  # the previous step was blocked at length zero
+    # Proportioning releases several constraints at once, before the face is minimized. When
+    # the next step is blocked at length zero by one of them, the face direction takes the
+    # release straight back: the release was premature. Proportioning then waits until the
+    # face is minimized (a full step, or a release at the minimizer), which is the release
+    # rule of the classical method and needs no new parameter.
+    released = False  # a proportioning release, and no step of positive length since
+    hold = False  # proportioning suspended until the face is minimized
     restored = False  # the active rows were put back onto their bounds since the last step
     restores = 0
     same_face = 0  # full Newton steps without a change of the working set
@@ -215,8 +227,15 @@ def iterate(
         # A cycle needs many iterations: short runs (most solves of small problems) are not
         # observed, which keeps the detector off the fast path. The arguments are numpy
         # scalars: a Python constant would compile a literal-typed copy.
-        if w.cnt[ITER] >= CYCLE_START and cycle.observe(
-            w, cycle.state_key(w.cnt[STALL], np.int64(perturbations), np.bool_(perturbed))
+        if (
+            w.cnt[ITER] >= CYCLE_START
+            and not released
+            and cycle.observe(
+                w,
+                cycle.state_key(
+                    w.cnt[STALL], np.int64(perturbations), np.bool_(perturbed), np.bool_(hold)
+                ),
+            )
         ):
             if TRACE:
                 print("  engine: the working set and the iterate repeat: cycling")
@@ -296,7 +315,8 @@ def iterate(
 
         if TRACE:
             print(w.cnt[ITER], "nF", w.cnt[NF], "K", w.cnt[K], "phi", phi, "bx", beta_x,
-                  "ba", beta_a, "thr", thresh, "phi_ok", phi_ok, "kappa", w.x[n1 - 1])  # fmt: skip
+                  "ba", beta_a, "thr", thresh, "phi_ok", phi_ok, "kappa", w.x[n1 - 1],
+                  "stall", w.cnt[STALL], "hold", hold)  # fmt: skip
         if phi_ok and beta_x <= thresh and beta_a <= thresh:
             if perturbed:  # optimal on the perturbed bounds: back to the true ones, continue
                 t0 = timer_start()
@@ -344,7 +364,7 @@ def iterate(
         # cycle (QBRANDY: period 686 iterations).
         moved = not last_zero
         stalled = w.cnt[STALL] >= N_STALL
-        proportion = not lp and not stalled and moved
+        proportion = not lp and not stalled and moved and not (HOLD and hold)
         release_x = beta_x > thresh and (phi_ok or (proportion and gamma_x * phi < beta_x))
         release_a = beta_a > thresh and (phi_ok or (proportion and gamma_y * phi < beta_a))
         if release_x or release_a:
@@ -354,11 +374,20 @@ def iterate(
             t0 = timer_start()
             if lp or stalled:
                 rules.release_one(w, thresh, stalled)
+                released = False
             else:
+                w.rel[:] = 0
                 if release_x:
                     rules.release(w, VARS, n1, thresh)
                 if release_a:
                     rules.release(w, n1, n1 + m, thresh)
+                released = not phi_ok  # a release at the minimizer is not proportioning
+                hold = False
+                if TRACE:
+                    print("  released", "proportioning" if released else "minimizer")
+                    for k in range(n1 + m):
+                        if w.rel[k] != 0:
+                            print("   ", k)
             timer_stop(w, P_RELEASE, t0)
             at_min = False
             last_zero = False
@@ -394,16 +423,25 @@ def iterate(
         g_exact = lp
         restored = False
         w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
+        if step > 0.0:
+            released = False
         if blocked:
             same_face = 0
             t0 = timer_start()
-            rules.activate(H, w, rho, arg, tol_primal, bland)
+            nact = rules.activate(H, w, rho, arg, tol_primal, bland)
+            if TRACE:
+                print("  activated", nact)
             timer_stop(w, P_ACTIVATE, t0)
             last_zero = step == 0.0
+            if released and last_zero and arg >= 0 and w.rel[arg] != 0:
+                hold = True  # the step undoes the proportioning release
+                if TRACE:
+                    print("  hold")
             at_min = False
         else:
             last_zero = False
             at_min = True
+            hold = False  # the face is minimized
             same_face += 1
             if same_face > N_SAME_FACE:
                 # Newton steps on an unchanged face that do not end the run: the face solve

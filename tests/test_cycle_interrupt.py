@@ -72,13 +72,14 @@ def test_one_return_to_the_snapshot_is_not_enough() -> None:
 
 def test_state_key_separates_the_engine_states() -> None:
     keys = {
-        cycle.state_key(s, p, f)
+        cycle.state_key(s, p, f, h)
         for s in (0, 1, 19, 20, 500)
         for p in (0, 1, 3)
         for f in (False, True)
+        for h in (False, True)
     }
-    assert len(keys) == 5 * 3 * 2  # stall counts 64 and above are one state
-    assert cycle.state_key(500, 0, False) == cycle.state_key(64, 0, False)
+    assert len(keys) == 5 * 3 * 2 * 2  # stall counts 64 and above are one state
+    assert cycle.state_key(500, 0, False, True) == cycle.state_key(64, 0, False, True)
 
 
 def test_cycling_status_and_message() -> None:

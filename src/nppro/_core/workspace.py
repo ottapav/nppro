@@ -86,7 +86,7 @@ def _counts(n: int, m: int) -> tuple[int, int, int]:
     n1, p = sizes(n, m)
     floats = m * n1 + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 10 * n1 + 3 * m + 4 * p + n
     floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
-    return floats, 2 * n1 + 2 * p + m, 2 * n1 + 3 * m
+    return floats, 2 * n1 + 2 * p + m, 3 * n1 + 4 * m
 
 
 class Params(NamedTuple):
@@ -158,6 +158,7 @@ class Workspace(NamedTuple):
     ws: NDArray[np.int8]  # (n'+m) working set
     snap_x: FloatArray  # (n',) iterate at the cycle-detection snapshot
     snap_ws: NDArray[np.int8]  # (n'+m) working set at the snapshot
+    rel: NDArray[np.int8]  # (n'+m) 1: released by the last proportioning release (engine)
     cnt: NDArray[np.int64]  # counters, see the index constants (int64: one compiled signature)
     prof: FloatArray  # (2·N_PARTS,) float64: time and calls of the engine parts (NPPRO_PROFILE)
     # outputs
@@ -218,7 +219,7 @@ class Workspace(NamedTuple):
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
             zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
             perm=perm, pos=pos, rows=rows, rpos=rpos, order=order,
-            dep=i8(m), ws=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
+            dep=i8(m), ws=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m), rel=i8(n1 + m),
             cnt=cnt, prof=prof,
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
             fbuf=fbuf, ibuf=ibuf, bbuf=bbuf,

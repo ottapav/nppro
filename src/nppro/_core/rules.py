@@ -180,12 +180,14 @@ def chopped_residual(w: Workspace, k0: int, k1: int) -> float:
 def release(w: Workspace, k0: int, k1: int, tol: float) -> int:
     """Release the constraints ``k0 ≤ k < k1`` whose multiplier is wrong by more than ``tol``.
 
-    Returns the number of released constraints.
+    Each released constraint is marked in ``w.rel`` (the caller clears it), so the engine
+    can tell when a step takes one of them straight back. Returns the number released.
     """
     count = 0
     for k in range(k0, k1):
         if _wrong_sign(w.ws[k], w.mu[k]) > tol:
             set_code(w, k, TO_FREE)
+            w.rel[k] = 1
             count += 1
     return count
 

@@ -13,7 +13,12 @@ for a cycle.
 
 The compared state is the iterate ``x`` (including the slot ``κ``), the working set, and the
 discrete state that steers the engine: the stall count (capped where the Bland rule takes over),
-the number of bound perturbations and whether the bounds are perturbed (:func:`state_key`).
+the number of bound perturbations, whether the bounds are perturbed and whether proportioning
+is held (:func:`state_key`). Iterations between a proportioning release and the next step of
+positive length are not observed: there the engine also reads the marks ``w.rel`` of the
+release, which the compared state does not hold. The observed iterations still form a
+deterministic sequence (each release sets its marks afresh), so a cycle of the run is a cycle
+of that sequence.
 """
 
 from __future__ import annotations
@@ -35,10 +40,13 @@ KEY_STALL_CAP: int = 64  # stall counts above this are one state (the engine sat
 
 
 @jit
-def state_key(stall: int, perturbations: int | np.int64, perturbed: bool | np.bool_) -> int:
+def state_key(
+    stall: int, perturbations: int | np.int64, perturbed: bool | np.bool_, hold: bool | np.bool_
+) -> int:
     """Encode the discrete state of the engine in one integer."""
     s = stall if stall < KEY_STALL_CAP else KEY_STALL_CAP
-    return int((s * 16 + perturbations) * 2 + (1 if perturbed else 0))
+    key = (s * 16 + perturbations) * 2 + (1 if perturbed else 0)
+    return int(key * 2 + (1 if hold else 0))
 
 
 @jit
