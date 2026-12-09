@@ -30,8 +30,7 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Documentation that contradicted the code: a `tol_primal` looser than the default has no
   effect (it was said to loosen the acceptance checks); `max_iter` is a budget per run (Phase
   I, a restart and each refinement solve get it anew), not per solve; `prox_rho` is relative
-  to the largest entry of the scaled `H`; `solve_qp` accepts a semidefinite `H`; `updates`
-  and `refactorizations` count the last run, like `iterations`.
+  to the largest entry of the scaled `H`; `solve_qp` accepts a semidefinite `H`.
 
 ### Changed
 - The face factor is dyadic (square-root free, `UᵀDU`, the weights on the diagonal) and is
