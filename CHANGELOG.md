@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- Project icon in `docs/assets/`: a 5-edge polytope with level sets of the objective closing in
+  on the active vertex. SVG and PNG, light and dark versions, and a 1280×640 social preview.
+  The README shows it, switching to the dark version in GitHub's dark mode.
+
 ## [0.1.2] - 2026-12-09
 
 ### Changed (code review, no change of results)

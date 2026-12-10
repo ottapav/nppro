@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 9.56 80 80" width="512" height="512" role="img" aria-label="nppro">
+  <title>nppro</title>
+  <!-- feasible set: a 5-edge polytope -->
+  <polygon points="50,17 84.24,41.88 71.16,82.12 28.84,82.12 15.76,41.88" fill="#1C1C1C"/>
+  <!-- level sets of the quadratic objective, closing in on the active vertex -->
+  <path d="M28.84 82.12 L64.84 82.12 A36 36 0 0 0 17.72 47.88 Z" fill="#FFFFFF"/>
+  <path d="M28.84 82.12 L52.84 82.12 A24 24 0 0 0 21.42 59.30 Z" fill="#1C1C1C"/>
+  <path d="M28.84 82.12 L40.84 82.12 A12 12 0 0 0 25.13 70.71 Z" fill="#FFFFFF"/>
+</svg>
