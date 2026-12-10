@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro-icon-dark-256.png">
+  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro-icon-256.png" alt="NPPro logo" width="120" align="right">
+</picture>
+
 # NPPro
 
 [![CI](https://github.com/ottapav/nppro/actions/workflows/ci.yml/badge.svg)](https://github.com/ottapav/nppro/actions/workflows/ci.yml)
