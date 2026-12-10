@@ -370,7 +370,10 @@ def iterate(
         else:
             step = 1.0 if alpha > 1.0 else alpha
         if TRACE:
-            print("  step", step, "alpha", alpha, "blocking", arg, "stall", w.cnt[STALL])
+            print("  step", step, "alpha", alpha, "blocking", arg, "stall", w.cnt[STALL],
+                  "code", w.ws[arg] if arg >= 0 else -9,
+                  "dep", w.dep[arg - n1] if arg >= n1 else -1, "perturbed", perturbed,
+                  "dv", w.dv[arg] if arg >= 0 else 0.0)  # fmt: skip
         t0 = timer_start()
         blocked = lp or alpha <= 1.0
         # Every step that does not lower the objective counts as a stall, blocked or not

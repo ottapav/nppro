@@ -38,7 +38,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from nppro._core import kernels as k
-from nppro._core._jit import jit, plain_int
+from nppro._core._jit import TRACE, jit, plain_int
 from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro._core.workspace import (
     DEP_BLOCKED,
@@ -169,7 +169,11 @@ def prove(H: FloatArray, A: FloatArray, w: Workspace, noise: float) -> int:
         for q in range(kk):
             carried += c[q] * e[q]
             size += abs(c[q]) * ea[q]
+        if TRACE:
+            print("  prove row", j, "s", s, "own", s - carried, "noise", noise * size, "sa", sa)
         if abs(s - carried) > noise * size:
+            if TRACE:
+                print("  FACE", j, "F", w.perm[:nF], "R", w.rows[:kk])
             w.dep[j] = DEP_PROVEN
             proven += 1
     return proven
@@ -341,6 +345,9 @@ def _add_rows(
                 dep2 = eps
             else:
                 dep2 = k.dependent_tol2_from_kappa(math.sqrt(dmax / dmin), tau, eps)
+            if TRACE:
+                print("  pivot row", w.rows[K0 + c], "kind", kind, "dep", w.dep[w.rows[K0 + c]],
+                      "rel", piv / w.u[c], "floor", dep2, "ok", piv > dep2 * w.u[c])  # fmt: skip
             if not (piv > dep2 * w.u[c]):
                 w.v[c] = 0.0  # dependent; a column with a lower floor may still pass
                 continue

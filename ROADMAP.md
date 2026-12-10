@@ -1519,6 +1519,22 @@ per solve; `Result.restart_iterations` exposes the work of discarded attempts.
    QSCFXM1, QSCSD1, QFORPLAN, QCAPRI, CVXQP3_S. Build families that reproduce them at
    n ≤ 30: degenerate near-LP vertices (semidefinite ``H`` of low rank, dependent tight rows,
    ties), and trace them to the event that starts the failure.
+   **Done (2026-12-10, `experiments/failure_modes`, branch `failure-modes`).** All 11
+   restarts of the Maros–Mészáros set and the three failures come from the rank decision on
+   the active rows: five inconsistent tests, made in the face metric ``H̄⁻¹`` where the
+   proximal ``ρ`` shrinks row separations by up to ``cond(H̄) ≈ ‖H‖/ρ`` (1e6 in the first
+   attempt). (B) The κ² floor rejects independent rows (QSCFXM1: pivot 3e-6 against 5.6e-6);
+   each blocks a zero-length step, is accepted on that evidence, is re-coded ``DEP_NONE`` and
+   rejected again at the next rebuild — the cycles. The rounding floor for every row, as a
+   check: restarts 11 → 3. (A) A row independent in Euclidean terms (sin 1.6e-6, QFORPLAN)
+   has an exact metric pivot below ``eps`` (6.8e-17) while the direction moves it: ``prove``
+   and ``_add_rows`` disagree for ever. (C) A dependent row drifts past its bound with the
+   step. Families with near-parallel active rows (``a_i + δu``) reproduce all three at
+   30 × 40: LP and positive definite ``H`` break at δ = 1e-5, semidefinite ``H`` at 1e-3–1e-4,
+   and the failure rate falls with ``ρ`` on the same problems. Fix options in the README:
+   one rank decision per row and face, kept; a terminal outcome for a row that moves but
+   cannot be inserted (raise ``ρ`` for the pass); rank decided on ``Ā`` (orthogonal factor of
+   the active rows) instead of in ``H̄⁻¹``.
 2. *Release rule with a merit (warm-start worst case).* Block releases while they reduce the
    number of wrongly signed constraints; after a block release is undone, single releases
    until the face is minimized — the safeguard of block principal pivoting for LCPs (Júdice
