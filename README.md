@@ -235,13 +235,10 @@ solve()      every call       map data → start pass (certificates, forcing row
 ## Reliability and benchmarks
 
 Results on the dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpbenchmark),
-judged by the benchmark's own absolute primal, dual and gap measures (0.1.1):
+written by CI:
 
-| Test set | Problems | Solved at 1e-6 | Solved at 1e-9 |
-|---|---|---|---|
-| Maros–Mészáros (dense subset) | 62 | 60 | 32 |
-| MPC | 64 | 64 | 60 |
-| Free-for-all (dense) | 22 | 21 | 16 |
+<!-- benchmarks:start -->
+<!-- benchmarks:end -->
 
 On the MPC set the geometric mean time of a solve, setup included, is about 1 ms. The
 unsolved problems and the open work are listed in the [roadmap](ROADMAP.md).
@@ -259,9 +256,9 @@ The test suite checks every `OPTIMAL` result against an independent KKT oracle a
 certificate with `certificate_residuals`. It also checks the factor updates operation by
 operation against a dense reference factor, generates random problems and operation
 sequences with Hypothesis, and covers float32 as well as float64. CI runs the suite on
-Linux, macOS and Windows for Python 3.12 to 3.15, with `ruff` and `mypy --strict`. A
-benchmark job fails the build if fewer than 58 Maros–Mészáros, 64 MPC or 21 free-for-all
-problems are solved.
+Linux, macOS and Windows for Python 3.12 to 3.15, with `ruff` and `mypy --strict`. The
+test sets above are regression tests: every problem in `benchmarks/results/baseline.json`
+must stay solved at its level, and the table is rewritten when the solved sets change.
 
 ## Using the solver
 
