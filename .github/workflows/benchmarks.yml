@@ -1,0 +1,90 @@
+name: Benchmarks
+
+# The dense qpbenchmark test sets as regression tests (benchmarks/report.py).
+# Each set is solved at two accuracy levels, with absolute tolerances equal to the level, and
+# judged by the benchmark's own measures. A problem solved in benchmarks/results/baseline.json
+# that is not solved now fails the job.
+# On main (push, weekly, manual): when the solved sets changed, the baseline is ratcheted
+# and the results table in README.md and the time plot of the Maros-Meszaros set at 1e-9
+# (benchmarks/plot.py) are rewritten, in one commit by github-actions.
+# Pull requests: the check only.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 4 * * 1"  # weekly: new numpy/numba releases
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  testsets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write  # the results commit on main
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+      - name: Install
+        run: |
+          uv sync --python 3.15 --group dev
+          uv pip install qpbenchmark matplotlib
+      - name: Fetch the test sets
+        run: |
+          for set in maros_meszaros_qpbenchmark mpc_qpbenchmark free_for_all_qpbenchmark; do
+            git clone --depth 1 "https://github.com/qpsolvers/$set" "/tmp/$set"
+          done
+      - name: Solve
+        run: |
+          mkdir -p results
+          for spec in maros_meszaros_dense:maros_meszaros_qpbenchmark mpc:mpc_qpbenchmark \
+                      free_for_all_dense:free_for_all_qpbenchmark; do
+            set_name=${spec%%:*}
+            repo=${spec##*:}
+            for level in 1e-6 1e-9; do
+              echo "::group::$set_name at $level"
+              uv run python benchmarks/testsets.py "$set_name" "/tmp/$repo" \
+                --tol "$level" --timeout 60 --out "results/${set_name}_${level}.json"
+              echo "::endgroup::"
+            done
+          done
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testsets
+          path: results/
+      - name: Check against the baseline
+        if: github.ref != 'refs/heads/main'
+        run: uv run python benchmarks/report.py results --summary "$GITHUB_STEP_SUMMARY"
+      - name: Check, and record the results
+        if: github.ref == 'refs/heads/main'
+        run: |
+          uv run python benchmarks/report.py results --update --summary "$GITHUB_STEP_SUMMARY" \
+            --commit "$GITHUB_SHA"
+          if git diff --quiet -- README.md benchmarks/results/baseline.json; then
+            echo "Solved sets unchanged: nothing to commit"
+            exit 0
+          fi
+          # the time plot follows the table: timings differ on every run, solved sets do not
+          uv run python benchmarks/plot.py results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md benchmarks/results/baseline.json docs/assets/maros_meszaros_time*.svg
+          git commit -m "Benchmarks: update the results table [skip ci]" \
+            -m "Measured at $GITHUB_SHA by the Benchmarks workflow."
+          for attempt in 1 2 3; do  # main may have moved during the run
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 10
+          done
+          exit 1

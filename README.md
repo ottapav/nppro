@@ -235,13 +235,25 @@ solve()      every call       map data → start pass (certificates, forcing row
 ## Reliability and benchmarks
 
 Results on the dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpbenchmark),
-judged by the benchmark's own absolute primal, dual and gap measures (0.1.1):
+written by CI:
 
-| Test set | Problems | Solved at 1e-6 | Solved at 1e-9 |
-|---|---|---|---|
-| Maros–Mészáros (dense subset) | 62 | 60 | 32 |
-| MPC | 64 | 64 | 60 |
-| Free-for-all (dense) | 22 | 21 | 16 |
+<!-- benchmarks:start -->
+| Test set | Problems | Solved at 1e-6 | Solved at 1e-9 | Unsolved at 1e-6 |
+|---|---|---|---|---|
+| Maros–Mészáros (dense subset) | 62 | 60 | 47 | QCAPRI, QFORPLAN |
+| MPC | 64 | 64 | 64 | – |
+| Free-for-all (dense) | 22 | 21 | 20 | ICULS1 |
+
+Measured on 2026-12-11 (nppro 0.1.2): each set is solved twice, with
+`tol_primal = tol_dual` equal to the level and `tol_rel = 0`, and judged by the
+benchmark's absolute primal, dual and gap measures. A problem solved once must
+stay solved: CI fails on a regression (`benchmarks/report.py`).
+<!-- benchmarks:end -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/maros_meszaros_time-dark.svg">
+  <img src="docs/assets/maros_meszaros_time.svg" alt="Setup and solve time of every Maros–Mészáros problem at absolute tolerance 1e-9, against problem size">
+</picture>
 
 On the MPC set the geometric mean time of a solve, setup included, is about 1 ms. The
 unsolved problems and the open work are listed in the [roadmap](ROADMAP.md).
@@ -259,9 +271,10 @@ The test suite checks every `OPTIMAL` result against an independent KKT oracle a
 certificate with `certificate_residuals`. It also checks the factor updates operation by
 operation against a dense reference factor, generates random problems and operation
 sequences with Hypothesis, and covers float32 as well as float64. CI runs the suite on
-Linux, macOS and Windows for Python 3.12 to 3.15, with `ruff` and `mypy --strict`. A
-benchmark job fails the build if fewer than 58 Maros–Mészáros, 64 MPC or 21 free-for-all
-problems are solved.
+Linux, macOS and Windows for Python 3.12 to 3.15, with `ruff` and `mypy --strict`. The
+test sets above are regression tests: every problem in `benchmarks/results/baseline.json`
+must stay solved at its level, unless the miss is within the rounding error of the
+benchmark's own measures, and the table is rewritten when the solved sets change.
 
 ## Using the solver
 
