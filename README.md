@@ -258,7 +258,8 @@ operation against a dense reference factor, generates random problems and operat
 sequences with Hypothesis, and covers float32 as well as float64. CI runs the suite on
 Linux, macOS and Windows for Python 3.12 to 3.15, with `ruff` and `mypy --strict`. The
 test sets above are regression tests: every problem in `benchmarks/results/baseline.json`
-must stay solved at its level, and the table is rewritten when the solved sets change.
+must stay solved at its level, unless the miss is within the rounding error of the
+benchmark's own measures, and the table is rewritten when the solved sets change.
 
 ## Using the solver
 

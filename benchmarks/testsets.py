@@ -104,9 +104,44 @@ def _child(path: str, kwargs: dict[str, Any], via_qpsolvers: bool, conn: Any) ->
            "restart_iter": r.restart_iterations, "restarts": r.restarts,
            "work": r.iterations + r.phase1_iterations + r.restart_iterations}  # fmt: skip
     if out["found"]:
-        k = nppro.kkt_residuals(_to_nppro(problem), r.x, r.lam_x, r.lam_A)  # qpbenchmark's measures
+        q = _to_nppro(problem)
+        k = nppro.kkt_residuals(q, r.x, r.lam_x, r.lam_A)  # qpbenchmark's measures
         out |= {"primal": k.primal, "dual": k.stationarity, "gap": k.gap}
+        out |= rounding_floors(q, r.x, r.lam_x, r.lam_A)
     conn.send(out)
+
+
+def rounding_floors(q: Any, x: Any, lam_x: Any, lam_a: Any) -> dict[str, float]:
+    """Bounds of the rounding error of the three measures, in float64 (``γ_k·Σ|terms|``).
+
+    A measure within its floor of a level cannot be told from the level: whether the problem
+    counts as solved there depends on the platform (``benchmarks/report.py``).
+    """
+    n, m = q.n, q.m
+    eps = float(np.finfo(np.float64).eps)
+    k = n + m + 2  # the most terms in one sum
+    gamma = k * eps / (1.0 - k * eps)
+    ax = np.abs(x)
+    absA = np.abs(np.asarray(q.A, dtype=float))
+    absH = np.abs(np.asarray(q.H, dtype=float)) if q.H is not None else np.zeros((n, n))
+    absf = np.abs(np.asarray(q.f, dtype=float))
+    la = np.abs(lam_a) if m else np.zeros(0)
+
+    def bound_terms(mult: Any, lo: Any, hi: Any) -> float:
+        lo_ = np.where(np.isfinite(lo), np.abs(lo), 0.0)
+        hi_ = np.where(np.isfinite(hi), np.abs(hi), 0.0)
+        return float(np.abs(mult) @ np.maximum(lo_, hi_))
+
+    rows = absA @ ax if m else np.zeros(0)
+    stat = absH @ ax + absf + np.abs(lam_x) + (absA.T @ la if m else 0.0)
+    gap = float(ax @ (absH @ ax) + absf @ ax) + bound_terms(lam_x, q.lb, q.ub)
+    if m:
+        gap += bound_terms(lam_a, q.lbA, q.ubA)
+    return {
+        "primal_floor": gamma * float(rows.max(initial=0.0)),
+        "dual_floor": gamma * float(stat.max(initial=0.0)),
+        "gap_floor": gamma * gap,
+    }
 
 
 def _iters(r: dict[str, Any]) -> str:

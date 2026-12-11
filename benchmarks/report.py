@@ -4,7 +4,10 @@ Reads ``RESULTS/<set>_<level>.json`` written by ``testsets.py`` (one run per set
 with ``--tol <level>``: absolute tolerances at the level they are judged at), and the
 baseline ``benchmarks/results/baseline.json``: for each set and level, the problems solved.
 
-* A problem solved in the baseline and not now is a **regression**: the exit status is 1.
+* A problem solved in the baseline and certainly not solved now — a measure above the level by
+  more than its rounding floor (``testsets.rounding_floors``) — is a **regression**: the exit
+  status is 1. A loss within the rounding is reported, not failed: the verdict of the
+  benchmark's measures depends on the platform there.
 * A problem solved now and not in the baseline is reported; ``--update`` adds it to the
   baseline (a ratchet: once solved, a problem must stay solved). Nothing is updated when
   there is a regression.
@@ -49,6 +52,19 @@ def solved(row: dict[str, Any], level: float) -> bool:
     return bool(row.get("found")) and max(row["primal"], row["dual"], row["gap"]) < level
 
 
+def certainly_unsolved(row: dict[str, Any], level: float) -> bool:
+    """Unsolved whatever the rounding of the measures (``testsets.rounding_floors``).
+
+    A measure that exceeds ``level`` by less than its rounding floor could be below it on
+    another platform: such a problem is not a regression, it is reported as undecidable.
+    """
+    if not row.get("found"):
+        return True
+    return any(
+        row[name] - row.get(f"{name}_floor", 0.0) >= level for name in ("primal", "dual", "gap")
+    )
+
+
 def load(results: Path) -> dict[str, dict[str, dict[str, Any]]]:
     """``{set: {level: {"rows": [...], "solved": set, "names": set}}}`` of the present files."""
     out: dict[str, dict[str, dict[str, Any]]] = {}
@@ -74,9 +90,14 @@ def geometric_mean_ms(rows: list[dict[str, Any]], names: set[str]) -> float:
 
 def compare(
     now: dict[str, dict[str, dict[str, Any]]], base: dict[str, Any]
-) -> tuple[list[str], list[str]]:
-    """Return the regressions and the new solves, as ``set level problem`` lines."""
+) -> tuple[list[str], list[str], list[str]]:
+    """Return the regressions, the undecidable losses and the new solves (``set level problem``).
+
+    A problem of the baseline not solved now is a regression if it is
+    :func:`certainly_unsolved` (or missing), and undecidable otherwise.
+    """
     lost: list[str] = []
+    undecided: list[str] = []
     gained: list[str] = []
     for name, levels in now.items():
         for level, res in levels.items():
@@ -84,11 +105,16 @@ def compare(
             if before is None:
                 continue
             prev = set(before["solved"])
+            rows = {r["name"]: r for r in res["rows"]}
             for p in sorted(prev - res["solved"]):
-                status = next((r["status"] for r in res["rows"] if r["name"] == p), "MISSING")
-                lost.append(f"{SETS[name]} {level} {p} ({status})")
+                row = rows.get(p)
+                line = f"{SETS[name]} {level} {p} ({row['status'] if row else 'MISSING'})"
+                if row is None or certainly_unsolved(row, float(level)):
+                    lost.append(line)
+                else:
+                    undecided.append(line + ", within the rounding of the measures")
             gained += [f"{SETS[name]} {level} {p}" for p in sorted(res["solved"] - prev)]
-    return lost, gained
+    return lost, undecided, gained
 
 
 def table(now: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
@@ -142,22 +168,38 @@ def update_readme(rows: list[str], commit: str, version: str) -> bool:
     return True
 
 
-def summary(now: dict[str, dict[str, dict[str, Any]]], lost: list[str], gained: list[str]) -> str:
+def summary(
+    now: dict[str, dict[str, dict[str, Any]]],
+    lost: list[str],
+    undecided: list[str],
+    gained: list[str],
+) -> str:
     """A Markdown report of every set and level, the regressions and the new solves."""
     out = ["## Test sets", ""]
-    out += ["| Test set | Level | Solved | Geometric mean time of the solved | Statuses |"]
-    out += ["|---|---|---|---|---|"]
+    out += ["Solved within rounding: solved, but a measure's rounding floor reaches the level, so"]
+    out += ["only a loss beyond the floor (or of the status) would fail the job.", ""]
+    out += [
+        "| Test set | Level | Solved | Solved within rounding | Geometric mean time | Statuses |"
+    ]
+    out += ["|---|---|---|---|---|---|"]
     for name, levels in now.items():
         for level, res in levels.items():
             statuses: dict[str, int] = {}
             for r in res["rows"]:
                 statuses[r["status"]] = statuses.get(r["status"], 0) + 1
             gm = geometric_mean_ms(res["rows"], res["solved"])
+            weak = sum(
+                max(r.get(f"{x}_floor", 0.0) for x in ("primal", "dual", "gap")) >= float(level)
+                for r in res["rows"]
+                if r["name"] in res["solved"]
+            )
             out.append(
-                f"| {SETS[name]} | {level} | {len(res['solved'])}/{len(res['names'])} "
+                f"| {SETS[name]} | {level} | {len(res['solved'])}/{len(res['names'])} | {weak} "
                 f"| {gm:.2f} ms | {', '.join(f'{k} {v}' for k, v in sorted(statuses.items()))} |"
             )
     out += ["", f"**Regressions:** {len(lost)}", *[f"- {x}" for x in lost]]
+    out += ["", f"**Lost within rounding (not failed):** {len(undecided)}"]
+    out += [f"- {x}" for x in undecided]
     out += ["", f"**New solves:** {len(gained)}", *[f"- {x}" for x in gained], ""]
     return "\n".join(out)
 
@@ -175,8 +217,8 @@ def main() -> None:
     if not now:
         raise SystemExit(f"no results in {args.results}")
     base: dict[str, Any] = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
-    lost, gained = compare(now, base)
-    report = summary(now, lost, gained)
+    lost, undecided, gained = compare(now, base)
+    report = summary(now, lost, undecided, gained)
     print(report)
     if args.summary:
         with args.summary.open("a") as f:

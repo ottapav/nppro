@@ -12,8 +12,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The qpbenchmark test sets are regression tests (`.github/workflows/benchmarks.yml`,
   `benchmarks/report.py`): each set is solved at 1e-6 and at 1e-9 with absolute tolerances
   equal to the level, and a problem solved in `benchmarks/results/baseline.json` that is not
-  solved now fails the job. On main the baseline ratchets up and CI rewrites the results table
-  in the README when the solved sets change.
+  solved now fails the job. A miss within the rounding error of the benchmark's measures
+  (`testsets.rounding_floors`: `γ_k` times the sum of the magnitudes of the terms) is reported,
+  not failed: QISRAEL's duality gap is 0 on one machine and 7.5e-9 (one ulp of its objective
+  terms) on the CI runner, against a floor of 7.2e-6. On main the baseline ratchets up and CI
+  rewrites the results table in the README when the solved sets change.
 
 ### Changed
 - The benchmark job left `ci.yml`. It gated on solved counts (58, 64, 21), which a new solve
