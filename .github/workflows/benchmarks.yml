@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_LOCKED: "1"   # uv.lock is the dependency set: fail if it is out of date, never re-resolve
+  UV_NO_SYNC: "1"  # uv run keeps the environment of the install step (the testsets group)
+
 concurrency:
   group: benchmarks-${{ github.ref }}
 
@@ -33,15 +37,18 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.15"
-      - name: Install
+      - name: Install (from uv.lock)
+        run: uv sync --python 3.15 --group testsets
+      - name: Fetch the test sets (pinned commits)
         run: |
-          uv sync --python 3.15 --group dev
-          uv pip install qpbenchmark matplotlib
-      - name: Fetch the test sets
-        run: |
-          for set in maros_meszaros_qpbenchmark mpc_qpbenchmark free_for_all_qpbenchmark; do
-            git clone --depth 1 "https://github.com/qpsolvers/$set" "/tmp/$set"
-          done
+          fetch() {  # repository, commit
+            git init -q "/tmp/$1"
+            git -C "/tmp/$1" fetch -q --depth 1 "https://github.com/qpsolvers/$1" "$2"
+            git -C "/tmp/$1" checkout -q FETCH_HEAD
+          }
+          fetch maros_meszaros_qpbenchmark afa738d9a66aca7f5ae223034c72f2e9c6866aff
+          fetch mpc_qpbenchmark 954906ac1f48b77e84a5bc314b7c2f00fb0d4ebc
+          fetch free_for_all_qpbenchmark 0ce2633b2c103d0f01f4a8c6ea08d4cca640ddfe
       - name: Solve
         run: |
           mkdir -p results

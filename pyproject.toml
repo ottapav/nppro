@@ -47,6 +47,7 @@ test = [
 ]
 bench = [{ include-group = "test" }, "osqp>=1.0"]
 lint = ["ruff>=0.12", "mypy>=1.17"]
+testsets = [{ include-group = "bench" }, "qpbenchmark>=2.7", "matplotlib>=3.10"]
 dev = [{ include-group = "bench" }, { include-group = "lint" }]
 
 [tool.hatch.version]
