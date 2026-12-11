@@ -145,7 +145,7 @@ def readme_block(rows: list[str], commit: str, version: str) -> str:
             START,
             *rows,
             "",
-            f"Measured by CI on {date}{at} (nppro {version}): each set is solved twice, with",
+            f"Measured on {date}{at} (nppro {version}): each set is solved twice, with",
             "`tol_primal = tol_dual` equal to the level and `tol_rel = 0`, and judged by the",
             "benchmark's absolute primal, dual and gap measures. A problem solved once must",
             "stay solved: CI fails on a regression (`benchmarks/report.py`).",

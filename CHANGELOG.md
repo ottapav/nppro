@@ -16,7 +16,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   (`testsets.rounding_floors`: `γ_k` times the sum of the magnitudes of the terms) is reported,
   not failed: QISRAEL's duality gap is 0 on one machine and 7.5e-9 (one ulp of its objective
   terms) on the CI runner, against a floor of 7.2e-6. On main the baseline ratchets up and CI
-  rewrites the results table in the README when the solved sets change.
+  rewrites the results table in the README, and the time plot of the Maros–Mészáros set at
+  1e-9 (`benchmarks/plot.py`), when the solved sets change.
 
 ### Changed
 - The benchmark job left `ci.yml`. It gated on solved counts (58, 64, 21), which a new solve

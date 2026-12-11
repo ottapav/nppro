@@ -238,7 +238,22 @@ Results on the dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpb
 written by CI:
 
 <!-- benchmarks:start -->
+| Test set | Problems | Solved at 1e-6 | Solved at 1e-9 | Unsolved at 1e-6 |
+|---|---|---|---|---|
+| Maros–Mészáros (dense subset) | 62 | 60 | 47 | QCAPRI, QFORPLAN |
+| MPC | 64 | 64 | 64 | – |
+| Free-for-all (dense) | 22 | 21 | 20 | ICULS1 |
+
+Measured on 2026-12-11 (nppro 0.1.2): each set is solved twice, with
+`tol_primal = tol_dual` equal to the level and `tol_rel = 0`, and judged by the
+benchmark's absolute primal, dual and gap measures. A problem solved once must
+stay solved: CI fails on a regression (`benchmarks/report.py`).
 <!-- benchmarks:end -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/maros_meszaros_time-dark.svg">
+  <img src="docs/assets/maros_meszaros_time.svg" alt="Setup and solve time of every Maros–Mészáros problem at absolute tolerance 1e-9, against problem size">
+</picture>
 
 On the MPC set the geometric mean time of a solve, setup included, is about 1 ms. The
 unsolved problems and the open work are listed in the [roadmap](ROADMAP.md).

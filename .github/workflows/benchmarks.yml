@@ -5,7 +5,8 @@ name: Benchmarks
 # judged by the benchmark's own measures. A problem solved in benchmarks/results/baseline.json
 # that is not solved now fails the job.
 # On main (push, weekly, manual): when the solved sets changed, the baseline is ratcheted
-# and the results table in README.md is rewritten, in one commit by github-actions.
+# and the results table in README.md and the time plot of the Maros-Meszaros set at 1e-9
+# (benchmarks/plot.py) are rewritten, in one commit by github-actions.
 # Pull requests: the check only.
 
 on:
@@ -37,7 +38,7 @@ jobs:
       - name: Install
         run: |
           uv sync --python 3.15 --group dev
-          uv pip install qpbenchmark
+          uv pip install qpbenchmark matplotlib
       - name: Fetch the test sets
         run: |
           for set in maros_meszaros_qpbenchmark mpc_qpbenchmark free_for_all_qpbenchmark; do
@@ -75,9 +76,11 @@ jobs:
             echo "Solved sets unchanged: nothing to commit"
             exit 0
           fi
+          # the time plot follows the table: timings differ on every run, solved sets do not
+          uv run python benchmarks/plot.py results
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md benchmarks/results/baseline.json
+          git add README.md benchmarks/results/baseline.json docs/assets/maros_meszaros_time*.svg
           git commit -m "Benchmarks: update the results table [skip ci]" \
             -m "Measured at $GITHUB_SHA by the Benchmarks workflow."
           for attempt in 1 2 3; do  # main may have moved during the run
