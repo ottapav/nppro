@@ -4,25 +4,23 @@ name: Benchmarks
 # Each set is solved at two accuracy levels, with absolute tolerances equal to the level, and
 # judged by the benchmark's own measures. A problem solved in benchmarks/results/baseline.json
 # that is not solved now fails the job.
-# On main (push, weekly, manual): when the solved sets changed, the baseline is ratcheted
-# and the results table in README.md and the time plot of the Maros-Meszaros set at 1e-9
-# (benchmarks/plot.py) are rewritten, in one commit by github-actions.
-# Pull requests: the check only.
+# Runs on a merge to main and when a release is published, not on pull requests.
+# On main: when the solved sets changed, the baseline is ratcheted and the results table and
+# the time plot of the Maros-Meszaros set at 1e-9 (benchmarks/plot.py) in the README are
+# rewritten, in one commit by github-actions. On a release: the check only (a tag cannot be
+# pushed to main).
 
 on:
   push:
     branches: [main]
-  pull_request:
-  schedule:
-    - cron: "41 4 * * 1"  # weekly: new numpy/numba releases
-  workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 concurrency:
   group: benchmarks-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   testsets:
