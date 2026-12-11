@@ -20,6 +20,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   1e-9 (`benchmarks/plot.py`), when the solved sets change.
 
 ### Changed
+- CI installs from `uv.lock` only (`UV_LOCKED`: a stale lock fails the job instead of being
+  re-resolved), so a run depends on the code and not on the day. The committed lock had
+  `requires-python >= 3.15`, so the 3.12–3.14 jobs ignored it; it now covers `>= 3.12`. The
+  benchmark tools (`qpbenchmark`, `matplotlib`) are the locked group `testsets`, and the
+  three test-set repositories are fetched at pinned commits. The weekly scheduled runs
+  (new numpy/numba releases) are gone: updating a dependency is `uv lock --upgrade` in a pull
+  request, which the matrix then tests.
 - The benchmark job left `ci.yml`. It gated on solved counts (58, 64, 21), which a new solve
   could offset against a lost one, and judged the 1e-9 column of the README on runs made at
   1e-6.

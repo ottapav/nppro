@@ -11,6 +11,9 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_LOCKED: "1"  # uv.lock is the dependency set: fail if it is out of date, never re-resolve
+
 jobs:
   build:
     runs-on: ubuntu-latest

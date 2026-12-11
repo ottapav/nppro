@@ -4,12 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: "17 4 * * 1"  # weekly: new numpy/numba releases
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  UV_LOCKED: "1"  # uv.lock is the dependency set: fail if it is out of date, never re-resolve
 
 jobs:
   test:
