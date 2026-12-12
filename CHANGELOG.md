@@ -6,6 +6,21 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Added
+- Ecosystem groundwork (`MASTER_PLAN.md` phase E0). `nppro.core` and `nppro.convex` are façade
+  packages over the existing modules (the top-level imports are unchanged and are the same
+  objects); `tests/test_architecture.py` enforces the layering on the import graph.
+- Node operations of `Solver` for a branch-and-bound layer: `set_bounds(idx, lb, ub)` (one
+  branching decision, `O(len(idx))`), `snapshot()` / `restore()` (`NodeState`: the iterate and the
+  working set, no factor), `fork()` (an independent solver sharing the scaled `H`, the scalings
+  and the presolve map), and `reserve_checkpoints()` / `checkpoint()` / `rollback()` (a copy of
+  the whole state including the factor into a preallocated slot, no allocation).
+- `Result.stats` and `Result.events`: event counts of the solve (iterations that released
+  constraints, zero-length steps, perturbations, Bland steps). They only count; the solver
+  never reads them.
+- Golden artifacts for the C++ translation (`nppro.testing.golden`, `tests/golden/problems`):
+  problems and reference results as raw little-endian arrays plus a JSON manifest.
+- `tests/test_translation_lint.py`: the numba core is checked for translation readiness (a short
+  whitelist of numpy calls, no library reductions or matrix products, no recursion).
 - Project icon in `docs/assets/`: a 5-edge polytope with level sets of the objective closing in
   on the active vertex. SVG and PNG, light and dark versions, and a 1280×640 social preview.
   The README shows it, switching to the dark version in GitHub's dark mode.

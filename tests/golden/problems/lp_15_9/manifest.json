@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "lp_15_9",
+  "nppro": "0.1.2",
+  "n": 15,
+  "m": 9,
+  "dtype": "float64",
+  "files": {
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": 1.0602121224060976,
+  "iterations": 15,
+  "phase1_iterations": 7,
+  "updates": 20,
+  "refactorizations": 2,
+  "stats": {
+    "releases": 10,
+    "zero_steps": 0,
+    "perturbations": 0,
+    "bland_steps": 0
+  }
+}

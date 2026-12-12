@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import math
 from time import perf_counter
+from typing import NamedTuple
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 
 from nppro._core import driver, engine, kernels, measure, presolve_map, scaling
 from nppro._core.workspace import (
     ATTEMPTS,
     CYCLED,
+    EV_RELEASES,
     INTERRUPT,
     ITER,
+    N_EVENTS,
     OUTER_ITER,
     PHASE1_ITER,
     RESTART_ITER,
@@ -34,7 +37,22 @@ from nppro.presolve import presolve as _presolve
 from nppro.problem import Problem
 from nppro.result import Result, Status
 
-__all__ = ["Solver", "solve_lp", "solve_qp"]
+__all__ = ["NodeState", "Solver", "solve_lp", "solve_qp"]
+
+
+class NodeState(NamedTuple):
+    """The warm-start state of a solver at one moment: ``O(n + m)`` numbers, no factor.
+
+    ``x`` is the iterate in the units of the problem. ``ws`` is the working set in the
+    unified index (variables, the Phase I slot, rows; the codes of
+    :mod:`nppro.core.workspace`). The next :meth:`Solver.solve` derives its working set from
+    ``x`` (the start pass), so ``x`` alone restores a node; ``ws`` is kept for diagnostics and
+    for the cost model of ``nppro.discrete``.
+    """
+
+    x: FloatArray
+    ws: NDArray[np.int8]
+
 
 # H is solved directly if H ⪰ PD_MARGIN·ρ·I; ρ is the proximal weight (ROADMAP §6.6).
 PD_MARGIN = 0.01
@@ -190,7 +208,9 @@ class Solver:
         self._lam_A_view: FloatArray = _readonly(self._lam_A_out)
         self._ws_view = _readonly(self._ws_out)
         self._cert_view: FloatArray = _readonly(self._cert_out)
+        self._stats_view = _readonly(w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
         self._run_params = self._params
+        self._checkpoints: list[tuple[NDArray[np.generic], ...]] = []  # reserve_checkpoints
 
     # ------------------------------------------------------------------ public
     @staticmethod
@@ -283,6 +303,143 @@ class Solver:
             self._remap()
         return self
 
+    # --------------------------------------------------------- node operations (MASTER_PLAN §4.1)
+    def set_bounds(
+        self, idx: ArrayLike, lb: ArrayLike | None = None, ub: ArrayLike | None = None
+    ) -> Solver:
+        """Change the bounds of the variables ``idx`` in place: one branching decision.
+
+        ``lb`` and ``ub`` are scalars or arrays of the length of ``idx``, in the units of the
+        problem. Cost ``O(len(idx))`` (``O(n + m)`` for a presolved problem, whose data map is
+        re-applied). The solution and factor are kept, so the next :meth:`solve` is a warm
+        start. A variable with ``lb > ub`` makes the next solve ``INFEASIBLE``.
+        """
+        n, dt = self._n, self._dtype
+        ix = np.atleast_1d(np.asarray(idx))
+        if ix.size == 0:
+            ix = ix.astype(np.intp)
+        if ix.ndim != 1 or ix.dtype.kind not in "iu":
+            raise ValueError("idx must be an integer index or a 1-d array of integer indices")
+        if ix.size and (int(ix.min()) < 0 or int(ix.max()) >= n):
+            raise ValueError(f"idx out of range for {n} variables")
+        w = self._w
+        for name, value in (("lb", lb), ("ub", ub)):
+            if value is None:
+                continue
+            arr = np.broadcast_to(np.asarray(value, dtype=dt), ix.shape)
+            if np.any(np.isnan(arr)):
+                raise ValueError(f"{name} must not contain NaN")
+            if self._pm is None:
+                (w.lb if name == "lb" else w.ub)[ix] = arr / self._D[ix]  # exact: powers of two
+            else:
+                self._data[0 if name == "lb" else 1][ix] = arr
+        if self._pm is not None and (lb is not None or ub is not None):
+            self._remap()
+        return self
+
+    def snapshot(self) -> NodeState:
+        """Return the current iterate and working set (copies; ``O(n + m)``, no factor)."""
+        w, n = self._w, self._n
+        return NodeState(w.x[:n] * self._D, w.ws.copy())
+
+    def restore(self, state: NodeState) -> Solver:
+        """Make ``state`` the starting point of the next :meth:`solve`.
+
+        The factor is not part of a node: the solve reaches the node's face from the factor
+        the solver holds now, by updates when the face is near and by a rebuild when it is
+        not (``face.transition``). Use :meth:`checkpoint` and :meth:`rollback` to also restore
+        the factor.
+        """
+        x = np.asarray(state.x, dtype=self._dtype)
+        if x.shape != (self._n,) or not np.all(np.isfinite(x)):
+            raise ValueError(f"state.x must be a finite array of shape ({self._n},)")
+        np.divide(x, self._D, out=self._w.x[: self._n])
+        return self
+
+    def fork(self) -> Solver:
+        """Return an independent solver for the same problem data, for one more worker.
+
+        The copy has its own workspace, outputs and bounds (a copy of the current data and
+        iterate) and a cold factor. It shares what is immutable: the scaled ``H``, the
+        scalings and the presolve map. The scaled ``A`` is copied, not shared, because the
+        Phase I slot writes into its last column (``start.phase1_setup``); sharing it needs
+        that column in a buffer of its own.
+        """
+        new = object.__new__(Solver)
+        new.__dict__.update(self.__dict__)
+        n, dt = self._n, self._dtype
+        w0 = self._w
+        w = Workspace.allocate(n, w0.lbA.size, dt)
+        for dst, src in ((w.f, w0.f), (w.A, w0.A), (w.lo, w0.lo), (w.hi, w0.hi), (w.x, w0.x)):
+            np.copyto(dst, src)
+        new._w = w
+        new._x_out = np.zeros(n, dtype=dt)
+        new._ws_out = np.zeros(n + self._m, dtype=np.int8)
+        new._cert_out = np.zeros(n + self._m, dtype=dt)
+        new._lam_x_out = np.zeros(n, dtype=dt)
+        new._lam_A_out = np.zeros(self._m, dtype=dt)
+        new._x_view, new._lam_x_view = _readonly(new._x_out), _readonly(new._lam_x_out)
+        new._lam_A_view, new._ws_view = _readonly(new._lam_A_out), _readonly(new._ws_out)
+        new._cert_view = _readonly(new._cert_out)
+        new._stats_view = _readonly(w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
+        new._residuals = (math.inf, math.inf, math.inf)
+        new._obj = math.inf
+        new._has_cert = False
+        new._inaccuracy = ""
+        new._counts = (0, 0, 0, 0, 0)
+        new._run_params = self._params
+        new._checkpoints = []
+        if self._pm is not None:
+            new._data = tuple(a.copy() for a in self._data)  # type: ignore[assignment]
+            new._state = presolve_map.MapState.allocate(n, w.lbA.size)
+            new._lam_x_red = np.zeros(n, dtype=dt)
+            new._lam_A_red = np.zeros(w.lbA.size, dtype=dt)
+            new._cert_red = np.zeros(n + w.lbA.size, dtype=dt)
+            new._remap()
+        return new
+
+    def reserve_checkpoints(self, slots: int) -> Solver:
+        """Allocate ``slots`` checkpoint slots now, so that :meth:`checkpoint` never allocates.
+
+        Each slot holds a copy of the solver's state buffers (the layout of
+        :class:`~nppro.core.workspace.Workspace`). Calling it again replaces the pool.
+        """
+        if slots < 0:
+            raise ValueError("slots must be non-negative")
+        self._checkpoints = [tuple(np.empty_like(a) for a in self._state_arrays())
+                             for _ in range(slots)]  # fmt: skip
+        return self
+
+    def checkpoint(self, slot: int) -> None:
+        """Copy the whole solver state (iterate, working set, factor, bounds) into ``slot``.
+
+        A copy of the workspace buffers, no update and no allocation; :meth:`rollback`
+        returns to exactly this state. See :meth:`reserve_checkpoints`.
+        """
+        buffers = self._checkpoint_slot(slot)
+        for dst, src in zip(buffers, self._state_arrays(), strict=True):
+            np.copyto(dst, src)
+
+    def rollback(self, slot: int) -> None:
+        """Restore the state saved by :meth:`checkpoint` into ``slot`` (a copy, no rebuild)."""
+        buffers = self._checkpoint_slot(slot)
+        for src, dst in zip(buffers, self._state_arrays(), strict=True):
+            np.copyto(dst, src)
+        if self._pm is not None:  # re-apply the restored original bounds (sets the outcome)
+            self._remap()
+
+    def _state_arrays(self) -> tuple[NDArray[np.generic], ...]:
+        """Return the arrays that make up the state of this solver (what a checkpoint copies)."""
+        w = self._w
+        arrays: tuple[NDArray[np.generic], ...] = (w.fbuf, w.ibuf, w.bbuf, w.cnt)
+        return arrays + (tuple(self._data) if self._pm is not None else ())
+
+    def _checkpoint_slot(self, slot: int) -> tuple[NDArray[np.generic], ...]:
+        pool = self._checkpoints
+        if not 0 <= slot < len(pool):
+            raise ValueError(f"checkpoint slot {slot} not reserved (have {len(pool)})")
+        return pool[slot]
+
     def solve(self, x0: ArrayLike | None = None) -> Result:
         """Solve from ``x0`` (default: the previous solution, the origin at first).
 
@@ -310,6 +467,7 @@ class Solver:
         w.cnt[INTERRUPT] = 0
         w.cnt[TOTAL_UPDATES] = 0
         w.cnt[TOTAL_REFACTS] = 0
+        w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS] = 0
         # small problems finish in microseconds: not worth installing a handler (1.7 µs)
         with sigint_flag(
             w.cnt, enabled=self._n + self._m >= INTERRUPTIBLE_MIN_SIZE
@@ -554,6 +712,7 @@ class Solver:
             restart_iterations=discarded,
             restarts=restarts,
             working_set=self._ws_view,
+            stats=self._stats_view,
             certificate=self._cert_view if wants_cert else None,
             primal_residual=primal,
             dual_residual=dual,

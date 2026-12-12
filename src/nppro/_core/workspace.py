@@ -67,7 +67,14 @@ RESTART_ITER: int = 15  # engine iterations (Phase I included) of attempts that 
 ATTEMPTS: int = 16  # attempts of the last solve: 1, or 2 after a restart
 TOTAL_UPDATES: int = 17  # factor updates of every engine run of the solve (engine.iterate adds)
 TOTAL_REFACTS: int = 18  # factor rebuilds of every engine run of the solve (same)
-N_COUNTERS: int = 19
+# Event counters of the whole solve (every engine run; zeroed by Solver.solve), the numbers behind
+# Result.stats (ROADMAP M12 item 3). They only count; no decision reads them.
+EV_RELEASES: int = 19  # iterations that released constraints
+EV_ZERO_STEPS: int = 20  # steps of length zero (blocked at once)
+EV_PERTURBATIONS: int = 21  # perturbations of the bounds (rules.perturb_bounds)
+EV_BLAND: int = 22  # steps taken under Bland's rule (stalled run)
+N_EVENTS: int = 4
+N_COUNTERS: int = 23
 
 ROW_BLOCK: int = 32  # rows inserted together into the factor (face._add_rows)
 

@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "name": "qp_30_20_eq",
+  "nppro": "0.1.2",
+  "n": 30,
+  "m": 20,
+  "dtype": "float64",
+  "files": {
+    "H": "H.bin",
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": -311.11348465929746,
+  "iterations": 18,
+  "phase1_iterations": 5,
+  "updates": 19,
+  "refactorizations": 4,
+  "stats": {
+    "releases": 4,
+    "zero_steps": 4,
+    "perturbations": 0,
+    "bland_steps": 0
+  }
+}

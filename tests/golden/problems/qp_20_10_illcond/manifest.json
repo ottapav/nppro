@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "name": "qp_20_10_illcond",
+  "nppro": "0.1.2",
+  "n": 20,
+  "m": 10,
+  "dtype": "float64",
+  "files": {
+    "H": "H.bin",
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": -1534351.851716032,
+  "iterations": 19,
+  "phase1_iterations": 6,
+  "updates": 25,
+  "refactorizations": 3,
+  "stats": {
+    "releases": 4,
+    "zero_steps": 2,
+    "perturbations": 0,
+    "bland_steps": 0
+  }
+}

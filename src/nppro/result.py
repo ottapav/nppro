@@ -9,7 +9,10 @@ from numpy.typing import NDArray
 
 from nppro._typing import FloatArray
 
-__all__ = ["Result", "Status"]
+__all__ = ["STAT_NAMES", "Result", "Status"]
+
+# order of Result.stats (the counters EV_* of nppro._core.workspace)
+STAT_NAMES = ("releases", "zero_steps", "perturbations", "bland_steps")
 
 
 class Status(enum.Enum):
@@ -80,6 +83,11 @@ class Result:
     working_set : ndarray of int8, shape (n + m,), or None
         Final working set: variables first, then affine rows. Codes: 0 free,
         -1 at lower bound, +1 at upper bound, 2 equality, 3 dependent row.
+    stats : ndarray of int64, shape (4,), or None
+        Event counts of the solve, over every engine run (:data:`STAT_NAMES` gives the order,
+        :attr:`events` a dict): iterations that released constraints, steps of length zero,
+        perturbations of the bounds, steps under Bland's rule. They only describe the path;
+        no decision of the solver reads them.
     certificate : ndarray of shape (n + m,), or None
         Variables first, then rows. ``INFEASIBLE``: a Farkas vector
         ``(z, y)`` with ``z + Aᵀy = 0`` and ``Σ ub·z⁺ − lb·z⁻ + … < 0``.
@@ -121,6 +129,7 @@ class Result:
     restart_iterations: int = 0
     restarts: int = 0
     working_set: NDArray[np.int8] | None = None
+    stats: NDArray[np.int64] | None = None
     certificate: FloatArray | None = None
     primal_residual: float = float("inf")
     dual_residual: float = float("inf")
@@ -140,8 +149,16 @@ class Result:
             lam_x=self.lam_x.copy(),
             lam_A=self.lam_A.copy(),
             working_set=own(self.working_set),
+            stats=own(self.stats),
             certificate=own(self.certificate),
         )
+
+    @property
+    def events(self) -> dict[str, int]:
+        """The event counts of :attr:`stats` by name (empty if not recorded)."""
+        if self.stats is None:
+            return {}
+        return {k: int(v) for k, v in zip(STAT_NAMES, self.stats, strict=True)}
 
     @property
     def ok(self) -> bool:

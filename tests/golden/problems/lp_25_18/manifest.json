@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "lp_25_18",
+  "nppro": "0.1.2",
+  "n": 25,
+  "m": 18,
+  "dtype": "float64",
+  "files": {
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": -7.33259098644496,
+  "iterations": 47,
+  "phase1_iterations": 21,
+  "updates": 66,
+  "refactorizations": 2,
+  "stats": {
+    "releases": 31,
+    "zero_steps": 0,
+    "perturbations": 0,
+    "bland_steps": 0
+  }
+}
