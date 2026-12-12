@@ -17,7 +17,8 @@
 > **Relation to `ROADMAP.md`.** That file stays the design record of today's solver (M0–M12). This
 > file sits above it. Its milestones are called `E0…E7` so they do not collide with `M0…M12`;
 > [Appendix B](#appendix-b-existing-roadmap-items-and-this-plan) maps the two. The roadmap's Rust plan
-> (§11.2, M10) is superseded by the C++ decision of this document and is to be updated accordingly.
+> (§11.2, M10) is superseded by the C++ decision of this document; `ROADMAP.md` has been aligned (header,
+> D2, D13, §7.1, M8 priorities, M10, M11, M12, §11.2, §12.3).
 
 Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/no-go gate.
 
@@ -1140,7 +1141,7 @@ facts quoted in §2.2.
 | M8 dependent rows | reliability on degenerate nodes | done as 60/62 after release; open: QFORPLAN, QSCSD1 | triage at E5 |
 | M9 after release: qpsolvers and qpbenchmark PRs | independent evidence (§2.3) | start now, parallel | |
 | M10 packed storage | embedded footprint (K15) | T4/T7 | implemented in C++ |
-| M10 / §11.2 Rust core | no warm-up, C ABI, embedded | **replaced by C++ (E6)** | update the roadmap text |
+| M10 / §11.2 Rust core | no warm-up, C ABI, embedded | **replaced by C++ (E6)** | roadmap §11.2 and M10 rewritten |
 | M11 sparse | medium sparse convex, block-sparse propagation | E3 (Python, after the dense path), translated in E6 (T2, T4) | limited ambition |
 | M12 item 1 failure-mode generators | degenerate nodes | E1 | |
 | M12 item 2 release rule with a merit | warm-start worst case (L2) | E0 | plus the hot-or-cold budget of §2.4.3, extending `minimize_with_restart` |
