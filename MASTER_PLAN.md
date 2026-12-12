@@ -216,7 +216,10 @@ reasoning, not measurements.
 
 *Checkpoint contents:* the used part of the factor (`n_F × n_F` block of `W`, the columns of `X`, the
 Schur factor `R_S`), the permutation and position vectors, `x`, `ws`, `g`, `y` and the multipliers. It
-is **not** the scaled `H` and `A`, which are shared (§4.1). The size is of the order `n²` to `2n²`
+is **not** the scaled `H` and `A`, which are shared (§4.1). *E0 prototype:* `Solver.checkpoint`
+copies the whole state buffers of the workspace (the data part included, so `rollback` also
+restores the bounds), which is correct and allocation-free but of the order `5n²` numbers; copying
+only the used part is an optimization that E1 S4 decides on. The size is of the order `n²` to `2n²`
 numbers when the face is large and much smaller deep in the tree (*to measure*; not yet derived from
 `workspace.py`).
 
@@ -408,7 +411,7 @@ Result: status, x, objective, lam_x, lam_A, working_set, certificate, iterations
 # new
 solver.fork()                       # new Solver sharing immutable data (scaled H, A, scaling, presolve
                                     # map) with its own State; one per worker thread
-solver.snapshot() -> NodeState      # x + working-set codes, O(n + m) bytes, no factor
+solver.snapshot() -> NodeState      # NodeState(x, ws): O(n + m) bytes, no factor; restore sets x
 solver.restore(node_state)          # next solve() reaches that face through face.transition
 solver.checkpoint(slot)             # hot copy of the used factor, x, ws, g, y, multipliers into a
                                     # preallocated pool slot (§2.4.1); no allocation
@@ -440,9 +443,15 @@ Design consequences:
 
 * **Split data from state.** `ProblemData` (scaled `H`, `A`, scaling, presolve map) is immutable and
   shared between forks and workers; `State` (the three buffers: `W`, `RS`, vectors) is per worker.
-  Scaled copies of `H` and `A` are about 2n² of the 5n² numbers, so each extra worker costs about
-  40 % less. In C++ the same split is a `const` data block and a caller-provided state buffer.
-* **A stored node is `(x, ws)`, not a factor.** The factor is O(n²); `(x, ws)` is O(n + m). Moving
+  *E0 finding:* `Solver.fork()` shares the scaled `H` (about one `n²`), the scalings and the
+  presolve map, but still copies the scaled `A`, because the Phase I slot writes into the last
+  column of `A` (`start.phase1_setup`; `phase1_restore` zeroes it again). Sharing `A` needs that
+  column in a buffer of its own: a `core` change, listed as the open part of E0. In C++ the same
+  split is a `const` data block and a caller-provided state buffer.
+* **A stored node is `(x, ws)`, not a factor.** The factor is O(n²); `(x, ws)` is O(n + m).
+  *E0 finding:* the start pass derives the working set from `x` (`start.box_start`, `row_start`:
+  variables and rows within the tolerance of a bound become active), so restoring `x` restores the
+  node; `ws` is stored for diagnostics and for the cost model, and `restore` sets only `x`. Moving
   to a nearby node costs a few updates, moving to a distant one costs one rebuild.
   `face.transition` already makes that choice. **Exception: the checkpoint pool** (§2.4.1) holds
   the factor of the few nodes with two open children on the current path, so the second child is a
@@ -776,6 +785,19 @@ Order and gates, not a calendar. Effort sizes are rough: S days, M weeks, L mont
 | **E5 Prototype confirmation and specification freeze** (gate) | The checklist of §7.4: decisions implemented, dense and sparse paths both complete, baselines recorded, contracts written, golden corpus complete, public API reviewed, known issues triaged | S–M | Every item of the checklist met and signed off by the owner; after it, algorithm changes follow the change record |
 | **E6 C++ translation** (stage C) | T0–T7 of §7.4: toolchain and kernel spike, kernels, face, rules/engine/start/certificate/prox/scaling, driver and C ABI, Python bindings with numba removed from the runtime, tree and discrete API, embedded build and benchmarks | L | The acceptance classes of §7.4; **time and footprint gates against BnB-DAQP (H6)**; first-solve warm-up gone; C ABI documented |
 | **E7 1.0** | Semantic versioning of the `convex` and `discrete` user APIs over the C++ core; user guide per layer; published benchmark results; contract tests for `core`; C++ API documented | M | All gates above met; documentation complete |
+
+**E0 status (branch `e0-core-facade`, commit `aa5bc4d`).** Done: the `nppro.core` and `nppro.convex`
+façades; the architecture test (R1, R2) with an exact allow-list of legacy importers of `_core`;
+`Solver.set_bounds`, `snapshot`, `restore`, `fork`, `reserve_checkpoints`, `checkpoint`,
+`rollback`; `Result.stats` (releases, zero-length steps, perturbations, Bland steps); the R9 lint
+(numpy whitelist, no library reductions, no matrix product, no recursion); the golden-artifact
+writer and reader with a first corpus of 7 problems (`nppro.testing.golden`, `tests/golden`).
+Checked: results bitwise unchanged against `main` on nine problems; the suite passes (835 passed,
+the same skips and expected failures as before). **Open in E0:** the formal `ProblemData` /
+`State` split (needs the Phase I slot out of the `A` buffer, see §4.1); completing the
+data-access layer (roadmap §11.1 item 3); `core.propagate`; the warm-start worst-case safeguard
+(M12-2) and hot-or-cold budget; golden artifacts for face-operation sequences and engine traces;
+the qpsolvers and qpbenchmark pull requests.
 
 E3 starts after E2 (the dense path is done) and can run in parallel with E4; E5 needs both. T0 can start
 any time after E0 as a spike; the main translation waits for E5.
