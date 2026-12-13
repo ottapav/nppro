@@ -786,18 +786,38 @@ Order and gates, not a calendar. Effort sizes are rough: S days, M weeks, L mont
 | **E6 C++ translation** (stage C) | T0–T7 of §7.4: toolchain and kernel spike, kernels, face, rules/engine/start/certificate/prox/scaling, driver and C ABI, Python bindings with numba removed from the runtime, tree and discrete API, embedded build and benchmarks | L | The acceptance classes of §7.4; **time and footprint gates against BnB-DAQP (H6)**; first-solve warm-up gone; C ABI documented |
 | **E7 1.0** | Semantic versioning of the `convex` and `discrete` user APIs over the C++ core; user guide per layer; published benchmark results; contract tests for `core`; C++ API documented | M | All gates above met; documentation complete |
 
-**E0 status (branch `e0-core-facade`, commit `aa5bc4d`).** Done: the `nppro.core` and `nppro.convex`
+**E0 status (done, merged with the plan).** Delivered: the `nppro.core` and `nppro.convex`
 façades; the architecture test (R1, R2) with an exact allow-list of legacy importers of `_core`;
 `Solver.set_bounds`, `snapshot`, `restore`, `fork`, `reserve_checkpoints`, `checkpoint`,
 `rollback`; `Result.stats` (releases, zero-length steps, perturbations, Bland steps); the R9 lint
-(numpy whitelist, no library reductions, no matrix product, no recursion); the golden-artifact
-writer and reader with a first corpus of 7 problems (`nppro.testing.golden`, `tests/golden`).
-Checked: results bitwise unchanged against `main` on nine problems; the suite passes (835 passed,
-the same skips and expected failures as before). **Open in E0:** the formal `ProblemData` /
-`State` split (needs the Phase I slot out of the `A` buffer, see §4.1); completing the
-data-access layer (roadmap §11.1 item 3); `core.propagate`; the warm-start worst-case safeguard
-(M12-2) and hot-or-cold budget; golden artifacts for face-operation sequences and engine traces;
-the qpsolvers and qpbenchmark pull requests.
+(numpy whitelist, no library reductions, no matrix product, no recursion); the data-access layer
+(`_core.data`: four row kernels replace the loops over a row of `A` in `rules`, `face` and
+`certificate`, same summation order; a test pins the remaining direct accesses of `A`, 20 of
+them, which E3 replaces, and block and one-at-a-time row insertion are tested to agree);
+`core.propagate` (bound tightening from row activities, integer rounding, infeasibility
+detection, soundness tested on planted problems); and three kinds of golden artifacts
+(`tests/golden`): 7 problems with reference results, 4 recorded face-operation sequences
+replayed bitwise (all six operations, `BREAKDOWN` and `DEPENDENT` paths), and the per-iteration
+structure (`iteration, nF, K`) of each problem, replayed in a subprocess with the trace compiled
+in (opt-in: `NPPRO_GOLDEN_TRACE=1`, about a minute per problem). Checked: results bitwise
+unchanged against `main` on nine problems (solutions, multipliers, counters); the full suite
+passes; the compile-once test (one specialization per dtype) passes, which needed explicit
+`np.int64` row indices and a separate kernel for the literal-zero accumulation.
+
+**Descoped from E0, with reasons.**
+1. *Formal `ProblemData` / `State` split.* `fork` already shares `H` and the scalings and copies
+   the rest, and the node operations work; the split would need the Phase I slot out of the
+   `A` buffer (§4.1), touching `phase1_setup`/`phase1_restore` and every access of `A`. It moves
+   to E1, after S4 shows how many forks a tree needs, and is done together with E3, which
+   changes the access of `A` anyway.
+2. *Warm-start worst-case safeguard (M12-2, hot-or-cold budget).* Measured instead of built
+   (`benchmarks/warm_budget.py`, closed-loop MPC, 9 configurations, 80 steps each): the warm
+   solve never needed more iterations than a cold one at its worst, except one iteration in one
+   configuration, and the budget-then-cold policy only added work. No safeguard is implemented;
+   the question stays open for the cart-pole sequences of M8, where the worst cases were seen,
+   and is part of study S4.
+3. *qpsolvers and qpbenchmark pull requests.* They go to other repositories and are not part of
+   this repository's work; the qpsolvers pull request is open.
 
 E3 starts after E2 (the dense path is done) and can run in parallel with E4; E5 needs both. T0 can start
 any time after E0 as a spike; the main translation waits for E5.
