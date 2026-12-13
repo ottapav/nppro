@@ -43,7 +43,7 @@ def test_round_trip_is_bitwise(tmp_path: Path) -> None:
 def test_files_are_plain_little_endian_arrays(tmp_path: Path) -> None:
     problem, _ = random_qp(6, 3, seed=1)
     path = write_problem(tmp_path, "c", problem, _solve(problem))
-    manifest = json.loads((path / "manifest.json").read_text())
+    manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     n, m = manifest["n"], manifest["m"]
     assert (path / manifest["files"]["H"]).stat().st_size == 8 * n * n
     assert (path / manifest["files"]["A"]).stat().st_size == 8 * m * n
@@ -53,7 +53,7 @@ def test_files_are_plain_little_endian_arrays(tmp_path: Path) -> None:
 def test_unknown_format_is_rejected(tmp_path: Path) -> None:
     problem, _ = random_qp(5, 2, seed=1)
     path = write_problem(tmp_path, "c", problem, _solve(problem))
-    manifest = json.loads((path / "manifest.json").read_text())
+    manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     manifest["format"] = FORMAT + 1
     (path / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="format"):
@@ -65,8 +65,8 @@ def test_make_corpus_is_deterministic(tmp_path: Path) -> None:
     second = make_corpus(tmp_path / "b")
     assert [p.name for p in first] == [p.name for p in second]
     for a, b in zip(first, second, strict=True):
-        ma = json.loads((a / "manifest.json").read_text())
-        mb = json.loads((b / "manifest.json").read_text())
+        ma = json.loads((a / "manifest.json").read_text(encoding="utf-8"))
+        mb = json.loads((b / "manifest.json").read_text(encoding="utf-8"))
         assert ma == mb
         assert (a / "x.bin").read_bytes() == (b / "x.bin").read_bytes()
 
@@ -124,8 +124,8 @@ def test_generated_sequences_are_deterministic(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("name", NAMES)
 def test_recorded_trace_is_consistent_with_the_manifest(name: str) -> None:
-    manifest = json.loads((CORPUS / name / "manifest.json").read_text())
-    trace = json.loads((CORPUS / name / "trace.json").read_text())["trace"]
+    manifest = json.loads((CORPUS / name / "manifest.json").read_text(encoding="utf-8"))
+    trace = json.loads((CORPUS / name / "trace.json").read_text(encoding="utf-8"))["trace"]
     assert trace
     for it, nf, kk in trace:
         assert 0 <= it <= manifest["iterations"]

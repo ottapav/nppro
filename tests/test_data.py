@@ -37,7 +37,7 @@ DATA_ACCESS_MODULES = {"kernels.py", "data.py"}
 
 def _direct_accesses(path: Path) -> int:
     count = 0
-    for node in ast.walk(ast.parse(path.read_text())):
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Subscript):
             v = node.value
             name = v.id if isinstance(v, ast.Name) else getattr(v, "attr", None)
