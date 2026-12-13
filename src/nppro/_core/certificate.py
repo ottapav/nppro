@@ -19,7 +19,7 @@ the workspace; none of them searches. All tolerances are relative.
 
 from __future__ import annotations
 
-from nppro._core import kernels, wset
+from nppro._core import data, kernels, wset
 from nppro._core._jit import jit
 from nppro._core.workspace import NF, Workspace
 from nppro._typing import FloatArray
@@ -190,12 +190,7 @@ def ray_ok(H: FloatArray, w: Workspace, c: FloatArray, tol_primal: float, tol_du
         if abs(hd) > tol_dual * s:
             return False
     for j in range(w.A.shape[0]):
-        dy = 0.0
-        size = 0.0
-        for i in range(n):
-            t = w.A[j, i] * c[i]
-            dy += t
-            size += abs(t)
+        dy, size = data.row_dot_abs0(w.A, j, c, n)
         eps = tol_primal * max(1.0, size)
         if dy > eps and w.ubA[j] < INF:
             return False

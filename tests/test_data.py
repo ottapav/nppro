@@ -1,0 +1,123 @@
+"""Data-access layer (ROADMAP §11.1 items 3 and 4, §12.2; MASTER_PLAN E0)."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from nppro._core import data, face
+from nppro._core.workspace import LOWER
+from test_face import (
+    TOL,
+    Harness,
+    assert_close,
+    random_psd_inverse_pair,
+    random_rows,
+)
+
+CORE = Path(__file__).resolve().parent.parent / "src" / "nppro" / "_core"
+
+# Direct subscripts ``A[...]`` outside the data-access kernels, per file. The sparse storage
+# (MASTER_PLAN E3) replaces each of these by a call into ``data`` / ``kernels``; the numbers
+# may only go down. When one drops, lower it here.
+DIRECT_A_ACCESSES = {
+    "certificate.py": 3,
+    "face.py": 4,
+    "invariants.py": 1,
+    "propagate.py": 2,
+    "rules.py": 3,
+    "scaling.py": 1,
+    "start.py": 8,
+}
+DATA_ACCESS_MODULES = {"kernels.py", "data.py"}
+
+
+def _direct_accesses(path: Path) -> int:
+    count = 0
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Subscript):
+            v = node.value
+            name = v.id if isinstance(v, ast.Name) else getattr(v, "attr", None)
+            count += name == "A"
+    return count
+
+
+def test_direct_accesses_of_the_matrix_only_shrink() -> None:
+    found = {
+        p.name: n
+        for p in sorted(CORE.glob("*.py"))
+        if p.name not in DATA_ACCESS_MODULES and (n := _direct_accesses(p))
+    }
+    for name, n in found.items():
+        assert n <= DIRECT_A_ACCESSES.get(name, 0), f"{name}: {n} direct accesses of A"
+    for name, limit in DIRECT_A_ACCESSES.items():
+        assert found.get(name, 0) == limit, (
+            f"{name}: lower DIRECT_A_ACCESSES to {found.get(name, 0)}"
+        )
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_row_kernels_sum_in_index_order(seed: int) -> None:
+    # the kernels are the loops they replaced: the same terms in the same order, bitwise
+    rng = np.random.default_rng(seed)
+    m, nc = 7, 12
+    A = rng.standard_normal((m, nc)) * np.exp(rng.uniform(-8, 8, (m, nc)))
+    x = rng.standard_normal(nc)
+    perm = rng.permutation(nc)[:9].astype(np.int64)
+    v = rng.standard_normal(9)
+    for j in range(m):
+        s = 0.0
+        for i in range(nc):
+            s += A[j, i] * x[i]
+        assert data.row_dot(A, j, x, nc) == s
+        sz = 0.5
+        s2 = 0.0
+        for i in range(nc):
+            t = A[j, i] * x[i]
+            s2 += t
+            sz += abs(t)
+        assert data.row_dot_abs(A, j, x, nc, 0.5) == (s2, sz)
+        g, ga = 0.0, 0.0
+        for r in range(9):
+            t = A[j, perm[r]] * v[r]
+            g += t
+            ga += abs(t)
+        assert data.row_dot_gather_abs(A, j, perm, v, 9) == (g, ga)
+        out = np.zeros(9)
+        data.row_gather(A, j, perm, 9, out)
+        assert np.array_equal(out, A[j, perm[:9]])
+
+
+@pytest.mark.parametrize("hmetric", [True, False])
+@pytest.mark.parametrize("seed", range(6))
+def test_rows_inserted_as_a_block_or_one_at_a_time_agree(hmetric: bool, seed: int) -> None:
+    # ROADMAP §11.1 item 4: ``_add_rows`` inserts a block (rebuild) or a single row
+    # (``transition``); both give the same factor rows and the same directions
+    rng = np.random.default_rng(300 + seed)
+    n, m = 10, 6
+    H = random_psd_inverse_pair(rng, n, 30.0) if hmetric else None
+    A = random_rows(rng, m, n + 1, 0.0)
+    g = rng.standard_normal(n + 1)
+    g[n] = 0.0
+
+    block = Harness.build(H, A, np.float64)
+    block.w.ws[[0, 3]] = LOWER
+    for j in range(m):
+        block.activate(j)
+    assert block.reset() == face.OK
+
+    single = Harness.build(H, A, np.float64)
+    single.w.ws[[0, 3]] = LOWER
+    assert single.reset() == face.OK
+    for j in range(m):
+        single.activate(j)
+        assert single.add(j) == face.OK
+
+    assert single.free_set() == block.free_set()
+    assert single.row_set() == block.row_set()
+    a, b = block.solve(g), single.solve(g)
+    for u, v, what in zip(a, b, ("d", "Hd", "lambda"), strict=True):
+        assert_close(v, u, TOL[np.float64], what)

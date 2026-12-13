@@ -15,6 +15,9 @@ A violation of such a sign is the chopped residual ``β``.
 
 from __future__ import annotations
 
+import numpy as np
+
+from nppro._core import data
 from nppro._core._jit import TRACE, jit, plain_int
 from nppro._core.kernels import gemv, machine_eps, rounding_gamma
 from nppro._core.workspace import (
@@ -401,12 +404,7 @@ def directions(w: Workspace, noise: float) -> None:
         w.dy[j] = 0.0
         if w.rpos[j] >= 0:
             continue
-        s = 0.0
-        sabs = 0.0
-        for r in range(nF):
-            t = w.A[j, w.perm[r]] * w.d[r]
-            s += t
-            sabs += abs(t)
+        s, sabs = data.row_dot_gather_abs(w.A, np.int64(j), w.perm, w.d, nF)
         w.dy[j] = 0.0 if abs(s) <= noise * sabs else s
 
 

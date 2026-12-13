@@ -22,11 +22,13 @@ from nppro._core import (
     kernels,
     measure,
     presolve_map,
+    propagate,
     prox,
     rules,
     scaling,
     start,
     workspace,
+    wset,
 )
 from nppro._core.workspace import (
     DEPENDENT,
@@ -69,9 +71,11 @@ __all__ = [
     "kkt_residuals",
     "measure",
     "presolve_map",
+    "propagate",
     "prox",
     "rules",
     "scaling",
     "start",
     "workspace",
+    "wset",
 ]

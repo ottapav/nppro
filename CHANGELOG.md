@@ -17,8 +17,21 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - `Result.stats` and `Result.events`: event counts of the solve (iterations that released
   constraints, zero-length steps, perturbations, Bland steps). They only count; the solver
   never reads them.
-- Golden artifacts for the C++ translation (`nppro.testing.golden`, `tests/golden/problems`):
-  problems and reference results as raw little-endian arrays plus a JSON manifest.
+- Golden artifacts for the C++ translation, three kinds, all raw little-endian arrays plus JSON:
+  problems with reference results (`nppro.testing.golden`, `tests/golden/problems`), recorded
+  face-factor operation sequences with codes and directions, replayed bitwise
+  (`nppro.testing.golden_face`, `tests/golden/face`), and the per-iteration structure of the
+  engine (`iteration, nF, K`, `nppro.testing.golden_trace`, `trace.json` in each problem
+  artifact; the replay compiles the trace in and is opt-in: `NPPRO_GOLDEN_TRACE=1`).
+- Data-access layer: `_core.data` holds the row kernels (`row_dot`, `row_dot_abs`,
+  `row_dot_gather_abs`, `row_gather`) that replace the loops over a row of `A` in `rules`, `face`
+  and `certificate`; same summation order, bitwise-identical results. A test pins the remaining
+  direct accesses of `A` so they can only decrease, and another checks that block and
+  one-at-a-time row insertion agree.
+- `nppro.core.propagate`: bound tightening from row activities for `nppro.discrete` (integer
+  rounding, infeasibility detection, infinite terms counted), in place, no allocation.
+- `benchmarks/warm_budget.py`: warm start with an iteration budget and a cold fallback, evaluated
+  on the closed-loop MPC; it did not improve the worst case, so no safeguard was added.
 - `tests/test_translation_lint.py`: the numba core is checked for translation readiness (a short
   whitelist of numpy calls, no library reductions or matrix products, no recursion).
 - Project icon in `docs/assets/`: a 5-edge polytope with level sets of the objective closing in
