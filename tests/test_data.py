@@ -66,7 +66,7 @@ def test_row_kernels_sum_in_index_order(seed: int) -> None:
     m, nc = 7, 12
     A = rng.standard_normal((m, nc)) * np.exp(rng.uniform(-8, 8, (m, nc)))
     x = rng.standard_normal(nc)
-    perm = rng.permutation(nc)[:9].astype(np.int64)
+    perm = rng.permutation(nc)[:9].astype(np.int32)
     v = rng.standard_normal(9)
     for j in range(m):
         s = 0.0

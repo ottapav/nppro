@@ -136,4 +136,5 @@ def test_result_stats_count_events_and_reset_every_solve() -> None:
     assert r.copy().stats is not r.stats
     again = solver.solve()  # at the optimum: nothing to release
     assert again.events["releases"] <= r.events["releases"] or r.events["releases"] == 0
+    assert again.stats is not None
     assert not again.stats.flags.writeable

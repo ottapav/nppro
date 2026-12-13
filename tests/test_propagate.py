@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 import pytest
 
@@ -11,7 +13,7 @@ INF = np.inf
 
 
 def run(
-    A: list[list[float]],
+    A: Sequence[Sequence[float]],
     lbA: list[float],
     ubA: list[float],
     lb: list[float],
@@ -21,14 +23,14 @@ def run(
 ) -> tuple[int, np.ndarray, np.ndarray, np.ndarray]:
     n = len(lb)
     lo, hi = np.array(lb, dtype=np.float64), np.array(ub, dtype=np.float64)
-    changed = np.zeros(2, dtype=np.int64)
+    changed = np.zeros(2, dtype=np.int32)
     status = propagate.propagate(
         np.array(A, dtype=np.float64),
         np.array(lbA, dtype=np.float64),
         np.array(ubA, dtype=np.float64),
         lo,
         hi,
-        np.array(is_int if is_int is not None else [0] * n, dtype=np.int64),
+        np.array(is_int if is_int is not None else [0] * n, dtype=np.int32),
         passes,
         1e-9,
         1e-6,
@@ -65,6 +67,14 @@ def test_infinite_terms_block_the_deduction() -> None:
     assert status == propagate.TIGHTENED
     assert hi[0] == 10.0 and lo[1] == -INF
     assert hi[1] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_an_infinite_bound_becomes_finite() -> None:
+    # x0 <= 4 on [0, inf) and x1 >= -2 on (-inf, inf) through x0 + 0 x1 and -x1 <= 2
+    status, lo, hi, _ = run([[1, 0], [0, -1]], [-INF, -INF], [4, 2], [0, -INF], [INF, INF])
+    assert status == propagate.TIGHTENED
+    assert hi[0] == pytest.approx(4.0, abs=1e-6) and lo[1] == pytest.approx(-2.0, abs=1e-6)
+    assert lo[0] == 0.0 and hi[1] == INF
 
 
 def test_infeasible_row_is_detected() -> None:
@@ -104,7 +114,7 @@ def test_a_feasible_point_always_stays_inside(seed: int) -> None:
     n, m = 8, 6
     A = rng.standard_normal((m, n)) * (rng.random((m, n)) < 0.6)
     xs = rng.integers(-3, 4, n).astype(np.float64)
-    is_int = (rng.random(n) < 0.5).astype(np.int64)
+    is_int = (rng.random(n) < 0.5).astype(np.int32)
     xs = np.where(is_int == 1, xs, xs + rng.random(n))
     lb = xs - rng.uniform(0, 4, n)
     ub = xs + rng.uniform(0, 4, n)
@@ -114,7 +124,7 @@ def test_a_feasible_point_always_stays_inside(seed: int) -> None:
     lbA = np.where(rng.random(m) < 0.3, -INF, act - rng.uniform(0, 1, m))
     ubA = np.where(rng.random(m) < 0.3, INF, act + rng.uniform(0, 1, m))
     lo, hi = lb.copy(), ub.copy()
-    changed = np.zeros(2, dtype=np.int64)
+    changed = np.zeros(2, dtype=np.int32)
     status = propagate.propagate(A, lbA, ubA, lo, hi, is_int, 30, 1e-9, 1e-6, changed)
     assert status in (propagate.UNCHANGED, propagate.TIGHTENED)
     tol = 1e-7

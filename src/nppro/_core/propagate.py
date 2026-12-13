@@ -130,14 +130,19 @@ def propagate(
                         new_lb -= slack * (1.0 + abs(new_lb))
                     if new_ub < INF:
                         new_ub += slack * (1.0 + abs(new_ub))
-                if new_lb > lb[i] + min_gain * (1.0 + abs(lb[i])) or (
-                    is_int[i] != 0 and new_lb > lb[i]
+                # an infinite bound becomes finite by any deduction; a finite one needs a real gain
+                if new_lb > -INF and (
+                    lb[i] == -INF
+                    or new_lb > lb[i] + min_gain * (1.0 + abs(lb[i]))
+                    or (is_int[i] != 0 and new_lb > lb[i])
                 ):
                     lb[i] = new_lb
                     ntight += 1
                     moved = True
-                if new_ub < ub[i] - min_gain * (1.0 + abs(ub[i])) or (
-                    is_int[i] != 0 and new_ub < ub[i]
+                if new_ub < INF and (
+                    ub[i] == INF
+                    or new_ub < ub[i] - min_gain * (1.0 + abs(ub[i]))
+                    or (is_int[i] != 0 and new_ub < ub[i])
                 ):
                     ub[i] = new_ub
                     ntight += 1
