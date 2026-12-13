@@ -26,6 +26,16 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 6 Algorithm specification · 7 Implementation details · 8 Milestones ·
 9 Testing and benchmarking · 10 Errata of the reference
 
+**Scope of this file and the ecosystem plan.** This file is the design record of the
+dense convex solver (`nppro.convex`, M0–M12). The direction beyond it (`nppro.core` as a
+shared layer, `nppro.discrete` for mixed-integer problems, the delivery strategy, the phases
+E0–E7 and their gates) is in [`MASTER_PLAN.md`](MASTER_PLAN.md); its Appendix B maps the
+milestones here to those phases. Where the two differ on direction, the master plan decides
+and this file is updated. Two decisions of the master plan change statements below: the
+production core is **C++** (the earlier Rust plan, §11.2 and M10, is withdrawn), and it is
+written **after** the Python prototype (dense convex, `discrete`, sparse) is confirmed and
+frozen, so algorithm work (M8, M11, M12) stays in Python until then.
+
 ---
 
 ## 1. Quality requirements
@@ -43,7 +53,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | ID | Decision | Reason |
 |---|---|---|
 | D1 | Python ≥ 3.15. Runtime dependencies: **numpy + numba**. scipy is for tests only | scipy's BLAS wrappers copy any strided view, measured at 720 KB per call for n_F = 300, which breaks static memory. Numba kernels work in place on views of the workspace: 0 bytes allocated, 0.36 ms vs 1.9 ms for scipy at n_F = 800 |
-| D2 | Dense first; sparse/MINRES is optional (M10) | The thesis targets n, m ≤ 1000, dense |
+| D2 | Dense first; sparse follows in Python once the dense path is done (M11, master plan E3). Iterative KKT solves (MINRES) are not pursued | The thesis targets n, m ≤ 1000, dense |
 | D3 | **One face factor `W = [R | X]` plus `R_S`** serves the Newton step, the projection, the multipliers and the LP mode (§4) | Synergy between the method and the updates: one storage, one kernel set, no factor ever out of date |
 | D4 | Projection is done in the **H-metric**: after an activation, the direction is re-solved on the new face with the updated factor | It gives exactly the Newton direction of the new face, the multipliers, and `Hd` with no extra mat-vec. The thesis' Euclidean projection would need a second factor (§4.3) |
 | D5 | Multiplier convention: `Hx + f + lam_x + Aᵀlam_A = 0`; `≥ 0` at an upper bound, `≤ 0` at a lower bound | Same as OSQP. Thesis µ maps as `lam = µ_upper − µ_lower` |
@@ -54,7 +64,7 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 | D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `Solver`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `certificate_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
 | D11 | **Presolve is a separate, explicit step.** `nppro.presolve()` returns a `PresolvedProblem` that the solver accepts in place of a `Problem`. The solver never presolves. At solve time only an O(n+m), allocation-free data map runs (new bounds in, multipliers out) | Presolve cost stays out of the solve call. It can run once at setup, or offline before deployment |
 | D12 | **Convexity checked once, semidefinite `H` through a proximal loop.** `Solver` setup tries a Cholesky of `H − ρ/100·I` in the workspace: success means `H` is solved directly (`ρ = 0`, one pass). Otherwise a Cholesky of `H + ρI` decides: success means semidefinite (proximal loop, §6.6), failure raises `ValueError` (not convex). `ρ = prox_rho·max|H|` | `H + ρI ≻ 0` holds on every face, so `reset`/`free_var` never meet an indefinite block. The proximal loop reuses the warm-start path and changes only `f`, so a semidefinite `H` costs no new engine code and no new factor. The `ρ/100` margin keeps a positive definite `H` with condition number up to `100/prox_rho` on the direct path: with margin 1 the float32 stress set (condition numbers to 5·10³) was sent to the proximal loop and lost accuracy |
-| D13 | **Compiled core, Python shell.** Everything in `_core` is a plain `@njit` function over arrays (state is a `NamedTuple` of arrays). Python classes only own the arrays and make one compiled call per `solve()` | No per-iteration Python overhead, which dominates for the small n of MPC. The same code runs as plain Python with `NUMBA_DISABLE_JIT=1` for debugging and coverage |
+| D13 | **Compiled core, Python shell.** Everything in `_core` is a plain `@njit` function over arrays (state is a `NamedTuple` of arrays). Python classes only own the arrays and make one compiled call per `solve()` | No per-iteration Python overhead, which dominates for the small n of MPC. The same code runs as plain Python with `NUMBA_DISABLE_JIT=1` for debugging and coverage. Valid for the prototype stage; after the freeze the production core is C++ (§11.2) and this code remains the reference implementation |
 | D14 | **MIT license.** Runtime dependencies (numpy, numba) are permissive; copyleft packages (quadprog GPL-2.0, qpsolvers LGPL-3.0) are test and benchmark dependencies only and are never imported by the library | Maximum reuse in MPC and embedded settings. The original NPPro is listed as commercial in qpsolvers, so ownership of the thesis algorithm is to be confirmed with CTU before the first release |
 | D15 | **Certified statuses and cheap facial reduction.** `INFEASIBLE` and `UNBOUNDED` are returned only with a certificate that passed an O(nm) check (Farkas vector or recession ray), otherwise `NUMERICAL_ERROR`. Implicit equalities proved by a reducing certificate become `FIXED` before the engine runs. All certificates come from work already done (the start pass over `A`, the Phase I multipliers, the unbounded step); no extra LP is solved (§6.7) | A wrong `INFEASIBLE` or `UNBOUNDED` is worse than an honest failure, and the check costs one mat-vec. Implicit equalities are active at every feasible point, so treating them as inequalities only produces zero-length release/re-block cycles (E13 class) and unbounded multiplier sets |
 
@@ -655,6 +665,10 @@ another common source, are presolve's job (M6).
 ## 7. Implementation details
 
 ### 7.1 Compiled core, Python shell (D13)
+
+*Translation readiness (master plan R9).* Everything below holds, and in addition `_core` is written so that a
+C++ port is a mechanical translation (§11.2): explicit loops with a fixed summation order,
+typed scalars and integers, no allocation, no numba-only features in the solve path.
 
 `_core` contains only `@njit(cache=True)` functions over arrays; no jitclass
 and no Python objects inside. `engine.iterate` is one compiled call per `solve()`,
@@ -1332,8 +1346,12 @@ others are below the rounding floor of their scale (strict `xfail`).
     When the origin violates a row (GNAR, DOCSLS, LIPMWALK) the start with its Phase I LP and the
     second factor build is 35–70 % of the compiled work (8.8 µs of 15.5 for GNAR0, 19 of 56 for
     LIPMWALK0).
-- **Plan**, in the order of the measured share (estimates are upper bounds from the tables):
-  1. *Lean Python layers*: `Problem` validation in one compiled pass; the workspace as one
+- **Plan**, in the order of the measured share (estimates are upper bounds from the tables).
+  *Priority under the master plan (2026-12-12):* item 1 is deferred, because the C++ core
+  removes the Python boundary (§11.2) and only cheap wins are taken now; items 2–6 are needed
+  by `nppro.discrete` (semidefinite nodes, rebuild cost for jumps, start without Phase I) and
+  move into the node-solve study (master plan E1, Appendix B):
+  1. *Lean Python layers* (deferred, see above): `Problem` validation in one compiled pass; the workspace as one
      allocation with views; the classification moved into `_core` with its factor reused by
      the first `reset` (one O(n³) factorization less: half of ICULS1); `Result` views created
      once in `Solver.__init__`, objective and certificate flag computed in the compiled solve;
@@ -1385,7 +1403,7 @@ Python 3.13 suite, the edge-case probes and the test sets.
      caches; documented in the README with the expected time.
    - Measure where the compile time goes (`NUMBA_DEBUG_CACHE`, per-dispatcher timing)
      and cut specializations (C vs A layout slices, int32/int64 mixes).
-   - Long term: the Rust core (§11.2) removes the warm-up.
+   - Long term: the C++ core (§11.2, master plan E6) removes the warm-up.
 2. *Python ≥ 3.15 only.* The code needs 3.12 (PEP 695 `type` aliases and generics); the **Done:** `requires-python >= 3.12`, suite passes on 3.12 and 3.15; CI matrix 3.12–3.15 × Linux/macOS/Windows.
    full suite passes unchanged on Python 3.13 (numba 0.68.1, numpy 2.5.5). Set
    `requires-python = ">=3.12"`, CI matrix 3.12–3.15 × Linux, macOS, Windows (today:
@@ -1431,7 +1449,7 @@ Python 3.13 suite, the edge-case probes and the test sets.
   M7 item 3: **open** (2026-12-09); then the qpbenchmark settings PR
   (`add-nppro-python-settings`) and result PRs for the three dense test sets.
 - Implicit equalities missed by §6.7; float32 runs of the test sets.
-- Rust core (§11.2), sparse problems (M11).
+- C++ translation after the prototype freeze (§11.2, master plan E5–E6), sparse problems (M11, master plan E3).
 
 *Measured and not pursued (2026-12-08, after 0.1.1).* (a) The change limit of
 `face.transition` (`(nF + K)/4` before a rebuild): divisors 1, 2, 8 change the time of the
@@ -1463,13 +1481,23 @@ no MPC problem (every variable is boxed).
 ### M10 – Optional extensions
 
 - Packed triangular storage for `R` and `R_S` (§11.4: about 20 % of the footprint).
-- A Rust core behind a C ABI (§11.2), for embedded use and a cheaper call boundary;
-  not for speed.
+- A C++ core behind a C ABI (§11.2; master plan E6, after the prototype is frozen at E5),
+  for embedded use, no JIT warm-up and a cheaper call boundary; not for speed. Packed
+  storage (first item) is implemented there, in the C++ workspace, not in numba.
 - The speed-profile QP (2.16) with `c_f` bisection as an example.
 - (Replaced by M11: sparse KKT with MINRES (3.18)–(3.19), an iterative and therefore
   inexact solve.)
 
 ### M11 – Sparse problems (§12)
+
+*Schedule (master plan E3, Q12).* The data-access layer (item 1) is part of the groundwork
+(master plan E0). Items 2–5 are implemented in Python once the dense path is done (dense
+convex and `discrete` v0), with limited ambition: medium sparse problems where a
+Schur-complement active-set method works, not large sparse MPC against interior-point codes.
+Performance is judged by counts (iterations, factor operations, fill-in), not seconds; the
+sparse path is part of the specification frozen at master plan E5 and is translated to C++
+with everything else (the C++ `LDLᵀ` is written in the library, in the style of QDLDL, with
+no external dependency).
 
 1. Data-access layer with dense and CSR implementations, dispatched on the type of the
    matrix (§12.2, step 1). Dense results bitwise unchanged.
@@ -1532,11 +1560,19 @@ per solve; `Result.restart_iterations` exposes the work of discarded attempts.
 4. *Profiling.* `NPPRO_PROFILE=1` times the engine parts; add a profiling run of the random
    families and the test sets that reports the share of each part against problem size and
    the cost per iteration (factor update, Newton solve, ratio test, residuals). Targets: the
-   iteration cost model that decides between update and rebuild (§4.5), the shares the C++/Rust
+   iteration cost model that decides between update and rebuild (§4.5), the shares the C++
    port must preserve, and the overhead of the Python boundary on small problems.
 5. *Regression problems from the study.* Every phenomenon found becomes a small,
    deterministic test (the generator with a seed), so that a later rule change shows its
    effect in the test suite in seconds.
+
+*Links to the master plan.* Item 1 (failure-mode generators) and items 4–5 (profiling and
+regression problems) feed the node-solve study (master plan E1). Item 2 (release rule with a
+merit) is scheduled in E0 and is extended there by a hot-or-cold budget for warm solves:
+a warm solve gets an iteration budget derived from the cold cost and restarts from the
+projection start when it exceeds it (`Result.restarts` and `minimize_with_restart` exist; the
+trigger rule is reviewed first). Item 3 (event counters in `Result`) is scheduled in E0 because
+the machine-independent cost model of the prototype stage needs them.
 
 ## 9. Testing and benchmarking
 
@@ -1625,23 +1661,45 @@ Open, in order of importance:
 5. *Allocation at construction:* `scaling._compute` allocates two scratch vectors in
    compiled code (construction time, not the solve; the workspace does not exist yet).
 
-### 11.2 Rust
+### 11.2 C++ core (replaces the earlier Rust plan)
 
-Measured (`experiments/rust_kernels`): Rust ports of Cholesky, Givens sweep,
-triangular solve and `X λ` with the same arithmetic agree with numba bitwise. Before
-the loop rewrite Rust was 1.5–3× faster; after it (zero-based slices, §M8) the two are
-within 3 % for n ≥ 600 and within 10–25 % at n = 50–200. Rust therefore buys no speed in
-the kernels. What it would buy:
+*Status (2026-12-12).* The production core is C++, written after the Python prototype is
+confirmed. The delivery strategy, phases and gates are in `MASTER_PLAN.md` (§1.1, §7.4,
+E5 freeze, E6 translation T0–T7); this section keeps the measurements and the interface that
+the translation starts from.
+
+Measured (`experiments/rust_kernels`, kept as the method precedent and to become
+`experiments/cpp_kernels`): ports of Cholesky, Givens sweep, triangular solve and `X λ`
+with the same arithmetic (same products, same summation order, no contraction into fused
+multiply-add) agree with numba bitwise. Before the loop rewrite the port was 1.5–3× faster;
+after it (zero-based slices, §M8) the two are within 3 % for n ≥ 600 and within 10–25 % at
+n = 50–200. A port therefore buys no speed in the kernels. What it buys:
 
 - no JIT warm-up (a cold first solve compiles for seconds; the cache hides it after);
 - a C ABI: the solver usable from C/C++, MATLAB, Julia, and embedded MPC targets, where
-  the static-memory design already fits (`no_std` with a caller-provided buffer);
+  the static-memory design already fits (no heap after initialization, caller-provided
+  buffer);
 - a cheaper call boundary: passing the 44-array `Workspace` costs 3–5 µs per compiled
   call from Python, 15–25 % of the smallest solves; an opaque handle costs ~0.1 µs.
 
-Costs: a second language and toolchain, wheels per platform (maturin, cibuildwheel), the
-JIT-off line coverage of the core replaced by `cargo test` + `cargo llvm-cov`, and two
-implementations during the transition.
+Costs: a second implementation to keep in sync during the transition (hence the freeze at
+master plan E5 and its change record), wheels per platform (scikit-build-core or similar,
+cibuildwheel), line coverage of the C++ core by the golden-artifact and test-set runs
+(gcov or llvm-cov under CTest), sanitizer runs (ASan, UBSan) and an allocation guard.
+
+*Rules for the prototype (master plan R9).* From now on `_core` is written for translation:
+pure functions over arrays and scalars, no allocation, recursion, Python objects or
+exceptions inside, an explicit evaluation order for every sum (no library reductions),
+typed integer widths, no numba-only features in the solve path, row-major layout with
+explicit leading dimensions, no randomness.
+
+*Acceptance of the port (master plan §7.4, classes A–F).* Kernels bitwise equal (no
+fast-math, `-ffp-contract=off`); face operations equal to a tight tolerance; the engine
+identical on well-conditioned planted problems; on the test sets a superset of the
+solved set at 1e-6 and 1e-9 with the same statuses and iteration counts within a band, but
+**not** iteration-for-iteration equality on degenerate problems, because the M8 changes
+already showed that a change of rounding alters the path there (QBRANDY, QSCSD1, QFORPLAN
+family). The numba code stays as the reference implementation.
 
 *Interface.* The boundary is the `_core` package as it stands: everything under it
 works on preallocated arrays and scalars only, and Python never reaches inside a
@@ -1649,17 +1707,21 @@ solve. The C ABI follows from it:
 
 | call | arguments | Python today |
 |---|---|---|
-| `nppro_workspace_size(n, m, kind)` | sizes, dense/sparse | `Workspace.nbytes`, `Solver.estimate_footprint` |
+| `nppro_workspace_size(n, m, kind, dtype)` | sizes, dense/sparse | `Workspace.nbytes`, `Solver.estimate_footprint` |
 | `nppro_init(buf, n, m, ...)` | caller's buffer | `Workspace.allocate` |
 | `nppro_set_data(ws, H, f, A)` | arrays (copied, scaled) | `Solver.__init__` (scaling, definiteness) |
 | `nppro_set_bounds(ws, lb, ub, lbA, ubA)` | arrays | `Solver.update` |
 | `nppro_solve(ws, params, x0?)` | `Params` struct | `core.solve` + `Solver._refine` |
 | `nppro_result(ws, out...)` | output arrays | `measure.write_outputs` |
+| `nppro_snapshot` / `nppro_restore` | `x` and working set | planned (master plan §4.1) |
+| `nppro_checkpoint` / `nppro_rollback` | pool slot with the used factor | planned (master plan §2.4.1) |
+| `nppro_tree_*` | node store and search | `nppro.discrete` (master plan T6) |
 
 `Problem` validation, `Options`, `Result`, presolve and `kkt_residuals` stay in Python.
-Refinement (`Solver._refine`) moves below the boundary with the solve. Recommendation:
-keep numba while the algorithm still changes (M8 dependent rows, M11); port when the
-core is frozen and a C/embedded user or the warm-up time asks for it (M10).
+Refinement (`Solver._refine`) moves below the boundary with the solve. Decision: keep numba
+and Python as the implementation while the algorithms still change (M8 dependent rows, M11,
+M12, `nppro.discrete`); translate when the master plan's E5 gate is met, bottom-up along the
+import direction of §3 (kernels, face, rules and engine, driver and C ABI, bindings, tree).
 
 ### 11.3 Division by zero
 
@@ -1783,6 +1845,11 @@ Sizes of the new code (estimate): data-access CSR kernels 250 lines, `ldl.py` 40
 certificates unchanged.
 
 ### 12.3 Order of work and checks
+
+*Placement (master plan E3).* Steps 1–4 below are carried out in Python after the dense path
+(dense convex and `discrete` v0) is done; step 1's data-access layer is already part of the
+groundwork (master plan E0). The sparse path is frozen with the rest at master plan E5 and
+translated to C++ in T2 and T4, with the sparse `LDLᵀ` written in the library itself.
 
 1. Data-access layer complete for dense (§11.1 item 3), dispatch stub, CSR kernels with
    tests against dense (bitwise where the summation order is the same: CSR rows in
