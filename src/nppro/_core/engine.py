@@ -55,6 +55,10 @@ from nppro._core.profile import (
     timer_stop,
 )
 from nppro._core.workspace import (
+    EV_BLAND,
+    EV_PERTURBATIONS,
+    EV_RELEASES,
+    EV_ZERO_STEPS,
     FREE,
     INTERRUPT,
     ITER,
@@ -344,6 +348,7 @@ def iterate(
         )
         timer_stop(w, P_RELEASE, t0)
         if released:
+            w.cnt[EV_RELEASES] += 1
             same_face = 0
             at_min = False
             last_zero = False
@@ -355,6 +360,8 @@ def iterate(
             at_min = False
             continue
         bland = w.cnt[STALL] >= N_STALL
+        if bland:
+            w.cnt[EV_BLAND] += 1
         t0 = timer_start()
         rules.directions(w, noise)
         alpha, arg = rules.ratio_test(w, tol_primal, bland)
@@ -385,6 +392,8 @@ def iterate(
             rules.activate(H, w, rho, arg, tol_primal, bland)
             timer_stop(w, P_ACTIVATE, t0)
             last_zero = step == 0.0
+            if last_zero:
+                w.cnt[EV_ZERO_STEPS] += 1
             at_min = False
         else:
             last_zero = False
@@ -404,6 +413,7 @@ def iterate(
             timer_stop(w, P_PERTURB, t0)
             perturbed = True
             perturbations += 1
+            w.cnt[EV_PERTURBATIONS] += 1
             w.cnt[STALL] = 0
         elif lp and w.cnt[STALL] == N_STALL:
             # a degenerate vertex: pivot by Bland's rule

@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "name": "psd_20_10_rank12",
+  "nppro": "0.1.2",
+  "n": 20,
+  "m": 10,
+  "dtype": "float64",
+  "files": {
+    "H": "H.bin",
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": -19.865170161921,
+  "iterations": 20,
+  "phase1_iterations": 6,
+  "updates": 17,
+  "refactorizations": 5,
+  "stats": {
+    "releases": 5,
+    "zero_steps": 5,
+    "perturbations": 0,
+    "bland_steps": 0
+  }
+}

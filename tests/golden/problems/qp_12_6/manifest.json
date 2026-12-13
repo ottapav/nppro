@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "name": "qp_12_6",
+  "nppro": "0.1.2",
+  "n": 12,
+  "m": 6,
+  "dtype": "float64",
+  "files": {
+    "H": "H.bin",
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": -384.0112462116053,
+  "iterations": 21,
+  "phase1_iterations": 6,
+  "updates": 18,
+  "refactorizations": 7,
+  "stats": {
+    "releases": 6,
+    "zero_steps": 4,
+    "perturbations": 0,
+    "bland_steps": 0
+  }
+}

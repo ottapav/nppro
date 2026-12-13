@@ -37,6 +37,7 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
+from nppro._core import data
 from nppro._core import kernels as k
 from nppro._core._jit import jit, plain_int
 from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
@@ -138,28 +139,17 @@ def prove(H: FloatArray, A: FloatArray, w: Workspace, noise: float) -> int:
     for j in range(A.shape[0]):
         if w.dep[j] != DEP_MEASURED or w.rpos[j] >= 0:
             continue
-        s = 0.0
-        sa = 0.0
-        for r in range(nF):
-            t = A[j, w.perm[r]] * w.d[r]
-            s += t
-            sa += abs(t)
+        s, sa = data.row_dot_gather_abs(A, np.int64(j), w.perm, w.d, nF)
         if abs(s) <= noise * sa:
             continue  # not moving
         if not have_e:
             for q in range(kk):
                 row = w.rows[q]
-                eq = 0.0
-                eqa = 0.0
-                for r in range(nF):
-                    t = A[row, w.perm[r]] * w.d[r]
-                    eq += t
-                    eqa += abs(t)
+                eq, eqa = data.row_dot_gather_abs(A, np.int64(row), w.perm, w.d, nF)
                 e[q] = eq
                 ea[q] = eqa
             have_e = True
-        for r in range(nF):
-            z[r] = A[j, w.perm[r]]
+        data.row_gather(A, np.int64(j), w.perm, nF, z)
         if hm:
             k.trsv_unit_t(w.W, nF, z)
         k.gemv_xt(w.W, nF, kk, z, c)
@@ -426,10 +416,7 @@ def _left(w: Workspace, j: int) -> None:
     """
     if row_active(w.ws[w.x.shape[0] + j]):
         return
-    s = 0.0
-    for i in range(w.x.shape[0]):
-        s += w.A[j, i] * w.x[i]
-    w.y[j] = s
+    w.y[j] = data.row_dot(w.A, np.int64(j), w.x, w.x.shape[0])
 
 
 @jit
@@ -845,12 +832,7 @@ def restore(H: FloatArray, A: FloatArray, w: Workspace) -> bool:
     for q in range(kk):
         j = w.rows[q]
         b = w.ubA[j] if w.ws[n1 + j] == UPPER else w.lbA[j]
-        s = 0.0
-        size = abs(b)
-        for i in range(n1):
-            a = A[j, i] * w.x[i]
-            s += a
-            size += abs(a)
+        s, size = data.row_dot_abs(A, np.int64(j), w.x, n1, abs(b))
         t[q] = b - s
         if abs(t[q]) > 4.0 * eps * size:
             off = True

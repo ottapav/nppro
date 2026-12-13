@@ -8,7 +8,7 @@ doi:10.1080/10556788.2024.2436180.
 """
 
 from nppro._compile import compile
-from nppro.api import Solver, solve_lp, solve_qp
+from nppro.api import NodeState, Solver, solve_lp, solve_qp
 from nppro.certificates import CertificateResiduals, certificate_residuals
 from nppro.kkt import KKTResiduals, kkt_residuals
 from nppro.options import Options
@@ -19,6 +19,7 @@ from nppro.result import Result, Status
 __all__ = [
     "CertificateResiduals",
     "KKTResiduals",
+    "NodeState",
     "Options",
     "PresolveOptions",
     "PresolveStats",
