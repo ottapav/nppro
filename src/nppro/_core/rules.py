@@ -294,7 +294,7 @@ def perturb_bounds(w: Workspace, tol: float, salt: int) -> None:
 
 
 @jit
-def _move_to(H: FloatArray, w: Workspace, rho: float, k: int, value: float) -> None:
+def move_to(H: FloatArray, w: Workspace, rho: float, k: int, value: float) -> None:
     """Set the value of constraint ``k``: ``x_k`` (``g`` and ``y`` follow) or ``y_j``.
 
     Moving a variable is exact; ``y`` of the rows outside the factor follows it (those in the
@@ -341,7 +341,7 @@ def unperturb_bounds(H: FloatArray, w: Workspace, rho: float) -> None:
         elif k < n1 and c in (LOWER, UPPER):
             code = c
         if code != 0:
-            _move_to(H, w, rho, k, w.lo[k] if code == LOWER else w.hi[k])
+            move_to(H, w, rho, k, w.lo[k] if code == LOWER else w.hi[k])
             set_code(w, k, code)
 
 
@@ -420,7 +420,7 @@ def _blocks(code: int, dep: int) -> bool:
 
 
 @jit
-def _breakpoint(value: float, lo: float, hi: float, s: float, relax: float) -> float:
+def breakpoint_of(value: float, lo: float, hi: float, s: float, relax: float) -> float:
     """Step at which a constraint of value ``value`` moving at rate ``s`` reaches a bound.
 
     The bound is relaxed outward by ``relax·max(1, |bound|)`` (0 for an exact breakpoint).
@@ -468,7 +468,7 @@ def ratio_test(w: Workspace, tol: float, lowest: bool) -> tuple[float, int]:
         if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE):
             continue
         relax = tol if k >= n1 else 0.0
-        a = _breakpoint(w.val[k], w.lo[k], w.hi[k], s, relax)
+        a = breakpoint_of(w.val[k], w.lo[k], w.hi[k], s, relax)
         if a < alpha_max:
             alpha_max = a
     alpha = INF
@@ -482,7 +482,7 @@ def ratio_test(w: Workspace, tol: float, lowest: bool) -> tuple[float, int]:
             continue
         if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE):
             continue
-        a = _breakpoint(w.val[k], w.lo[k], w.hi[k], s, 0.0)
+        a = breakpoint_of(w.val[k], w.lo[k], w.hi[k], s, 0.0)
         if a <= alpha_max and (abs(s) > best if not lowest else arg < 0):
             best = abs(s)
             alpha = a
@@ -537,7 +537,7 @@ def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, sing
     The blocking constraint ``arg`` is always activated; any other inactive moving
     constraint that moved toward a bound and ended within ``tol·max(1, |bound|)`` of it
     (or beyond it, by the Harris relaxation) is activated too, unless ``single`` (Bland's
-    rule activates exactly one). Each is snapped to its bound (:func:`_move_to`). If ``arg``
+    rule activates exactly one). Each is snapped to its bound (:func:`move_to`). If ``arg``
     is a dependent active row, it travelled ``tol`` beyond its bound along a direction of
     the face: that is evidence that it is not in the span of the factor rows, and it
     becomes ``DEP_BLOCKED`` (``face.transition`` tries it under the evidenced floor).
@@ -566,7 +566,7 @@ def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, sing
         elif s > 0.0 and hi < INF and (k == arg or (tie and hi - v <= margin(tol, hi))):
             code = UPPER
         if code != 0:
-            _move_to(H, w, rho, k, lo if code == LOWER else hi)
+            move_to(H, w, rho, k, lo if code == LOWER else hi)
             set_code(w, k, code)
             count += 1
     return count
@@ -595,7 +595,7 @@ def activate_tied(H: FloatArray, w: Workspace, rho: float, tol: float) -> int:
         elif hi < INF and hi - v <= margin(tol, hi):
             code = UPPER
         if code != 0:
-            _move_to(H, w, rho, k, lo if code == LOWER else hi)
+            move_to(H, w, rho, k, lo if code == LOWER else hi)
             set_code(w, k, code)
             count += 1
     return count

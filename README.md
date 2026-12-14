@@ -87,7 +87,9 @@ affine rows restrict how they can move. Each iteration does exactly one of three
    face minimizer (step length 1) or stops at the first constraint it would cross, the
    *breakpoint*. That constraint joins the working set. A run of blocked steps is the
    projected line search of the method. The next direction is the Newton direction of the
-   new face, that is, the projection of the remaining step in the metric of `H`.
+   new face, that is, the projection of the remaining step in the metric of `H`. Without
+   affine rows the search follows the whole piecewise linear path of the Newton direction
+   (`P(x + αd)`) to its first local minimizer, so one solve can activate many bounds.
 2. **Proportioning release.** The face solve also gives the multipliers `λ`. Two residuals
    compare progress on the face with progress from leaving it:
    - the *free residual* `φ`, the gradient left on the free variables;

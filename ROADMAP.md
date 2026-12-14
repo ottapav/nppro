@@ -55,7 +55,7 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 | D1 | Python ≥ 3.15. Runtime dependencies: **numpy + numba**. scipy is for tests only | scipy's BLAS wrappers copy any strided view, measured at 720 KB per call for n_F = 300, which breaks static memory. Numba kernels work in place on views of the workspace: 0 bytes allocated, 0.36 ms vs 1.9 ms for scipy at n_F = 800 |
 | D2 | Dense first; sparse follows in Python once the dense path is done (M11, master plan E3). Iterative KKT solves (MINRES) are not pursued | The thesis targets n, m ≤ 1000, dense |
 | D3 | **One face factor `W = [R | X]` plus `R_S`** serves the Newton step, the projection, the multipliers and the LP mode (§4) | Synergy between the method and the updates: one storage, one kernel set, no factor ever out of date |
-| D4 | Projection is done in the **H-metric**: after an activation, the direction is re-solved on the new face with the updated factor | It gives exactly the Newton direction of the new face, the multipliers, and `Hd` with no extra mat-vec. The thesis' Euclidean projection would need a second factor (§4.3) |
+| D4 | Projection is done in the **H-metric**: after an activation, the direction is re-solved on the new face with the updated factor. Exception since 2026-12-14: passes with no active affine row (box QP) follow the thesis' Euclidean projected path, many bounds per Newton solve (§4.3) | It gives exactly the Newton direction of the new face, the multipliers, and `Hd` with no extra mat-vec. The thesis' Euclidean projection would need a second factor (§4.3) |
 | D5 | Multiplier convention: `Hx + f + lam_x + Aᵀlam_A = 0`; `≥ 0` at an upper bound, `≤ 0` at a lower bound | Same as OSQP. Thesis µ maps as `lam = µ_upper − µ_lower` |
 | D6 | Unified constraint index and an `int8` working-set array: variables `0…n'−1`, affine row `j` at `n'+j` (§5.1) | Vectorized breakpoints and release logic |
 | D7 | Tolerance defaults depend on dtype (float64 `1e-9`, float32 `1e-4`) and are scaled by the data | 1e-9 can't be reached in float32 |
@@ -214,14 +214,27 @@ With **H-metric projection** (D4), both loops use the same factor:
   `solve`, then either a step with activations or a proportioning release
   (§6.3).
 
-**Trade-off.** In a box-only pass, the thesis' Euclidean projection
-(zero `d_i`, O(n_F)) is cheaper than a re-solve (O(n_F²)). However, the factor
-must absorb each `fix_var` before the next Newton step anyway, which costs
-O((n_F−p)²) per change. The re-solve adds at most one triangular-solve pair
-per activation and buys an exact Newton direction. The thesis
-variant (Euclidean zeroing for passes with `k = 0`, no extra memory) is a
-M8 benchmark experiment. It becomes code only if it wins clearly, so
-there is no option for it.
+**Trade-off, and what the experiment showed (M8 item 8, 2026-12-14).** In a box-only
+pass, the thesis' Euclidean projection (zero `d_i`, O(n_F)) is cheaper than a re-solve
+(O(n_F²)). The first version of this section argued that the factor must absorb each
+`fix_var` before the next Newton step anyway. That holds only if the search stops at every
+bound. The thesis' projected line search does not: it follows the whole piecewise linear path
+of the Newton direction to its first local minimizer, fixes every bound it passes in one
+block, and the factor absorbs them once (`face.transition`: rank-one updates, or one rebuild
+when more than a quarter of the face changed). The H-metric re-solve at every bound made a
+cold box QP take about one iteration per bound that ends up active (364 iterations for
+n = 400 at 86 % active), each an O(n_F²) solve plus an O(n_F²) update, while the thesis
+expects about 20 outer iterations at most.
+
+Since then (`_core/path.py`) a pass with no active affine row (`m = 0`, QP metric) uses the
+Euclidean zeroing. One solve per outer iteration, then O(#fixed) per breakpoint for the slope
+and curvature of the path, and one O(n·n_F) update of `x` and `g` from the displacement.
+Passes with rows, the LP metric and Bland's rule (after a stall) keep the ratio test and the
+H-metric re-solve. Measured on random dense box QPs (cond 100, 18–93 % active bounds, n = 50
+to 400, minimum of repeated runs): 7–14 iterations instead of 13–394, a cold solve 1.4–12.6×
+faster (n = 400, 86 % active: 28.0 → 2.2 ms), a warm solve (a few iterations) unchanged.
+There is no option for the old route; the 400 random problems of the parity check return
+the same objective and status.
 
 ### 4.4 Kernel set (reused by every operation)
 
@@ -1372,8 +1385,11 @@ others are below the rounding floor of their scale (strict `xfail`).
   6. *Start without Phase I* for a violated equality (M7 item 4.2): 35–70 % of the compiled
      work on GNAR, DOCSLS and LIPMWALK.
   7. Not worth doing: the dot-product kernels (`fastmath`, more accumulators), by measurement.
-  8. Experiment: Euclidean zeroing for box-only passes vs re-solve (§4.3); cost model of
-     `face.transition` and validation of the LIFO ordering.
+  8. Experiment: Euclidean zeroing for box-only passes vs re-solve (§4.3): **done and
+     adopted** for passes without active rows (2026-12-14, `_core/path.py`, §4.3). Left: the
+     same path with inactive rows that never block it (rows only checked at the end of the
+     path), the cost model of `face.transition` (the rebuild threshold, which now decides the
+     cost of the first outer iteration), and validation of the LIFO ordering.
 - **Done when:** on the problems solved by both, the shifted geometric mean of the benchmark
   runtime is within 2× of the fastest active-set solver (DAQP, quadprog) on each dense test set,
   and QUADCMPC1 runs under 100 ms; the defaults are justified by the data in

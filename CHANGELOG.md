@@ -48,6 +48,15 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   1e-9 (`benchmarks/plot.py`), when the solved sets change.
 
 ### Changed
+- A pass with no affine row (box QP, positive or semidefinite `H`) follows the thesis'
+  projected line search: the whole piecewise linear path `P(x + αd)` of the Newton direction to
+  its first local minimizer (`_core/path.py`, Euclidean projection by zeroing `d_i`), instead of
+  stopping at the first bound and solving again. Cold solves of box QPs take 7–14 iterations
+  where they took about one per active bound (up to 394 at n = 400), 1.4–12.6× less time in
+  the measured cases; warm solves are unchanged. Passes with rows, LP and Bland's rule keep the
+  ratio test. Results agree on 400 random problems (objective and status); iteration counts and
+  golden iteration traces of box problems change by design. `rules.move_to` and
+  `rules.breakpoint_of` are now public; the profile gains a `path` part.
 - CI installs from `uv.lock` only (`UV_LOCKED`: a stale lock fails the job instead of being
   re-resolved), so a run depends on the code and not on the day. The committed lock had
   `requires-python >= 3.15`, so the 3.12–3.14 jobs ignored it; it now covers `>= 3.12`. The
