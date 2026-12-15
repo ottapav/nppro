@@ -35,12 +35,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import certificate, cycle, face, invariants, kernels, rules
+from nppro._core import certificate, cycle, face, invariants, kernels, path, rules
 from nppro._core._jit import CHECK, TRACE, clock, jit
 from nppro._core.profile import (
     P_ACTIVATE,
     P_FINALIZE,
     P_GRADIENT,
+    P_PATH,
     P_PERTURB,
     P_RATIO,
     P_REBUILD,
@@ -181,6 +182,7 @@ def iterate(
     n1 = w.W.shape[0]
     m = w.A.shape[0]
     lp = H.shape[0] == 0
+    box = m == 0 and not lp  # no affine rows: the projected path search applies
     w.cnt[ITER] = 0
     w.cnt[UPDATES] = 0
     w.cnt[REFACTS] = 0
@@ -362,35 +364,45 @@ def iterate(
         bland = w.cnt[STALL] >= N_STALL
         if bland:
             w.cnt[EV_BLAND] += 1
-        t0 = timer_start()
-        rules.directions(w, noise)
-        alpha, arg = rules.ratio_test(w, tol_primal, bland)
-        timer_stop(w, P_RATIO, t0)
-        if lp:
-            if alpha == INF:  # no breakpoint along a descent direction
-                ok = certificate.fill_ray(w) and certificate.ray_ok(
-                    H, w, w.cert, tol_primal, tol_dual
-                )
-                status = UNBOUNDED if ok else NUMERICAL_ERROR
-                break
-            step = alpha
+        on_path = box and not bland
+        if on_path:  # box only: the projected path fixes every bound it meets (path.py)
+            t0 = timer_start()
+            progress, fixed, step = path.search(H, w, rho, tol_primal, tol_dual)
+            timer_stop(w, P_PATH, t0)
+            blocked = fixed > 0
+            if TRACE:
+                print("  path", step, "fixed", fixed, "stall", w.cnt[STALL])
         else:
-            step = 1.0 if alpha > 1.0 else alpha
-        if TRACE:
-            print("  step", step, "alpha", alpha, "blocking", arg, "stall", w.cnt[STALL])
-        t0 = timer_start()
-        blocked = lp or alpha <= 1.0
-        # Every step that does not lower the objective counts as a stall, blocked or not
-        progress = rules.step(H, w, step, tol_dual)
-        timer_stop(w, P_STEP, t0)
+            t0 = timer_start()
+            rules.directions(w, noise)
+            alpha, arg = rules.ratio_test(w, tol_primal, bland)
+            timer_stop(w, P_RATIO, t0)
+            if lp:
+                if alpha == INF:  # no breakpoint along a descent direction
+                    ok = certificate.fill_ray(w) and certificate.ray_ok(
+                        H, w, w.cert, tol_primal, tol_dual
+                    )
+                    status = UNBOUNDED if ok else NUMERICAL_ERROR
+                    break
+                step = alpha
+            else:
+                step = 1.0 if alpha > 1.0 else alpha
+            if TRACE:
+                print("  step", step, "alpha", alpha, "blocking", arg, "stall", w.cnt[STALL])
+            t0 = timer_start()
+            blocked = lp or alpha <= 1.0
+            # Every step that does not lower the objective counts as a stall, blocked or not
+            progress = rules.step(H, w, step, tol_dual)
+            timer_stop(w, P_STEP, t0)
         g_exact = lp
         restored = False
         w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
         if blocked:
             same_face = 0
-            t0 = timer_start()
-            rules.activate(H, w, rho, arg, tol_primal, bland)
-            timer_stop(w, P_ACTIVATE, t0)
+            if not on_path:
+                t0 = timer_start()
+                rules.activate(H, w, rho, arg, tol_primal, bland)
+                timer_stop(w, P_ACTIVATE, t0)
             last_zero = step == 0.0
             if last_zero:
                 w.cnt[EV_ZERO_STEPS] += 1
