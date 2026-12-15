@@ -46,6 +46,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   terms) on the CI runner, against a floor of 7.2e-6. On main the baseline ratchets up and CI
   rewrites the results table in the README, and the time plot of the Maros–Mészáros set at
   1e-9 (`benchmarks/plot.py`), when the solved sets change.
+- `nppro.discrete.tree` (internal, stage P): a reference branch and bound over the node operations,
+  with BnB-DAQP's search rules, switchable start strategy, child bound, integers-last order,
+  reduced-cost fixing and binary regularization, and a per-node log of the counts of the solve.
+  `nppro.testing.miqp`: seeded families (random MIQP, hybrid MPC, cardinality portfolio) and a
+  brute-force oracle. `benchmarks/node_study.py` and `docs/decisions/E1-node-solve.md`: the E1
+  node-solve study (same tree as BnB-DAQP: equal node counts, 3.5 to 4.1 times its iterations
+  per node on the primal route).
 
 ### Changed
 - CI installs from `uv.lock` only (`UV_LOCKED`: a stale lock fails the job instead of being

@@ -819,6 +819,19 @@ passes; the compile-once test (one specialization per dtype) passes, which neede
 3. *qpsolvers and qpbenchmark pull requests.* They go to other repositories and are not part of
    this repository's work; the qpsolvers pull request is open.
 
+**E1 status (primal route measured; decision open).** Done: the reference tree
+(`nppro.discrete.tree`, BnB-DAQP's rules, switchable start strategy and node rules, per-node
+log), three generated families with a brute-force oracle (`nppro.testing.miqp`), S0 on them,
+S2 (regularization against the proximal weight) and S4 (hot start), `core.propagate` from E0
+unused so far. Result, in counts (`docs/decisions/E1-node-solve.md`): the tree is **the same**
+as BnB-DAQP's (664 / 401 / 1155 solved nodes against 664 / 401 / 1152), and the primal route
+costs **3.5 to 4.1 times its iterations per node**, Phase I being 35 to 45 % of them; the three
+hot-start devices (checkpoint pool, integers last, reduced-cost fixing) leave the counts
+unchanged (H7 and H9 not supported, H8 supported weakly at n = 80). **Not done:** S1 (dual
+route), S3 (best-first and jump cost), per-face ρ, the C++ kernel spike T0, the DAQP suite
+itself, and the decision of §7.3, which needs S1: go only if the dual route or a Phase-I-free
+restart reaches 3× or better, otherwise pivot. The note proposes both S1 and S1b first.
+
 E3 starts after E2 (the dense path is done) and can run in parallel with E4; E5 needs both. T0 can start
 any time after E0 as a spike; the main translation waits for E5.
 
