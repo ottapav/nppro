@@ -236,6 +236,64 @@ faster (n = 400, 86 % active: 28.0 → 2.2 ms), a warm solve (a few iterations) 
 There is no option for the old route; the 400 random problems of the parity check return
 the same objective and status.
 
+**One path with affine rows – analysis (2026-12-15).** The thesis' path with rows (Euclidean
+projection onto the null space of every constraint it meets) is implemented as a numpy
+reference, `nppro.testing.pathref`, with two backends on one control flow: `dense` (recompute at
+every breakpoint, the oracle) and `updated` (rank-one updates of the projection data). After
+any number of events the direction is `d = d_S + Āᵀμ`, `(ĀĀᵀ)μ = −Ā d_S`: in plain linear
+algebra, the smallest correction in the row space of `Ā` that restores `Ā d = 0`, from the
+normal equations. `tests/test_pathref.py`: both backends take the same events, steps and stops,
+the maintained arrays match a recomputation, and whole solves reach the engine's optimum in far
+fewer outer iterations (13–29 on average per family against 32–279 engine iterations).
+
+Cost, with the factor operations of §4.2 (`benchmarks/path_rows_study.py`; MAC **counts** from
+those formulas, not times; nothing is formed as a matrix; real solves of random dense QPs, `H`
+condition 100, start at `x = 0`). Three routes: **A** one event per iteration (the engine today
+with rows); **D** the Euclidean path through variable events, a row hit ends the path (needs the
+Gram factor `ĀĀᵀ` in identity metric, and the stored arrays `N = H̃Āᵀ` and `Z = AĀᵀ`); **E** the
+events of A in the augmented KKT system (frozen bounds as extra rows of the one Schur factor,
+no face update inside a run).
+
+| shape (n, m) | K/n_F | A / D | A / E |
+|---|---|---|---|
+| box, m = 0 (n = 100–400) | 0 | 3.4–3.9 | 0.73–0.76 |
+| 200×2, 300×5 | 0.01–0.02 | 2.0 | 1.1 |
+| 200×20 | 0.07 | 1.7 | 1.1 |
+| 300×60 | 0.14 | 1.3 | 1.1 |
+| 200×40 (tight rows) | 0.18 | 1.0 | 1.2 |
+| 40×20 | 0.24 | 0.9 | 1.1 |
+| 300×150, 200×100 | 0.34–0.36 | 0.7 | 1.1–1.2 |
+| 150×100 | 0.41 | 0.65 | 1.1 |
+
+(Entries above 1 mean the route is cheaper than A. The box row compares with the old
+one-bound-per-iteration route; A in the other rows is scaled to the engine's iteration count.)
+
+- **Bounds need the Euclidean zeroing.** E keeps the paper's single factor and gains a small
+  constant with rows, but loses on bound-heavy problems (its Schur factor grows with every
+  frozen bound), and it cannot give the box gain. A frozen bound is O(1) only when the
+  projection is Euclidean (`d_j := 0`).
+- **With rows, D pays off only for few active rows.** Break-even near `K/n_F ≈ 0.15`; above it the
+  stored arrays and the per-segment `n_F K` products cost more than the factor updates they
+  replace. A row that ends the path costs about a legacy iteration, so many rows degenerate D
+  to A plus overhead.
+- **After the path, the factorization dominates.** In D the first `n³/3` factorization is 52 % of
+  the cost for a few rows and 87 % for a box QP, with 35–38 % more in rebuilds for a few rows;
+  solves and path together are about 10 %. Factoring only the final free set instead of all `n`
+  (an oracle bound, i.e. a perfect prediction of the active set before the first factorization)
+  would make D about 3.8× cheaper than A for a few rows (2.0× now) and more than 15× for a box QP.
+  That, not more path work, is the next lever.
+- **One routine.** K = 0 is the box path with empty arrays, LP is the diagonal metric `H̃ = ρI`
+  (every product trivial), and Bland mode is a path of length 1, which is exactly one iteration
+  of A. The path length is a parameter and `K/n_F` a policy, not a second implementation.
+- **Numerics.** The Gram matrix is never formed: its UDU factor is the engine's identity-metric
+  factor (`X = Āᵀ`, `R_S`), kept by rank-one updates like the Schur factor. The stored arrays
+  `N`, `Z` are products, like `X`, and need `n_F K + m K` workspace.
+
+Not covered: equality rows, a start that is not `x = 0`, LP and Phase I, semidefinite `H`, rows
+that become dependent along the path, screening of the rows that cannot block, sparse data.
+The model constants (`fix_var` at 0.7 `n_F²`, the vector operations) are estimates, so ratios
+near 1 are not decisive. A numba kernel with timings is the gate for building any of it.
+
 ### 4.4 Kernel set (reused by every operation)
 
 | Kernel | Used by |
@@ -1387,9 +1445,10 @@ others are below the rounding floor of their scale (strict `xfail`).
   7. Not worth doing: the dot-product kernels (`fastmath`, more accumulators), by measurement.
   8. Experiment: Euclidean zeroing for box-only passes vs re-solve (§4.3): **done and
      adopted** for passes without active rows (2026-12-14, `_core/path.py`, §4.3). Left: the
-     same path with inactive rows that never block it (rows only checked at the end of the
-     path), the cost model of `face.transition` (the rebuild threshold, which now decides the
-     cost of the first outer iteration), and validation of the LIFO ordering.
+     same path with rows (reference and cost model done, 2026-12-15, §4.3: a gain only for few
+     active rows, so the numba step is gated on a timing check), the cost model of
+     `face.transition` (the rebuild threshold, which now decides the cost of the first outer
+     iteration), and validation of the LIFO ordering.
 - **Done when:** on the problems solved by both, the shifted geometric mean of the benchmark
   runtime is within 2× of the fastest active-set solver (DAQP, quadprog) on each dense test set,
   and QUADCMPC1 runs under 100 ms; the defaults are justified by the data in
