@@ -20,13 +20,13 @@
   },
   "status": "OPTIMAL",
   "objective": -19.865170161921,
-  "iterations": 20,
+  "iterations": 19,
   "phase1_iterations": 6,
   "updates": 17,
   "refactorizations": 5,
   "stats": {
     "releases": 5,
-    "zero_steps": 5,
+    "zero_steps": 3,
     "perturbations": 0,
     "bland_steps": 0
   }

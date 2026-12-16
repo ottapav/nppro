@@ -55,7 +55,7 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 | D1 | Python ≥ 3.15. Runtime dependencies: **numpy + numba**. scipy is for tests only | scipy's BLAS wrappers copy any strided view, measured at 720 KB per call for n_F = 300, which breaks static memory. Numba kernels work in place on views of the workspace: 0 bytes allocated, 0.36 ms vs 1.9 ms for scipy at n_F = 800 |
 | D2 | Dense first; sparse follows in Python once the dense path is done (M11, master plan E3). Iterative KKT solves (MINRES) are not pursued | The thesis targets n, m ≤ 1000, dense |
 | D3 | **One face factor `W = [R | X]` plus `R_S`** serves the Newton step, the projection, the multipliers and the LP mode (§4) | Synergy between the method and the updates: one storage, one kernel set, no factor ever out of date |
-| D4 | Projection is done in the **H-metric**: after an activation, the direction is re-solved on the new face with the updated factor. Exception since 2026-12-14: passes with no active affine row (box QP) follow the thesis' Euclidean projected path, many bounds per Newton solve (§4.3) | It gives exactly the Newton direction of the new face, the multipliers, and `Hd` with no extra mat-vec. The thesis' Euclidean projection would need a second factor (§4.3) |
+| D4 | **Euclidean projected path while few rows are active, H-metric projection otherwise.** On a QP face whose projection holds at most `n_F/8` rows (32 at most) and whose active rows are all in the factor, the step follows the paper's projected path (Alg. 1): every bound and row it meets is activated, many per Newton solve (`_core/path.py`, §4.3; box QPs since 2026-12-14, faces with rows since 2026-12-16). Otherwise, and for LP, Phase I and Bland's rule, the step stops at the first breakpoint and the direction is re-solved on the new face with the updated factor | The Euclidean projection makes a bound O(1) and a row O(n_F² + m n_F); the cost model and the measurements put the break-even with the re-solve near `K/n_F ≈ 0.15`. The H-metric re-solve gives exactly the Newton direction of the new face, the multipliers and `Hd` with no extra mat-vec, and needs no second factor |
 | D5 | Multiplier convention: `Hx + f + lam_x + Aᵀlam_A = 0`; `≥ 0` at an upper bound, `≤ 0` at a lower bound | Same as OSQP. Thesis µ maps as `lam = µ_upper − µ_lower` |
 | D6 | Unified constraint index and an `int8` working-set array: variables `0…n'−1`, affine row `j` at `n'+j` (§5.1) | Vectorized breakpoints and release logic |
 | D7 | Tolerance defaults depend on dtype (float64 `1e-9`, float32 `1e-4`) and are scaled by the data | 1e-9 can't be reached in float32 |
@@ -294,6 +294,62 @@ that become dependent along the path, screening of the rows that cannot block, s
 The model constants (`fix_var` at 0.7 `n_F²`, the vector operations) are estimates, so ratios
 near 1 are not decisive. A numba kernel with timings is the gate for building any of it.
 
+**The path with rows – built (2026-12-16).** The cost model above ran D with a row ending the
+path; the paper's Alg. 1 continues through rows (lines 4, 8). Costed the same way (pathref with
+`rows_end_path=False`, the arrays `N`, `Z` and the Gram factor built at the first event of each
+path instead of kept across iterations), continuing through rows is better than D for few rows
+(A/D′ 2.3–2.4 against 2.0 at `K/n_F ≤ 0.02`, 1.8 against 1.7 at 0.07) and worse beyond 0.14: a row
+that joins costs a column `H̃a_j` (`n_F²`), as much as the H-metric `add_row` it replaces, and the
+Euclidean path collects rows that are released later. So the engine follows the paper's path,
+with a cap on the rows of the projection, and keeps no state between iterations:
+
+- **One routine, two states** (`path.search`). While the projection holds no row the path is
+  *lazy*, the box path of 2026-12-14 (`path._lazy`; plus `O(m)` per bound for the row rates
+  when `m > 0`). The first event that needs the projection (any event on a face with rows, or a
+  row met) makes the state *explicit* (`path._materialize`): displacement, `H̃d` and gradient on
+  the moving variables, then the Gram factor of `ĀĀᵀ` (bordered when a row joins, downdated
+  when a variable freezes; dyadic, like `R_S`), `N = H̃Āᵀ` and `Z = AĀᵀ`.
+- **Exact corrections.** `Δμ` comes from the exact residual `Ā d` at every event, so `Ā d = 0`
+  does not drift along the path; `N` and `Z` only carry `H̃d` and the rates along.
+- **Deferred columns.** The new direction and its slope need only the Gram factor; the columns
+  of `N` and `Z` (the `n_F²` and `m n_F` parts) are built only if the slope is negative and the
+  path goes on. On the MPC sets most paths with rows stop after one event.
+- **Gate and cap** (`path.applies`, `path.row_cap`): a QP face, not in Bland mode, every active
+  row in the factor, and `K ≤ max(1, n_F/8)` (32 at most, the row-block scratch `zb`, `sb`
+  holds `N` and the Gram factor). A row met when the projection is full, a row dependent in the
+  Euclidean metric, or a downdate breakdown ends the path at that constraint, which is
+  activated; the face update decides, as after a ratio-test step. Rows tied at an event are
+  activated together, as `rules.activate` does.
+- **No new workspace fields.** The path's other buffers are the uncarved tails of `fbuf` and
+  `ibuf` (`path.views`, `path.explicit_views`): a field costs every allocation about 3.5 µs and
+  every call from Python its unboxing. The helpers inside the loop take arrays, not the
+  workspace (a call that numba does not inline passes every array of its arguments: about
+  0.6 µs for the workspace, which made a row event cost more than its arithmetic).
+- **Checks.** `tests/test_path.py` compares single paths with `pathref.dense_path` (same
+  constraints activated, same end point, `g` and `y` consistent), on faces with 0–5 active rows
+  and 0–20 rows; whole solves reach planted solutions in float64 and float32; the invariant
+  checks (`NPPRO_CHECK=1`) pass on every iteration of the path and QP tests.
+
+Measured (cold `setup + solve`, minimum of repeated runs, the same problems on `main` and on the
+branch; objectives equal to 1e-15):
+
+| problems | iterations main → new | time main → new |
+|---|---|---|
+| random dense, n = 200–400, 2–5 rows | 113–233 → 12–14 | 3.8–5.2× faster |
+| random dense, n = 200–400, 20 rows | 128–246 → 13–30 | 2.1–3.0× faster |
+| random dense, `K/n_F` 0.14–0.24 | 32–213 → 25–122 | 1.1–1.4× faster |
+| random dense, `K/n_F` ≥ 0.34 | 162–279 → 139–242 | 1.0–1.05× |
+| box QP, n = 50–400 | unchanged | equal within the noise of the measurement (±4 %) |
+| oscillating masses (paper, Q = I / 10³·I, warm, N = 50) | max 135 / 216 → 16 / 22 | mean 8.7 → 3.8 ms / 12.5 → 5.1 ms |
+| oscillating masses, cold, N = 5–50 | mean 9–68 → 5–15 | 1.2–1.5× faster |
+| Maros–Mészáros dense (48 timed, solved by both) | 3233 → 3087 | geomean 0.99×, DUAL1 1.4×, PRIMAL1 1.2× faster |
+| MPC (64), free-for-all dense (20) | unchanged | geomean +1.1 %, +1.7 % (fixed cost on problems of 0.2–0.4 ms; worst WHLIPBAL0 +12 %) |
+
+Solved counts are unchanged (MPC 64/64, free-for-all 20/22, Maros–Mészáros dense 52/62 at 1e-6).
+Left: a better gate for faces where the path meets one row and stops (WHLIPBAL), and the
+prediction of the face before the first factorization (above), which the lazy path along `−g`
+(a Cauchy point, Nocedal–Wright 16.7) could provide.
+
 ### 4.4 Kernel set (reused by every operation)
 
 | Kernel | Used by |
@@ -345,12 +401,15 @@ Let `n' = n + 1` (one extra slot for the Phase I slack κ) and `p = min(m, n')`
 | `cert` | `n' + m` | certificate in the unified index (§6.7): Farkas or reducing multipliers `(z, y)`, or a ray `(d, A d)` |
 | `ws` | `n' + m` (int8) | working set |
 | `perm, pos, rows, rpos` | `2n' + p + m` (int32) | factor position ↔ variable, X column ↔ row |
+| tail of `fbuf`, `ibuf` | `m c + 2m + 2n' + 4c` floats, `c` int32 (`c = min(32, p)`) | projected path (§4.3): `Z = AĀᵀ`, row thresholds, a column of `A`, two vectors, `Δμ` and downdate scratch, rows of the projection; no field (`path.views`) |
 
 ```
 bytes = s·(m n' + n'(n'+p) + p² + 12n' + 7m + 4p + n) + (n'+m) + 4(2n'+p+m) + 4·9
 ```
 
-For n = m = 1000: 32 MB in float64, 16 MB in float32 (`cert` adds 16 KB). `H` is the one array
+The table lists the main buffers; `workspace._counts` is the exact count (the row-block scratch
+`zb, tb, sb` and the path tail included). For n = m = 1000: 33 MB in float64, 17 MB in float32
+(the path tail is 0.3 MB of it). `H` is the one array
 that is not copied: the solver reads the problem's read-only array. The last
 term is the counter array `cnt` (15 × int64, §7.2). `Workspace.nbytes(n, m,
 dtype)` returns this before anything is allocated (a test checks it equals the sum of the actual array sizes), and
@@ -754,6 +813,42 @@ file only, so after an edit of a callee in another module a caller would run sta
 machine code. `_jit._drop_stale_cache` keeps a SHA-256 digest of all `_core` sources
 next to the cache and empties the cache at import when it differs (M8 review: stale
 code silently produced the results of the previous version during development).
+
+*The cost of a call (measured 2026-12-16).* A compiled call that LLVM does not inline passes
+every array of its arguments with a reference count each, about 10 ns per array: the 50 arrays
+of the workspace make such a call cost about 0.5 µs (3 arrays: 60 ns; numba's reference-count
+pruning is already at its strongest setting and cannot remove them). The engine makes 6–8 of
+these per iteration (`face.transition`, `newton_direction`, `noise_level`, the release, the
+step), about 4 µs: visible on problems that solve in 0.2 ms, negligible from n ≈ 100. The
+rules that follow from it:
+
+- **Small per-iteration functions stay small, with one call site.** LLVM inlines them on its
+  own (`reduced_gradient`, the residuals, `set_code`), but a second call site or a larger body
+  makes it keep the call: routing `reduced_gradient` through a data kernel, or calling it from
+  two branches, cost 2–4 % on the MPC test set.
+- **`jit_inline` (numba IR inlining) is for functions that exist for structure**, called once
+  (`engine._step`, `rules._snap_active`). It is not a free substitute for LLVM's inlining:
+  inlining the residual stage of `iterate` that way cost 5–8 % on small problems, and forcing
+  it on the residual functions made it worse.
+- **Inner loops call helpers with arrays, never the workspace**, and skip a call that has no
+  work (`path.py`: a row event cost 0.6 µs per row with the workspace, 0.1 µs with arrays; the
+  row scan of a box QP is not called at all).
+- **No new workspace fields for scratch**: every field costs each allocation (about 3.5 µs to
+  carve) and each call from Python (its unboxing). The path's buffers are the uncarved tails
+  of `fbuf` and `ibuf`.
+
+*Long functions are split along their stages* (2026-12-16), by these rules: the numeric stages
+take arrays (`face._add_rows`: `_block_y`, `_block_s`, `_block_schur`, `_block_pivot`,
+`_block_write`; `face.newton_direction`: `_forward`, `_project`, `_backward`), a stage called
+once per path or iteration may take the workspace when it does `O(n²)` work or more
+(`path._explicit`), and the working-set bookkeeping stays in the driver. Each split was checked
+bitwise (golden corpus, test-set iterations, the node logs of the branch-and-bound) and timed
+against its parent (neutral within ±2 %). `engine.iterate` keeps its residual and exit stages
+inline: extracting the residual stage cost 5–8 %.
+
+A change on the hot path is measured against its parent with the in-process timing of the
+test sets (minimum of repeated setup + solve, both measured in one session: runs an hour apart
+drift by 1–2 %).
 
 *Division by zero.* Compiled code keeps numba's default `error_model="python"`: a
 division by zero raises `ZeroDivisionError`, in compiled code and with the JIT off
@@ -1444,9 +1539,9 @@ others are below the rounding floor of their scale (strict `xfail`).
      work on GNAR, DOCSLS and LIPMWALK.
   7. Not worth doing: the dot-product kernels (`fastmath`, more accumulators), by measurement.
   8. Experiment: Euclidean zeroing for box-only passes vs re-solve (§4.3): **done and
-     adopted** for passes without active rows (2026-12-14, `_core/path.py`, §4.3). Left: the
-     same path with rows (reference and cost model done, 2026-12-15, §4.3: a gain only for few
-     active rows, so the numba step is gated on a timing check), the cost model of
+     adopted** for passes without active rows (2026-12-14, `_core/path.py`, §4.3), and the same
+     path with rows on faces with `K ≤ n_F/8` (2026-12-16, §4.3: 2–5× on few active rows, the
+     paper's MPC benchmark at an eighth to a tenth of the worst-case iterations). Left: the cost model of
      `face.transition` (the rebuild threshold, which now decides the cost of the first outer
      iteration), and validation of the LIFO ordering.
 - **Done when:** on the problems solved by both, the shifted geometric mean of the benchmark

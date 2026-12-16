@@ -185,6 +185,108 @@ def _child_bounds(H: NDArray[np.float64] | None, enabled: bool) -> NDArray[np.fl
     return 1.0 / diag if np.all(diag > 0.0) else None
 
 
+def _prepare(
+    problem: Problem, integer: ArrayLike, rules: TreeRules
+) -> tuple[Problem, NDArray[np.intp], NDArray[np.intp], NDArray[np.float64] | None]:
+    """Check the integer variables and build the problem the tree solves.
+
+    Returns ``(problem, ints, perm, curvature)``: the problem after the optional
+    regularization and the optional move of the integer variables last, their indices in it,
+    the permutation back to the caller's order, and the curvature for child bounds (or
+    ``None``).
+    """
+    ints = np.unique(np.asarray(integer, dtype=np.intp))
+    if ints.size == 0 or not (
+        np.all(np.isfinite(problem.lb[ints])) and np.all(np.isfinite(problem.ub[ints]))
+    ):
+        raise ValueError("integer variables need finite bounds")
+    if rules.regularize > 0.0:
+        problem = _regularized(problem, ints, rules.regularize)
+    perm = np.arange(problem.n, dtype=np.intp)
+    if rules.integers_last:
+        problem, perm = _permuted(problem, ints)
+        ints = np.arange(problem.n - ints.size, problem.n, dtype=np.intp)  # last, in order
+    curvature = _child_bounds(
+        None if problem.H is None else np.asarray(problem.H, dtype=np.float64), rules.child_bound
+    )
+    return problem, ints, perm, curvature
+
+
+def _resume(solver: Solver, node: _Node, free_slots: list[int]) -> None:
+    """Put the solver in the state the node starts from (its parent's, saved when it branched)."""
+    if node.start == START_CHECKPOINT:
+        solver.rollback(node.slot)  # the parent's state; its bounds come with it
+        free_slots.append(node.slot)
+    elif node.start == START_RESTORE and node.state is not None:
+        solver.restore(node.state)
+
+
+def _branch_variable(frac: NDArray[np.float64], rules: TreeRules) -> int:
+    """Choose the fractional variable to branch on (``-1`` if none): first or most fractional."""
+    candidates = np.flatnonzero(frac > rules.int_tol)
+    if candidates.size == 0:
+        return -1
+    return int(
+        candidates[0] if rules.branching == "first" else candidates[np.argmax(frac[candidates])]
+    )
+
+
+def _children(
+    node: _Node, lo: NDArray[np.float64], hi: NDArray[np.float64], k: int, v: float,
+    objective: float, curvature: NDArray[np.float64] | None, ints: NDArray[np.intp],
+) -> tuple[_Node, _Node]:  # fmt: skip
+    """Build the two children of branching on integer variable ``k`` at ``v``: ``(near, far)``.
+
+    The near child is the one whose bound ``v`` is closer to. Each child's bound is the
+    parent's objective, plus ``½δ²·H_kk`` with ``δ`` the distance to its bound when child
+    bounds are on (``curvature``).
+    """
+    down_hi, up_lo = np.floor(v), np.ceil(v)
+    near_down = (v - down_hi) < (up_lo - v)
+    children = []
+    for is_down in (near_down, not near_down):  # the near child first
+        c_lo, c_hi = lo.copy(), hi.copy()
+        delta = v - down_hi if is_down else up_lo - v
+        if is_down:
+            c_hi[k] = down_hi
+        else:
+            c_lo[k] = up_lo
+        bound = objective
+        if curvature is not None:
+            bound += 0.5 * delta * delta * curvature[ints[k]]
+        children.append(_Node(c_lo, c_hi, node.depth + 1, START_HOT, bound))
+    return children[0], children[1]
+
+
+def _park(solver: Solver, node: _Node, free_slots: list[int]) -> None:
+    """Save the solver's state for a child popped later: a checkpoint slot, else a snapshot."""
+    if free_slots:
+        node.start, node.slot = START_CHECKPOINT, free_slots.pop()
+        solver.checkpoint(node.slot)
+    else:
+        node.start, node.state = START_RESTORE, solver.snapshot()
+
+
+def _result(
+    best_x: NDArray[np.float64] | None, perm: NDArray[np.intp], open_nodes: bool,
+    unresolved: bool, original: Problem, log: NodeLog, rules: TreeRules,
+) -> TreeResult:  # fmt: skip
+    """Assemble the result: the incumbent in the caller's order, its objective, the status."""
+    x_out = None
+    if best_x is not None:
+        x_out = np.empty_like(best_x)
+        x_out[perm] = best_x
+    status: Literal["optimal", "infeasible", "node_limit", "unresolved"]
+    if open_nodes:
+        status = "node_limit"
+    elif unresolved:
+        status = "unresolved"
+    else:
+        status = "optimal" if best_x is not None else "infeasible"
+    objective = float(original.objective(x_out)) if x_out is not None else np.inf
+    return TreeResult(status, x_out, objective, log, rules)
+
+
 def branch_and_bound(
     problem: Problem,
     integer: ArrayLike,
@@ -200,21 +302,8 @@ def branch_and_bound(
     (variable index in the problem as the solver sees it) for studies of the node start.
     """
     rules = rules or TreeRules()
-    ints = np.unique(np.asarray(integer, dtype=np.intp))
-    if ints.size == 0 or not (
-        np.all(np.isfinite(problem.lb[ints])) and np.all(np.isfinite(problem.ub[ints]))
-    ):
-        raise ValueError("integer variables need finite bounds")
     original = problem
-    if rules.regularize > 0.0:
-        problem = _regularized(problem, ints, rules.regularize)
-    perm = np.arange(problem.n, dtype=np.intp)
-    if rules.integers_last:
-        problem, perm = _permuted(problem, ints)
-        ints = np.arange(problem.n - ints.size, problem.n, dtype=np.intp)  # last, in order
-    curvature = _child_bounds(
-        None if problem.H is None else np.asarray(problem.H, dtype=np.float64), rules.child_bound
-    )
+    problem, ints, perm, curvature = _prepare(problem, integer, rules)
     solver = Solver(problem, options)
     solver.reserve_checkpoints(rules.pool)
     free_slots = list(range(rules.pool - 1, -1, -1))
@@ -228,22 +317,14 @@ def branch_and_bound(
             bound >= cutoff - rules.gap_tol * (1.0 + abs(cutoff)) if np.isfinite(cutoff) else False
         )
 
-    stack = [
-        _Node(
-            problem.lb[ints].astype(np.float64),
-            problem.ub[ints].astype(np.float64),
-            0,
-            START_ROOT,
-            -np.inf,
-        )
-    ]
+    root = _Node(
+        problem.lb[ints].astype(np.float64), problem.ub[ints].astype(np.float64), 0, START_ROOT,
+        -np.inf,
+    )  # fmt: skip
+    stack = [root]
     while stack and len(log) < rules.node_limit:
         node = stack.pop()
-        if node.start == START_CHECKPOINT:
-            solver.rollback(node.slot)  # the parent's state; its bounds come with it
-            free_slots.append(node.slot)
-        elif node.start == START_RESTORE and node.state is not None:
-            solver.restore(node.state)
+        _resume(solver, node, free_slots)
         if prunable(node.bound):
             log.append(node.depth, node.start, OUT_PRUNED_CHILD, None)
             continue
@@ -261,57 +342,23 @@ def branch_and_bound(
             continue
         x = np.array(res.x, dtype=np.float64)
         xi = x[ints]
-        frac = np.abs(xi - np.round(xi))
-        candidates = np.flatnonzero(frac > rules.int_tol)
-        if candidates.size == 0:
+        k = _branch_variable(np.abs(xi - np.round(xi)), rules)
+        if k < 0:  # integer feasible: the new incumbent
             log.append(node.depth, node.start, OUT_INTEGER, res)
             cutoff, best_x = res.objective, x.copy()
             best_x[ints] = np.round(xi)
             continue
-        k = int(
-            candidates[0] if rules.branching == "first" else candidates[np.argmax(frac[candidates])]
-        )
         log.append(node.depth, node.start, OUT_BRANCH, res)
         lo, hi = node.lo.copy(), node.hi.copy()
         if rules.reduced_cost_fixing and np.isfinite(cutoff):
             _fix_by_reduced_cost(res, ints, xi, lo, hi, cutoff, k)
         v = float(xi[k])
-        down_hi, up_lo = np.floor(v), np.ceil(v)
         if probe is not None:
-            probe(problem, res, int(ints[k]), node.depth, float(down_hi), float(up_lo))
-        near_down = (v - down_hi) < (up_lo - v)
-        children = []
-        for is_down in (near_down, not near_down):  # the near child first
-            c_lo, c_hi = lo.copy(), hi.copy()
-            delta = v - down_hi if is_down else up_lo - v
-            if is_down:
-                c_hi[k] = down_hi
-            else:
-                c_lo[k] = up_lo
-            bound = res.objective
-            if curvature is not None:
-                bound += 0.5 * delta * delta * curvature[ints[k]]
-            children.append(_Node(c_lo, c_hi, node.depth + 1, START_HOT, bound))
-        near, far = children
-        if free_slots:
-            far.start, far.slot = START_CHECKPOINT, free_slots.pop()
-            solver.checkpoint(far.slot)
-        else:
-            far.start, far.state = START_RESTORE, solver.snapshot()
+            probe(problem, res, int(ints[k]), node.depth, float(np.floor(v)), float(np.ceil(v)))
+        near, far = _children(node, lo, hi, k, v, res.objective, curvature, ints)
+        _park(solver, far, free_slots)
         stack.extend([far, near])  # the near child is popped first
-    x_out = None
-    if best_x is not None:
-        x_out = np.empty_like(best_x)
-        x_out[perm] = best_x
-    status: Literal["optimal", "infeasible", "node_limit", "unresolved"]
-    if stack:
-        status = "node_limit"
-    elif unresolved:
-        status = "unresolved"
-    else:
-        status = "optimal" if best_x is not None else "infeasible"
-    objective = float(original.objective(x_out)) if x_out is not None else np.inf
-    return TreeResult(status, x_out, objective, log, rules)
+    return _result(best_x, perm, bool(stack), unresolved, original, log, rules)
 
 
 def _fix_by_reduced_cost(

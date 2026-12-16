@@ -18,7 +18,7 @@ from __future__ import annotations
 import numpy as np
 
 from nppro._core import data
-from nppro._core._jit import TRACE, jit, plain_int
+from nppro._core._jit import TRACE, jit, jit_inline, plain_int
 from nppro._core.kernels import gemv, machine_eps, rounding_gamma
 from nppro._core.workspace import (
     DEP_BLOCKED,
@@ -33,7 +33,7 @@ from nppro._core.workspace import (
     Params,
     Workspace,
 )
-from nppro._core.wset import TO_FREE, margin, set_code
+from nppro._core.wset import TO_FREE, at_bound, margin, set_code, toward
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -375,9 +375,7 @@ def row_violation(w: Workspace) -> float:
             v = w.y[j] - hi
             scale = max(scale, abs(hi))
         if v > 0.0:
-            row = 0.0
-            for i in range(n):
-                row += abs(w.A[j, i])
+            row = data.row_norm1(w.A, np.int64(j), n)
             v = max(0.0, v - 16.0 * eps * row * xmax) / scale
             if v > out:
                 out = v
@@ -491,6 +489,25 @@ def ratio_test(w: Workspace, tol: float, lowest: bool) -> tuple[float, int]:
 
 
 @jit
+def objective(w: Workspace) -> float:
+    """Return the objective ``½xᵀ(H + ρI)x + fkᵀx``, as ``½(fk + g)ᵀx`` from the gradient."""
+    obj = 0.0
+    for i in range(w.W.shape[0]):
+        obj += 0.5 * (w.fk[i] + w.g[i]) * w.x[i]
+    return obj
+
+
+@jit
+def made_progress(decrease: float, obj: float, tol: float) -> bool:
+    """Whether a step lowered the objective ``obj`` by more than ``tol·max(1, |obj|)``.
+
+    The stall test of every step (:func:`step`, ``path.search``): a step of rounding-error
+    length, or one that barely moves the objective, counts as a stall (ROADMAP §6.4).
+    """
+    return decrease > margin(tol, obj)
+
+
+@jit
 def step(H: FloatArray, w: Workspace, length: float, tol: float) -> bool:
     """Advance the constraints along the direction (``val += length·dv``) and ``g``.
 
@@ -502,19 +519,16 @@ def step(H: FloatArray, w: Workspace, length: float, tol: float) -> bool:
     free variables (``hd = (H + ρI)d``; no quadratic term in the identity metric), the
     objective ``½(fk + g)ᵀx``, both before the step.
     """
-    n1 = w.W.shape[0]
     nF = w.cnt[NF]
     nh = H.shape[0]
-    obj = 0.0
-    for i in range(n1):
-        obj += 0.5 * (w.fk[i] + w.g[i]) * w.x[i]
+    obj = objective(w)
     gd = 0.0
     dhd = 0.0
     for r in range(nF):
         gd += w.g[w.perm[r]] * w.d[r]
         if nh > 0:
             dhd += w.d[r] * w.hd[r]
-    progress = -(length * gd + 0.5 * length * length * dhd) > margin(tol, obj)
+    progress = made_progress(-(length * gd + 0.5 * length * length * dhd), obj, tol)
     for k in range(w.ws.shape[0]):
         w.val[k] += length * w.dv[k]
     if nh == 0:
@@ -558,18 +572,21 @@ def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, sing
                 w.dep[k - n1] = DEP_BLOCKED
                 count += 1
             continue
-        code = 0
-        tie = not single
-        v = w.val[k]
-        if s < 0.0 and lo > -INF and (k == arg or (tie and v - lo <= margin(tol, lo))):
-            code = LOWER
-        elif s > 0.0 and hi < INF and (k == arg or (tie and hi - v <= margin(tol, hi))):
-            code = UPPER
-        if code != 0:
-            move_to(H, w, rho, k, lo if code == LOWER else hi)
-            set_code(w, k, code)
+        if k == arg:  # the blocking constraint: at the bound it moves toward, wherever it is
+            code = LOWER if s < 0.0 and lo > -INF else (UPPER if s > 0.0 and hi < INF else FREE)
+        else:  # a tie (not under Bland's rule, which activates exactly one)
+            code = FREE if single else toward(w.val[k], lo, hi, s, tol)
+        if code != FREE:
+            _snap_active(H, w, rho, k, code)
             count += 1
     return count
+
+
+@jit_inline
+def _snap_active(H: FloatArray, w: Workspace, rho: float, k: int, code: int) -> None:
+    """Constraint ``k`` joins the working set at the bound ``code``, its value snapped to it."""
+    move_to(H, w, rho, k, w.lo[k] if code == LOWER else w.hi[k])
+    set_code(w, k, code)
 
 
 @jit
@@ -586,16 +603,8 @@ def activate_tied(H: FloatArray, w: Workspace, rho: float, tol: float) -> int:
     for k in range(w.ws.shape[0]):
         if w.ws[k] != FREE:
             continue
-        lo = w.lo[k]
-        hi = w.hi[k]
-        v = w.val[k]
-        code = 0
-        if lo > -INF and v - lo <= margin(tol, lo):
-            code = LOWER
-        elif hi < INF and hi - v <= margin(tol, hi):
-            code = UPPER
-        if code != 0:
-            move_to(H, w, rho, k, lo if code == LOWER else hi)
-            set_code(w, k, code)
+        code = at_bound(w.val[k], w.lo[k], w.hi[k], tol)
+        if code != FREE:
+            _snap_active(H, w, rho, k, code)
             count += 1
     return count

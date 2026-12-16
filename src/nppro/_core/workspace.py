@@ -13,6 +13,12 @@ Conventions
   not by variable.
 * The face factor ``[R | X]`` lives in ``W``: ``R = W[:nF, :nF]`` and
   ``X = W[:nF, n':n'+K]``.
+* The projected path (``path.py``) keeps its data between two face transitions only: in the
+  row-block scratch of the factor (``zb`` holds ``N = H̃Āᵀ`` by factor position, ``sb`` the
+  Gram factor of ``ĀĀᵀ``) and in the **tails** of ``fbuf`` and ``ibuf``, which no field
+  covers; ``path.views`` carves them in compiled code. At most ``c = min(ROW_BLOCK, p)`` rows
+  take part in a path (``path_rows``). Every field of the workspace costs each allocation
+  (about 3.5 µs to carve) and each call from Python (unboxing), so the path adds none.
 * Constraints share one index ``k`` (ROADMAP §6.7): ``k < n'`` is variable ``k``,
   ``k = n' + j`` is affine row ``j``. Each constraint has a value (``x_k`` or ``y_j = A_j x``),
   two bounds, a direction (``d`` of the variable or ``A_j d``) and a code in ``ws``: ``val``,
@@ -79,6 +85,21 @@ N_COUNTERS: int = 23
 ROW_BLOCK: int = 32  # rows inserted together into the factor (face._add_rows)
 
 
+def path_rows(n: int, m: int) -> int:
+    """Capacity in rows of the projected path (``path.py``): ``min(ROW_BLOCK, p)``."""
+    return min(ROW_BLOCK, sizes(n, m)[1])
+
+
+def path_floats(n: int, m: int) -> int:
+    """Floats of the path at the tail of ``fbuf``: ``Z`` (m×c), two m-vectors, two of n', four of c.
+
+    ``path.views`` carves them in this order; the tail of ``ibuf`` holds the ``c`` row indices.
+    """
+    n1, _ = sizes(n, m)
+    c = path_rows(n, m)
+    return m * c + 2 * m + 2 * n1 + 4 * c
+
+
 def sizes(n: int, m: int) -> tuple[int, int]:
     """Return ``(n', p)`` for a problem with ``n`` variables and ``m`` affine rows."""
     n1 = n + 1
@@ -90,7 +111,9 @@ def _counts(n: int, m: int) -> tuple[int, int, int]:
     n1, p = sizes(n, m)
     floats = m * n1 + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 10 * n1 + 3 * m + 4 * p + n
     floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
-    return floats, 2 * n1 + 2 * p + m, 2 * n1 + 3 * m
+    c = min(ROW_BLOCK, p)
+    floats += path_floats(n, m)
+    return floats, 2 * n1 + 2 * p + m + c, 2 * n1 + 3 * m  # (the path's tails are not carved)
 
 
 class Params(NamedTuple):

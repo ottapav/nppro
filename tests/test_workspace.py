@@ -50,5 +50,5 @@ def test_negative_sizes_are_rejected() -> None:
 
 def test_documented_example_footprint() -> None:
     mb = Workspace.nbytes(1000, 1000, np.float64) / 1e6
-    assert 31.0 < mb < 33.0
+    assert 32.0 < mb < 34.0
     assert Workspace.nbytes(1000, 1000, np.float32) < 0.52 * Workspace.nbytes(1000, 1000)

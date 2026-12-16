@@ -5,7 +5,58 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed
+- The projected path search (the paper's Alg. 1) now runs on QP faces with active and inactive
+  affine rows, not only on box QPs: one Newton solve activates every bound and row the path
+  meets, the direction projected in the Euclidean metric onto all of them
+  (`_core/path.py`; ROADMAP D4, §4.3). The path keeps the Gram factor of `ĀĀᵀ` (downdated and
+  bordered), `N = H̃Āᵀ` and `Z = AĀᵀ` for its duration only; corrections come from the exact
+  residual `Ā d`. It is used while the projection holds at most `n_F/8` rows (32 at most) and
+  every active row is in the factor; otherwise the ratio test stops at the first breakpoint
+  as before. Cold solves with few active rows take 12–30 iterations instead of 110–250
+  (2–5× faster); the paper's oscillating-masses MPC benchmark needs at most 16–22 warm
+  iterations instead of 135–216 at horizon 50. Solved counts of the test sets are unchanged.
+- Rows tied at a path event are activated together, as after a ratio-test step.
+- The golden corpus (`tests/golden/problems`) is re-recorded: qp_12_6 and qp_25_15_degenerate
+  take fewer iterations, the LP problems are unchanged.
+
+### Changed (long functions split along their stages, no change of results)
+- `face._add_rows` (183 lines): a driver over blocks of candidate rows, and one kernel per
+  stage on arrays: `_block_y` (`Y = U⁻ᵀĀᵀ`), `_block_s` (`S = U_S⁻ᵀXᵀY`), `_block_schur`,
+  `_block_pivot` (the pivoted, rank-revealing `LDLᵀ`), `_block_write`.
+- `face.newton_direction`: the three passes over `W` as `_forward`, `_project`, `_backward`.
+- `path.search`: setup, then `_lazy`, `_explicit` and `_finish`, one function per state.
+- `propagate`: `_activity`, `_implied`, `_widen`, `_gains`, `_done` (one exit instead of three).
+- `discrete.branch_and_bound`: `_prepare`, `_resume`, `_branch_variable`, `_children`,
+  `_park`, `_result`; the loop reads as the method.
+
+Bitwise unchanged (golden corpus; test-set iteration counts; node logs of 36 trees and 200
+propagations); time against the previous commit 0.98–1.00 (geometric mean, three test sets).
+
+### Changed (code review, no change of results)
+- One tie test for every activation (`wset.toward`, `wset.at_bound`): the ratio test's
+  (`rules.activate`, `rules.activate_tied`) and the projected path's (variables and rows).
+- One objective and one progress (stall) rule for both step routes: `rules.objective`,
+  `rules.made_progress` (`rules.step`, `path.search`).
+- `engine._step`: the step of an iteration in one place, the projected path or a ratio-test
+  step with its activation (and the LP ray exit); inlined into `engine.iterate`
+  (`_jit.jit_inline`), so the split costs no call.
+- `path.py`: one segment rule (`_segment`) and one breakpoint helper per constraint family
+  (`_var_breakpoint`, `_row_breakpoint`) for both states of the search; the vanished-direction
+  threshold is a named constant (`VANISHED`).
+- `propagate`: the range of one term `a·x` in one place (`_term`), used by both passes.
+- Data-access layer: `data.row_gather_axpy` (`face.newton_direction`) and `data.row_norm1`
+  (`rules.row_violation`); direct reads of `A`: `face` 4 → 3, `rules` 3 → 2.
+- ROADMAP §7.1 records the cost of a compiled call (about 10 ns per array argument, 0.5 µs
+  with the workspace) and the rules that keep the engine's hot path cheap.
+
+All results are bitwise unchanged (golden corpus; test-set iteration counts); time is within
+±1 % of the version before.
+
 ### Added
+- `docs/paper-differences.md`: the implementation compared with the paper draft (what is
+  missing, what is fixed, what is extended), linked from ROADMAP §10.
+- `data.row_dot_gather` and `data.column` in the data-access layer.
 - Ecosystem groundwork (`MASTER_PLAN.md` phase E0). `nppro.core` and `nppro.convex` are façade
   packages over the existing modules (the top-level imports are unchanged and are the same
   objects); `tests/test_architecture.py` enforces the layering on the import graph.

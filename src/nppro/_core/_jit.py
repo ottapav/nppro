@@ -67,6 +67,18 @@ def jit[F: Callable[..., Any]](fn: F) -> F:
     return cast("F", numba.njit(cache=not (TRACE or PROFILE or CHECK), nogil=True)(fn))
 
 
+def jit_inline[F: Callable[..., Any]](fn: F) -> F:
+    """:func:`jit`, inlined into every caller at numba IR level (``inline="always"``).
+
+    For functions that exist for structure, not reuse: a call that numba does not inline
+    passes every array of its arguments with a reference count each, about 10 ns per array, so
+    about 0.5 µs for the workspace (ROADMAP §7.1). An inlined function costs nothing.
+    """
+    return cast(
+        "F", numba.njit(cache=not (TRACE or PROFILE or CHECK), nogil=True, inline="always")(fn)
+    )
+
+
 # Not ``jit``: an object-mode block under ``nogil=True`` makes numba warn. The callers hold no
 # GIL; this call takes it for the moment the clock is read (and a pending signal handler runs).
 @numba.njit(cache=not (TRACE or PROFILE or CHECK))
