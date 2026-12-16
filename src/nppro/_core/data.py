@@ -91,3 +91,21 @@ def row_gather(
     """``out[r] = A[j, perm[r]]`` for ``r < nF``: the row of ``A`` on the free set."""
     for r in range(nF):
         out[r] = A[j, perm[r]]
+
+
+@jit
+def row_dot_gather(
+    A: FloatArray, j: int | np.integer, perm: IntArray, v: FloatArray, nF: int
+) -> float:
+    """``Σ_{r<nF} A[j, perm[r]] v[r]``: a row of ``A`` on the free set times ``v`` (by position)."""
+    s = 0.0
+    for r in range(nF):
+        s += A[j, perm[r]] * v[r]
+    return s
+
+
+@jit
+def column(A: FloatArray, i: int | np.integer, out: FloatArray) -> None:
+    """``out[j] = A[j, i]`` for every row: column ``i`` of ``A`` (a column of a CSC storage)."""
+    for j in range(A.shape[0]):
+        out[j] = A[j, i]

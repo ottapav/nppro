@@ -182,7 +182,7 @@ def iterate(
     n1 = w.W.shape[0]
     m = w.A.shape[0]
     lp = H.shape[0] == 0
-    box = m == 0 and not lp  # no affine rows: the projected path search applies
+    capacity = path.row_capacity(w)  # rows a projected path may hold (workspace.path_rows)
     w.cnt[ITER] = 0
     w.cnt[UPDATES] = 0
     w.cnt[REFACTS] = 0
@@ -364,14 +364,18 @@ def iterate(
         bland = w.cnt[STALL] >= N_STALL
         if bland:
             w.cnt[EV_BLAND] += 1
-        on_path = box and not bland
-        if on_path:  # box only: the projected path fixes every bound it meets (path.py)
+        # QP faces with few active rows, all in the factor: the projected path activates every
+        # constraint it meets (path.py); otherwise the ratio test stops at the first one
+        on_path = not lp and not bland and (m == 0 or path.applies(w, capacity))
+        if on_path:
             t0 = timer_start()
-            progress, fixed, step = path.search(H, w, rho, tol_primal, tol_dual)
+            progress, activated, step = path.search(
+                H, w, rho, tol_primal, tol_dual, tau_dep, noise, capacity
+            )
             timer_stop(w, P_PATH, t0)
-            blocked = fixed > 0
+            blocked = activated > 0
             if TRACE:
-                print("  path", step, "fixed", fixed, "stall", w.cnt[STALL])
+                print("  path", step, "activated", activated, "stall", w.cnt[STALL])
         else:
             t0 = timer_start()
             rules.directions(w, noise)
