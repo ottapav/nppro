@@ -1,0 +1,85 @@
+# Differences from the NPPro paper
+
+This note compares the implementation in this repository with the paper draft
+*NPPro – Newton projection with proportioning for quadratic programming* (P. Otta, O. Šantin,
+V. Havlena; manuscript rev. 3, compiled 29 April 2023). Equation, section and algorithm numbers
+below are those of that draft. The published version (Optimization Methods and Software 40(3),
+2025) may number them differently. ROADMAP.md uses the numbering of the thesis (P. Otta, PhD
+thesis, CTU Prague, 2023, Chapter 3); its errata table (ROADMAP §10, E1–E13) is cross-referenced
+where an item here is the same issue.
+
+Three lists follow: what the paper has and the code does not (§1), where the code fixes an error
+or a gap of the paper (§2), and where it extends or deliberately changes the method (§3).
+State: `main` at `f3ec97d` (2026-12-16).
+
+## 1. In the paper, missing here
+
+| Paper | What it does | State here | Reference |
+|---|---|---|---|
+| Sec. 3.3.3, (25)–(27), Alg. 1 | **Euclidean projected line search with active affine rows**: after a step hits a constraint the direction is projected in the identity metric onto the null space of all active bounds and rows (Gram factor `ĀĀᵀ`), so one Newton solve can activate many constraints | Only for passes with **no affine rows** (`m = 0`, `_core/path.py`, since 2026-12-14). With rows the engine stops at the first breakpoint and re-solves in the H-metric (D4). The path with rows exists as a numpy reference (`nppro.testing.pathref`) and a cost model; the compiled version is in progress | ROADMAP D4, §4.3 |
+| Sec. 2.2, (6) | Phase I finds the **nearest** feasible point to `x0` | Phase I finds *a* feasible point: `x0` is clipped to the box, then the LP (8) drives the row violation to zero. Distance to `x0` is not minimized | ROADMAP §6.5 |
+| Sec. 2.2, (7) | Phase I by **one linear system** when all finite constraints are linearly independent | Dropped on purpose: it gives the same result as the general case and would be a second code path | ROADMAP §6.5 |
+| Sec. 2.1, (2)–(5) | **Bound tightening** from the affine rows, in preprocessing | Not in the convex presolve, which keeps no postsolve state for implied bounds (static memory). Forcing rows are detected in the start pass and certified (§3). The same propagation exists for the mixed-integer layer (`_core/propagate.py`) | ROADMAP E10, §6.7 |
+| Sec. 4 | Generated **C code** (double and single precision, no dependencies); interfaces for C++, MATLAB and Simulink; Hessian accepted in **economic (upper-triangle) storage** | Python with numba kernels; float32 is supported. A C++ core behind a C ABI is planned after the Python prototype is frozen. Packed triangular storage is planned for the factors, not for the input `H` | ROADMAP M10, §11.2; MASTER_PLAN |
+
+## 2. Fixed: errors and gaps of the paper
+
+| # | Paper | Issue | Resolution here | ROADMAP |
+|---|---|---|---|---|
+| F1 | (24) | The exact step has the **wrong sign**: `β = (dᵀHx + dᵀf)/(dᵀHd)` | `β = −dᵀ(Hx + f)/(dᵀHd)`. On the first segment of a Newton direction it is exactly 1, which the path uses directly | E1 |
+| F2 | (20) | The breakpoints of **lower bounds** have the wrong sign: `(x_k − x_lo)/(d_x)_i` with `(d_x)_i < 0` is never positive. The same holds for the rows | `(x_lo − x_k)_i/(d_x)_i`, one routine for variables and rows (`rules.breakpoint_of`) | – |
+| F3 | Alg. 2, line 2 | `while flag ≠ opt or k < k_max`: with `or`, the iteration cap is ignored while the point is not optimal | `and`: the loop ends at the optimum or at the iteration cap (`MAX_ITER`) | – |
+| F4 | Alg. 2, lines 5–12; Sec. 3.6 | The branch test "`d_x` is not orthogonal to `g_k`" disagrees with the text (proportioning when `d` is not a descent direction or the working set did not change) and is not a usable numerical test | One loop where each pass does exactly one of: exit, release (proportioning), step. A release happens only through the proportioning test | E2 |
+| F5 | (17), (27) | `R̄₀`, `D̄₀` name **two different factors**: of `ĀH̄⁻¹Āᵀ` (Newton step) and of `ĀĀᵀ` (projection). Read literally, the inner and outer loops need two constraint factors with different update rules | One face factor `W = [U | X]`, `R_S` serves the Newton step, the multipliers and the H-metric projection. The Euclidean Gram factor appears only inside a projected path | E5, §4.3 |
+| F6 | (17d), (17e), (27b) | Notation slips: (17d) mixes the LDL form with a `Q̄₀` from a QR form not defined for that system; (17e) writes `dλ` for `d̃λ`; (27b) has `d̄_x` on the right-hand side where the unprojected `d̄` is meant | Solve formulas of the dyadic factor | §4.2 |
+| F7 | (8) | The sign constraint is written `0 ≤ µ` but is meant for the slack `κ`; the brackets of `r` are garbled | `r = clip(y, lbA, ubA) − y` on the clipped start, `0 ≤ κ ≤ 1`. The κ column is normalized (`r/‖r‖∞`): a raw violation made the Schur factor so ill-conditioned that independent rows were declared dependent | §6.5 |
+| F8 | (28) | With `µ_y = λ`, the free residual of the rows `φ_y` is identically zero (the multipliers of inactive rows are zero) | Both proportionality tests use `‖φ‖` | E4 |
+| F9 | (31) | Releasing every wrong-signed constraint **cycles** at degenerate points: after a release the Newton direction can push a just-released variable outward, it is blocked at length 0, fixed again and released again (25 of 300 random cases hit the iteration limit) | `last_zero` guard (no proportioning release right after a zero-length blocked step); a stall counter switches to single release by Bland's rule; bound perturbation at a stall; cycle detection | E9, E13, §6.4 |
+| F10 | Sec. 3.2.2 | Deleting a column of the Hessian factor shifts the entries right of it in **every** row, not only in the rows below it | `dyadic_delete` works on all rows of `W` and carries `X` along | E11 |
+| F11 | Sec. 3.2 | **Dependent active rows** in Phase II are not discussed, and there is no numerical test for them | Rank test with a conditioning-aware threshold in `add_row`; a dependent row stays active as `DEPENDENT` outside the factor and is re-tested when the face grows | E8, E12, §7.5 |
+| F12 | Sec. 3, Phase I | "The same algorithm, with minor modifications" solves the LP (8); the modifications are not given | The same engine with the identity metric: step capped only by breakpoints, one release at a time, Bland's rule driven by lack of progress, one-time activation of tied constraints | E7, D9 |
+
+## 3. Extended or changed
+
+### 3.1 Method
+
+| Paper | Here | Reference |
+|---|---|---|
+| (17b)–(17c): `X̄₀` and the Schur factor are formed again for every Newton step | `X` and `R_S` are kept by **updates** through every face change (`fix_var`, `free_var`, `add_row`, `remove_rows`). A Newton step is one solve, O(n_F² + n_F K + K²). Rows join in blocks of 32 | §4.1–4.2 |
+| Alg. 3/4: fast dyadic rotation for the Hessian factor | Adopted throughout (Alg. 4, without recursion): the factors are square-root free. The Schur downdate uses positive weights only (Gill, Golub, Murray, Saunders 1974, method C2) | §4.1 |
+| (25)–(27): projection in the identity metric | **H-metric projection** on faces with rows: after an activation the direction is the Newton direction of the new face, with exact multipliers and `Hd` at no extra cost. Box-only passes use the paper's Euclidean path (§1) | D4, §4.3 |
+| Sec. 3.2.1: `H̄` must be nonsingular | **Semidefinite `H`** through a proximal loop on `H + ρI` (two-stage weight); positive definite `H` is solved directly. Convexity is checked once at setup | D12, §6.6 |
+| LP only as the Phase I problem | **LP is a public solver mode** (`solve_lp`): the same engine in the identity metric, with unbounded rays certified | D9, M4 |
+| Infeasibility from Phase I `κ > 0` | **Certified statuses**: `INFEASIBLE` only with a checked Farkas vector, `UNBOUNDED` only with a checked ray, otherwise `NUMERICAL_ERROR`. Forcing rows found in the start pass are fixed as implicit equalities (cheap facial reduction), with multiplier repair | D15, §6.7 |
+| Exact ratio test | Harris ratio test for rows (relaxed by `tol_primal`, best-conditioned pivot), exact for the box. Ties within tolerance are activated together and snapped to their bound | §6.3 |
+| Stopping test (28)–(29) | Exit also requires the part of the duality gap made by `φ`, an exact gradient, the active rows restored onto their bounds (`face.restore`) and the exact row violation below `100·tol_primal`. On failure, one restart from the current point with a fresh factor | §6.3, §7.7 |
+| – | Stagnation guard, refactorization policy (after `refactor_every` updates; rebuild when more than a quarter of the face changes), deterministic results | §4.5, §6.3 |
+
+### 3.2 Preprocessing and data
+
+| Paper | Here | Reference |
+|---|---|---|
+| Sec. 2.1: empty rows, singleton rows, row normalization | The same, as a **separate step** (`nppro.presolve`) whose result the solver accepts; at solve time only an O(n + m), allocation-free data map runs. Adds **merging of parallel rows** (intersection of their bounds; crossing bounds give a two-row Farkas certificate) | D11, M6 |
+| Scaling named as a standard technique | Ruiz equilibration of the KKT matrix with **power-of-two** factors, so scaling and unscaling are exact | §7.9 |
+| Bound compatibility check | Same; inverted bounds are reported as `INFEASIBLE` (they are their own proof) | §6.7 |
+
+### 3.3 Solver and software
+
+- **Static memory**: one workspace, sized in closed form from `(n, m, dtype)`; `solve()` allocates
+  nothing (checked by tests). ROADMAP §5.
+- **Repeated solves** (MPC): `Solver` with warm start from the previous working set and factor,
+  data updates in place, time limit, interrupt. ROADMAP §7.6.
+- **Outputs**: multipliers with a documented sign convention (OSQP's, D5; the paper's `µ` maps
+  as `lam = µ_upper − µ_lower`), KKT and certificate residuals, solve statistics.
+- **Mixed-integer layer** (`nppro.discrete`): branch and bound on top of the convex solver, with
+  bound propagation. MASTER_PLAN.
+- **Test and benchmark setup**: a dense reference factor as the oracle of the updated one, the
+  qpbenchmark test sets (Maros–Mészáros dense subset and others) with the benchmark's own
+  measures, the paper's oscillating-masses MPC benchmark (`benchmarks/oscillating_masses.py`),
+  and a `qpsolvers` backend.
+
+## 4. Maintenance
+
+Update this file when a row changes state, in particular §1 when the Euclidean path with rows
+lands. New errors found in the paper go to §2 with the next free `F` number and, if they also
+appear in the thesis, to ROADMAP §10.
