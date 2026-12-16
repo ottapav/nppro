@@ -348,7 +348,8 @@ def iterate(
 
         if TRACE:
             print(w.cnt[ITER], "nF", w.cnt[NF], "K", w.cnt[K], "phi", phi, "bx", beta_x,
-                  "ba", beta_a, "thr", thresh, "phi_ok", phi_ok, "kappa", w.x[n1 - 1])  # fmt: skip
+                  "ba", beta_a, "thr", thresh, "phi_ok", phi_ok, "kappa", w.x[n1 - 1],
+                  "obj", rules.objective(w))  # fmt: skip
         if phi_ok and beta_x <= thresh and beta_a <= thresh:
             if virtual:  # a face minimizer of the local problem: the point is optimal
                 rules.leave_virtual(w)

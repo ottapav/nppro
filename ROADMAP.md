@@ -1864,6 +1864,21 @@ QUADCMPC1 241 ms (target 100 ms).
 1. *QCAPRI and QFORPLAN* (`MAX_ITER` after about 25 000 iterations). Trace each to the event
    that starts the failure, reproduce it on a small problem (M12 item 1) and fix it by an
    exact rule.
+   - *QFORPLAN, done (2026-12-17):* the proximal loop made 7 600 passes of a single full
+     Newton step each, along a direction of zero curvature, 3–2 300 passes per blocking
+     constraint. The loop now extrapolates to the blocking constraint (`prox.py`, module
+     docstring): 45 passes, `SUBOPTIMAL` at the rounding floor of its duality gap (terms of
+     5e14: `|λ_A|` 7e7 times bounds 7e6) at 1e-6 and 1e-9. Left: the first attempt still ends
+     in a detected cycle after about 2 270 iterations and is restarted.
+   - *QCAPRI, analysed:* one proximal pass of 25 000 iterations, a loop of 14 iterations that
+     lowers the objective by 1e-9 relative each time. A variable with a large wrong-signed
+     multiplier is released, a tied row blocks at length zero, the direction then moves the
+     variable back, and fixing it makes 7 active rows dependent, which are then re-added one
+     by one. QFORPLAN's discarded first attempt is the same loop (2 rows). The rank test calls
+     the rows dependent while the rate of the variable is above the noise floor of the ratio
+     test: the two tests disagree on the same near-dependency. Staying in the virtual
+     perturbation after a real step that does not lower the objective solves QCAPRI at 1e-6
+     but breaks QFORPLAN; not adopted.
 2. *Accuracy at 1e-9.* On PRIMALC8, QSHARE2B and QPCBOEI1, find whether the rounding floor
    (`rules.residual_floor`) is too pessimistic or the multipliers are inexact; then re-judge
    the other ten.

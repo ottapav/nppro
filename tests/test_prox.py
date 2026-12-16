@@ -33,6 +33,16 @@ def test_a_box_qp_with_a_free_linear_direction() -> None:
     np.testing.assert_allclose(r.lam_x, [0.0, -0.5], atol=1e-7)  # lower bound of x₁
 
 
+def test_passes_along_a_flat_direction_are_extrapolated() -> None:
+    # min ½x₀² − x₁ with x₁ ∈ [0, 1000]: with ρ = 1 every pass moves x₁ by 1, so without
+    # the extrapolation the loop needs a thousand passes to reach x₁ = 1000
+    problem = Problem(np.diag([1.0, 0.0]), [0.0, -1.0], lb=[-5.0, 0.0], ub=[5.0, 1000.0])
+    r = Solver(problem, Options(prox_rho=1.0, scaling=False)).solve()
+    assert r.status is Status.OPTIMAL
+    np.testing.assert_allclose(r.x, [0.0, 1000.0], atol=1e-9)
+    assert r.outer_iterations <= 8
+
+
 def test_a_flat_direction_with_rows() -> None:
     # H has rank one; min ½(x₀+x₁)² − (x₀+x₁) − 0.2·x₂  s.t.  x₀ − x₁ = 0.5, 0 ≤ x ≤ 2
     h = np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 0.0]])
@@ -181,15 +191,19 @@ def test_default_weights_start_small_and_retry_with_the_safe_one() -> None:
     assert Options(prox_rho=3e-5).proximal_weights(np.float64) == (3e-5, 3e-5)
 
 
-def test_the_number_of_passes_grows_like_the_inverse_weight() -> None:
-    # curvature 1e-7 along x2, so the proximal iteration contracts by ρ/(λ+ρ) per pass
-    # unscaled: scaling would equilibrate the curvature 1e-7 to 1 and need no passes at all
+def test_passes_along_a_weakly_curved_direction_are_extrapolated() -> None:
+    # curvature 1e-7 along x2, so the proximal iteration alone contracts by ρ/(λ+ρ) per pass
+    # (thousands of passes at ρ = 1e-4); the extrapolation goes to the minimum along the
+    # direction of the pass instead. Unscaled: scaling would equilibrate the curvature to 1
     problem = Problem(np.diag([1.0, 1e-7]), [-1.0, -5e-7], lb=-10.0, ub=10.0)
     small = Solver(problem, Options(scaling=False)).solve().copy()
     large = Solver(problem, Options(prox_rho=1e-4, max_iter=100000, scaling=False)).solve()
     assert small.status is Status.OPTIMAL and large.status is Status.OPTIMAL
-    assert small.outer_iterations < 200 < 10 * small.outer_iterations < large.outer_iterations
-    np.testing.assert_allclose(small.x[0], 1.0, atol=1e-6)
+    assert small.outer_iterations < 50 and large.outer_iterations < 50
+    # x2 is resolved only to the tolerance divided by its curvature 1e-7
+    for r in (small, large):
+        np.testing.assert_allclose(r.x[0], 1.0, atol=1e-6)
+        assert r.objective == pytest.approx(-0.5 - 1.25e-6, abs=1e-9)
 
 
 @pytest.mark.parametrize(
