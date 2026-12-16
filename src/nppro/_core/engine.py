@@ -29,6 +29,14 @@ Each pass of the loop does exactly one of
 The reduced gradient ``ĝ = g + Āᵀλ`` carries the free residual ``φ`` (on free
 variables) and the multipliers of the fixed variables; the multipliers of the
 active rows come straight from the face solve.
+
+Degeneracy (ROADMAP §6.4): at the first step that does not lower the objective, the
+constraints tied at the point get virtual slacks (:func:`rules.enter_virtual`, Wolfe's
+perturbation, the lexicographic rule in effect). Until a real step of positive length leaves
+the point, or the point is optimal, the tied constraints block by their virtual slacks,
+constraints are released one at a time at face minimizers, and the path is not taken. Every
+step of this local problem lowers its objective, so no working set repeats; the cycle
+detector (:mod:`nppro._core.cycle`) remains as a safety net.
 """
 
 from __future__ import annotations
@@ -36,13 +44,12 @@ from __future__ import annotations
 import numpy as np
 
 from nppro._core import certificate, cycle, face, invariants, kernels, path, rules
-from nppro._core._jit import CHECK, TRACE, clock, jit, jit_inline
+from nppro._core._jit import CHECK, FALSE, TRACE, TRUE, clock, jit, jit_inline
 from nppro._core.profile import (
     P_ACTIVATE,
     P_FINALIZE,
     P_GRADIENT,
     P_PATH,
-    P_PERTURB,
     P_RATIO,
     P_REBUILD,
     P_RELEASE,
@@ -52,13 +59,14 @@ from nppro._core.profile import (
     P_SOLVE,
     P_STEP,
     P_TRANSITION,
+    P_VIRTUAL,
     timer_start,
     timer_stop,
 )
 from nppro._core.workspace import (
-    EV_BLAND,
-    EV_PERTURBATIONS,
+    EV_DEGENERATE,
     EV_RELEASES,
+    EV_VIRTUAL_STEPS,
     EV_ZERO_STEPS,
     FREE,
     INTERRUPT,
@@ -89,9 +97,8 @@ INTERRUPTED: int = 6
 TIME_CHECK: int = 16  # iterations between two reads of the clock (when a deadline is set)
 CYCLE_START: int = 32  # iterations of a run before the cycle detector starts looking
 
-N_STALL: int = 20  # zero-length steps before the single-release (Bland) rule
+N_VIRTUAL: int = 1  # stalled steps before the virtual perturbation (rules.enter_virtual)
 N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up (stagnation)
-N_PERTURB: int = 3  # bound perturbations per run (a new one at each stall)
 N_RESTORE: int = 2  # restorations of the active rows per run (each is followed by a verification)
 ROW_VIOLATION: float = 100.0  # accepted row violation at exit, in units of tol_primal
 
@@ -153,12 +160,12 @@ CONTINUE: int = -1  # _step: no exit
 
 @jit_inline
 def _step(
-    H: FloatArray, w: Workspace, rho: float, p: Params, noise: float, lp: bool, bland: bool,
+    H: FloatArray, w: Workspace, rho: float, p: Params, noise: float, lp: bool, quiet: bool,
     capacity: int,
 ) -> tuple[int, bool, bool, float]:  # fmt: skip
     """One step from the face's Newton direction: the projected path, or a ratio-test step.
 
-    On a QP face that the path takes (:func:`path.applies`; not under Bland's rule) the path
+    On a QP face that the path takes (:func:`path.applies`; not at a degenerate point) the path
     activates every constraint it meets (ROADMAP §4.3). Otherwise the step stops at the first
     breakpoint (``rules.ratio_test``; capped at 1 for a QP, uncapped for an LP), and the
     blocking constraint and its ties join the working set (``rules.activate``). An LP step
@@ -168,11 +175,12 @@ def _step(
     Returns ``(status, progress, blocked, length)``: ``CONTINUE`` or the exit status, whether
     the objective fell (the stall test of :func:`rules.made_progress`), whether constraints
     were activated, and the length of the step. Inlined into :func:`iterate` (structure, no
-    call).
+    call). ``quiet``: under the virtual perturbation the path is not taken, and tied constraints
+    at a noise rate neither block nor tie (``rules.rate_floor``).
     """
     m = w.A.shape[0]
     tol_primal = p.tol_primal
-    if not lp and not bland and (m == 0 or path.applies(w, capacity)):
+    if not lp and not quiet and (m == 0 or path.applies(w, capacity)):
         t0 = timer_start()
         progress, activated, length = path.search(
             H, w, rho, tol_primal, p.tol_dual, p.tau_dep, noise, capacity
@@ -183,7 +191,8 @@ def _step(
         return CONTINUE, progress, activated > 0, length
     t0 = timer_start()
     rules.directions(w, noise)
-    alpha, arg = rules.ratio_test(w, tol_primal, bland)
+    floor = rules.rate_floor(w, quiet)
+    alpha, arg = rules.ratio_test(w, tol_primal, floor)
     timer_stop(w, P_RATIO, t0)
     if lp:
         if alpha == INF:  # no breakpoint along a descent direction
@@ -203,7 +212,7 @@ def _step(
     timer_stop(w, P_STEP, t0)
     if blocked:
         t0 = timer_start()
-        rules.activate(H, w, rho, arg, tol_primal, bland)
+        rules.activate(H, w, rho, arg, tol_primal, floor)
         timer_stop(w, P_ACTIVATE, t0)
     return CONTINUE, progress, blocked, length
 
@@ -263,9 +272,7 @@ def iterate(
     same_face = 0  # full Newton steps without a change of the working set
     hnorm = rules.matrix_row_norm(H, rho)  # for the rounding floor of the residuals
     anorm = rules.norm_inf(w.A.ravel(), w.A.size) if m > 0 else 0.0
-    perturbed = False  # the engine works on perturbed bounds (rules.perturb_bounds)
-    pending_restore = False  # x must move onto the active rows after the next transition
-    perturbations = 0
+    virtual = FALSE  # the tied constraints block by virtual slacks (rules.enter_virtual)
     status = MAX_ITER
     for _ in range(max_iter):
         # the first check of a run waits for iteration TIME_CHECK unless a deadline is set: a
@@ -284,7 +291,8 @@ def iterate(
         # observed, which keeps the detector off the fast path. The arguments are numpy
         # scalars: a Python constant would compile a literal-typed copy.
         if w.cnt[ITER] >= CYCLE_START and cycle.observe(
-            w, cycle.state_key(w.cnt[STALL], np.int64(perturbations), np.bool_(perturbed))
+            w,
+            cycle.state_key(w.cnt[STALL], np.bool_(virtual)),
         ):
             if TRACE:
                 print("  engine: the working set and the iterate repeat: cycling")
@@ -314,20 +322,6 @@ def iterate(
             status = NUMERICAL_ERROR
             break
         w.cnt[ITER] += 1
-        if pending_restore:
-            # The true bounds are back and the rows beyond them were activated there (y
-            # snapped); with them in the factor, x moves onto the active rows now, so that
-            # every active constraint sits at its bound (invariants.check).
-            pending_restore = False
-            t0 = timer_start()
-            shifted = face.restore(H, w.A, w)
-            timer_stop(w, P_RESTORE, t0)
-            if shifted:
-                t0 = timer_start()
-                refresh(H, w, rho)
-                timer_stop(w, P_GRADIENT, t0)
-                g_exact = True
-                at_min = False
         if CHECK:
             invariants.check(w, tol_primal, w.cnt[ITER])
 
@@ -356,16 +350,10 @@ def iterate(
             print(w.cnt[ITER], "nF", w.cnt[NF], "K", w.cnt[K], "phi", phi, "bx", beta_x,
                   "ba", beta_a, "thr", thresh, "phi_ok", phi_ok, "kappa", w.x[n1 - 1])  # fmt: skip
         if phi_ok and beta_x <= thresh and beta_a <= thresh:
-            if perturbed:  # optimal on the perturbed bounds: back to the true ones, continue
-                t0 = timer_start()
-                rules.unperturb_bounds(H, w, rho)
-                timer_stop(w, P_PERTURB, t0)
-                perturbed = False
-                pending_restore = True  # rows activated at the true bounds: x follows them
-                restored = False
-                g_exact = False
-                at_min = False
-                continue
+            if virtual:  # a face minimizer of the local problem: the point is optimal
+                rules.leave_virtual(w)
+                virtual = FALSE
+                w.cnt[STALL] = 0
             if not restored and restores < N_RESTORE:
                 restored = True
                 t0 = timer_start()
@@ -395,8 +383,8 @@ def iterate(
             break
         t0 = timer_start()
         released = rules.release_constraints(
-            w, p, thresh, phi, phi_ok, beta_x, beta_a, lp, w.cnt[STALL] >= N_STALL, not last_zero
-        )
+            w, p, thresh, phi, phi_ok, beta_x, beta_a, lp, virtual, not last_zero,
+        )  # fmt: skip
         timer_stop(w, P_RELEASE, t0)
         if released:
             w.cnt[EV_RELEASES] += 1
@@ -410,10 +398,32 @@ def iterate(
         if face.any_measured(w.dep) and face.prove(H, w.A, w, noise) > 0:
             at_min = False
             continue
-        bland = w.cnt[STALL] >= N_STALL
-        if bland:
-            w.cnt[EV_BLAND] += 1
-        code, progress, blocked, step = _step(H, w, rho, p, noise, lp, bland, capacity)
+        if virtual:
+            # A tied constraint the direction moves toward its bound blocks at real length 0,
+            # by its virtual slack. Otherwise the real step follows.
+            t0 = timer_start()
+            rules.join_virtual(w, tol_primal)
+            rules.directions(w, noise)
+            varg, tau = rules.virtual_ratio(w, rules.rate_floor(w, TRUE))
+            timer_stop(w, P_VIRTUAL, t0)
+            if varg >= 0:
+                if TRACE:
+                    print("  virtual step", tau, "blocking", varg)
+                rules.virtual_step(H, w, rho, varg, tau)
+                w.cnt[EV_ZERO_STEPS] += 1
+                w.cnt[EV_VIRTUAL_STEPS] += 1
+                w.cnt[STALL] += 1
+                same_face = 0
+                last_zero = True
+                at_min = False
+                g_exact = lp
+                restored = False
+                continue
+        code, progress, blocked, step = _step(H, w, rho, p, noise, lp, virtual, capacity)
+        if virtual and step > 0.0:  # a real step of positive length: the point is left
+            rules.leave_virtual(w)
+            virtual = FALSE
+            w.cnt[STALL] = 0
         if code != CONTINUE:
             status = code
             break
@@ -437,21 +447,14 @@ def iterate(
                     print("  engine: stagnation")
                 status = NUMERICAL_ERROR
                 break
-        if w.cnt[STALL] == N_STALL and not perturbed and perturbations < N_PERTURB:
-            # a degenerate point: break the ties by perturbing the inactive bounds
-            t0 = timer_start()
-            rules.perturb_bounds(w, tol_primal, np.int64(perturbations))  # type: ignore[arg-type]  # not a literal
-            timer_stop(w, P_PERTURB, t0)
-            perturbed = True
-            perturbations += 1
-            w.cnt[EV_PERTURBATIONS] += 1
-            w.cnt[STALL] = 0
-        elif lp and w.cnt[STALL] == N_STALL:
-            # a degenerate vertex: pivot by Bland's rule
-            rules.activate_tied(H, w, rho, tol_primal)
+        if w.cnt[STALL] >= N_VIRTUAL and not virtual:
+            # a degenerate point: the constraints tied at it get virtual slacks
+            rules.enter_virtual(w, tol_primal)
+            virtual = TRUE
+            w.cnt[EV_DEGENERATE] += 1
     t0 = timer_start()
-    if perturbed:
-        rules.unperturb_bounds(H, w, rho)
+    if virtual:
+        rules.leave_virtual(w)
     if final or status != OPTIMAL:
         finalize(H, w, rho, status == OPTIMAL)
     timer_stop(w, P_FINALIZE, t0)

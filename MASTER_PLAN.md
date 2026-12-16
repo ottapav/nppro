@@ -140,7 +140,7 @@ still open.
 | L3 | **Dense only.** n = m = 1000 needs 33 MB (float64); beyond n ≈ 10⁴ a sparse path is needed | README, ROADMAP §11.4, M11 | `discrete` starts dense; the data-access layer must stay dense/CSR neutral |
 | L4 | **`H` and `A` are fixed after construction**; `update()` changes only `f`, bounds and row bounds | user guide | Fine for integer branching (only bounds change) |
 | L5 | **Python boundary and JIT warm-up.** `Solver.solve` wrapper is 10–14 µs plus a 3–5 µs compiled call; cold compile of all paths about 52 s | ROADMAP M8/M9, §11.2 | **Prototype-only.** Removed by the C++ translation (E6). Until then time per node is not the metric; counts are (§7.1) |
-| L6 | **Degenerate cycling** needs perturbation and Bland's rule; two Maros–Mészáros problems (QCAPRI, QFORPLAN) and ICULS1 unsolved at 1e-6 | README | Degenerate B&B nodes will meet the same issue |
+| L6 | **Degenerate cycling**: handled by the virtual perturbation since 2026-12-16 (no working set repeats; restarts on Maros–Mészáros 10 → 2); two Maros–Mészáros problems (QCAPRI, QFORPLAN) and ICULS1 unsolved at 1e-6 | README | Degenerate B&B nodes will meet the same issue; ties are activated one per solve (cost on degenerate random QPs ~15 %) |
 | L7 | **Semidefinite `H` triggers the proximal loop for every solve.** The weight `ρ` is fixed once at construction by a global definiteness test (`Solver._proximal_weights`, D12), not per face. Typical MIQPs have binaries (or big-M indicators) that do not appear in the objective, so `H` is singular on them. Passes cost at least 2 per solve (mean 1.9–2.0 on the stress set), many more for small curvature | `api.py`, ROADMAP §6.6, M8 | Node cost on the most common MIQP structure is a multiple of the strictly convex cost, even deeper in the tree where fixed binaries have left the face and `H[F,F]` is definite. See §6.2.2, study S2 |
 | L8 | **First-run experience.** The first solve compiles for about a minute after an install; competitors ship instant wheels | README | Adoption cost for S1; **removed by the C++ core (E6)**, where numba leaves the runtime dependencies |
 | L9 | **Path sensitivity under changed rounding.** The M8 changes altered rounding and degenerate near-LP problems took other paths (QBRANDY, QSCSD1, QFORPLAN family); `test_regression_set` and the benchmark ratchet exist for this reason | ROADMAP M8, CHANGELOG | A C++ port cannot be accepted by iteration-for-iteration equality on degenerate problems. Acceptance is by classes (§7.4) |
@@ -789,7 +789,7 @@ Order and gates, not a calendar. Effort sizes are rough: S days, M weeks, L mont
 **E0 status (done, merged with the plan).** Delivered: the `nppro.core` and `nppro.convex`
 façades; the architecture test (R1, R2) with an exact allow-list of legacy importers of `_core`;
 `Solver.set_bounds`, `snapshot`, `restore`, `fork`, `reserve_checkpoints`, `checkpoint`,
-`rollback`; `Result.stats` (releases, zero-length steps, perturbations, Bland steps); the R9 lint
+`rollback`; `Result.stats` (releases, zero-length steps, degenerate points, virtual steps); the R9 lint
 (numpy whitelist, no library reductions, no matrix product, no recursion); the data-access layer
 (`_core.data`: four row kernels replace the loops over a row of `A` in `rules`, `face` and
 `certificate`, same summation order; a test pins the remaining direct accesses of `A`, 20 of
@@ -1025,7 +1025,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | K7 | Public contract too wide | API freeze at 1.0 becomes costly | narrow `core` surface; builders' API stays 0.x-flexible until E5 |
 | K8 | BnB-DAQP plus better branching covers S1/S2 with a C library | unclear benefit | hypotheses H1–H3 tested in E1, H6 in E6; go/pivot rules |
 | K9 | Dense-only limits applicability (L3) | small-n niche | M11 with limited ambition; the hybrid-MPC niche is small and medium anyway |
-| K10 | Degenerate nodes (L6) | cycling or slow nodes in trees | M12 failure-mode generators; perturbation and Bland already in the engine; node failure policy (§4.6) |
+| K10 | Degenerate nodes (L6) | cycling or slow nodes in trees | M12 failure-mode generators; the virtual perturbation already in the engine; node failure policy (§4.6) |
 | K11 | Node-store memory growth in best-first search | out of memory, breaks static memory (R4) | preallocated store with a cap and a depth-first fallback (§6.2.3) |
 | K12 | Claiming performance not yet measured | credibility | claims policy: nothing in README or docs that §8.2 has not backed |
 | K13 | **Translation drift:** the Python reference keeps changing while C++ is written, or a late algorithm change invalidates the port | duplicated work, divergent behavior | the E5 gate and change record (§7.4); golden artifacts as the single source of truth; no algorithm work in E6 except through the record |

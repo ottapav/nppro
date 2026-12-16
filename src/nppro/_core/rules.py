@@ -33,7 +33,7 @@ from nppro._core.workspace import (
     Params,
     Workspace,
 )
-from nppro._core.wset import TO_FREE, at_bound, margin, set_code, toward
+from nppro._core.wset import TO_FREE, TO_LOWER, TO_UPPER, at_bound, margin, set_code, toward
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -195,24 +195,20 @@ def release(w: Workspace, k0: int, k1: int, tol: float) -> int:
 
 
 @jit
-def release_one(w: Workspace, tol: float, lowest: bool) -> int:
-    """Release a single wrongly signed constraint.
+def release_one(w: Workspace, tol: float) -> int:
+    """Release the constraint with the largest wrong-sign multiplier (above ``tol``).
 
-    This is the release of the identity metric (an LP vertex must not lose
-    several constraints at once) and the anti-cycling rule after a stall.
-    ``lowest`` picks the violator of lowest index (variables before rows;
-    Bland's rule), otherwise the one with the largest violation. Returns 1 if
-    a constraint was released, else 0.
+    The release of the identity metric (an LP vertex must not lose several constraints at
+    once) and of a degenerate point (the virtual perturbation pivots one constraint at a
+    time). Returns 1 if a constraint was released, else 0.
     """
     best = tol
-    pick = -1
+    pick: int = np.int64(-1)  # type: ignore[assignment]  # not a literal (set_code compiles once)
     for k in range(w.ws.shape[0]):
         v = _wrong_sign(w.ws[k], w.mu[k])
         if v > best:
             best = v
             pick = k
-            if lowest:
-                break
     if pick < 0:
         return 0
     set_code(w, pick, TO_FREE)
@@ -226,7 +222,7 @@ VARS = plain_int(0)
 @jit
 def release_constraints(
     w: Workspace, p: Params, thresh: float, phi: float, phi_ok: bool, beta_x: float,
-    beta_a: float, lp: bool, stalled: bool, moved: bool,
+    beta_a: float, lp: bool, degenerate: bool, moved: bool,
 ) -> bool:  # fmt: skip
     """Release constraints from the working set if the rule says so; return whether it did.
 
@@ -238,20 +234,20 @@ def release_constraints(
     constraints of the family when the face is minimized, or when the free residual is small
     against the chopped one (``γ·φ < β``). A release right after a zero-length step would
     only undo that step, so it waits until ``x`` has moved, unless the face is minimized. LP,
-    and a QP stalled at a degenerate point (``stalled``): only at a face minimizer, one
-    constraint at a time, the lowest index (Bland). Releases by proportioning while stalled
-    would let the zero-length steps take them back, in a cycle (QBRANDY: period 686
-    iterations).
+    and a QP at a degenerate point (``degenerate``: under the virtual perturbation): only at
+    a face minimizer, one constraint at a time, the largest violation. Releases by
+    proportioning at a degenerate point would let the zero-length steps take them back, in a
+    cycle (QBRANDY: period 686 iterations).
     """
-    proportion = not lp and not stalled and moved
+    proportion = not lp and not degenerate and moved
     release_x = beta_x > thresh and (phi_ok or (proportion and p.gamma_x * phi < beta_x))
     release_a = beta_a > thresh and (phi_ok or (proportion and p.gamma_y * phi < beta_a))
     if not (release_x or release_a):
         return False
     if TRACE:
         print("  release", release_x, release_a)
-    if lp or stalled:
-        release_one(w, thresh, stalled)
+    if lp or degenerate:
+        release_one(w, thresh)
     else:
         n1 = w.W.shape[0]
         if release_x:
@@ -261,36 +257,7 @@ def release_constraints(
     return True
 
 
-PERTURB: float = 100.0  # size of the bound perturbation, in units of tol·max(1, |bound|)
 _GOLDEN: float = 0.6180339887498949
-
-
-@jit
-def perturb_bounds(w: Workspace, tol: float, salt: int) -> None:
-    """Relax the bounds of the inactive constraints by small, distinct amounts (ROADMAP §6.4).
-
-    At a degenerate point many inactive constraints sit exactly at their bounds,
-    and every step is blocked at length zero. Each such bound moves outward by
-    ``PERTURB·tol·max(1, |bound|)·(1 + frac(0.618·(k + salt·(n' + m))))``, with ``k``
-    its unified index: distinct, deterministic, and different for every ``salt``
-    (the count of perturbations in the run). The constraints get distinct
-    positive slacks, so steps have positive length and ties are broken. The
-    current point stays feasible: active constraints, equalities and κ keep their
-    bounds. The bounds of the problem are kept in ``lo0, hi0`` for :func:`unperturb_bounds`.
-    """
-    nk = w.ws.shape[0]
-    kappa = w.W.shape[0] - 1
-    for k in range(nk):
-        w.lo0[k] = w.lo[k]
-        w.hi0[k] = w.hi[k]
-    for k in range(nk):
-        if k == kappa or w.ws[k] != FREE or w.lo[k] == w.hi[k]:
-            continue
-        frac = ((k + salt * nk) * _GOLDEN) % 1.0
-        if w.lo[k] > -INF:
-            w.lo[k] -= PERTURB * tol * max(1.0, abs(w.lo[k])) * (1.0 + frac)
-        if w.hi[k] < INF:
-            w.hi[k] += PERTURB * tol * max(1.0, abs(w.hi[k])) * (1.0 + frac)
 
 
 @jit
@@ -316,33 +283,6 @@ def move_to(H: FloatArray, w: Workspace, rho: float, k: int, value: float) -> No
     for j in range(w.A.shape[0]):
         if w.rpos[j] < 0:
             w.y[j] += delta * w.A[j, k]
-
-
-@jit
-def unperturb_bounds(H: FloatArray, w: Workspace, rho: float) -> None:
-    """Put the bounds of the problem back after :func:`perturb_bounds`.
-
-    Inactive constraints beyond a bound become active at it; active variables move onto
-    their original bound (``g`` and ``y`` follow). Active rows are left to
-    :func:`face.restore`, which projects ``x`` back onto them. The corrections are of the
-    size of the perturbation.
-    """
-    n1 = w.W.shape[0]
-    for k in range(w.ws.shape[0]):
-        w.lo[k] = w.lo0[k]
-        w.hi[k] = w.hi0[k]
-        c = w.ws[k]
-        code = 0
-        if c == FREE:
-            if w.val[k] < w.lo[k]:
-                code = LOWER
-            elif w.val[k] > w.hi[k]:
-                code = UPPER
-        elif k < n1 and c in (LOWER, UPPER):
-            code = c
-        if code != 0:
-            move_to(H, w, rho, k, w.lo[k] if code == LOWER else w.hi[k])
-            set_code(w, k, code)
 
 
 @jit
@@ -438,7 +378,7 @@ def breakpoint_of(value: float, lo: float, hi: float, s: float, relax: float) ->
 
 
 @jit
-def ratio_test(w: Workspace, tol: float, lowest: bool) -> tuple[float, int]:
+def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
     """Harris ratio test over the moving constraints (``dv`` from :func:`directions`).
 
     A dependent row that moves away from its bound into the feasible side leaves the
@@ -447,9 +387,10 @@ def ratio_test(w: Workspace, tol: float, lowest: bool) -> tuple[float, int]:
     the largest step that keeps every constraint within its bound relaxed by ``tol_k``:
     ``tol·max(1, |bound|)`` for a row, 0 for a variable (the box is kept exactly). Pass 2
     takes, among the constraints whose exact breakpoint is within that step, the one with
-    the largest ``|dv|``, the best-conditioned pivot for the factor, or, if ``lowest``,
-    the one of lowest index (Bland's rule, used after a stall). The returned step is that
-    constraint's exact breakpoint.
+    the largest ``|dv|``, the best-conditioned pivot for the factor. The returned step is
+    that constraint's exact breakpoint.
+
+    Tied constraints at a noise rate (``floor``, :func:`rate_floor`) do not take part.
 
     Returns ``(α, k)`` with the limiting constraint ``k`` (``-1`` and ``inf`` if none).
     """
@@ -463,7 +404,9 @@ def ratio_test(w: Workspace, tol: float, lowest: bool) -> tuple[float, int]:
         c = w.ws[k]
         if (c == LOWER and s > 0.0) or (c == UPPER and s < 0.0):
             set_code(w, k, TO_FREE)  # a dependent row leaves its bound into the feasible side
-        if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE):
+        if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE) or _quiet(
+            w.vside[k], s, floor
+        ):
             continue
         relax = tol if k >= n1 else 0.0
         a = breakpoint_of(w.val[k], w.lo[k], w.hi[k], s, relax)
@@ -478,10 +421,12 @@ def ratio_test(w: Workspace, tol: float, lowest: bool) -> tuple[float, int]:
         s = w.dv[k]
         if s == 0.0:
             continue
-        if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE):
+        if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE) or _quiet(
+            w.vside[k], s, floor
+        ):
             continue
         a = breakpoint_of(w.val[k], w.lo[k], w.hi[k], s, 0.0)
-        if a <= alpha_max and (abs(s) > best if not lowest else arg < 0):
+        if a <= alpha_max and abs(s) > best:
             best = abs(s)
             alpha = a
             arg = k
@@ -545,13 +490,13 @@ def step(H: FloatArray, w: Workspace, length: float, tol: float) -> bool:
 
 
 @jit
-def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, single: bool) -> int:
+def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, floor: float) -> int:
     """Activate the constraints that reached a bound in a blocked step.
 
     The blocking constraint ``arg`` is always activated; any other inactive moving
     constraint that moved toward a bound and ended within ``tol·max(1, |bound|)`` of it
-    (or beyond it, by the Harris relaxation) is activated too, unless ``single`` (Bland's
-    rule activates exactly one). Each is snapped to its bound (:func:`move_to`). If ``arg``
+    (or beyond it, by the Harris relaxation) is activated too, unless it is tied at a noise
+    rate (``floor``, :func:`rate_floor`). Each is snapped to its bound (:func:`move_to`). If ``arg``
     is a dependent active row, it travelled ``tol`` beyond its bound along a direction of
     the face: that is evidence that it is not in the span of the factor rows, and it
     becomes ``DEP_BLOCKED`` (``face.transition`` tries it under the evidenced floor).
@@ -574,8 +519,8 @@ def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, sing
             continue
         if k == arg:  # the blocking constraint: at the bound it moves toward, wherever it is
             code = LOWER if s < 0.0 and lo > -INF else (UPPER if s > 0.0 and hi < INF else FREE)
-        else:  # a tie (not under Bland's rule, which activates exactly one)
-            code = FREE if single else toward(w.val[k], lo, hi, s, tol)
+        else:  # a tie, unless it moves at a noise rate under the virtual perturbation
+            code = FREE if _quiet(w.vside[k], s, floor) else toward(w.val[k], lo, hi, s, tol)
         if code != FREE:
             _snap_active(H, w, rho, k, code)
             count += 1
@@ -589,22 +534,172 @@ def _snap_active(H: FloatArray, w: Workspace, rho: float, k: int, code: int) -> 
     set_code(w, k, code)
 
 
+# --------------------------------------------------------------------------- virtual perturbation
+# At a degenerate point the constraints tied at their bounds get *virtual* slacks (Wolfe 1963,
+# "A technique for resolving degeneracy in linear programming"): distinct positive numbers on
+# a scale below every real slack. The real point and bounds do not move. Tied constraints block
+# by their virtual slacks, so a zero-length real step is a positive step of the local problem
+# (the linear objective gᵀz over the cone of the tied constraints), whose objective falls at
+# every step: no working set can repeat. The mode ends with a real step of positive length (no
+# tied constraint blocks the direction) or at a face minimizer with every multiplier of the
+# right sign, where the point is optimal. Nothing is restored. ``vslack`` holds the virtual slack
+# and ``vside`` the side (−1 at the lower bound, +1 at the upper, 0 not tied) while the mode lasts.
 @jit
-def activate_tied(H: FloatArray, w: Workspace, rho: float, tol: float) -> int:
-    """Activate every inactive constraint that sits at a bound, whatever the direction.
+def _virtual_slack(k: int) -> float:
+    """Distinct, deterministic virtual slack of constraint ``k`` in [1, 2)."""
+    return 1.0 + (k * _GOLDEN) % 1.0
 
-    A stalled LP is at a degenerate point where many constraints are tied.
-    Activating all of them makes the working set a maximal independent subset
-    of the tied constraints (the face factor drops the dependent ones), so the
-    next pivots are those of Bland's rule on a vertex, which cannot cycle.
-    Each is snapped to its bound, as in :func:`activate`. Returns the number activated.
+
+@jit
+def enter_virtual(w: Workspace, tol: float) -> int:
+    """Give every constraint tied at the current point a virtual slack; return their number.
+
+    Tied are the inactive constraints at a bound (within ``tol``) and the dependent active
+    rows (in the working set but not in the factor: they have no multiplier, and a working
+    set that holds them is not a basis of the point). The latter leave the working set at the
+    bound they sit at, except rows measured dependent after they blocked a step
+    (``DEP_MEASURED``: their rate is the error of the direction, and they never block).
+    Equalities and κ are never tied.
     """
+    n1 = w.W.shape[0]
+    kappa = n1 - 1
     count = 0
     for k in range(w.ws.shape[0]):
-        if w.ws[k] != FREE:
+        w.vside[k] = 0.0
+        if k == kappa or w.lo[k] == w.hi[k]:
             continue
-        code = at_bound(w.val[k], w.lo[k], w.hi[k], tol)
-        if code != FREE:
-            _snap_active(H, w, rho, k, code)
+        c = w.ws[k]
+        side = 0.0
+        if c == FREE:
+            b = at_bound(w.val[k], w.lo[k], w.hi[k], tol)
+            side = -1.0 if b == LOWER else (1.0 if b == UPPER else 0.0)
+        elif (
+            k >= n1 and w.rpos[k - n1] < 0 and c in (LOWER, UPPER)
+            and w.dep[k - n1] != DEP_MEASURED
+        ):  # fmt: skip
+            side = -1.0 if c == LOWER else 1.0
+            set_code(w, k, TO_FREE)
+        if side != 0.0:
+            w.vside[k] = side
+            w.vslack[k] = _virtual_slack(k)
             count += 1
     return count
+
+
+LEVEL: float = 1e-6  # a tie inside the virtual problem: slacks below the smallest current one
+
+
+@jit
+def join_virtual(w: Workspace, tol: float) -> None:
+    """Tie the constraints that came to sit at a bound inside the virtual problem.
+
+    These are the constraints released at a face minimizer and the active rows that became
+    dependent after an activation. They sit at the current virtual point, so with slack 0
+    they would tie among themselves: they get slacks of the next level of the perturbation
+    (Wolfe's recursion; the ε² of the lexicographic rule), ``LEVEL`` times the smallest
+    positive slack, distinct by index.
+    """
+    n1 = w.W.shape[0]
+    kappa = n1 - 1
+    smallest = 1.0
+    for k in range(w.ws.shape[0]):
+        if w.vside[k] != 0.0 and w.ws[k] == FREE and 0.0 < w.vslack[k] < smallest:
+            smallest = w.vslack[k]
+    for k in range(w.ws.shape[0]):
+        if w.vside[k] != 0.0 or k == kappa or w.lo[k] == w.hi[k]:
+            continue
+        c = w.ws[k]
+        side = 0.0
+        if c == FREE:
+            b = at_bound(w.val[k], w.lo[k], w.hi[k], tol)
+            side = -1.0 if b == LOWER else (1.0 if b == UPPER else 0.0)
+        elif (
+            k >= n1 and w.rpos[k - n1] < 0 and c in (LOWER, UPPER)
+            and w.dep[k - n1] != DEP_MEASURED
+        ):  # fmt: skip
+            side = -1.0 if c == LOWER else 1.0
+            set_code(w, k, TO_FREE)
+        if side != 0.0:
+            w.vside[k] = side
+            w.vslack[k] = LEVEL * smallest * _virtual_slack(k)
+
+
+@jit
+def leave_virtual(w: Workspace) -> None:
+    """End the virtual perturbation: no constraint is tied any more."""
+    for k in range(w.ws.shape[0]):
+        w.vside[k] = 0.0
+
+
+NOISE_RATE: float = 1024.0  # rates of tied constraints within this many eps of the largest
+
+
+@jit
+def rate_floor(w: Workspace, virtual: bool) -> float:
+    """Under the virtual perturbation, ``NOISE_RATE·eps`` times the largest ``|dv|``, else -1.
+
+    The rate of a tied constraint below it is rounding noise of the direction (a row dependent
+    on the face, a variable the direction barely moves): it neither blocks nor ties
+    (:func:`ratio_test`, :func:`activate`, :func:`virtual_ratio`). Its value still follows
+    the step, which crosses its bound by at most the noise times the step, as the Harris
+    relaxation allows.
+    """
+    if not virtual:
+        return -1.0
+    rmax = 0.0
+    for k in range(w.ws.shape[0]):
+        rmax = max(rmax, abs(w.dv[k]))
+    return NOISE_RATE * machine_eps(w.W) * rmax
+
+
+@jit
+def _quiet(side: float, s: float, floor: float) -> bool:
+    """Whether a constraint is tied (``side ≠ 0``) and moves at a noise rate ``|s| ≤ floor``.
+
+    Never with ``floor < 0`` (outside the mode). Scalars, not the workspace: called once per
+    moving constraint, and numba passes the ``Workspace`` tuple by value.
+    """
+    return floor >= 0.0 and side != 0.0 and abs(s) <= floor
+
+
+@jit
+def virtual_ratio(w: Workspace, floor: float) -> tuple[int, float]:
+    """Return the tied constraint the direction reaches first in virtual slack, and that step.
+
+    A tied constraint moves toward its bound at the rate ``r = −dv`` (lower) or ``dv`` (upper);
+    its virtual breakpoint is ``slack / r``. Ties (probability zero with the distinct slacks)
+    go to the lowest index; rates up to ``floor`` (:func:`rate_floor`) are noise. ``(-1, inf)``
+    if no tied constraint moves toward its bound: the real step is positive unless a
+    constraint outside the tie (a dependent equality) blocks.
+    """
+    arg = -1
+    best = INF
+    for k in range(w.ws.shape[0]):
+        side = w.vside[k]
+        if side == 0.0 or w.ws[k] != FREE:
+            continue
+        r = side * w.dv[k]
+        if r > floor:
+            a = w.vslack[k] / r
+            if a < best:
+                best = a
+                arg = k
+    return arg, best
+
+
+@jit
+def virtual_step(H: FloatArray, w: Workspace, rho: float, arg: int, tau: float) -> None:
+    """Advance the virtual slacks by ``tau`` along ``dv`` and activate ``arg`` at its bound."""
+    for k in range(w.ws.shape[0]):
+        side = w.vside[k]
+        if side == 0.0 or w.ws[k] != FREE or k == arg:
+            continue
+        s = w.vslack[k] - tau * side * w.dv[k]
+        w.vslack[k] = s if s > 0.0 else 0.0
+    side = w.vside[arg]
+    w.vside[arg] = 0.0
+    w.vslack[arg] = 0.0
+    _snap_active(H, w, rho, arg, TO_LOWER if side < 0.0 else TO_UPPER)
+    n1 = w.W.shape[0]
+    if arg >= n1:  # it blocked a step: if dependent, it is tried under the evidenced floor
+        w.dep[arg - n1] = DEP_BLOCKED

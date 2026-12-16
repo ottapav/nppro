@@ -175,14 +175,46 @@ def test_float32_lp_matches_the_float64_objective() -> None:
     not getattr(numba.config, "DISABLE_JIT", False), reason="patches a compiled constant"
 )
 @pytest.mark.parametrize("seed", range(60))
-def test_blands_rule_alone_solves_degenerate_lps(
+def test_the_virtual_perturbation_alone_solves_degenerate_lps(
     seed: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # with N_STALL = 0 every pass runs in Bland mode and ties are activated at once
-    monkeypatch.setattr(engine, "N_STALL", 0)
+    # with N_VIRTUAL = 0 the virtual perturbation is on at every point of the run
+    monkeypatch.setattr(engine, "N_VIRTUAL", 0)
     problem = integer_lp(seed)
     r = Solver(problem).solve()
     ref = highs(problem)
     assert r.status is Status.OPTIMAL, r.message
     assert objective_close(r.objective, ref.fun)
     assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-7
+
+
+# Beale's LP (1955), on which the textbook simplex rule (largest reduced cost, first row among
+# ties) cycles at the degenerate vertex 0 with period 6. Optimum −1/20 at (1/25, 0, 1, 0).
+BEALE_F = np.array([-0.75, 150.0, -0.02, 6.0])
+BEALE_A = np.array([[0.25, -60.0, -0.04, 9.0], [0.5, -90.0, -0.02, 3.0], [0.0, 0.0, 1.0, 0.0]])
+BEALE_UB = np.array([0.0, 0.0, 1.0])
+
+
+def test_beales_cycling_lp_is_solved_without_a_restart() -> None:
+    from nppro import Problem, Solver
+
+    p = Problem(None, BEALE_F, BEALE_A, np.zeros(4), None, None, BEALE_UB)
+    r = Solver(p).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.objective == pytest.approx(-0.05, abs=1e-12)
+    np.testing.assert_allclose(r.x, [0.04, 0.0, 1.0, 0.0], atol=1e-12)
+    assert r.restarts == 0
+
+
+def test_beales_lp_with_a_semidefinite_quadratic_term_is_solved_without_a_restart() -> None:
+    from nppro import Problem, Solver
+
+    h = np.zeros((4, 4))
+    h[2, 2] = 1e-3  # curvature on one variable only: the proximal loop, degenerate faces
+    p = Problem(h, BEALE_F, BEALE_A, np.zeros(4), None, None, BEALE_UB)
+    r = Solver(p).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.restarts == 0
+    from nppro import kkt_residuals
+
+    assert kkt_residuals(p, r.x, r.lam_x, r.lam_A).max < 1e-9

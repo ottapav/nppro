@@ -12,7 +12,7 @@ from nppro._typing import FloatArray
 __all__ = ["STAT_NAMES", "Result", "Status"]
 
 # order of Result.stats (the counters EV_* of nppro._core.workspace)
-STAT_NAMES = ("releases", "zero_steps", "perturbations", "bland_steps")
+STAT_NAMES = ("releases", "zero_steps", "degenerate_points", "virtual_steps")
 
 
 class Status(enum.Enum):
@@ -86,7 +86,8 @@ class Result:
     stats : ndarray of int64, shape (4,), or None
         Event counts of the solve, over every engine run (:data:`STAT_NAMES` gives the order,
         :attr:`events` a dict): iterations that released constraints, steps of length zero,
-        perturbations of the bounds, steps under Bland's rule. They only describe the path;
+        degenerate points met (each starts a virtual perturbation), and the steps among the
+        zero-length ones that a virtual slack blocked. They only describe the path;
         no decision of the solver reads them.
     certificate : ndarray of shape (n + m,), or None
         Variables first, then rows. ``INFEASIBLE``: a Farkas vector
