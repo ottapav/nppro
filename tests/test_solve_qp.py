@@ -203,7 +203,7 @@ def test_an_unreachable_tolerance_ends_at_the_rounding_floor_not_at_the_budget()
     problem, planted = random_qp(30, 15, seed=4)
     r = Solver(problem, Options(tol_dual=1e-300, tol_rel=0.0, max_iter=10_000)).solve()
     # a tolerance below the rounding floor cannot be met, and the status says so
-    assert r.status is Status.OPTIMAL_INACCURATE
+    assert r.status is Status.SUBOPTIMAL
     assert not r.ok
     assert r.iterations < 200
     assert r.objective == pytest.approx(planted.objective, rel=1e-9, abs=1e-9)
@@ -216,10 +216,10 @@ def test_optimal_means_the_unscaled_residuals_are_within_the_tolerances() -> Non
     assert r.dual_residual <= 1e-6
 
 
-def test_inaccurate_optimum_names_the_limiting_term_and_keeps_the_solution() -> None:
+def test_suboptimal_names_the_limiting_term_and_keeps_the_solution() -> None:
     problem, planted = random_qp(30, 15, seed=4)
     r = Solver(problem, Options(tol_dual=1e-300, tol_rel=0.0)).solve()
-    assert r.status is Status.OPTIMAL_INACCURATE
+    assert r.status is Status.SUBOPTIMAL
     assert "dual residual" in r.message or "duality gap" in r.message
     assert "tolerance" in r.message
     assert r.certificate is not None  # multipliers and certificate are delivered as for OPTIMAL

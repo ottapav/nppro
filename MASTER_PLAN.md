@@ -534,7 +534,7 @@ Without this the tree can claim optimality it has not proved.
 | Node result | Action |
 |---|---|
 | `OPTIMAL` | use the certified bound; branch if fractional; incumbent candidate if integral |
-| `OPTIMAL_INACCURATE` | use the certified bound, which already contains the missed residual; count it in `stats` |
+| `SUBOPTIMAL` | use the certified bound, which already contains the missed residual; count it in `stats` |
 | `INFEASIBLE` with a valid certificate, or inverted bounds | prune |
 | `UNBOUNDED` at a node | if all integer variables are bounded the ray moves only continuous variables: the problem is unbounded **iff** an integer-feasible point exists. The tree searches for one (integers fixed, continuous solve) before it reports `UNBOUNDED`; otherwise `INFEASIBLE` |
 | `MAX_ITER`, `TIME_LIMIT`, `NUMERICAL_ERROR` | re-solve once from a fresh factor and the parent's `ws`; if it still fails the node stays *unresolved*: it is branched on if possible, never pruned, and counted in `unresolved_nodes` |

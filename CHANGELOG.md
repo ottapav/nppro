@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Breaking
+- `Status.OPTIMAL_INACCURATE` is renamed `Status.SUBOPTIMAL` (value `"suboptimal"`): a KKT point
+  whose unscaled residuals still miss the tolerance after refinement. The old name read as a
+  contradiction. Code that compares against the old name or its string must change.
+
 ### Changed (documentation)
 - The *Package layout* section of the README is generated from the first lines of the module
   docstrings (`tools/readme_layout.py --update`) and lists every module and package; it had

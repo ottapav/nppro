@@ -105,7 +105,7 @@ def test_ctrl_c_stops_the_solve_with_status_interrupted() -> None:
         pytest.skip("SIGINT is not handled by Python's default handler in this process")
     Solver(random_qp(6, 3, seed=0)[0]).solve()  # compile before timing anything
     first = _long_problem().solve()
-    assert first.status in (Status.OPTIMAL, Status.OPTIMAL_INACCURATE)
+    assert first.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
     duration = first.solve_time
     if duration < 0.05:
         pytest.skip("problem too fast to interrupt reliably")
@@ -125,7 +125,7 @@ def test_ctrl_c_stops_the_solve_with_status_interrupted() -> None:
     assert elapsed < duration
     assert signal.getsignal(signal.SIGINT) is previous  # the handler is restored
     assert np.all(np.isfinite(r.x))
-    assert solver.solve().status in (Status.OPTIMAL, Status.OPTIMAL_INACCURATE)  # reusable
+    assert solver.solve().status in (Status.OPTIMAL, Status.SUBOPTIMAL)  # reusable
 
 
 def test_a_handler_of_the_application_is_left_alone() -> None:
