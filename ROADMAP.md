@@ -1895,8 +1895,12 @@ QUADCMPC1 241 ms (target 100 ms).
      reaches. Rule: below the floor, refine while that halves `φ`. Maros–Mészáros at 1e-9:
      47 → 48; QGROW7 now ends `OPTIMAL` by nppro's measure but not by qpbenchmark's.
    - *QSHARE2B, QPCBOEI1:* unchanged. Their stationarity already meets 1e-9 (2e-10); the gap
-     (4e-9, 1e-8) is that residual times `x`. Next: the same rule for the gap test of the
-     engine and the stopping test of the proximal loop.
+     (4e-9, 1e-8) is that residual times `x`.
+   - *Tried, not adopted:* the same rule for the engine's gap test (`free_gap`) gains QSHARE1B
+     and QADLITTL at 1e-9 but loses QPCBOEI2 there, and QCAPRI and QFORPLAN at 1e-6 fall back
+     to the iteration limit and a numerical error; for the stopping test of the proximal loop
+     it only adds passes (QISRAEL 5 → 12). QCAPRI's path is sensitive to these details, so its
+     fix by the φ rule is not yet robust: item 1 stays open for it.
 3. *Iterations on degenerate near-LP problems*: a virtual projected path, then the drop-row
    repair of `fix_var` again (M8). Judged by iterations and rebuilds against DAQP.
 4. *Proximal passes* (M8 items 2–3), QUADCMPC1 first.
