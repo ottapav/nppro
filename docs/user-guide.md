@@ -32,9 +32,36 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 | `MAX_ITER` | `Options.max_iter` was reached; `x` is the last feasible iterate. |
 | `TIME_LIMIT` | `Options.time_limit` was reached; `x` is the last feasible iterate. |
 | `INTERRUPTED` | Ctrl-C during the solve (see below); `x` is the last feasible iterate. |
-| `NUMERICAL_ERROR` | The factorization broke down, a final check failed, or the run **cycled** (the working set and the iterate repeated exactly: `message` says "cycling"). The solver has already restarted once from the last iterate with a larger proximal weight. `x` is the last good iterate. |
+| `NUMERICAL_ERROR` | The factorization broke down, a final check failed, or the run **cycled** (the working set and the iterate repeated exactly: `message` says "cycling"; rare since degenerate points are resolved exactly, see below). The solver has already restarted once from the last iterate with a larger proximal weight. `x` is the last good iterate. |
 
 Solver code never raises on numerical trouble; invalid input raises `ValueError`.
+
+## Degenerate problems
+
+At a degenerate point many constraints pass through the iterate and steps of length zero are
+common (near-LPs, problems with redundant rows). From the first step that does not lower the
+objective, the solver gives the constraints tied at the point distinct *virtual* slacks
+(Wolfe's perturbation, the lexicographic rule in effect): they take part in the ratio test in
+that order while the point stays put, and every step makes progress on the local problem, so a
+working set cannot repeat. Nothing has to be restored afterwards, and the path through such a
+point is deterministic. A detector of exact repetition remains as a safety net (`NUMERICAL_ERROR`
+with "cycling"). `Result.events` counts the degenerate points met and the zero-length steps.
+
+## Diagnostics
+
+| `Result` field | Meaning |
+|---|---|
+| `iterations` | Newton solves of the main run, summed over its proximal passes |
+| `outer_iterations` | proximal passes: 1 for a strictly convex QP or an LP |
+| `phase1_iterations` | iterations of the Phase I run that found a feasible start |
+| `restarts`, `restart_iterations` | restarts after a numerical failure, and the iterations they discarded |
+| `updates`, `refactorizations` | factor updates and rebuilds from scratch, over every run of the solve |
+| `primal_residual`, `dual_residual`, `duality_gap` | at `x`, unscaled, as benchmarks measure them |
+| `working_set` | final codes: 0 free, -1 lower, +1 upper, 2 equality, 3 dependent row |
+| `events` (dict; `stats` the array, order `STAT_NAMES`) | `releases` (iterations that released constraints), `zero_steps`, `degenerate_points`, `virtual_steps` (zero-length steps blocked by a virtual slack) |
+
+The work of a solve is `iterations + phase1_iterations + restart_iterations`. The counters only
+describe the path; no decision of the solver reads them.
 
 ## Options
 
