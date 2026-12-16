@@ -36,7 +36,7 @@ from __future__ import annotations
 import numpy as np
 
 from nppro._core import certificate, cycle, face, invariants, kernels, path, rules
-from nppro._core._jit import CHECK, TRACE, clock, jit
+from nppro._core._jit import CHECK, TRACE, clock, jit, jit_inline
 from nppro._core.profile import (
     P_ACTIVATE,
     P_FINALIZE,
@@ -148,6 +148,66 @@ def dual_threshold(p: Params, scale: float) -> float:
     return p.tol_dual + p.tol_rel * scale
 
 
+CONTINUE: int = -1  # _step: no exit
+
+
+@jit_inline
+def _step(
+    H: FloatArray, w: Workspace, rho: float, p: Params, noise: float, lp: bool, bland: bool,
+    capacity: int,
+) -> tuple[int, bool, bool, float]:  # fmt: skip
+    """One step from the face's Newton direction: the projected path, or a ratio-test step.
+
+    On a QP face that the path takes (:func:`path.applies`; not under Bland's rule) the path
+    activates every constraint it meets (ROADMAP §4.3). Otherwise the step stops at the first
+    breakpoint (``rules.ratio_test``; capped at 1 for a QP, uncapped for an LP), and the
+    blocking constraint and its ties join the working set (``rules.activate``). An LP step
+    without a breakpoint ends the run: ``UNBOUNDED`` with a checked ray, else
+    ``NUMERICAL_ERROR``.
+
+    Returns ``(status, progress, blocked, length)``: ``CONTINUE`` or the exit status, whether
+    the objective fell (the stall test of :func:`rules.made_progress`), whether constraints
+    were activated, and the length of the step. Inlined into :func:`iterate` (structure, no
+    call).
+    """
+    m = w.A.shape[0]
+    tol_primal = p.tol_primal
+    if not lp and not bland and (m == 0 or path.applies(w, capacity)):
+        t0 = timer_start()
+        progress, activated, length = path.search(
+            H, w, rho, tol_primal, p.tol_dual, p.tau_dep, noise, capacity
+        )
+        timer_stop(w, P_PATH, t0)
+        if TRACE:
+            print("  path", length, "activated", activated, "stall", w.cnt[STALL])
+        return CONTINUE, progress, activated > 0, length
+    t0 = timer_start()
+    rules.directions(w, noise)
+    alpha, arg = rules.ratio_test(w, tol_primal, bland)
+    timer_stop(w, P_RATIO, t0)
+    if lp:
+        if alpha == INF:  # no breakpoint along a descent direction
+            ok = certificate.fill_ray(w) and certificate.ray_ok(
+                H, w, w.cert, tol_primal, p.tol_dual
+            )
+            return (UNBOUNDED if ok else NUMERICAL_ERROR), False, False, 0.0
+        length = alpha
+    else:
+        length = 1.0 if alpha > 1.0 else alpha
+    if TRACE:
+        print("  step", length, "alpha", alpha, "blocking", arg, "stall", w.cnt[STALL])
+    t0 = timer_start()
+    blocked = lp or alpha <= 1.0
+    # Every step that does not lower the objective counts as a stall, blocked or not
+    progress = rules.step(H, w, length, p.tol_dual)
+    timer_stop(w, P_STEP, t0)
+    if blocked:
+        t0 = timer_start()
+        rules.activate(H, w, rho, arg, tol_primal, bland)
+        timer_stop(w, P_ACTIVATE, t0)
+    return CONTINUE, progress, blocked, length
+
+
 @jit
 def iterate(
     H: FloatArray,
@@ -177,7 +237,6 @@ def iterate(
     """
     tau_dep = p.tau_dep
     tol_primal = p.tol_primal
-    tol_dual = p.tol_dual
     refactor_every = p.refactor_every
     n1 = w.W.shape[0]
     m = w.A.shape[0]
@@ -272,30 +331,20 @@ def iterate(
         if CHECK:
             invariants.check(w, tol_primal, w.cnt[ITER])
 
-        if at_min:
-            phi = (
-                0.0  # a full step lands on the face minimizer, and λ of the last solve still holds
-            )
-            t0 = timer_start()
-            rules.reduced_gradient(w.A, w)
-            timer_stop(w, P_RESIDUALS, t0)
-        else:
+        if not at_min:
             t0 = timer_start()
             face.newton_direction(H, w.A, w)
             timer_stop(w, P_SOLVE, t0)
-            t0 = timer_start()
-            rules.reduced_gradient(w.A, w)
-            # No free direction (the free variables are pinned by the rows): the residual is
-            # rounding noise, and a step along it, unbounded in an LP, would be garbage.
-            phi = 0.0 if w.cnt[NF] == w.cnt[K] else rules.free_residual_norm(w)
-            timer_stop(w, P_RESIDUALS, t0)
         t0 = timer_start()
+        rules.reduced_gradient(w.A, w)
+        # No free direction (the free variables are pinned by the rows): the residual is
+        # rounding noise, and a step along it, unbounded in an LP, would be garbage. At the face
+        # minimizer (a full step) φ = 0 and λ of the last solve still holds.
+        phi = 0.0 if at_min or w.cnt[NF] == w.cnt[K] else rules.free_residual_norm(w)
         beta_x = rules.chopped_residual(w, VARS, n1)
         beta_a = rules.chopped_residual(w, n1, n1 + m)
         noise = face.noise_level(H, w)
         thresh = dual_threshold(p, max(fnorm, rules.norm_inf(w.g, n1)))
-        # The face is minimized when φ and its part of the duality gap are small, or below
-        # what the working precision resolves (rigorous rounding bounds, rules.residual_floor).
         floor = rules.residual_floor(w, n1, hnorm, anorm)
         phi_ok = phi <= max(thresh, floor)
         if phi_ok and phi != 0.0:
@@ -364,49 +413,15 @@ def iterate(
         bland = w.cnt[STALL] >= N_STALL
         if bland:
             w.cnt[EV_BLAND] += 1
-        # QP faces with few active rows, all in the factor: the projected path activates every
-        # constraint it meets (path.py); otherwise the ratio test stops at the first one
-        on_path = not lp and not bland and (m == 0 or path.applies(w, capacity))
-        if on_path:
-            t0 = timer_start()
-            progress, activated, step = path.search(
-                H, w, rho, tol_primal, tol_dual, tau_dep, noise, capacity
-            )
-            timer_stop(w, P_PATH, t0)
-            blocked = activated > 0
-            if TRACE:
-                print("  path", step, "activated", activated, "stall", w.cnt[STALL])
-        else:
-            t0 = timer_start()
-            rules.directions(w, noise)
-            alpha, arg = rules.ratio_test(w, tol_primal, bland)
-            timer_stop(w, P_RATIO, t0)
-            if lp:
-                if alpha == INF:  # no breakpoint along a descent direction
-                    ok = certificate.fill_ray(w) and certificate.ray_ok(
-                        H, w, w.cert, tol_primal, tol_dual
-                    )
-                    status = UNBOUNDED if ok else NUMERICAL_ERROR
-                    break
-                step = alpha
-            else:
-                step = 1.0 if alpha > 1.0 else alpha
-            if TRACE:
-                print("  step", step, "alpha", alpha, "blocking", arg, "stall", w.cnt[STALL])
-            t0 = timer_start()
-            blocked = lp or alpha <= 1.0
-            # Every step that does not lower the objective counts as a stall, blocked or not
-            progress = rules.step(H, w, step, tol_dual)
-            timer_stop(w, P_STEP, t0)
+        code, progress, blocked, step = _step(H, w, rho, p, noise, lp, bland, capacity)
+        if code != CONTINUE:
+            status = code
+            break
         g_exact = lp
         restored = False
         w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
         if blocked:
             same_face = 0
-            if not on_path:
-                t0 = timer_start()
-                rules.activate(H, w, rho, arg, tol_primal, bland)
-                timer_stop(w, P_ACTIVATE, t0)
             last_zero = step == 0.0
             if last_zero:
                 w.cnt[EV_ZERO_STEPS] += 1

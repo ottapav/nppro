@@ -58,9 +58,9 @@ from nppro._core import data
 from nppro._core import kernels as k
 from nppro._core._jit import jit
 from nppro._core.kernels import IntArray
-from nppro._core.rules import breakpoint_of
+from nppro._core.rules import breakpoint_of, made_progress, objective
 from nppro._core.workspace import FREE, LOWER, NF, ROW_BLOCK, UPPER, K, Workspace
-from nppro._core.wset import margin, set_code
+from nppro._core.wset import set_code, toward
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -70,9 +70,13 @@ INF = float("inf")
 # K/n_F ≈ 0.15; the rows met along the path count too.
 ROW_SHARE: int = 8
 
-MOVING: float = (
-    0.0  # state of a position: still moving (else LOWER or UPPER, the bound it froze at)
-)
+# A projected direction with ‖d‖² below VANISHED·‖d₀‖² ends the path: below it the corrected
+# direction cannot be told from rounding (the same test as nppro.testing.pathref), and a tiny
+# direction still has a minimizer along it, so stopping costs only another outer iteration.
+VANISHED: float = 1e-12
+
+# State of a position: still moving (else LOWER or UPPER, the bound it froze at).
+MOVING: float = 0.0
 
 
 @jit
@@ -378,10 +382,14 @@ def _advance(
 # --------------------------------------------------------------------------- rows
 @jit
 def _row_breakpoint(
-    dy: FloatArray, thr: FloatArray, y: FloatArray, lo: FloatArray, hi: FloatArray, t_best: float
-) -> tuple[float, int]:
-    """Nearest bound of a moving inactive row from its current value, if nearer than ``t_best``."""
-    ev = -1
+    dy: FloatArray, thr: FloatArray, y: FloatArray, lo: FloatArray, hi: FloatArray, t_best: float,
+    ev: int, n1: int,
+) -> tuple[float, int]:  # fmt: skip
+    """Find the nearest bound of a moving inactive row from its value, if before ``t_best``.
+
+    Returns ``(t, ev)``: ``ev = n1 + j`` for row ``j``, or the ``ev`` passed in if no row comes
+    first (the variables' event; events of both families share one index).
+    """
     for j in range(dy.shape[0]):
         s = dy[j]
         if thr[j] < 0.0 or abs(s) <= thr[j]:
@@ -389,7 +397,7 @@ def _row_breakpoint(
         a = breakpoint_of(y[j], lo[j], hi[j], s, 0.0)
         if a < t_best:
             t_best = a
-            ev = j
+            ev = n1 + j
     return t_best, ev
 
 
@@ -414,12 +422,7 @@ def _next_tied(
     """
     for j in range(start, dy.shape[0]):
         s = dy[j]
-        if thr[j] < 0.0 or abs(s) <= thr[j]:
-            continue
-        if s < 0.0:
-            if lo[j] > -INF and y[j] - lo[j] <= margin(tol, lo[j]):
-                return j
-        elif hi[j] < INF and hi[j] - y[j] <= margin(tol, hi[j]):
+        if thr[j] >= 0.0 and abs(s) > thr[j] and toward(y[j], lo[j], hi[j], s, tol) != FREE:
             return j
     return -1
 
@@ -433,6 +436,50 @@ def _activate_row(w: Workspace, thr: FloatArray, j: int | np.integer) -> None:
     set_code(w, np.int64(n1 + j), np.int64(UPPER if up else LOWER))  # type: ignore[arg-type]
     thr[j] = -1.0
     w.dy[j] = 0.0
+
+
+@jit
+def _var_breakpoint(
+    nF: int, perm: IntArray, x: FloatArray, dv: FloatArray, lb: FloatArray, ub: FloatArray,
+    d: FloatArray, t_best: float,
+) -> tuple[float, int]:  # fmt: skip
+    """Explicit state: the nearest bound of a moving variable from ``x + Δx``, if before ``t_best``.
+
+    Returns ``(t, position)``, the position ``-1`` if none is nearer (``d`` is 0 off ``S``).
+    """
+    ev = -1
+    for r in range(nF):
+        di = d[r]
+        if di == 0.0:
+            continue
+        i = perm[r]
+        a = breakpoint_of(x[i] + dv[i], lb[i], ub[i], di, 0.0)
+        if a < t_best:
+            t_best = a
+            ev = r
+    return t_best, ev
+
+
+@jit
+def _segment(
+    t_next: float, ev: int, first: bool | np.bool_, slope: float, curv: float
+) -> tuple[float, int, float]:
+    """Take the step along the current segment: to its interior minimizer, or to the next event.
+
+    The minimizer is ``−slope/curv`` (``1`` on the first segment: the Newton step). Returns
+    ``(t, ev, Δobjective)``: the step, the event (``-1`` if the minimizer comes first, which
+    ends the path) and the change of the objective ``t·slope + ½t²·curv``.
+    """
+    if first:
+        a_star = 1.0
+    elif curv > 0.0:
+        a_star = -slope / curv
+    else:
+        a_star = INF
+    if ev < 0 or a_star <= t_next:
+        t_next = a_star if a_star < INF else 0.0
+        ev = -1
+    return t_next, ev, t_next * slope + 0.5 * t_next * t_next * curv
 
 
 # --------------------------------------------------------------------------- the search
@@ -474,21 +521,10 @@ def _lazy(
                 ev = r
         if ev >= 0:
             t_next -= a_cur
-        if m > 0:
-            t_row, j_row = _row_breakpoint(dy, thr, y, lbA, ubA, t_next)
-            if j_row >= 0:
-                t_next = t_row
-                ev = n1 + j_row
-        if first:
-            a_star = 1.0  # the Newton step on the face
-        elif curv > 0.0:
-            a_star = -slope / curv
-        else:
-            a_star = INF
-        if ev < 0 or a_star <= t_next:  # the minimizer of this segment lies inside it
-            t_next = a_star if a_star < INF else 0.0
-            ev = -1
-        decrease -= t_next * slope + 0.5 * t_next * t_next * curv
+        if m > 0:  # (a call with arrays costs a reference count each: none on a box QP)
+            t_next, ev = _row_breakpoint(dy, thr, y, lbA, ubA, t_next, int(ev), n1)
+        t_next, ev, change = _segment(t_next, ev, first, slope, curv)
+        decrease -= change
         a_cur += t_next
         if m > 0:
             _advance_rows(dy, thr, y, t_next)
@@ -581,9 +617,8 @@ def search(
     N = w.zb
     G = w.sb
     thr, col, pa, pb = views(w)
-    obj = 0.0
+    obj = objective(w)
     for i in range(n1):
-        obj += 0.5 * (w.fk[i] + g[i]) * x[i]
         dv[i] = 0.0
     slope = 0.0
     curv = 0.0
@@ -669,7 +704,7 @@ def search(
             if di != 0.0:  # (0 on the frozen positions, whose gs may still hold a breakpoint)
                 slope += gs[r] * di
                 dd += di * di
-        if slope >= 0.0 or dd <= 1e-12 * dd0:
+        if slope >= 0.0 or dd <= VANISHED * dd0:
             break
         if kk > 0:
             while nz < kk:
@@ -680,27 +715,11 @@ def search(
         for r in range(nF):
             curv += d[r] * hd[r]
         # the next event from the current point
-        t_next = INF
-        ev = -1
-        for r in range(nF):
-            di = d[r]
-            if di == 0.0:  # (0 on the frozen positions)
-                continue
-            i = perm[r]
-            a = breakpoint_of(x[i] + dv[i], w.lb[i], w.ub[i], di, 0.0)
-            if a < t_next:
-                t_next = a
-                ev = r
-        if m > 0:
-            t_row, j_row = _row_breakpoint(dy, thr, y, lbA, ubA, t_next)
-            if j_row >= 0:
-                t_next = t_row
-                ev = n1 + j_row
-        a_star = -slope / curv if curv > 0.0 else INF
-        if ev < 0 or a_star <= t_next:  # the minimizer of this segment lies inside it
-            t_next = a_star if a_star < INF else 0.0
-            ev = -1
-        decrease -= t_next * slope + 0.5 * t_next * t_next * curv
+        t_next, ev = _var_breakpoint(nF, perm, x, dv, w.lb, w.ub, d, INF)
+        if m > 0:  # (a call with arrays costs a reference count each: none on a box QP)
+            t_next, ev = _row_breakpoint(dy, thr, y, lbA, ubA, t_next, int(ev), n1)
+        t_next, ev, change = _segment(t_next, ev, np.bool_(False), slope, curv)
+        decrease -= change
         length += t_next
         if m > 0:
             _advance_rows(dy, thr, y, t_next)
@@ -750,14 +769,9 @@ def _finish(
         if di == 0.0:
             continue
         i = w.perm[r]
-        lo = w.lb[i]
-        hi = w.ub[i]
-        xi = x[i] + w.dv[i]
-        if di < 0.0 and lo > -INF and xi - lo <= margin(tol_primal, lo):
-            st[r] = float(LOWER)
-            activated += 1
-        elif di > 0.0 and hi < INF and hi - xi <= margin(tol_primal, hi):
-            st[r] = float(UPPER)
+        code = toward(x[i] + w.dv[i], w.lb[i], w.ub[i], di, tol_primal)
+        if code != FREE:
+            st[r] = float(code)
             activated += 1
     j = _next_tied(w.dy, thr, w.y, w.lbA, w.ubA, np.int64(0), tol_primal)  # the same for the rows
     while j >= 0:
@@ -777,4 +791,4 @@ def _finish(
     k.gemv_t_add(H, w.dv, nh, w.g)  # g += H Δx (the rows of H are the columns: H is symmetric)
     for i in range(nh):
         w.g[i] += rho * w.dv[i]
-    return decrease > margin(tol_dual, obj), activated, length
+    return made_progress(decrease, obj, tol_dual), activated, length

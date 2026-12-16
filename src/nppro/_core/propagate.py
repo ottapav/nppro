@@ -31,6 +31,14 @@ BIG_INT = 4.5e15  # above this every float is an integer (2**52)
 
 
 @jit
+def _term(a: float, lb: float, ub: float) -> tuple[float, float, bool, bool]:
+    """Return the range of ``a·x`` on ``[lb, ub]`` (``a ≠ 0``) and which of its ends is infinite."""
+    if a > 0.0:
+        return a * lb, a * ub, lb == -INF, ub == INF
+    return a * ub, a * lb, ub == INF, lb == -INF
+
+
+@jit
 def propagate(
     A: FloatArray,
     lbA: FloatArray,
@@ -68,12 +76,7 @@ def propagate(
                 a = A[j, i]
                 if a == 0.0:
                     continue
-                if a > 0.0:
-                    lo, hi = a * lb[i], a * ub[i]
-                    lo_inf, hi_inf = lb[i] == -INF, ub[i] == INF
-                else:
-                    lo, hi = a * ub[i], a * lb[i]
-                    lo_inf, hi_inf = ub[i] == INF, lb[i] == -INF
+                lo, hi, lo_inf, hi_inf = _term(a, lb[i], ub[i])
                 if lo_inf:
                     nmin += 1
                 else:
@@ -95,12 +98,7 @@ def propagate(
                 a = A[j, i]
                 if a == 0.0:
                     continue
-                if a > 0.0:
-                    lo, hi = a * lb[i], a * ub[i]
-                    lo_inf, hi_inf = lb[i] == -INF, ub[i] == INF
-                else:
-                    lo, hi = a * ub[i], a * lb[i]
-                    lo_inf, hi_inf = ub[i] == INF, lb[i] == -INF
+                lo, hi, lo_inf, hi_inf = _term(a, lb[i], ub[i])
                 # activity range of the other terms
                 rest_min_inf = nmin - (1 if lo_inf else 0)
                 rest_max_inf = nmax - (1 if hi_inf else 0)

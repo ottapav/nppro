@@ -814,6 +814,33 @@ machine code. `_jit._drop_stale_cache` keeps a SHA-256 digest of all `_core` sou
 next to the cache and empties the cache at import when it differs (M8 review: stale
 code silently produced the results of the previous version during development).
 
+*The cost of a call (measured 2026-12-16).* A compiled call that LLVM does not inline passes
+every array of its arguments with a reference count each, about 10 ns per array: the 50 arrays
+of the workspace make such a call cost about 0.5 µs (3 arrays: 60 ns; numba's reference-count
+pruning is already at its strongest setting and cannot remove them). The engine makes 6–8 of
+these per iteration (`face.transition`, `newton_direction`, `noise_level`, the release, the
+step), about 4 µs: visible on problems that solve in 0.2 ms, negligible from n ≈ 100. The
+rules that follow from it:
+
+- **Small per-iteration functions stay small, with one call site.** LLVM inlines them on its
+  own (`reduced_gradient`, the residuals, `set_code`), but a second call site or a larger body
+  makes it keep the call: routing `reduced_gradient` through a data kernel, or calling it from
+  two branches, cost 2–4 % on the MPC test set.
+- **`jit_inline` (numba IR inlining) is for functions that exist for structure**, called once
+  (`engine._step`, `rules._snap_active`). It is not a free substitute for LLVM's inlining:
+  inlining the residual stage of `iterate` that way cost 5–8 % on small problems, and forcing
+  it on the residual functions made it worse.
+- **Inner loops call helpers with arrays, never the workspace**, and skip a call that has no
+  work (`path.py`: a row event cost 0.6 µs per row with the workspace, 0.1 µs with arrays; the
+  row scan of a box QP is not called at all).
+- **No new workspace fields for scratch**: every field costs each allocation (about 3.5 µs to
+  carve) and each call from Python (its unboxing). The path's buffers are the uncarved tails
+  of `fbuf` and `ibuf`.
+
+A change on the hot path is measured against its parent with the in-process timing of the
+test sets (minimum of repeated setup + solve, both measured in one session: runs an hour apart
+drift by 1–2 %).
+
 *Division by zero.* Compiled code keeps numba's default `error_model="python"`: a
 division by zero raises `ZeroDivisionError`, in compiled code and with the JIT off
 alike, instead of a silent `inf`/`nan` (`"numpy"` measured no faster). Divisions are

@@ -109,3 +109,21 @@ def column(A: FloatArray, i: int | np.integer, out: FloatArray) -> None:
     """``out[j] = A[j, i]`` for every row: column ``i`` of ``A`` (a column of a CSC storage)."""
     for j in range(A.shape[0]):
         out[j] = A[j, i]
+
+
+@jit
+def row_gather_axpy(
+    A: FloatArray, j: int | np.integer, perm: IntArray, alpha: float, out: FloatArray, nF: int
+) -> None:
+    """``out[r] += A[j, perm[r]]·alpha`` for ``r < nF`` (``out`` by factor position)."""
+    for r in range(nF):
+        out[r] += A[j, perm[r]] * alpha
+
+
+@jit
+def row_norm1(A: FloatArray, j: int | np.integer, ncols: int) -> float:
+    """``Σ_{i<ncols} |A[j, i]|``."""
+    s = 0.0
+    for i in range(ncols):
+        s += abs(A[j, i])
+    return s

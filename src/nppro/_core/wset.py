@@ -14,6 +14,8 @@ from __future__ import annotations
 from nppro._core._jit import jit, plain_int
 from nppro._core.workspace import DEP_NONE, FIXED, FREE, LOWER, UPPER, Workspace
 
+INF = float("inf")
+
 # The codes as numpy scalars, for constant arguments of set_code (a Python int constant would
 # compile one copy of it per value: see engine.P_*).
 TO_FREE, TO_LOWER, TO_UPPER, TO_FIXED = map(plain_int, (FREE, LOWER, UPPER, FIXED))
@@ -39,3 +41,29 @@ def set_code(w: Workspace, k: int, code: int) -> None:
 def margin(tol: float, bound: float) -> float:
     """Distance within which a value counts as "at" ``bound``: ``tol·max(1, |bound|)``."""
     return tol * max(1.0, abs(bound))
+
+
+@jit
+def toward(value: float, lo: float, hi: float, s: float, tol: float) -> int:
+    """Return the bound a constraint moving at rate ``s`` has reached (within margin), or FREE.
+
+    ``LOWER`` if ``s < 0`` and ``value − lo ≤ margin(tol, lo)``, ``UPPER`` if ``s > 0`` and
+    ``hi − value ≤ margin(tol, hi)`` (at the bound, or beyond it). The tie test of every
+    activation: the ratio test's (``rules.activate``) and the projected path's.
+    """
+    if s < 0.0:
+        if lo > -INF and value - lo <= margin(tol, lo):
+            return LOWER
+    elif s > 0.0 and hi < INF and hi - value <= margin(tol, hi):
+        return UPPER
+    return FREE
+
+
+@jit
+def at_bound(value: float, lo: float, hi: float, tol: float) -> int:
+    """Return the bound ``value`` is at (within ``margin``; the lower one first), or ``FREE``."""
+    if lo > -INF and value - lo <= margin(tol, lo):
+        return LOWER
+    if hi < INF and hi - value <= margin(tol, hi):
+        return UPPER
+    return FREE

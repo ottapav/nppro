@@ -800,10 +800,7 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
         for r in range(nF):
             hd[r] = -g[w.perm[r]]
         for q in range(kk):
-            lq = lam[q]
-            row = w.rows[q]
-            for r in range(nF):
-                hd[r] -= A[row, w.perm[r]] * lq
+            data.row_gather_axpy(A, np.int64(w.rows[q]), w.perm, -lam[q], hd, nF)
     else:
         for r in range(nF):
             w.hd[r] = d[r]

@@ -20,6 +20,26 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The golden corpus (`tests/golden/problems`) is re-recorded: qp_12_6 and qp_25_15_degenerate
   take fewer iterations, the LP problems are unchanged.
 
+### Changed (code review, no change of results)
+- One tie test for every activation (`wset.toward`, `wset.at_bound`): the ratio test's
+  (`rules.activate`, `rules.activate_tied`) and the projected path's (variables and rows).
+- One objective and one progress (stall) rule for both step routes: `rules.objective`,
+  `rules.made_progress` (`rules.step`, `path.search`).
+- `engine._step`: the step of an iteration in one place, the projected path or a ratio-test
+  step with its activation (and the LP ray exit); inlined into `engine.iterate`
+  (`_jit.jit_inline`), so the split costs no call.
+- `path.py`: one segment rule (`_segment`) and one breakpoint helper per constraint family
+  (`_var_breakpoint`, `_row_breakpoint`) for both states of the search; the vanished-direction
+  threshold is a named constant (`VANISHED`).
+- `propagate`: the range of one term `a·x` in one place (`_term`), used by both passes.
+- Data-access layer: `data.row_gather_axpy` (`face.newton_direction`) and `data.row_norm1`
+  (`rules.row_violation`); direct reads of `A`: `face` 4 → 3, `rules` 3 → 2.
+- ROADMAP §7.1 records the cost of a compiled call (about 10 ns per array argument, 0.5 µs
+  with the workspace) and the rules that keep the engine's hot path cheap.
+
+All results are bitwise unchanged (golden corpus; test-set iteration counts); time is within
+±1 % of the version before.
+
 ### Added
 - `docs/paper-differences.md`: the implementation compared with the paper draft (what is
   missing, what is fixed, what is extended), linked from ROADMAP §10.
