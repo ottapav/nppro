@@ -1675,6 +1675,10 @@ the machine-independent cost model of the prototype stage needs them.
 
 ## 10. Errata and ambiguities of the reference (thesis numbering)
 
+The differences from the paper draft (rev. 3, 2023), in its numbering, are collected in
+[`docs/paper-differences.md`](docs/paper-differences.md): what is missing here, what is fixed
+and what is extended.
+
 | # | Location | Issue | Resolution |
 |---|---|---|---|
 | E1 | (3.26) | Minus sign missing in the exact step | `γ = −dᵀg/dᵀHd`. Only the optional Euclidean variant needs it; Newton steps have `γ = 1` |
