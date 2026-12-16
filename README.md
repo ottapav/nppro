@@ -83,13 +83,14 @@ the feasible set. On it, the variables that are not at a bound are *free*, and t
 affine rows restrict how they can move. Each iteration does exactly one of three things.
 
 1. **Newton step on the face.** The direction `d` minimizes the objective on the face
-   from `x`, so it solves the equality-constrained QP of the face. The step runs to the
-   face minimizer (step length 1) or stops at the first constraint it would cross, the
-   *breakpoint*. That constraint joins the working set. A run of blocked steps is the
-   projected line search of the method. The next direction is the Newton direction of the
-   new face, that is, the projection of the remaining step in the metric of `H`. Without
-   affine rows the search follows the whole piecewise linear path of the Newton direction
-   (`P(x + αd)`) to its first local minimizer, so one solve can activate many bounds.
+   from `x`, so it solves the equality-constrained QP of the face. The step follows the
+   projected line search of the method: the piecewise linear path of the Newton direction,
+   projected (in the Euclidean metric) onto every bound and row it meets, to its first local
+   minimizer, so one solve can activate many constraints. On faces with many active rows
+   (more than one per eight free variables), the step instead stops at the first constraint
+   it would cross, the *breakpoint*; that constraint joins the working set, and the next
+   direction is the Newton direction of the new face, the projection of the remaining step in
+   the metric of `H`.
 2. **Proportioning release.** The face solve also gives the multipliers `λ`. Two residuals
    compare progress on the face with progress from leaving it:
    - the *free residual* `φ`, the gradient left on the free variables;
@@ -193,7 +194,7 @@ for the box), one activation, one release and one bound perturbation serve both 
 
 - **One workspace.** All arrays are views of three buffers (float, int32, int8) allocated
   once by `Solver`. Their size is known before setup (`Solver.estimate_footprint`; the
-  workspace for n = m = 1000 is 33 MB in float64, 16 MB in float32), and `solve()` allocates
+  workspace for n = m = 1000 is 33 MB in float64, 17 MB in float32), and `solve()` allocates
   no arrays. A test counts
   runtime allocations inside a compiled loop of every face operation.
 - **Compiled core, thin Python shell.** Everything under `nppro._core` is a plain numba

@@ -10,13 +10,13 @@ where an item here is the same issue.
 
 Three lists follow: what the paper has and the code does not (§1), where the code fixes an error
 or a gap of the paper (§2), and where it extends or deliberately changes the method (§3).
-State: `main` at `f3ec97d` (2026-12-16).
+State: `main` at `f3ec97d` (2026-12-16), with the projected path on faces with rows (2026-12-16).
 
 ## 1. In the paper, missing here
 
 | Paper | What it does | State here | Reference |
 |---|---|---|---|
-| Sec. 3.3.3, (25)–(27), Alg. 1 | **Euclidean projected line search with active affine rows**: after a step hits a constraint the direction is projected in the identity metric onto the null space of all active bounds and rows (Gram factor `ĀĀᵀ`), so one Newton solve can activate many constraints | Only for passes with **no affine rows** (`m = 0`, `_core/path.py`, since 2026-12-14). With rows the engine stops at the first breakpoint and re-solves in the H-metric (D4). The path with rows exists as a numpy reference (`nppro.testing.pathref`) and a cost model; the compiled version is in progress | ROADMAP D4, §4.3 |
+| Sec. 3.3.3, (25)–(27), Alg. 1 | **Euclidean projected line search on every face**: one Newton solve can activate any number of bounds and rows | Implemented for faces whose projection holds at most `n_F/8` rows (and 32); on faces with more active rows, or with dependent active rows, the engine stops at the first breakpoint and re-solves in the H-metric (§3.1) | ROADMAP D4, §4.3 |
 | Sec. 2.2, (6) | Phase I finds the **nearest** feasible point to `x0` | Phase I finds *a* feasible point: `x0` is clipped to the box, then the LP (8) drives the row violation to zero. Distance to `x0` is not minimized | ROADMAP §6.5 |
 | Sec. 2.2, (7) | Phase I by **one linear system** when all finite constraints are linearly independent | Dropped on purpose: it gives the same result as the general case and would be a second code path | ROADMAP §6.5 |
 | Sec. 2.1, (2)–(5) | **Bound tightening** from the affine rows, in preprocessing | Not in the convex presolve, which keeps no postsolve state for implied bounds (static memory). Forcing rows are detected in the start pass and certified (§3). The same propagation exists for the mixed-integer layer (`_core/propagate.py`) | ROADMAP E10, §6.7 |
@@ -47,7 +47,8 @@ State: `main` at `f3ec97d` (2026-12-16).
 |---|---|---|
 | (17b)–(17c): `X̄₀` and the Schur factor are formed again for every Newton step | `X` and `R_S` are kept by **updates** through every face change (`fix_var`, `free_var`, `add_row`, `remove_rows`). A Newton step is one solve, O(n_F² + n_F K + K²). Rows join in blocks of 32 | §4.1–4.2 |
 | Alg. 3/4: fast dyadic rotation for the Hessian factor | Adopted throughout (Alg. 4, without recursion): the factors are square-root free. The Schur downdate uses positive weights only (Gill, Golub, Murray, Saunders 1974, method C2) | §4.1 |
-| (25)–(27): projection in the identity metric | **H-metric projection** on faces with rows: after an activation the direction is the Newton direction of the new face, with exact multipliers and `Hd` at no extra cost. Box-only passes use the paper's Euclidean path (§1) | D4, §4.3 |
+| Alg. 1, (25)–(27): Euclidean projected line search; (27) refactors `ĀĀᵀ` and (24) forms `Hd` at every breakpoint | The same path (`_core/path.py`), with its data **updated** instead of recomputed: the Gram factor `ĀĀᵀ` is downdated when a variable freezes and bordered when a row joins, `N = H̃Āᵀ` and `Z = AĀᵀ` give `H̃d` and the row rates after a correction in `O((n_F + m)K)`. While no row is in the projection the search is lazy (`O(#frozen)` per bound, as on a box QP). Every correction is computed from the exact residual `Ā d`, so `Ā d = 0` does not drift along the path. Rows tied at an event are activated together | D4, §4.3 |
+| (25)–(27) on every face | Used while the projection holds at most `n_F/8` rows (32 at most); beyond that, and on faces with a dependent active row, the **H-metric projection**: after an activation the direction is the Newton direction of the new face, with exact multipliers and `Hd` at no extra cost. The cost model and measurements put the break-even near `K/n_F ≈ 0.15` | D4, §4.3 |
 | Sec. 3.2.1: `H̄` must be nonsingular | **Semidefinite `H`** through a proximal loop on `H + ρI` (two-stage weight); positive definite `H` is solved directly. Convexity is checked once at setup | D12, §6.6 |
 | LP only as the Phase I problem | **LP is a public solver mode** (`solve_lp`): the same engine in the identity metric, with unbounded rays certified | D9, M4 |
 | Infeasibility from Phase I `κ > 0` | **Certified statuses**: `INFEASIBLE` only with a checked Farkas vector, `UNBOUNDED` only with a checked ray, otherwise `NUMERICAL_ERROR`. Forcing rows found in the start pass are fixed as implicit equalities (cheap facial reduction), with multiplier repair | D15, §6.7 |
@@ -80,6 +81,5 @@ State: `main` at `f3ec97d` (2026-12-16).
 
 ## 4. Maintenance
 
-Update this file when a row changes state, in particular §1 when the Euclidean path with rows
-lands. New errors found in the paper go to §2 with the next free `F` number and, if they also
+Update this file when a row changes state. New errors found in the paper go to §2 with the next free `F` number and, if they also
 appear in the thesis, to ROADMAP §10.

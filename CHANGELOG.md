@@ -5,7 +5,25 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed
+- The projected path search (the paper's Alg. 1) now runs on QP faces with active and inactive
+  affine rows, not only on box QPs: one Newton solve activates every bound and row the path
+  meets, the direction projected in the Euclidean metric onto all of them
+  (`_core/path.py`; ROADMAP D4, §4.3). The path keeps the Gram factor of `ĀĀᵀ` (downdated and
+  bordered), `N = H̃Āᵀ` and `Z = AĀᵀ` for its duration only; corrections come from the exact
+  residual `Ā d`. It is used while the projection holds at most `n_F/8` rows (32 at most) and
+  every active row is in the factor; otherwise the ratio test stops at the first breakpoint
+  as before. Cold solves with few active rows take 12–30 iterations instead of 110–250
+  (2–5× faster); the paper's oscillating-masses MPC benchmark needs at most 16–22 warm
+  iterations instead of 135–216 at horizon 50. Solved counts of the test sets are unchanged.
+- Rows tied at a path event are activated together, as after a ratio-test step.
+- The golden corpus (`tests/golden/problems`) is re-recorded: qp_12_6 and qp_25_15_degenerate
+  take fewer iterations, the LP problems are unchanged.
+
 ### Added
+- `docs/paper-differences.md`: the implementation compared with the paper draft (what is
+  missing, what is fixed, what is extended), linked from ROADMAP §10.
+- `data.row_dot_gather` and `data.column` in the data-access layer.
 - Ecosystem groundwork (`MASTER_PLAN.md` phase E0). `nppro.core` and `nppro.convex` are façade
   packages over the existing modules (the top-level imports are unchanged and are the same
   objects); `tests/test_architecture.py` enforces the layering on the import graph.
