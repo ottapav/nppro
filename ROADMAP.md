@@ -1584,11 +1584,16 @@ others are below the rounding floor of their scale (strict `xfail`).
     these sizes, so they are most of the run time. Six problems also spend most of their
     iterations in a discarded first attempt (QSCORPIO 1 025 of 1 045, QBRANDY 2 667 of 2 848,
     QSTAIR 2 779 of 2 813, QSCFXM1, QSCSD1, CVXQP3_S).
-  - Next, in the order of the expected gain: (i) a *local repair of the `fix_var` breakdown*:
-    remove from the factor the row that became dependent (a column of `X`, O(n_F·K + K²)) and
-    mark it `DEPENDENT`, choosing the same row as the canonical rank-revealing insertion of
-    `reset` would, so the face stays a property of the iterate (M9 item 5); (ii) the cause of
-    the discarded attempts (M12 item 1); (iii) item 1 with the C++ core.
+  - *Local repair of the `fix_var` breakdown: tried, not adopted* (2026-12-16,
+    `experiments/fix_var_repair/`). Two repairs were tried. One drops the row a rebuild
+    would reject, chosen from the downdated pivots (O(n_F·K + K²)). The other rebuilds `R_S`
+    alone from `X`. They remove 60–99 % of the rebuilds, but each loses two to four problems
+    that ended `OPTIMAL` (QSCFXM1, QGROW7, QGROW15, QSCSD1). Which problems are lost changes
+    between variants, and the gain where they solve is at most 2×. A rebuild also refreshes
+    `U` and `X` and re-tests the dependent rows, and these problems are path sensitive.
+  - Next: (i) the path on degenerate vertices, which takes 1 000–3 000 iterations where DAQP
+    needs 6–130 ms in total (the lexicographic ratio test, the cause of the discarded
+    attempts, M12 item 1); then the drop-row repair again; (ii) item 1 with the C++ core.
 
 ### M9 – Release and external benchmarks
 
