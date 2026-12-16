@@ -1,0 +1,164 @@
+--- a/src/nppro/_core/face.py
++++ b/src/nppro/_core/face.py
+@@ -39,7 +39,7 @@
+ 
+ from nppro._core import data
+ from nppro._core import kernels as k
+-from nppro._core._jit import jit, plain_int
++from nppro._core._jit import FALSE, TRUE, jit, plain_int
+ from nppro._core.kernels import IntArray
+ from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
+ from nppro._core.workspace import (
+@@ -539,6 +539,24 @@
+     Returns ``OK``, ``BREAKDOWN`` (the remaining active rows became dependent: the
+     caller must :func:`reset`) or ``INVALID``.
+     """
++    return _fix(H, w, i, tau, FALSE)
++
++
++@jit
++def fix_var_dropping(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
++    """:func:`fix_var` that drops the active row which became dependent instead of a breakdown.
++
++    Fixing a variable lowers the rank of the active rows on the face by at most one. When the
++    downdate of ``R_S`` finds them dependent, the row :func:`reset` would reject is removed
++    from the factor (:func:`_drop_dependent`) and the downdate repeated: O(n_F·K + K²)
++    instead of a rebuild. Returns ``BREAKDOWN`` only if no row fails the rank test of
++    :func:`reset` (the caller rebuilds).
++    """
++    return _fix(H, w, i, tau, TRUE)
++
++
++@jit
++def _fix(H: FloatArray, w: Workspace, i: int, tau: float, dropping: bool) -> int:
+     hm = H.shape[0] > 0
+     W = w.W
+     nF = w.cnt[NF]
+@@ -566,18 +584,95 @@
+     w.pos[i] = -1
+     w.cnt[NF] = nF - 1
+     _count(w)
+-    if (
+-        kk > 0
+-        and k.ldl_downdate(
+-            w.RS, kk, t, g, w.u, w.v, k.dependent_tol2(w.RS, kk, tau, k.machine_eps(W))
+-        )
+-        != 0
+-    ):
+-        return BREAKDOWN
++    eps = k.machine_eps(W)
++    while kk > 0:
++        if k.ldl_downdate(w.RS, kk, t, g, w.u, w.v, k.dependent_tol2(w.RS, kk, tau, eps)) == 0:
++            return OK
++        if not dropping:
++            return BREAKDOWN
++        q = _dependent_position(w.RS, kk, t, g, w.u, w.v, tau, eps)
++        if q < 0:
++            return BREAKDOWN
++        _drop_dependent(w, q)
++        kk -= 1
+     return OK
+ 
+ 
+ @jit
++def _dependent_position(
++    RS: FloatArray, kk: int, t: FloatArray, g: float, qv: FloatArray, sig: FloatArray,
++    tau: float, eps: float,
++) -> int:  # fmt: skip
++    """Position of the factor row that :func:`reset` would reject after ``R_S − g t tᵀ``, or −1.
++
++    ``qv = U_S⁻ᵀt`` (left by the failed ``ldl_downdate``). The pivots of the downdated factor
++    are ``d̄_k = d_k σ_{k+1}/σ_k``, ``σ_k = α²/g + Σ_{j≥k} q_j²/d_j`` (method C2, ``α²``
++    clamped at 0): the pivots a rebuild meets when it inserts the kept rows in their order
++    (``ROWS_KEPT``, no pivoting). Each is tested as :func:`_block_pivot` tests it, against
++    ``dependent_tol2_from_kappa(κ)·‖z_k‖²`` with ``κ`` of the pivots accepted before and
++    ``‖z_k‖² = S_kk − g t_k²`` the row's norm on the smaller face; the first that fails is the
++    row a rebuild rejects. Rows after it keep their position.
++    """
++    s2 = 0.0
++    for q in range(kk):
++        s2 += qv[q] * qv[q] / RS[q, q]
++    alpha2 = 1.0 - g * s2
++    last = alpha2 / g if alpha2 > 0.0 else 0.0
++    acc = last
++    for q in range(kk - 1, -1, -1):
++        acc += qv[q] * qv[q] / RS[q, q]
++        sig[q] = acc
++    t2 = tau * tau
++    dmax = 0.0
++    dmin = 0.0
++    for q in range(kk):
++        sk = sig[q]
++        sk1 = sig[q + 1] if q + 1 < kk else last
++        piv = RS[q, q] * (sk1 / sk) if sk > 0.0 else 0.0
++        z2 = RS[q, q]  # S_qq = Σ_{i≤q} u_iq² d_i, then minus the downdate
++        for i in range(q):
++            z2 += RS[i, q] * RS[i, q] * RS[i, i]
++        z2 -= g * t[q] * t[q]
++        dep2 = t2 if q == 0 else k.dependent_tol2_from_kappa(math.sqrt(dmax / dmin), tau, eps)
++        if not (z2 > 0.0 and piv > dep2 * z2):  # a rebuild never accepts ‖z‖² ≤ 0
++            return q
++        if q == 0:
++            dmax = piv
++            dmin = piv
++        else:
++            dmax = max(dmax, piv)
++            dmin = min(dmin, piv)
++    return -1
++
++
++@jit
++def _drop_dependent(w: Workspace, q: int) -> None:
++    """Remove factor row ``q`` (now dependent) from ``R_S``, ``X`` and the leftover ``t``.
++
++    The row stays active with its bound and is marked dependent, as :func:`reset` marks a
++    kept row it rejects.
++    """
++    W = w.W
++    c0 = W.shape[0]
++    nF = w.cnt[NF]
++    kk = w.cnt[K]
++    j = w.rows[q]
++    k.dyadic_delete(w.RS, q, kk, w.RS, NO_COLS, NO_COLS)
++    for r in range(nF):
++        for a in range(q, kk - 1):
++            W[r, c0 + a] = W[r, c0 + a + 1]
++    for a in range(q, kk - 1):
++        w.t[a] = w.t[a + 1]
++        jj = w.rows[a + 1]
++        w.rows[a] = jj
++        w.rpos[jj] = a
++    w.rpos[j] = -1
++    w.cnt[K] = kk - 1
++    _reject(w, np.int64(j))
++    _count(w)
++
++
++@jit
+ def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> int:
+     """Variable ``i`` is released: append it to the free set (position ``nF``).
+ 
+@@ -690,9 +785,12 @@
+     n1 = w.W.shape[0]
+     m = A.shape[0]
+     changes = 0
++    frees = 0
+     for i in range(n1):
+         if (w.ws[i] == FREE) != (w.pos[i] >= 0):
+             changes += 1
++            if w.ws[i] == FREE:
++                frees += 1
+     for j in range(m):
+         if w.rpos[j] >= 0:
+             if not row_active(w.ws[n1 + j]):  # released
+@@ -715,7 +813,9 @@
+     for i in range(n1):
+         if w.ws[i] != FREE and w.pos[i] >= 0:
+             t0 = timer_start()
+-            code = fix_var(H, w, i, tau)
++            # a row found dependent on the smaller face is dropped in place, as a rebuild
++            # would; with variables still to free the rebuild judges it on the final face
++            code = fix_var_dropping(H, w, i, tau) if frees == 0 else fix_var(H, w, i, tau)
+             timer_stop(w, P_FIX, t0)
+             if code != OK:
+                 return reset(H, A, w, rho, tau)

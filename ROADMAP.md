@@ -1551,6 +1551,49 @@ others are below the rounding floor of their scale (strict `xfail`).
   runtime is within 2× of the fastest active-set solver (DAQP, quadprog) on each dense test set,
   and QUADCMPC1 runs under 100 ms; the defaults are justified by the data in
   `benchmarks/results/`.
+- **Measured (2026-12-16, `main` 6bd1d14, 2 vCPU VM; `benchmarks/vs_active_set.py`,
+  `benchmarks/results/vs_active_set_20261216.txt`).** nppro at `tol = 1e-6` absolute, DAQP
+  0.12.1 and quadprog 0.1.14 (qpsolvers 4.13) with their defaults, each problem in its own
+  process, best of three calls (setup and solve, as the benchmark times them), solved = the three
+  qpsolvers residuals below 1e-6. Ratio = nppro / other, shifted geometric mean with the
+  benchmark's shift of 10 s (close to the ratio of the arithmetic means at these run times) and
+  with 1 ms (close to the geometric mean), on the problems solved by both:
+
+  | test set | solved nppro / DAQP / quadprog | vs DAQP (10 s / 1 ms) | vs quadprog (10 s / 1 ms) |
+  |---|---|---|---|
+  | Maros–Mészáros dense | 60 / 49 / 21 of 62 | 18.3× / 5.3× | 1.13× / 2.6× |
+  | MPC | 64 / 62 / 60 of 64 | 1.98× / 4.3× | 12.2× / 12.2× |
+  | free-for-all dense | 21 / 19 / 16 of 22 | 1.62× / 2.2× | 13.9× / 13.9× |
+
+  Scored as the benchmark scores (every problem, unsolved at the limit), nppro is the fastest
+  of the three on every set, because it solves the most. **Not met** on the problems solved by
+  both, and QUADCMPC1 takes 237 ms (188 ms in the engine, 15 proximal passes, 62
+  iterations). The gap has two separate causes:
+  - *Fixed cost on small problems* (MPC, free-for-all: n ≤ 50, ratio 8–25× per problem). DAQP
+    solves GNAR or LIPMWALK in 12–30 µs; nppro spends 25–30 µs building the `Problem`
+    (validation), 45 µs in `Solver()` (116 µs before the workspace carve stopped calling
+    `np.prod` per field, 2026-12-16), and 35–45 µs in `solve` (wrapper and compiled run). This is
+    item 1 (lean Python layers), deferred to the C++ core.
+  - *Rebuilds on degenerate LP-like problems* (Maros–Mészáros, per problem up to 187× DAQP:
+    QBRANDY, QSCORPIO, QSTAIR, QBANDM). With the reasons counted (2026-12-16), **99 % of the
+    rebuilds follow a failed `chol_downdate` in `fix_var`**: fixing a variable leaves the
+    active rows dependent on the smaller face, and `transition` falls back to `reset`. The
+    change limit fires 2–179 times per problem; `free_var` never fails. QSCSD1 4 000 of 4 179
+    rebuilds, QSCFXM1 1 030 of 1 037, QBRANDY 955 of 960, QBANDM 332 of 334, QSCORPIO 321 of 325,
+    QBORE3D 313 of 318, QE226 306 of 313, QSCAGR25 174 of 176. A rebuild costs 2–3 ms at
+    these sizes, so they are most of the run time. Six problems also spend most of their
+    iterations in a discarded first attempt (QSCORPIO 1 025 of 1 045, QBRANDY 2 667 of 2 848,
+    QSTAIR 2 779 of 2 813, QSCFXM1, QSCSD1, CVXQP3_S).
+  - *Local repair of the `fix_var` breakdown: tried, not adopted* (2026-12-16,
+    `experiments/fix_var_repair/`). Two repairs were tried. One drops the row a rebuild
+    would reject, chosen from the downdated pivots (O(n_F·K + K²)). The other rebuilds `R_S`
+    alone from `X`. They remove 60–99 % of the rebuilds, but each loses two to four problems
+    that ended `OPTIMAL` (QSCFXM1, QGROW7, QGROW15, QSCSD1). Which problems are lost changes
+    between variants, and the gain where they solve is at most 2×. A rebuild also refreshes
+    `U` and `X` and re-tests the dependent rows, and these problems are path sensitive.
+  - Next: (i) the path on degenerate vertices, which takes 1 000–3 000 iterations where DAQP
+    needs 6–130 ms in total (the lexicographic ratio test, the cause of the discarded
+    attempts, M12 item 1); then the drop-row repair again; (ii) item 1 with the C++ core.
 
 ### M9 – Release and external benchmarks
 
@@ -1640,6 +1683,13 @@ configurations (horizon 20, q = 1e3: 113 against 63; horizon 50: 216 against 122
 embedded use the worst case sets the time budget: the old working set can be far from the new
 one after a large disturbance, and every one of its wrong constraints is released by
 proportioning on the way. **Analysed (2026-12-09), not solved:** see M12 item 2.
+**Resolved by the projected path with rows (re-measured 2026-12-16, `main` 6bd1d14,
+`Problem` with two-sided rows for both, 1000 steps, seed 0).** The largest warm step takes 9–23
+iterations against 8–22 cold (before: 13–216 against 15–123); warm exceeds cold in 10 of 20
+configurations, by at most 3 iterations (largest ratio 16/13). The mean warm iterations
+(5.4–13.0) are now slightly above the cold ones (4.6–11.9), since the path shortened cold
+solves more, but a warm step stays 2.5–4× faster in time (factor reuse: horizon 50, q = 1e3:
+4.0 against 14.1 ms).
 
 (c) A feasible start by one projection (the NPPro paper's eq. 7, 2026-12-09): the rows
 `x₀` violates are held at the bound they miss and `x₀` moves to the nearest point that meets
@@ -1720,7 +1770,10 @@ per solve; `Result.restart_iterations` exposes the work of discarded attempts.
    QSCFXM1, QSCSD1, QFORPLAN, QCAPRI, CVXQP3_S. Build families that reproduce them at
    n ≤ 30: degenerate near-LP vertices (semidefinite ``H`` of low rank, dependent tight rows,
    ties), and trace them to the event that starts the failure.
-2. *Release rule with a merit (warm-start worst case).* Block releases while they reduce the
+2. *Release rule with a merit (warm-start worst case).* **No longer needed for the closed
+   loop** (2026-12-16): the projected path with rows removed the worst case it was meant for
+   (M8, *Open: worst case of warm starts*). Kept as an option for degenerate faces where the
+   path does not apply (`K > n_F/8`). Block releases while they reduce the
    number of wrongly signed constraints; after a block release is undone, single releases
    until the face is minimized — the safeguard of block principal pivoting for LCPs (Júdice
    and Pires), which item 1 of the findings justifies. The experimental "hold" rule

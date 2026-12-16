@@ -28,6 +28,7 @@ Conventions
 
 from __future__ import annotations
 
+import math
 from typing import Any, NamedTuple, Self
 
 import numpy as np
@@ -216,22 +217,24 @@ class Workspace(NamedTuple):
     ) -> Self:  # fmt: skip
         """Build the arrays as views of the three buffers (one layout for allocate and copy)."""
         n1, p = sizes(n, m)
-        at = {"f": 0, "i": 0, "b": 0}
+        at = [0, 0, 0]  # next free offset in fbuf, ibuf, bbuf
 
-        def take(kind: str, buf: NDArray[Any], *shape: int) -> NDArray[Any]:
-            size = int(np.prod(shape))
-            out = buf[at[kind] : at[kind] + size].reshape(shape)
-            at[kind] += size
-            return out
+        # plain integer arithmetic: np.prod on a shape tuple costs ~2 µs, ~40 calls per carve
+        def take(kind: int, buf: NDArray[Any], shape: tuple[int, ...]) -> NDArray[Any]:
+            start = at[kind]
+            size = math.prod(shape)
+            at[kind] = start + size
+            out = buf[start : start + size]
+            return out if len(shape) == 1 else out.reshape(shape)
 
         def z(*shape: int) -> FloatArray:
-            return take("f", fbuf, *shape)
+            return take(0, fbuf, shape)
 
         def i32(*shape: int) -> NDArray[np.int32]:
-            return take("i", ibuf, *shape)
+            return take(1, ibuf, shape)
 
         def i8(*shape: int) -> NDArray[np.int8]:
-            return take("b", bbuf, *shape)
+            return take(2, bbuf, shape)
 
         val, lo, hi, dv = z(n1 + m), z(n1 + m), z(n1 + m), z(n1 + m)
         perm, pos, rows, rpos, order = i32(n1), i32(n1), i32(p), i32(m), i32(p)

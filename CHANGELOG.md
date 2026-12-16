@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added (benchmarks)
+- `benchmarks/vs_active_set.py`: nppro against DAQP and quadprog on the dense test sets, the
+  measurement behind the *done when* of M8 (results of 2026-12-16 in `benchmarks/results/`).
+
+### Performance
+- `Solver()` setup is 2.5× faster on small problems (116 → 45 µs for n = 2–16): the workspace
+  carve computed the size of each of its ~40 views with `np.prod`; plain integer arithmetic now.
+
 ### Changed (CI)
 - The benchmark check against `benchmarks/results/baseline.json` also runs on pull requests that
   change the solver, the benchmarks or the dependencies, and by hand; a newer push cancels a
