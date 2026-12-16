@@ -82,7 +82,7 @@ exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "@overload"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests", "benchmarks"]
+src = ["src", "tests", "benchmarks", "tools"]
 
 [tool.ruff.lint]
 select = [
@@ -109,7 +109,7 @@ convention = "numpy"
 python_version = "3.12"
 strict = true
 warn_unreachable = true
-files = ["src", "tests"]
+files = ["src", "tests", "tools"]
 
 [[tool.mypy.overrides]]
 module = ["qpsolvers.*", "quadprog.*", "highspy.*", "scipy.*", "numba", "numba.*"]

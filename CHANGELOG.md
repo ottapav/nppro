@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed (documentation)
+- The *Package layout* section of the README is generated from the first lines of the module
+  docstrings (`tools/readme_layout.py --update`) and lists every module and package; it had
+  missed 25 modules, `core/`, `convex/` and `discrete/` among them, and still named the old
+  `testing.py`. A note explains `_core` (the implementation) against the `core` and `convex`
+  layers.
+- `tests/test_docs.py` fails when the layout block is stale, when a module lacks a docstring,
+  and when the README or a document in `docs/` names a repository path that does not exist.
+  CI lints `tools/` with `src` and `tests`.
+
 ## [0.1.3] - 2026-12-16
 
 ### Highlights

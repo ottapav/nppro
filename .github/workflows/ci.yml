@@ -37,7 +37,7 @@ jobs:
         run: uv sync --python ${{ matrix.python }} --group dev
       - name: Lint
         if: matrix.os == 'ubuntu-latest'
-        run: uv run ruff check src tests && uv run ruff format --check src tests
+        run: uv run ruff check src tests tools && uv run ruff format --check src tests tools
       - name: Type check
         if: matrix.os == 'ubuntu-latest'
         run: uv run mypy

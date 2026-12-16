@@ -1044,6 +1044,9 @@ convex: an eigenvalue below `−ρ`, with `ρ = prox_rho·max|H|`). Everything n
   (`.github/workflows/benchmarks.yml`, about 25 minutes): a problem of the baseline that is no
   longer solved fails it. On `main` the same job ratchets the baseline.
 - Conventional commit messages. `CHANGELOG.md` is updated in every PR.
+- The *Package layout* block of the README is generated from the first lines of the module
+  docstrings (`python tools/readme_layout.py --update`); `tests/test_docs.py` fails when it is
+  stale, and when the README or `docs/` name a repository path that does not exist.
 - Tags: `v0.1.0` after M4 (QP and LP behind the public API), `v0.2.0` after M6
   (semidefinite QP and separate presolve), `v1.0.0` after M8 (benchmarked and robust).
 - Releases: the version lives in `src/nppro/__init__.py` (hatch reads it). Publishing a GitHub
