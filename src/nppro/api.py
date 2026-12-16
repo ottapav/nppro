@@ -63,11 +63,11 @@ REFINE_TRIES = 2
 
 # Status code of Solver only (the engine never returns it): an optimal solve whose unscaled
 # residuals still miss the tolerances after the refinement (Solver._refine).
-OPTIMAL_INACCURATE = -1
+SUBOPTIMAL = -1
 
 _STATUS = {
     engine.OPTIMAL: (Status.OPTIMAL, "optimal"),
-    OPTIMAL_INACCURATE: (Status.OPTIMAL_INACCURATE, ""),  # the message names the limiting term
+    SUBOPTIMAL: (Status.SUBOPTIMAL, ""),  # the message names the limiting term
     engine.MAX_ITER: (Status.MAX_ITER, "iteration limit reached"),
     engine.NUMERICAL_ERROR: (
         Status.NUMERICAL_ERROR,
@@ -200,7 +200,7 @@ class Solver:
         self._residuals = (math.inf, math.inf, math.inf)
         self._obj = math.inf
         self._has_cert = False
-        self._inaccuracy = ""  # message of Status.OPTIMAL_INACCURATE
+        self._inaccuracy = ""  # message of Status.SUBOPTIMAL
         self._counts = (0, 0, 0, 0, 0)
         # read-only views of the output buffers, made once (the buffers are static)
         self._x_view: FloatArray = _readonly(self._x_out)
@@ -604,7 +604,7 @@ class Solver:
         tolerances.
 
         Returns ``engine.OPTIMAL`` if the unscaled residuals meet the tolerances, else
-        ``OPTIMAL_INACCURATE`` (the point is optimal for the working precision but the
+        ``SUBOPTIMAL`` (the point is optimal for the working precision but the
         tolerance is below the rounding floor of this problem) with the limiting term in
         ``self._inaccuracy``. The primal residual is not part of this check: the engine
         enforces it on the unscaled bounds.
@@ -662,7 +662,7 @@ class Solver:
             f"optimal for the working precision, but the {name} is {value:.2e} against the "
             f"tolerance {limit:.2e}: the problem is too badly scaled for that tolerance"
         )
-        return OPTIMAL_INACCURATE
+        return SUBOPTIMAL
 
     def _misses(self, scales: tuple[float, float]) -> tuple[float, float]:
         """How far the stationarity and the duality gap miss their tolerances (≤ 1: met)."""
@@ -673,7 +673,7 @@ class Solver:
 
     def _result(self, code: int, seconds: float) -> Result:
         status, message = _STATUS[code]
-        if status is Status.OPTIMAL_INACCURATE:
+        if status is Status.SUBOPTIMAL:
             message = self._inaccuracy
         elif status is Status.NUMERICAL_ERROR and self._w.cnt[CYCLED]:
             message = (
@@ -681,11 +681,11 @@ class Solver:
                 "never end (a degenerate vertex the anti-cycling rules did not resolve)"
             )
         has_cert = self._has_cert and status in (
-            Status.INFEASIBLE, Status.UNBOUNDED, Status.OPTIMAL, Status.OPTIMAL_INACCURATE
+            Status.INFEASIBLE, Status.UNBOUNDED, Status.OPTIMAL, Status.SUBOPTIMAL
         )  # fmt: skip
         if status is Status.INFEASIBLE and not has_cert:
             message = "the bounds are inconsistent (lb > ub or lbA > ubA)"
-        wants_cert = has_cert or status in (Status.OPTIMAL, Status.OPTIMAL_INACCURATE)
+        wants_cert = has_cert or status in (Status.OPTIMAL, Status.SUBOPTIMAL)
         if self._pm is not None:
             self._postsolve(status, wants_cert)
         if status in (Status.INFEASIBLE, Status.UNBOUNDED):

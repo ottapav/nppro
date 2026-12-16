@@ -29,7 +29,7 @@ JIT_OFF = os.environ.get("NUMBA_DISABLE_JIT", "0") == "1"
 # (problem, accuracy) pairs that do not pass. All four ask for an absolute duality gap or
 # stationarity of 1e-9 where the problem's scale puts the rounding floor above it: objectives
 # of 8e6 to 2.7e7 (QISRAEL, QPCBOEI2, QSCAGR7: a relative gap of 1e-16), entries of H up to
-# 3e9 (ICULS0). The solver returns OPTIMAL_INACCURATE with the residuals at that floor.
+# 3e9 (ICULS0). The solver returns SUBOPTIMAL with the residuals at that floor.
 # Not strict: at the floor, the outcome depends on the rounding of the platform (QISRAEL
 # reaches 1e-9 on the Linux CI machines, not on others).
 XFAIL: set[tuple[str, str]] = {

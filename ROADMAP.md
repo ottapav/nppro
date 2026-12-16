@@ -1637,7 +1637,7 @@ others are below the rounding floor of their scale (strict `xfail`).
 model, evidence against the direction and stalls judged by the objective (see item 5);
 Maros–Mészáros dense 60/62 at 1e-6.** At the release: Test sets at 1e-6 after the work: Maros–Mészáros dense 57/62 (cycle detection and the
 restart recovered QSCAGR25, QSCFXM1 and others; was 54), MPC 64/64 (0.85 ms geometric mean), free-for-all 21/22.
-Solved by status: 57 `OPTIMAL`, 2 `OPTIMAL_INACCURATE`, 3 `NUMERICAL_ERROR`.
+Solved by status: 57 `OPTIMAL`, 2 `SUBOPTIMAL`, 3 `NUMERICAL_ERROR`.
 
 Pre-release review (2026-12-08). Measured on a clean `pip install` (2 vCPU VM), the
 Python 3.13 suite, the edge-case probes and the test sets.
@@ -1660,11 +1660,11 @@ Python 3.13 suite, the edge-case probes and the test sets.
    full suite passes unchanged on Python 3.13 (numba 0.68.1, numpy 2.5.5). Set
    `requires-python = ">=3.12"`, CI matrix 3.12–3.15 × Linux, macOS, Windows (today:
    Ubuntu + 3.15 only; numba's cache locations and file locking differ by OS).
-3. *`OPTIMAL` that misses the tolerance.* When the data cannot resolve the requested **Done:** `Status.OPTIMAL_INACCURATE`.
+3. *`OPTIMAL` that misses the tolerance.* When the data cannot resolve the requested **Done:** `Status.SUBOPTIMAL`.
    tolerance, the status is `OPTIMAL` and only `Result.dual_residual` shows the miss
    (ICULS1: 8e-3 at a request of 1e-6). Decide before the first release, since a new
    status later breaks users: `OPTIMAL` only within tolerance, else
-   `OPTIMAL_INACCURATE` with the residuals; `Result.message` names the limiting term.
+   `SUBOPTIMAL` with the residuals; `Result.message` names the limiting term.
 4. *Slow failures.* On degenerate problems the solver can run 40 000 iterations before **Done:** Brent cycle detection on (iterate, working set, discrete state), confirmed at the second return (`_core/cycle.py`); QSCAGR25 and QSCFXM1 now end `OPTIMAL` after the detected cycle and the driver's restart; Ctrl-C → `Status.INTERRUPTED` (`nppro/_interrupt.py`).
    `MAX_ITER` (QSCAGR25: 102 s at n = 500; QSCFXM1: 39 s), and Ctrl-C does not
    interrupt compiled code. (a) Exact cycle detection: a working set revisited with no
@@ -1915,7 +1915,7 @@ Open, in order of importance:
    check recomputes `A x` exactly.
 2. *`OPTIMAL` at the rounding floor:* when the requested tolerance is below what the
    data resolve (ICULS1: ‖H‖ = 3e14, dual residual 8e-3), the status is `OPTIMAL` and only
-   `Result.dual_residual` shows the miss. A separate status (`OPTIMAL_INACCURATE`) or a
+   `Result.dual_residual` shows the miss. A separate status (`SUBOPTIMAL`) or a
    flag would make it explicit; a decision for the API (M9).
 3. *Remaining products outside the data-access layer:* `rules.directions` (over the free
    set), `face.restore`, `certificate.ray_ok` and the Farkas residual need the sum of

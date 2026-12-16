@@ -89,7 +89,7 @@ def test_semidefinite_hessian() -> None:
 def test_single_precision() -> None:
     problem, x_star = random_qp(40, 0, seed=2, active_fraction=0.6, dtype=np.float32)
     r = Solver(problem).solve()
-    assert r.status in (Status.OPTIMAL, Status.OPTIMAL_INACCURATE)
+    assert r.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
     assert np.max(np.abs(r.x - x_star.x)) < 1e-2 * (1.0 + np.max(np.abs(x_star.x)))
 
 
@@ -235,6 +235,6 @@ def test_rows_beyond_the_cap_end_the_path_and_the_solve_still_converges() -> Non
 def test_rows_single_and_double_precision(dtype: type) -> None:
     problem, planted = random_qp(80, 8, seed=7, active_fraction=0.5, dtype=dtype)
     r = Solver(problem).solve()
-    assert r.status in (Status.OPTIMAL, Status.OPTIMAL_INACCURATE), r.message
+    assert r.status in (Status.OPTIMAL, Status.SUBOPTIMAL), r.message
     tol = 1e-6 if dtype is np.float64 else 2e-2
     np.testing.assert_allclose(r.x, planted.x, atol=tol * (1.0 + np.max(np.abs(planted.x))))

@@ -213,7 +213,7 @@ for the box), one activation, one release and one virtual perturbation serve bot
 - **Verified exit.** The gradient and the row activities are recomputed exactly before
   `OPTIMAL`, the active rows are restored onto their bounds, and the constraint violation is
   checked. A result whose residuals still miss the tolerance is refined from its own point
-  and working set. One that cannot reach the tolerance is reported as `OPTIMAL_INACCURATE`.
+  and working set. One that cannot reach the tolerance is reported as `SUBOPTIMAL`.
 - **No exceptions on numerical trouble.** A breakdown restarts the solve once from the last
   iterate with a larger proximal weight. If that fails, the solver returns
   `NUMERICAL_ERROR` with the last good iterate. Invalid input raises `ValueError`.
@@ -287,7 +287,7 @@ benchmark's own measures, and the table is rewritten when the solved sets change
 | `Status` | Meaning |
 |---|---|
 | `OPTIMAL` | KKT point within `tol_primal`, `tol_dual`, `tol_rel`, measured on the problem as given |
-| `OPTIMAL_INACCURATE` | KKT point whose residuals miss the tolerance after refinement (below what rounding allows) |
+| `SUBOPTIMAL` | KKT point whose residuals miss the tolerance after refinement (below what rounding allows) |
 | `INFEASIBLE` | no feasible point; `Result.certificate` is a Farkas vector |
 | `UNBOUNDED` | the objective decreases along the ray in `Result.certificate` |
 | `MAX_ITER`, `TIME_LIMIT`, `INTERRUPTED` | stopped early; `x` is the last feasible iterate |

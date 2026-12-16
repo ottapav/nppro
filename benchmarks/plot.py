@@ -3,7 +3,7 @@
 Reads ``maros_meszaros_dense_1e-9.json`` of ``benchmarks/testsets.py`` (absolute tolerances
 1e-9, setup and solve timed together) and writes a light and a dark SVG: time against size
 ``n + m``, one mark per problem. A problem solved at 1e-9 is a filled circle; one that is not
-(another status, such as ``OPTIMAL_INACCURATE``, or a measure above 1e-9) is a cross at the
+(another status, such as ``SUBOPTIMAL``, or a measure above 1e-9) is a cross at the
 time it took. The three slowest
 problems are named.
 

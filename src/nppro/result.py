@@ -21,7 +21,7 @@ class Status(enum.Enum):
     OPTIMAL = "optimal"
     """A KKT point was found, and its residuals, measured on the problem as given (unscaled),
     are within the tolerances of :class:`~nppro.Options`."""
-    OPTIMAL_INACCURATE = "optimal (inaccurate)"
+    SUBOPTIMAL = "suboptimal"
     """The solver stopped at a KKT point but, after the refinement, the unscaled stationarity
     residual or duality gap still misses the tolerance: the tolerance is below what the
     rounding errors of this problem allow. ``Result.x`` is the best point found and is usually
@@ -165,7 +165,7 @@ class Result:
     def ok(self) -> bool:
         """``True`` if the solve finished with :attr:`Status.OPTIMAL` (within the tolerances).
 
-        :attr:`Status.OPTIMAL_INACCURATE` is not ``ok``: check ``primal_residual``,
+        :attr:`Status.SUBOPTIMAL` is not ``ok``: check ``primal_residual``,
         ``dual_residual`` and ``duality_gap`` and decide whether that accuracy suffices.
         """
         return self.status is Status.OPTIMAL

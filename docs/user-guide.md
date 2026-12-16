@@ -26,7 +26,7 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 | `Status` | Meaning |
 |---|---|
 | `OPTIMAL` | A KKT point whose residuals, **measured on the problem as you gave it (unscaled)**, are within `Options.tol_primal` (bound violation, relative to `max(1, |bound|)`), `tol_dual` and `tol_rel` (stationarity and duality gap). `Result.ok` is true. |
-| `OPTIMAL_INACCURATE` | The solver stopped at a KKT point, but after a refinement the unscaled stationarity or duality gap still misses the tolerance: the tolerance is below what the rounding errors of *this* problem allow (an ill-scaled `H` of norm 1e14 will do it). `x`, `lam_*` and the residuals are delivered; `message` names the limiting term and the residuals say by how much. Not `ok`. |
+| `SUBOPTIMAL` | The solver stopped at a KKT point, but after a refinement the unscaled stationarity or duality gap still misses the tolerance: the tolerance is below what the rounding errors of *this* problem allow (an ill-scaled `H` of norm 1e14 will do it). `x`, `lam_*` and the residuals are delivered; `message` names the limiting term and the residuals say by how much. Not `ok`. |
 | `INFEASIBLE` | No point satisfies the constraints. `Result.certificate` is a Farkas vector that `certificate_residuals(problem, result).is_valid()` checks. Inconsistent bounds (`lb > ub`) are reported without a certificate. |
 | `UNBOUNDED` | The objective decreases without limit along a ray (`Result.certificate`). Never for a strictly convex QP. |
 | `MAX_ITER` | `Options.max_iter` was reached; `x` is the last feasible iterate. |
@@ -73,7 +73,7 @@ two, exact; default on), `prox_rho` (proximal weight for a semidefinite `H`), `r
 
 Residual tolerances are checked on the unscaled problem; if the scaled solve meets them there but
 the unscaled one does not, the solver tightens its internal tolerances and continues from the
-current point (at most twice) before it reports `OPTIMAL_INACCURATE`.
+current point (at most twice) before it reports `SUBOPTIMAL`.
 
 ## Repeated solves, warm start, `update`
 
@@ -106,7 +106,7 @@ gives the bytes before you build anything; `solver.memory_footprint` the bytes o
 ## float32
 
 `Problem(..., dtype=np.float32)` runs the whole solver in single precision (default tolerances
-`1e-4`). Expect `OPTIMAL_INACCURATE` for tolerances below what single precision supports; the
+`1e-4`). Expect `SUBOPTIMAL` for tolerances below what single precision supports; the
 rounding bounds are rigorous for the dtype.
 
 ## Time limits and Ctrl-C
