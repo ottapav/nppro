@@ -40,6 +40,7 @@ from numpy.typing import NDArray
 from nppro._core import data
 from nppro._core import kernels as k
 from nppro._core._jit import jit, plain_int
+from nppro._core.kernels import IntArray
 from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro._core.workspace import (
     DEP_BLOCKED,
@@ -175,6 +176,201 @@ NO_COLS = plain_int(0)  # empty column range of dyadic_delete (int64: see profil
 
 # --------------------------------------------------------------------------- internal operations
 @jit
+def _block_y(
+    A: FloatArray, W: FloatArray, zb: FloatArray, perm: IntArray, rows: IntArray, K0: int,
+    b: int, nF: int, hm: bool,
+) -> None:  # fmt: skip
+    """``Y = U⁻ᵀĀᵀ`` for the block's ``b`` rows ``rows[K0:K0+b]``, in ``zb`` (by position).
+
+    One forward substitution for all columns: ``U`` is read once per block. In the identity
+    metric (``hm`` false) ``Y = Āᵀ``.
+    """
+    for r in range(nF):
+        pr = perm[r]
+        for c in range(b):
+            zb[r, c] = A[rows[K0 + c], pr]
+    if hm:
+        for i in range(nF):
+            zi = zb[i]
+            rowi = W[i]
+            for r in range(i + 1, nF):
+                rir = rowi[r]
+                if rir != 0.0:
+                    zr = zb[r]
+                    for c in range(b):
+                        zr[c] -= rir * zi[c]
+
+
+@jit
+def _block_s(
+    W: FloatArray, RS: FloatArray, zb: FloatArray, tb: FloatArray, K0: int, b: int, nF: int
+) -> None:
+    """``S = U_S⁻ᵀXᵀY`` for the block, in ``tb`` (``XᵀY = XᵀDz``; ``X`` read once per block)."""
+    n1 = W.shape[0]
+    for q in range(K0):
+        for c in range(b):
+            tb[q, c] = 0.0
+    for r in range(nF):
+        zr = zb[r]
+        for q in range(K0):
+            x = W[r, n1 + q]
+            if x != 0.0:
+                tq = tb[q]
+                for c in range(b):
+                    tq[c] += x * zr[c]
+    for q in range(K0):
+        for q2 in range(q + 1, K0):
+            v = RS[q, q2]
+            if v != 0.0:
+                for c in range(b):
+                    tb[q2, c] -= v * tb[q, c]
+
+
+@jit
+def _block_schur(
+    W: FloatArray, RS: FloatArray, zb: FloatArray, tb: FloatArray, sb: FloatArray,
+    znorm2: FloatArray, K0: int, b: int, nF: int, hm: bool,
+) -> None:  # fmt: skip
+    """Form the block's Schur complement ``YᵀD⁻¹Y − SᵀD_S⁻¹S`` (upper triangle of ``sb``), ``‖z‖²``.
+
+    ``znorm2[c] = y_cᵀD⁻¹y_c``, the scale of each rank test. Every sum runs in the order of the
+    column-wise formula, so a block gives the numbers of single insertions.
+    """
+    for c in range(b):
+        for c2 in range(c, b):
+            sb[c, c2] = 0.0
+    for r in range(nF):
+        dinv = 1.0 / W[r, r] if hm else 1.0
+        for c in range(b):
+            zc = zb[r, c] * dinv
+            if zc != 0.0:
+                for c2 in range(c, b):
+                    sb[c, c2] += zc * zb[r, c2]
+    for c in range(b):
+        znorm2[c] = sb[c, c]
+    for q in range(K0):
+        dinv = 1.0 / RS[q, q]
+        for c in range(b):
+            tc = tb[q, c] * dinv
+            if tc != 0.0:
+                for c2 in range(c, b):
+                    sb[c, c2] -= tc * tb[q, c2]
+
+
+@jit
+def _block_pivot(
+    RS: FloatArray, sb: FloatArray, znorm2: FloatArray, order: FloatArray, rows: IntArray,
+    dep: DepArray, K0: int, b: int, budget: int, pivot: bool, tau: float, eps: float,
+) -> int:  # fmt: skip
+    """Pivoted ``LDLᵀ`` of the block's Schur complement with the rank test of each pivot.
+
+    Each step takes, among the columns left, the one with the largest relative pivot
+    ``S_cc/‖z_c‖²`` (the first one left if not ``pivot``) and tests it as a single insertion
+    does (per row: a blocked row has the lower evidenced floor, a proven one the floor ``eps``).
+    Which rows of a nearly dependent set join the factor is decided by conditioning, not by
+    their index (as QR with column pivoting). ``sb`` is symmetric, upper triangle stored:
+    ``S[i, j]`` is ``sb[min(i, j), max(i, j)]``; an accepted pivot is eliminated from the
+    columns left, and its row becomes the row of ``U_S`` (``l_cx = S_cx / d``).
+
+    Writes ``order[c]``: order of acceptance + 1, ``0`` dependent. At most ``budget`` columns
+    are accepted. Returns their number.
+    """
+    t2 = tau * tau
+    dmax = 0.0  # extreme weights of R_S (κ² = dmax/dmin)
+    dmin = 0.0
+    if K0 > 0:
+        dmax = RS[0, 0]
+        dmin = RS[0, 0]
+        for q in range(1, K0):
+            dmax = max(dmax, RS[q, q])
+            dmin = min(dmin, RS[q, q])
+    for c in range(b):
+        order[c] = -1.0  # still a candidate
+    kk = K0
+    accepted = 0
+    while accepted < budget:
+        best = b  # none yet
+        ratio = 0.0
+        for c in range(b):
+            if order[c] < 0.0 and znorm2[c] > 0.0:
+                rc = sb[c, c] / znorm2[c]
+                if best == b or (pivot and rc > ratio):
+                    best = c
+                    ratio = rc
+        if best == b:
+            break
+        c = best
+        piv = sb[c, c]
+        if kk == 0:
+            dep2 = t2
+        elif dep[rows[K0 + c]] == DEP_BLOCKED:  # evidence: it blocked a step
+            dep2 = k.evidenced_tol2(math.sqrt(dmax / dmin), eps)
+        elif dep[rows[K0 + c]] == DEP_PROVEN:  # proof: the direction moves it (prove)
+            dep2 = eps
+        else:
+            dep2 = k.dependent_tol2_from_kappa(math.sqrt(dmax / dmin), tau, eps)
+        if not (piv > dep2 * znorm2[c]):
+            order[c] = 0.0  # dependent; a column with a lower floor may still pass
+            continue
+        d = piv  # the weight of the new row of R_S
+        if kk == 0:
+            dmax = d
+            dmin = d
+        else:
+            dmax = max(dmax, d)
+            dmin = min(dmin, d)
+        kk += 1
+        accepted += 1
+        order[c] = float(accepted)
+        inv = 1.0 / d
+        for x in range(b):  # eliminate: S_xy −= S_cx S_cy / d (row c still unscaled)
+            if order[x] < 0.0:
+                sx = sb[min(c, x), max(c, x)]
+                if sx != 0.0:
+                    lx = sx * inv
+                    for y in range(x, b):
+                        if order[y] < 0.0:
+                            sb[x, y] -= lx * sb[min(c, y), max(c, y)]
+        for x in range(b):  # row c becomes the row of U_S: l_cx = S_cx / d
+            if order[x] < 0.0:
+                sb[min(c, x), max(c, x)] = sb[min(c, x), max(c, x)] * inv
+    return accepted
+
+
+@jit
+def _block_write(
+    W: FloatArray, RS: FloatArray, zb: FloatArray, tb: FloatArray, sb: FloatArray,
+    order: FloatArray, cand: FloatArray, rows: IntArray, rpos: IntArray,
+    dep: DepArray, K0: int, b: int, accepted: int, nF: int, hm: bool,
+) -> None:  # fmt: skip
+    """Write the accepted columns into the factor at ``K0, K0+1, …``, in the order of acceptance.
+
+    Column ``K0 + a`` of ``X`` is ``D⁻¹y`` (``y`` in the identity metric), of ``U_S``
+    ``D_S⁻¹s`` and the eliminated block row, its weight the pivot. ``cand`` holds the
+    candidate rows (``rows[K0:]`` is overwritten here).
+    """
+    n1 = W.shape[0]
+    for a in range(accepted):
+        c = b
+        for x in range(b):
+            if order[x] == float(a + 1):
+                c = x
+        row = int(cand[c])
+        for r in range(nF):
+            W[r, n1 + K0 + a] = zb[r, c] / W[r, r] if hm else zb[r, c]
+        for q in range(K0):
+            RS[q, K0 + a] = tb[q, c] / RS[q, q]
+        for x in range(b):
+            o = order[x]
+            if o >= 1.0 and o < float(a + 1):
+                RS[K0 + int(o) - 1, K0 + a] = sb[min(x, c), max(x, c)]
+        RS[K0 + a, K0 + a] = sb[c, c]
+        rows[K0 + a] = row
+        rpos[row] = K0 + a
+        dep[row] = DEP_NONE
+
+
+@jit
 def _add_rows(
     A: FloatArray, w: Workspace, tau: float, hm: bool, kind: int, budget: int, count: int
 ) -> int:
@@ -201,19 +397,16 @@ def _add_rows(
     rows that were ``DEPENDENT`` and join get their active code. At most ``budget`` rows
     join. Returns the number that joined.
     """
-    W = w.W
-    RS = w.RS
-    n1 = W.shape[0]
-    p = RS.shape[0]
+    n1 = w.W.shape[0]
+    p = w.RS.shape[0]
     m = A.shape[0]
     nF = w.cnt[NF]
-    eps = k.machine_eps(W)
-    t2 = tau * tau
-    pivot = kind != ROWS_KEPT
+    eps = k.machine_eps(w.W)
     end = count if kind == ROWS_KEPT else m
     joined = 0
     idx = 0
     while idx < end and joined < budget:
+        # the next block of candidates, in rows[K0:K0+b]
         K0 = w.cnt[K]
         room = min(ROW_BLOCK, p - K0)
         b = 0
@@ -233,152 +426,21 @@ def _add_rows(
                     b += 1
         if b == 0:
             continue
-        zb = w.zb
-        tb = w.tb
-        sb = w.sb
-        # Y = U⁻ᵀ Āᵀ for the block, in the contiguous buffer zb (one forward substitution
-        # for all columns; U is read once per block)
-        for r in range(nF):
-            pr = w.perm[r]
-            for c in range(b):
-                zb[r, c] = A[w.rows[K0 + c], pr]
-        if hm:
-            for i in range(nF):
-                zi = zb[i]
-                rowi = W[i]
-                for r in range(i + 1, nF):
-                    rir = rowi[r]
-                    if rir != 0.0:
-                        zr = zb[r]
-                        for c in range(b):
-                            zr[c] -= rir * zi[c]
-        # S = U_S⁻ᵀ Xᵀ Y in tb (X is read once per block; Xᵀ Y = XᵀD z)
-        for q in range(K0):
-            for c in range(b):
-                tb[q, c] = 0.0
-        for r in range(nF):
-            zr = zb[r]
-            for q in range(K0):
-                x = W[r, n1 + q]
-                if x != 0.0:
-                    tq = tb[q]
-                    for c in range(b):
-                        tq[c] += x * zr[c]
-        for q in range(K0):
-            for q2 in range(q + 1, K0):
-                v = RS[q, q2]
-                if v != 0.0:
-                    for c in range(b):
-                        tb[q2, c] -= v * tb[q, c]
-        # Schur complement YᵀD⁻¹Y − SᵀD_S⁻¹S of the block (upper triangle) and
-        # ‖z‖² = yᵀD⁻¹y, each sum in the order of the column-wise formula
-        for c in range(b):
-            for c2 in range(c, b):
-                sb[c, c2] = 0.0
-        for r in range(nF):
-            dinv = 1.0 / W[r, r] if hm else 1.0
-            for c in range(b):
-                zc = zb[r, c] * dinv
-                if zc != 0.0:
-                    for c2 in range(c, b):
-                        sb[c, c2] += zc * zb[r, c2]
-        for c in range(b):
-            w.u[c] = sb[c, c]  # ‖z_c‖²
-        for q in range(K0):
-            dinv = 1.0 / RS[q, q]
-            for c in range(b):
-                tc = tb[q, c] * dinv
-                if tc != 0.0:
-                    for c2 in range(c, b):
-                        sb[c, c2] -= tc * tb[q, c2]
-        # Pivoted LDLᵀ of the block (rank-revealing): each step takes, among the columns left,
-        # the one with the largest relative pivot S_cc/‖z_c‖², and tests it as a single insertion
-        # does (per row: a blocked row has the lower evidenced floor). Which rows of a
-        # nearly dependent set join the factor is decided by conditioning, not by their
-        # index (as QR with column pivoting). v[c] = order of acceptance + 1, 0: dependent;
-        # v[c] = -1: still a candidate. sb is symmetric, upper triangle stored: S[i, j] is
-        # sb[min(i, j), max(i, j)]. dmax, dmin: extreme weights of R_S (κ² = dmax/dmin).
-        dmax = 0.0
-        dmin = 0.0
-        if K0 > 0:
-            dmax = RS[0, 0]
-            dmin = RS[0, 0]
-            for q in range(1, K0):
-                dmax = max(dmax, RS[q, q])
-                dmin = min(dmin, RS[q, q])
-        for c in range(b):
-            w.v[c] = -1.0
-        kk = K0
-        accepted = 0
-        while joined < budget:
-            best = b  # none yet
-            ratio = 0.0
-            for c in range(b):
-                if w.v[c] < 0.0 and w.u[c] > 0.0:
-                    rc = sb[c, c] / w.u[c]
-                    if best == b or (pivot and rc > ratio):
-                        best = c
-                        ratio = rc
-            if best == b:
-                break
-            c = best
-            piv = sb[c, c]
-            if kk == 0:
-                dep2 = t2
-            elif w.dep[w.rows[K0 + c]] == DEP_BLOCKED:  # evidence: it blocked a step
-                dep2 = k.evidenced_tol2(math.sqrt(dmax / dmin), eps)
-            elif w.dep[w.rows[K0 + c]] == DEP_PROVEN:  # proof: the direction moves it (prove)
-                dep2 = eps
-            else:
-                dep2 = k.dependent_tol2_from_kappa(math.sqrt(dmax / dmin), tau, eps)
-            if not (piv > dep2 * w.u[c]):
-                w.v[c] = 0.0  # dependent; a column with a lower floor may still pass
-                continue
-            d = piv  # the weight of the new row of R_S
-            if kk == 0:
-                dmax = d
-                dmin = d
-            else:
-                dmax = max(dmax, d)
-                dmin = min(dmin, d)
-            kk += 1
-            joined += 1
-            accepted += 1
-            w.v[c] = float(accepted)
-            inv = 1.0 / d
-            for x in range(b):  # eliminate: S_xy −= S_cx S_cy / d (row c still unscaled)
-                if w.v[x] < 0.0:
-                    sx = sb[min(c, x), max(c, x)]
-                    if sx != 0.0:
-                        lx = sx * inv
-                        for y in range(x, b):
-                            if w.v[y] < 0.0:
-                                sb[x, y] -= lx * sb[min(c, y), max(c, y)]
-            for x in range(b):  # row c becomes the row of U_S: l_cx = S_cx / d
-                if w.v[x] < 0.0:
-                    sb[min(c, x), max(c, x)] = sb[min(c, x), max(c, x)] * inv
-        # write the accepted columns into the factor at positions K0, K0+1, ... in the order
-        # of acceptance (the candidate rows are read from tmp: rows[K0:] is overwritten)
-        for c in range(b):
+        # level-3 work on the block: Y, S, the Schur complement, its pivoted factorization
+        _block_y(A, w.W, w.zb, w.perm, w.rows, K0, b, nF, hm)
+        _block_s(w.W, w.RS, w.zb, w.tb, K0, b, nF)
+        _block_schur(w.W, w.RS, w.zb, w.tb, w.sb, w.u, K0, b, nF, hm)
+        accepted = _block_pivot(
+            w.RS, w.sb, w.u, w.v, w.rows, w.dep, K0, b, budget - joined, kind != ROWS_KEPT,
+            tau, eps,
+        )  # fmt: skip
+        joined += accepted
+        for c in range(b):  # the candidates (rows[K0:] is overwritten by the write)
             w.tmp[c] = float(w.rows[K0 + c])
-        for a in range(accepted):
-            c = b
-            for x in range(b):
-                if w.v[x] == float(a + 1):
-                    c = x
-            row = int(w.tmp[c])
-            for r in range(nF):
-                W[r, n1 + K0 + a] = zb[r, c] / W[r, r] if hm else zb[r, c]
-            for q in range(K0):
-                RS[q, K0 + a] = tb[q, c] / RS[q, q]
-            for x in range(b):
-                o = w.v[x]
-                if o >= 1.0 and o < float(a + 1):
-                    RS[K0 + int(o) - 1, K0 + a] = sb[min(x, c), max(x, c)]
-            RS[K0 + a, K0 + a] = sb[c, c]
-            w.rows[K0 + a] = row
-            w.rpos[row] = K0 + a
-            w.dep[row] = DEP_NONE
+        _block_write(
+            w.W, w.RS, w.zb, w.tb, w.sb, w.v, w.tmp, w.rows, w.rpos, w.dep, K0, b, accepted,
+            nF, hm,
+        )  # fmt: skip
         for c in range(b):
             if w.v[c] < 1.0:
                 _reject(w, int(w.tmp[c]))
@@ -679,6 +741,105 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
 
 
 @jit
+def _forward(W: FloatArray, ww: FloatArray, lam: FloatArray, nF: int, kk: int, hm: bool) -> None:
+    """Pass 1 over ``W``: ``y = U⁻ᵀww`` (row axpy form) with ``Xᵀy`` into ``lam``; ``ww ← D⁻¹y``."""
+    c0 = W.shape[0]
+    for q in range(kk):
+        lam[q] = 0.0
+    for i in range(nF):
+        wi = ww[i]
+        if hm:
+            rowi = W[i, i + 1 : nF]
+            tail = ww[i + 1 : nF]
+            for j in range(tail.shape[0]):
+                tail[j] -= rowi[j] * wi
+        xi = W[i, c0 : c0 + kk]
+        lk = lam[:kk]
+        for q in range(xi.shape[0]):
+            lk[q] += xi[q] * wi
+        if hm:
+            ww[i] = wi / W[i, i]
+
+
+@jit
+def _project(
+    W: FloatArray, ww: FloatArray, lam: FloatArray, d: FloatArray, t: FloatArray, nF: int,
+    kk: int, hm: bool,
+) -> None:  # fmt: skip
+    """Pass 2 over ``W``: ``d̃ = D⁻¹y − Xλ`` into ``d``, and ``XᵀDd̃`` into ``t``.
+
+    Four rows at a time: independent sums, each in its order.
+    """
+    c0 = W.shape[0]
+    for q in range(kk):
+        t[q] = 0.0
+    i = 0
+    while i + 3 < nF:
+        x0 = W[i, c0 : c0 + kk]
+        x1 = W[i + 1, c0 : c0 + kk]
+        x2 = W[i + 2, c0 : c0 + kk]
+        x3 = W[i + 3, c0 : c0 + kk]
+        s0 = 0.0
+        s1 = 0.0
+        s2 = 0.0
+        s3 = 0.0
+        for q in range(kk):
+            lq = lam[q]
+            s0 += x0[q] * lq
+            s1 += x1[q] * lq
+            s2 += x2[q] * lq
+            s3 += x3[q] * lq
+        d0 = ww[i] - s0
+        d1 = ww[i + 1] - s1
+        d2 = ww[i + 2] - s2
+        d3 = ww[i + 3] - s3
+        d[i] = d0
+        d[i + 1] = d1
+        d[i + 2] = d2
+        d[i + 3] = d3
+        if hm:
+            d0 *= W[i, i]
+            d1 *= W[i + 1, i + 1]
+            d2 *= W[i + 2, i + 2]
+            d3 *= W[i + 3, i + 3]
+        for q in range(kk):
+            tq = t[q] + x0[q] * d0
+            tq += x1[q] * d1
+            tq += x2[q] * d2
+            t[q] = tq + x3[q] * d3
+        i += 4
+    for i2 in range(i, nF):
+        xi = W[i2, c0 : c0 + kk]
+        s = 0.0
+        for q in range(kk):
+            s += xi[q] * lam[q]
+        di = ww[i2] - s
+        d[i2] = di
+        if hm:
+            di *= W[i2, i2]
+        for q in range(kk):
+            t[q] += xi[q] * di
+
+
+@jit
+def _backward(W: FloatArray, d: FloatArray, t: FloatArray, nF: int, kk: int, hm: bool) -> None:
+    """Pass 3 over ``W``: ``d = U⁻¹(d̃ − Xt)`` (back substitution, row dot form, unit diagonal)."""
+    c0 = W.shape[0]
+    for i in range(nF - 1, -1, -1):
+        s = d[i]
+        if kk > 0:
+            xt = 0.0
+            xi = W[i, c0 : c0 + kk]
+            for q in range(xi.shape[0]):
+                xt += xi[q] * t[q]
+            s -= xt
+        if hm:
+            for j in range(i + 1, nF):
+                s -= W[i, j] * d[j]
+        d[i] = s
+
+
+@jit
 def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     """Newton direction on the face from the gradient ``w.g`` (by variable).
 
@@ -699,7 +860,6 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     """
     hm = H.shape[0] > 0
     W = w.W
-    c0 = W.shape[0]
     nF = w.cnt[NF]
     kk = w.cnt[K]
     g = w.g
@@ -709,101 +869,26 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     t = w.dy  # scratch of size m ≥ kk, rebuilt by the ratio test
     for r in range(nF):
         ww[r] = -g[w.perm[r]]
-    for q in range(kk):
-        lam[q] = 0.0
-    # pass 1: y = U⁻ᵀ(−g_F) (row axpy form), Xᵀy, and ww ← D⁻¹y
-    for i in range(nF):
-        wi = ww[i]
-        if hm:
-            rowi = W[i, i + 1 : nF]
-            tail = ww[i + 1 : nF]
-            for j in range(tail.shape[0]):
-                tail[j] -= rowi[j] * wi
-        xi = W[i, c0 : c0 + kk]
-        lk = lam[:kk]
-        for q in range(xi.shape[0]):
-            lk[q] += xi[q] * wi
-        if hm:
-            ww[i] = wi / W[i, i]
+    _forward(W, ww, lam, nF, kk, hm)
     if kk > 0:
-        k.ldl_solve(w.RS, kk, lam)
-        # pass 2: d̃ = D⁻¹y − Xλ and XᵀDd̃
-        for q in range(kk):
-            t[q] = 0.0
-        i = 0
-        while i + 3 < nF:  # four rows at a time: independent sums, each in its order
-            x0 = W[i, c0 : c0 + kk]
-            x1 = W[i + 1, c0 : c0 + kk]
-            x2 = W[i + 2, c0 : c0 + kk]
-            x3 = W[i + 3, c0 : c0 + kk]
-            s0 = 0.0
-            s1 = 0.0
-            s2 = 0.0
-            s3 = 0.0
-            for q in range(kk):
-                lq = lam[q]
-                s0 += x0[q] * lq
-                s1 += x1[q] * lq
-                s2 += x2[q] * lq
-                s3 += x3[q] * lq
-            d0 = ww[i] - s0
-            d1 = ww[i + 1] - s1
-            d2 = ww[i + 2] - s2
-            d3 = ww[i + 3] - s3
-            d[i] = d0
-            d[i + 1] = d1
-            d[i + 2] = d2
-            d[i + 3] = d3
-            if hm:
-                d0 *= W[i, i]
-                d1 *= W[i + 1, i + 1]
-                d2 *= W[i + 2, i + 2]
-                d3 *= W[i + 3, i + 3]
-            for q in range(kk):
-                tq = t[q] + x0[q] * d0
-                tq += x1[q] * d1
-                tq += x2[q] * d2
-                t[q] = tq + x3[q] * d3
-            i += 4
-        for i2 in range(i, nF):
-            xi = W[i2, c0 : c0 + kk]
-            s = 0.0
-            for q in range(kk):
-                s += xi[q] * lam[q]
-            di = ww[i2] - s
-            d[i2] = di
-            if hm:
-                di *= W[i2, i2]
-            for q in range(kk):
-                t[q] += xi[q] * di
-        k.ldl_solve(w.RS, kk, t)
+        k.ldl_solve(w.RS, kk, lam)  # λ = (XᵀDX)⁻¹Xᵀy
+        _project(W, ww, lam, d, t, nF, kk, hm)
+        k.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
         for q in range(kk):
             lam[q] += t[q]
     else:
         for i in range(nF):
             d[i] = ww[i]
-    # pass 3: d = U⁻¹(d̃ − X t) (back substitution, row dot form, unit diagonal)
-    for i in range(nF - 1, -1, -1):
-        s = d[i]
-        if kk > 0:
-            xt = 0.0
-            xi = W[i, c0 : c0 + kk]
-            for q in range(xi.shape[0]):
-                xt += xi[q] * t[q]
-            s -= xt
-        if hm:
-            for j in range(i + 1, nF):
-                s -= W[i, j] * d[j]
-        d[i] = s
+    _backward(W, d, t, nF, kk, hm)
+    hd = w.hd  # H̃d on F: −g_F − Āᵀλ (d itself in the identity metric)
     if hm:
-        hd = w.hd
         for r in range(nF):
             hd[r] = -g[w.perm[r]]
         for q in range(kk):
             data.row_gather_axpy(A, np.int64(w.rows[q]), w.perm, -lam[q], hd, nF)
     else:
         for r in range(nF):
-            w.hd[r] = d[r]
+            hd[r] = d[r]
 
 
 @jit

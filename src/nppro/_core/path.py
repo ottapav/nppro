@@ -565,37 +565,19 @@ def _lazy(
 
 
 @jit
-def search(
-    H: FloatArray,
-    w: Workspace,
-    rho: float,
-    tol_primal: float,
-    tol_dual: float,
-    tau: float,
-    noise: float,
-    capacity: int,
-) -> tuple[bool, int, float]:
-    """Move ``x`` along the projected path of the Newton direction ``w.d``; activate what it meets.
+def _explicit(
+    H: FloatArray, w: Workspace, rho: float, tol_primal: float, tau: float, capacity: int,
+    thr: FloatArray, col: FloatArray, pa: FloatArray, pb: FloatArray, ev: int, a_cur: float,
+    frozen: int, moving: int, events: int, decrease: float, length: float, dd0: float,
+) -> tuple[int, float, float]:  # fmt: skip
+    """Follow the path in the explicit state, from the pending event ``ev`` of :func:`_lazy` on.
 
-    Needs ``w.d``, ``w.hd`` (``= H̃d`` on the free variables) of :func:`face.newton_direction` on
-    a face where :func:`applies` holds. The variables and rows that reach a bound (and ties
-    within ``tol_primal·max(1, |bound|)``) join the working set at it; the factor follows in
-    :func:`face.transition`. ``noise`` is the relative noise level of ``A d``
-    (:func:`face.noise_level`): a row whose rate is below it does not move, as in
-    :func:`rules.directions`. ``tau`` is the rank threshold of the face factor.
-
-    The path starts in the lazy state (:func:`_lazy`); the first event that needs the
-    projection makes the state explicit (:func:`_materialize`), and the loop below carries it.
-
-    Returns ``(progress, activated, length)``: whether the objective fell by more than
-    ``tol_dual·max(1, |obj|)`` (the stall test of :func:`rules.step`), the number of
-    constraints activated, and the length of the path (1 for an unblocked Newton step; 0 if a
-    constraint was already at its bound along ``d``).
-
-    Overwrites ``d`` and ``hd`` once an event happens (an unblocked Newton step leaves them), and
-    uses as scratch ``w`` (lazy: breakpoints; explicit: the gradient on ``S``), ``tmp`` (state of
-    each position), ``dv`` (displacement by variable, then ``A d`` of the rows) and the path
-    buffers of the workspace.
+    Makes the state explicit at the path parameter ``a_cur`` (:func:`_materialize`), puts the
+    rows of the face into the Gram factor, then handles one event per turn: the variable
+    freezes (:func:`_freeze`) or the row and its ties join (:func:`_border`); the direction is
+    corrected (:func:`_project`) and ends the path unless it descends; ``N`` and ``Z`` follow
+    (:func:`_columns`, :func:`_follow`); the next segment runs to its minimizer or the next
+    event. Returns ``(events, decrease, length)`` of the whole path.
     """
     n1 = w.W.shape[0]
     nF = w.cnt[NF]
@@ -612,41 +594,10 @@ def search(
     y = w.y
     lbA = w.lbA
     ubA = w.ubA
-    st = w.tmp  # state of each position: MOVING, or the bound it froze at
-    gs = w.w  # lazy: breakpoint of each position as a path parameter; explicit: gradient on S
+    st = w.tmp
+    gs = w.w
     N = w.zb
     G = w.sb
-    thr, col, pa, pb = views(w)
-    obj = objective(w)
-    for i in range(n1):
-        dv[i] = 0.0
-    slope = 0.0
-    curv = 0.0
-    dd0 = 0.0
-    for r in range(nF):
-        i = perm[r]
-        di = d[r]
-        st[r] = MOVING
-        slope += g[i] * di
-        curv += di * hd[r]
-        dd0 += di * di
-        gs[r] = breakpoint_of(x[i], w.lb[i], w.ub[i], di, 0.0) if di != 0.0 else INF
-    for j in range(m):
-        dy[j] = 0.0
-        thr[j] = -1.0
-        if w.ws[n1 + j] != FREE:
-            continue
-        s, sabs = data.row_dot_gather_abs(A, np.int64(j), perm, d, nF)
-        dy[j] = s
-        thr[j] = noise * sabs
-    ev, a_cur, frozen, moving, events, slope, curv, decrease, length = _lazy(
-        H, A, rho, n1, nF, k0, perm, w.pos, x, g, w.lb, w.ub, d, hd, gs, st, pb, dy, thr, y,
-        lbA, ubA, col, slope, curv,
-    )  # fmt: skip
-    if ev < 0:
-        return _finish(H, w, thr, rho, tol_primal, tol_dual, obj, decrease, events,
-                       np.bool_(True), a_cur, length)  # fmt: skip
-    # The explicit state, from the pending event on.
     Z, pv, prow = explicit_views(w)
     _materialize(H, rho, a_cur, np.int64(frozen), nF, perm, st, d, hd, gs, g, dv, pa, pb)
     cap = row_cap(nF, capacity)
@@ -727,6 +678,93 @@ def search(
         if ev < 0:
             break
         events += 1
+    return events, decrease, length
+
+
+@jit
+def search(
+    H: FloatArray,
+    w: Workspace,
+    rho: float,
+    tol_primal: float,
+    tol_dual: float,
+    tau: float,
+    noise: float,
+    capacity: int,
+) -> tuple[bool, int, float]:
+    """Move ``x`` along the projected path of the Newton direction ``w.d``; activate what it meets.
+
+    Needs ``w.d``, ``w.hd`` (``= H̃d`` on the free variables) of :func:`face.newton_direction` on
+    a face where :func:`applies` holds. The variables and rows that reach a bound (and ties
+    within ``tol_primal·max(1, |bound|)``) join the working set at it; the factor follows in
+    :func:`face.transition`. ``noise`` is the relative noise level of ``A d``
+    (:func:`face.noise_level`): a row whose rate is below it does not move, as in
+    :func:`rules.directions`. ``tau`` is the rank threshold of the face factor.
+
+    The path starts in the lazy state (:func:`_lazy`); the first event that needs the
+    projection makes the state explicit (:func:`_materialize`), and the loop below carries it.
+
+    Returns ``(progress, activated, length)``: whether the objective fell by more than
+    ``tol_dual·max(1, |obj|)`` (the stall test of :func:`rules.step`), the number of
+    constraints activated, and the length of the path (1 for an unblocked Newton step; 0 if a
+    constraint was already at its bound along ``d``).
+
+    Overwrites ``d`` and ``hd`` once an event happens (an unblocked Newton step leaves them), and
+    uses as scratch ``w`` (lazy: breakpoints; explicit: the gradient on ``S``), ``tmp`` (state of
+    each position), ``dv`` (displacement by variable, then ``A d`` of the rows) and the path
+    buffers of the workspace.
+    """
+    n1 = w.W.shape[0]
+    nF = w.cnt[NF]
+    k0 = w.cnt[K]
+    m = w.dy.shape[0]
+    A = w.A
+    perm = w.perm
+    x = w.x
+    g = w.g
+    d = w.d
+    hd = w.hd
+    dv = w.dv
+    dy = w.dy
+    y = w.y
+    lbA = w.lbA
+    ubA = w.ubA
+    st = w.tmp  # state of each position: MOVING, or the bound it froze at
+    gs = w.w  # lazy: breakpoint of each position as a path parameter; explicit: gradient on S
+    thr, col, pa, pb = views(w)
+    obj = objective(w)
+    for i in range(n1):
+        dv[i] = 0.0
+    slope = 0.0
+    curv = 0.0
+    dd0 = 0.0
+    for r in range(nF):
+        i = perm[r]
+        di = d[r]
+        st[r] = MOVING
+        slope += g[i] * di
+        curv += di * hd[r]
+        dd0 += di * di
+        gs[r] = breakpoint_of(x[i], w.lb[i], w.ub[i], di, 0.0) if di != 0.0 else INF
+    for j in range(m):
+        dy[j] = 0.0
+        thr[j] = -1.0
+        if w.ws[n1 + j] != FREE:
+            continue
+        s, sabs = data.row_dot_gather_abs(A, np.int64(j), perm, d, nF)
+        dy[j] = s
+        thr[j] = noise * sabs
+    ev, a_cur, frozen, moving, events, slope, curv, decrease, length = _lazy(
+        H, A, rho, n1, nF, k0, perm, w.pos, x, g, w.lb, w.ub, d, hd, gs, st, pb, dy, thr, y,
+        lbA, ubA, col, slope, curv,
+    )  # fmt: skip
+    if ev < 0:
+        return _finish(H, w, thr, rho, tol_primal, tol_dual, obj, decrease, events,
+                       np.bool_(True), a_cur, length)  # fmt: skip
+    events, decrease, length = _explicit(
+        H, w, rho, tol_primal, tau, capacity, thr, col, pa, pb, int(ev), a_cur, int(frozen),
+        int(moving), int(events), decrease, length, dd0,
+    )  # fmt: skip
     return _finish(H, w, thr, rho, tol_primal, tol_dual, obj, decrease, events,
                    np.bool_(False), a_cur, length)  # fmt: skip
 

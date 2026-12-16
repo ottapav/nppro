@@ -20,6 +20,19 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The golden corpus (`tests/golden/problems`) is re-recorded: qp_12_6 and qp_25_15_degenerate
   take fewer iterations, the LP problems are unchanged.
 
+### Changed (long functions split along their stages, no change of results)
+- `face._add_rows` (183 lines): a driver over blocks of candidate rows, and one kernel per
+  stage on arrays: `_block_y` (`Y = U⁻ᵀĀᵀ`), `_block_s` (`S = U_S⁻ᵀXᵀY`), `_block_schur`,
+  `_block_pivot` (the pivoted, rank-revealing `LDLᵀ`), `_block_write`.
+- `face.newton_direction`: the three passes over `W` as `_forward`, `_project`, `_backward`.
+- `path.search`: setup, then `_lazy`, `_explicit` and `_finish`, one function per state.
+- `propagate`: `_activity`, `_implied`, `_widen`, `_gains`, `_done` (one exit instead of three).
+- `discrete.branch_and_bound`: `_prepare`, `_resume`, `_branch_variable`, `_children`,
+  `_park`, `_result`; the loop reads as the method.
+
+Bitwise unchanged (golden corpus; test-set iteration counts; node logs of 36 trees and 200
+propagations); time against the previous commit 0.98–1.00 (geometric mean, three test sets).
+
 ### Changed (code review, no change of results)
 - One tie test for every activation (`wset.toward`, `wset.at_bound`): the ratio test's
   (`rules.activate`, `rules.activate_tied`) and the projected path's (variables and rows).

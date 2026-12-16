@@ -837,6 +837,15 @@ rules that follow from it:
   carve) and each call from Python (its unboxing). The path's buffers are the uncarved tails
   of `fbuf` and `ibuf`.
 
+*Long functions are split along their stages* (2026-12-16), by these rules: the numeric stages
+take arrays (`face._add_rows`: `_block_y`, `_block_s`, `_block_schur`, `_block_pivot`,
+`_block_write`; `face.newton_direction`: `_forward`, `_project`, `_backward`), a stage called
+once per path or iteration may take the workspace when it does `O(n²)` work or more
+(`path._explicit`), and the working-set bookkeeping stays in the driver. Each split was checked
+bitwise (golden corpus, test-set iterations, the node logs of the branch-and-bound) and timed
+against its parent (neutral within ±2 %). `engine.iterate` keeps its residual and exit stages
+inline: extracting the residual stage cost 5–8 %.
+
 A change on the hot path is measured against its parent with the in-process timing of the
 test sets (minimum of repeated setup + solve, both measured in one session: runs an hour apart
 drift by 1–2 %).
