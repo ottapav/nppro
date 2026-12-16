@@ -427,18 +427,19 @@ def _add_rows(
         if b == 0:
             continue
         # level-3 work on the block: Y, S, the Schur complement, its pivoted factorization
-        _block_y(A, w.W, w.zb, w.perm, w.rows, K0, b, nF, hm)
-        _block_s(w.W, w.RS, w.zb, w.tb, K0, b, nF)
-        _block_schur(w.W, w.RS, w.zb, w.tb, w.sb, w.u, K0, b, nF, hm)
+        nb = int(b)  # (a counter from 0: a literal type would compile a second copy)
+        _block_y(A, w.W, w.zb, w.perm, w.rows, K0, nb, nF, hm)
+        _block_s(w.W, w.RS, w.zb, w.tb, K0, nb, nF)
+        _block_schur(w.W, w.RS, w.zb, w.tb, w.sb, w.u, K0, nb, nF, hm)
         accepted = _block_pivot(
-            w.RS, w.sb, w.u, w.v, w.rows, w.dep, K0, b, budget - joined, kind != ROWS_KEPT,
+            w.RS, w.sb, w.u, w.v, w.rows, w.dep, K0, nb, int(budget - joined), kind != ROWS_KEPT,
             tau, eps,
         )  # fmt: skip
         joined += accepted
         for c in range(b):  # the candidates (rows[K0:] is overwritten by the write)
             w.tmp[c] = float(w.rows[K0 + c])
         _block_write(
-            w.W, w.RS, w.zb, w.tb, w.sb, w.v, w.tmp, w.rows, w.rpos, w.dep, K0, b, accepted,
+            w.W, w.RS, w.zb, w.tb, w.sb, w.v, w.tmp, w.rows, w.rpos, w.dep, K0, nb, int(accepted),
             nF, hm,
         )  # fmt: skip
         for c in range(b):

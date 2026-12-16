@@ -164,9 +164,9 @@ def propagate(
             amin, amax, nmin, nmax = _activity(A, j, lb, ub)
             scale = 1.0 + abs(amin) + abs(amax)
             if nmin == 0 and amin > ubA[j] + slack * (1.0 + abs(ubA[j]) + scale):
-                return _done(changed, ntight, sweeps, INFEASIBLE)
+                return _done(changed, int(ntight), int(sweeps), INFEASIBLE)
             if nmax == 0 and amax < lbA[j] - slack * (1.0 + abs(lbA[j]) + scale):
-                return _done(changed, ntight, sweeps, INFEASIBLE)
+                return _done(changed, int(ntight), int(sweeps), INFEASIBLE)
             for i in range(n):
                 a = A[j, i]
                 if a == 0.0:
@@ -186,11 +186,11 @@ def propagate(
                     ntight += 1
                     moved = True
                 if lb[i] > ub[i] + slack * (1.0 + abs(lb[i]) + abs(ub[i])):
-                    return _done(changed, ntight, sweeps, INFEASIBLE)
+                    return _done(changed, int(ntight), int(sweeps), INFEASIBLE)
         if not moved:
             break
         status = TIGHTENED
-    return _done(changed, ntight, sweeps, status)
+    return _done(changed, int(ntight), int(sweeps), status)
 
 
 @jit
