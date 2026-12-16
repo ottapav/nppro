@@ -75,7 +75,7 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
     passes = 0
     hnorm = rules.matrix_row_norm(H, 0.0)
     eps = kernels.machine_eps(w.W)
-    fresh = True
+    fresh = TRUE
     while iters < max_iter:
         status = engine.iterate(H, w, rho, p, max_iter - iters, fresh, FALSE)
         passes += 1
@@ -139,7 +139,7 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
             for i in range(n1):
                 w.xk[i] = w.x[i]
                 w.fk[i] = w.f[i] - rho * w.xk[i]
-            fresh = True  # g and y at the new x
+            fresh = TRUE  # g and y at the new x
             status = engine.MAX_ITER
             continue
         # next pass: centre x_k ← x; g = (H + ρI)x + fk follows the change of fk exactly
@@ -149,7 +149,7 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
             w.xk[i] = w.x[i]
             w.fk[i] = w.f[i] - rho * w.xk[i]
             w.g[i] += shift
-        fresh = False
+        fresh = FALSE
         status = engine.MAX_ITER  # a pass that is not the last leaves the budget as the verdict
     # the multipliers of the original problem: gradient H x + f
     for i in range(n1):
