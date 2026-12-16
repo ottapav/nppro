@@ -5,6 +5,11 @@ pivots.** Date 2026-12-13. Everything below is a count, not a time (stage P, MAS
 Reproduce with `python benchmarks/node_study.py` (S0 needs `pip install daqp`; the DAQP version
 used was 0.12.0). The tree is `nppro.discrete.tree`, the instances `nppro.testing.miqp`.
 
+Note (2026-12-15): the counts were taken before the box path (`_core/path.py`, PR #6) was
+merged. That path is used only by problems without rows (`m == 0`); node QPs of problems
+with rows take the same route as measured. The study was not re-run after the merge, and a
+purely box-constrained MIQP would now behave differently from the numbers below.
+
 ## What was built
 
 * `nppro.discrete.tree.branch_and_bound`: depth-first, first fractional variable, nearest
