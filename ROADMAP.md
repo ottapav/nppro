@@ -1088,6 +1088,8 @@ Milestones M0–M10 are delivery steps. The algorithm's own Phase I (feasible
 start) and Phase II (optimization) are different things and keep their names.
 Dependencies: `M0 → M1 → M2 → M3 → M4 → M5 → M6`, then `M6 → M7 → M8 → M9`: reliability
 on the benchmark test sets before speed, both before the release. M10 is optional.
+Since 2026-12-16 M13 (finish the convex solver) comes before the mixed-integer work of the
+master plan (E1 go/pivot, E2).
 
 ### M0 – Foundations ✅ (`17a0a67`)
 
@@ -1835,6 +1837,47 @@ a warm solve gets an iteration budget derived from the cold cost and restarts fr
 projection start when it exceeds it (`Result.restarts` and `minimize_with_restart` exist; the
 trigger rule is reviewed first). Item 3 (event counters in `Result`) is scheduled in E0 because
 the machine-independent cost model of the prototype stage needs them.
+
+### M13 – Finish the convex solver (owner, 2026-12-16)
+
+The convex layer is finished before the mixed-integer layer starts (master plan §7.1, change
+of order). Guiding rule as in M7: exact rules, no constants tuned on the test sets; a change is
+judged on small problems with a known cause first, then on the three test sets.
+
+**Measured at the start** (`main` 00cfff1, 2 vCPU VM, `benchmarks/testsets.py`, absolute
+tolerances, 60 s limit):
+
+| Test set | solved at 1e-6 | solved at 1e-9 |
+|---|---|---|
+| Maros–Mészáros dense (62) | 60 | 47 (13 `SUBOPTIMAL`, 2 `MAX_ITER`) |
+| MPC (64) | 64 | 64 |
+| free-for-all dense (22) | 21 (ICULS1 `SUBOPTIMAL`) | 20 (ICULS0/1 `SUBOPTIMAL`) |
+
+Of the 13 `SUBOPTIMAL` at 1e-9, 12 miss on the duality gap and QGROW15 on stationarity. DAQP
+0.12.1 on the same problems does no better on ten, but reaches a smaller gap on PRIMALC8 (5e-10
+against 4e-7), QSHARE2B (3e-10 against 4e-9) and QPCBOEI1 (3e-9 against 1.1e-8). Most
+iterations at 1e-6: QSCTAP1 3 444, QBANDM 2 350, QSCFXM1 2 297, QSTAIR 1 778, QBRANDY 1 547.
+QUADCMPC1 241 ms (target 100 ms).
+
+**Work items, in order**
+
+1. *QCAPRI and QFORPLAN* (`MAX_ITER` after about 25 000 iterations). Trace each to the event
+   that starts the failure, reproduce it on a small problem (M12 item 1) and fix it by an
+   exact rule.
+2. *Accuracy at 1e-9.* On PRIMALC8, QSHARE2B and QPCBOEI1, find whether the rounding floor
+   (`rules.residual_floor`) is too pessimistic or the multipliers are inexact; then re-judge
+   the other ten.
+3. *Iterations on degenerate near-LP problems*: a virtual projected path, then the drop-row
+   repair of `fix_var` again (M8). Judged by iterations and rebuilds against DAQP.
+4. *Proximal passes* (M8 items 2–3), QUADCMPC1 first.
+5. *Start without Phase I* (M8 item 6): 35–70 % of the compiled work on GNAR, DOCSLS and
+   LIPMWALK; also used by the tree later (E1 S1b).
+6. *Loose ends and the convex freeze*: implicit equalities (§6.7), float32 runs of the test
+   sets, M8's target in counts for the Python stage and in seconds for the C++ build, review
+   of the public API, the convex part of the E5 checklist.
+
+**Done when:** items 1–6 are closed or triaged with a measured reason; no test set solves fewer
+problems than in the table above.
 
 ## 9. Testing and benchmarking
 
