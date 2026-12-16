@@ -184,9 +184,11 @@ def test_degenerate_vertex_with_many_rows_through_one_point() -> None:
 @pytest.mark.skipif(
     not getattr(numba.config, "DISABLE_JIT", False), reason="patches a compile-time constant"
 )
-def test_single_release_rule_reaches_the_same_solutions(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With ``N_STALL = 0`` every release is a single one (the anti-cycling path)."""
-    monkeypatch.setattr(engine, "N_STALL", 0)
+def test_the_virtual_perturbation_everywhere_reaches_the_same_solutions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With ``N_VIRTUAL = 0`` every point is treated as degenerate (single releases, no path)."""
+    monkeypatch.setattr(engine, "N_VIRTUAL", 0)
     rng = np.random.default_rng(2)
     for seed in range(15):
         base, planted = random_qp(12, 14, seed=seed, active_fraction=0.7, equality_fraction=0.2)
@@ -222,4 +224,29 @@ def test_inaccurate_optimum_names_the_limiting_term_and_keeps_the_solution() -> 
     assert "tolerance" in r.message
     assert r.certificate is not None  # multipliers and certificate are delivered as for OPTIMAL
     assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-6
+    assert r.objective == pytest.approx(planted.objective, rel=1e-9, abs=1e-9)
+
+
+@pytest.mark.skipif(
+    not getattr(numba.config, "DISABLE_JIT", False), reason="patches a compiled function"
+)
+def test_the_work_of_a_restart_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The degenerate problems of the test sets no longer restart (the virtual perturbation,
+    # 2026-12-16): the first attempt is made to fail after doing its work.
+    from nppro._core import driver
+
+    real = driver._attempt
+    calls: list[int] = []
+
+    def first_fails(*args: object) -> int:
+        status = real(*args)
+        calls.append(status)
+        return engine.NUMERICAL_ERROR if len(calls) == 1 else status
+
+    monkeypatch.setattr(driver, "_attempt", first_fails)
+    problem, planted = random_qp(20, 12, seed=3)
+    r = Solver(problem).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.restarts == 1
+    assert r.restart_iterations > 0  # the iterations of the discarded attempt
     assert r.objective == pytest.approx(planted.objective, rel=1e-9, abs=1e-9)

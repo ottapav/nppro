@@ -27,7 +27,7 @@
   "stats": {
     "releases": 4,
     "zero_steps": 0,
-    "perturbations": 0,
-    "bland_steps": 0
+    "degenerate_points": 0,
+    "virtual_steps": 0
   }
 }

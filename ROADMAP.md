@@ -557,23 +557,47 @@ rule.
   `φ = 0` at an LP vertex and releasing everything would break the
   vertex-to-vertex progress. M4 checks the LP rule against HiGHS objective
   values (stress runs, §8 M4); iteration counts against HiGHS are for M8.
-- **Anti-cycling, QP:** after `N_stall` consecutive zero-length steps
-  (`cnt[STALL]`), selection switches to the lowest index (Bland's rule) with
-  `max_release = 1`. If an iteration neither moves nor changes `ws` and
-  `β = 0`, return `NUMERICAL_ERROR`.
-- **Anti-cycling, LP (as built in M4).** A degenerate LP does not stop at
-  zero-length steps: it also takes steps of rounding length. So the stall
-  counter counts passes *without objective progress* (`rules.lp_progress`: the
-  decrease `−step·fkᵀd` must exceed `tol_dual·max(1, |obj|)`), not only zero
-  steps. After `N_stall` of them the engine is in *Bland mode* (for an LP, and for a QP with
-  `ρ > 0`, §6.6) until progress
-  resumes: the lowest-index violator is released (`release_one`), the ratio test
-  picks the lowest index among its candidates (variables before rows), and one
-  constraint is activated per blocked step. Once, when the counter
-  reaches `N_stall`, `rules.activate_tied` activates every constraint that sits at
-  a bound; the face factor drops the dependent ones, so the working set becomes a
-  maximal independent subset of the tied constraints, that is a vertex, where
-  Bland's rule cannot cycle.
+- **Anti-cycling: the virtual perturbation (2026-12-16; replaced bound perturbation and Bland's
+  rule, see the end of this section).** At the first step that does not lower the objective
+  (`N_VIRTUAL = 1`; a zero-length step, or one of rounding length: the stall counter counts
+  steps without progress, `rules.made_progress`), the engine treats the point as degenerate.
+  `rules.enter_virtual` gives every constraint tied at it a *virtual slack*, distinct and in
+  `[1, 2)`, and records its side. Tied are the inactive constraints at a bound (within
+  `tol_primal`) and the dependent active rows, which leave the working set: a working set that
+  holds them is not a basis of the point, and their multipliers are undefined. Rows measured
+  dependent after they blocked a step (`DEP_MEASURED`) stay active; their rate is the error of
+  the direction. The real point and bounds do not move (Wolfe 1963; in effect the
+  lexicographic rule of Dantzig, Orden and Wolfe 1955). While the mode lasts:
+  - a tied constraint the direction moves toward its bound blocks at real length 0, at the
+    smallest `slack/rate` (`rules.virtual_ratio`); the slacks of all tied constraints advance
+    by that virtual step and the blocker is activated (`rules.virtual_step`). A row activated
+    there is `DEP_BLOCKED`, so a dependent one is tried under the evidenced floor and, if still
+    dependent, becomes `DEP_MEASURED` instead of being tied again;
+  - constraints released at a face minimizer (one at a time, the largest violation; no
+    proportioning) and rows that became dependent are tied on the next level, with slacks
+    `LEVEL = 1e-6` times the smallest current one (`rules.join_virtual`; Wolfe's recursion, the
+    `ε²` of the lexicographic rule);
+  - rates below `NOISE_RATE·eps` times the largest `|dv|` are rounding noise of the direction:
+    they neither block nor tie, in the virtual and the real ratio test and in the tie
+    activation (`rules.rate_floor`; the values still follow the step, so nothing drifts);
+  - the projected path is not taken.
+
+  The mode ends with a real step of positive length (no tied constraint blocks) or at an
+  optimal face. Every virtual step lowers the objective of the local problem (the linear
+  term `gᵀz` over the cone of the tied constraints), so no working set repeats; the cycle
+  detector stays as a safety net against rounding. Nothing is restored afterwards.
+  Measured against the old rules (2026-12-16, same machine, CI protocol): Maros–Mészáros at
+  1e-6 the same 60/62 solved, the geometric mean time −21 %, the total 29.2 → 14.6 s,
+  restarts 10 → 2 (QFORPLAN, unsolved before too, and VALUES); QSCSD1 3.7 s → 0.36 s,
+  QBORE3D 628 → 134 ms, QSCORPIO 1.7 → 0.61 s, CVXQP3_S 42 → 7 ms; at 1e-9 also 47/62 (QPCBOEI2
+  in, QISRAEL out: both below their rounding floor, `tests/test_regression_set.py`). MPC and
+  free-for-all within ±6 % (noise at 1 ms), the oscillating-masses closed loop unchanged.
+  Cost: degenerate random QPs (`random_qp(60, 60, active_fraction=0.9)`) take 16–34 % more
+  iterations and ~15 % more time: the old zero-length step activated all ties at once, the
+  mode activates one per Newton solve. Entering at the second stall (`N_VIRTUAL = 2`) removes
+  that cost but loses QGROW7 and QGROW15 at 1e-6; releasing blocks in the mode changes
+  nothing. Next: a *virtual projected path* (the path of §4.3 with the virtual slacks as
+  breakpoints), which would activate the tied constraints of one direction in one solve.
 - **Vertex rule.** If every free direction is spanned by active rows
   (`NF == K`, null space of dimension 0), `φ` is set to 0. The residual of an empty
   null space is rounding noise, and a direction built from it at a vertex ended in
@@ -592,15 +616,15 @@ rule.
   release returned them to inactive, and the ratio test re-added them at length zero: on
   equality-heavy problems each release cost a rebuild and Phase I crawled (CVXQP1_S: 3200
   Phase I iterations, 912 rebuilds; now 53 and 3).
-- **Bound perturbation (M7).** At a stall (`N_STALL` zero-length or progress-free steps) the
-  bounds of the *inactive* constraints are moved outward by distinct deterministic amounts,
-  `100·tol_primal·max(1, |b|)·(1 + frac(0.618·(k + salt)))` (`rules.perturb_bounds`; actives,
-  equalities and κ keep theirs, so the point stays feasible). Ties disappear and steps get a
-  positive length. Optimal on the perturbed bounds, the engine puts the true ones back
-  (`rules.unperturb_bounds`: actives move onto them, anything beyond one is activated at it,
-  `g` and `y` follow) and continues. At most `N_PERTURB = 3` per run, then Bland's rule, which
-  now also applies to a stalled strictly convex QP. QPCBLEND and QADLITTL cycled at a
-  degenerate point before.
+- **Replaced (2026-12-16): bound perturbation and Bland's rule (M7).** At a stall (20
+  zero-length or progress-free steps) the bounds of the inactive constraints were moved
+  outward by `100·tol_primal·max(1, |b|)·(1 + frac(0.618·(k + salt)))`, restored when optimal
+  on them, at most 3 times per run, then Bland's rule (lowest-index release and blocker, one
+  activation per step; for an LP `activate_tied` at the stall). Two ties survived it: constraints
+  released inside the perturbed problem sat on their perturbed bounds again, and dependent
+  active rows were never perturbed; on QBRANDY, QSCORPIO and CVXQP3_S the first attempt cycled
+  under Bland's rule (a working set with dependent rows is not a basis) and the solve
+  restarted.
 
 ### 6.5 `feasible_start` (Phase I, 3.6–3.8)
 
@@ -706,10 +730,9 @@ multipliers ← those of the original problem (gradient H x + f)
   positive definite problem (`4·(5(n+m)+50)`), because a pass costs two or three iterations
   even when nothing changes. `Result.outer_iterations` counts the passes.
 - **Degeneracy.** A semidefinite QP behaves like an LP on faces where `H` is small, and its
-  Newton steps cycle at degenerate vertices as an LP's do. When `ρ > 0` the Bland rules of §6.4
-  (lowest-index ties, single activation) apply after `N_stall` stalled passes, as for an LP.
-  They stay off for `ρ = 0`: switching them on for positive definite QPs cost 7 of 400
-  float32 stress cases.
+  Newton steps cycle at degenerate vertices as an LP's do. The virtual perturbation of §6.4
+  handles every QP and LP alike, from the first stalled step (until 2026-12-16 Bland's rule
+  applied after 20 stalled passes, only for `ρ > 0` and LPs).
 - **Tolerance on convexity.** The setup test accepts eigenvalues of `H` down
   to `−ρ`. Within this band the problem is treated as semidefinite, and the
   documentation says so.
@@ -948,7 +971,9 @@ oracle, and the tests discard those cases: either answer is acceptable there.
   | `tol_primal`, `tol_dual` | 1e-9 | 1e-4 | feasibility, optimality (scaled by `s`, §6.1) |
   | `τ_dep` | 1e-6 | 3e-3 | dependence test (see below); the M3 values 1e-4 / 3e-2 let LP rows drift (§6.4) |
   | `τ_tie` | `16·eps·max(1, ‖x‖∞)` | same | ties between blocking constraints |
-  | `N_stall` | 20 | 20 | passes without progress before Bland's rule (§6.4) |
+  | `N_VIRTUAL` | 1 | 1 | steps without progress before the virtual perturbation (§6.4) |
+  | `LEVEL` | 1e-6 | 1e-6 | slacks of a tie inside the virtual problem, relative to the smallest (§6.4) |
+  | `NOISE_RATE` | 1024 | 1024 | rates within `NOISE_RATE·eps·max|dv|` are noise under the virtual perturbation |
   | `refactor_every` | 100 | 100 | updates between refactorizations (§4.5) |
 
 - **Dependence test.** A row is dependent if `ρ² ≤ θ²·zᵀz` (`add_row`), or if
@@ -1594,6 +1619,14 @@ others are below the rounding floor of their scale (strict `xfail`).
   - Next: (i) the path on degenerate vertices, which takes 1 000–3 000 iterations where DAQP
     needs 6–130 ms in total (the lexicographic ratio test, the cause of the discarded
     attempts, M12 item 1); then the drop-row repair again; (ii) item 1 with the C++ core.
+  - *(i) done in part: the virtual perturbation (2026-12-16, §6.4).* The discarded attempts
+    were cycles under Bland's rule, through dependent active rows. Wolfe's virtual
+    perturbation from the first stalled step: Maros–Mészáros geometric mean −21 %, total time
+    29.2 → 14.6 s, restarts 10 → 2, the same problems solved; rebuilds on QSCORPIO 325 → 69,
+    QSCFXM1 1 037 → 228. MPC +2 %, free-for-all +1 % (same session, best of N). Degenerate
+    random QPs about 15 % slower (one activation per Newton solve). Left: the iteration counts
+    themselves (QBANDM 1 785, QSCTAP1 2 262), a virtual projected path, and the drop-row
+    repair, which can now be judged on a path that no longer restarts.
 
 ### M9 – Release and external benchmarks
 

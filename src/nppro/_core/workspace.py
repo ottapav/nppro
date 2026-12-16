@@ -78,8 +78,8 @@ TOTAL_REFACTS: int = 18  # factor rebuilds of every engine run of the solve (sam
 # Result.stats (ROADMAP M12 item 3). They only count; no decision reads them.
 EV_RELEASES: int = 19  # iterations that released constraints
 EV_ZERO_STEPS: int = 20  # steps of length zero (blocked at once)
-EV_PERTURBATIONS: int = 21  # perturbations of the bounds (rules.perturb_bounds)
-EV_BLAND: int = 22  # steps taken under Bland's rule (stalled run)
+EV_DEGENERATE: int = 21  # degenerate points: virtual perturbations entered (rules.enter_virtual)
+EV_VIRTUAL_STEPS: int = 22  # steps blocked by a virtual slack (real length 0)
 N_EVENTS: int = 4
 N_COUNTERS: int = 23
 
@@ -152,8 +152,8 @@ class Workspace(NamedTuple):
     hi: FloatArray  # [ub | ubA]
     dv: FloatArray  # [d by variable (0 if fixed) | A d] of the last ratio test
     mu: FloatArray  # multipliers [−ĝ of the fixed variables | λ of the factor rows], else 0
-    lo0: FloatArray  # the bounds of the problem while the engine works on perturbed ones
-    hi0: FloatArray  # (rules.perturb_bounds)
+    vslack: FloatArray  # (n'+m) virtual slack of a tied constraint (rules.enter_virtual)
+    vside: FloatArray  # (n'+m) its side: −1 lower bound, +1 upper, 0 not tied
     # iterate and step data (n' vectors, position-indexed where noted above)
     x: FloatArray
     g: FloatArray
@@ -242,7 +242,7 @@ class Workspace(NamedTuple):
         rpos[:] = -1
         return cls(
             f=z(n1), lb=lo[:n1], ub=hi[:n1], lbA=lo[n1:], ubA=hi[n1:], A=z(m, n1),
-            val=val, lo=lo, hi=hi, dv=dv, mu=z(n1 + m), lo0=z(n1 + m), hi0=z(n1 + m),
+            val=val, lo=lo, hi=hi, dv=dv, mu=z(n1 + m), vslack=z(n1 + m), vside=z(n1 + m),
             x=val[:n1], g=z(n1), d=z(n1), hd=z(n1), w=z(n1), tmp=z(n1), xk=z(n1), fk=z(n1),
             y=val[n1:], dy=dv[n1:], r=z(m),
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),

@@ -8,12 +8,12 @@ state with it, so a cycle of length ``λ`` that starts after ``μ`` iterations i
 about ``4·max(μ, 2λ)`` iterations, at the price of one copy of ``x`` and of the working
 set (two arrays of the workspace) and, in the common case, a comparison that ends at
 the first differing entry. A cycle is reported at the second return to the snapshot, so a
-refactorization or a perturbation that changes the rounding of the one stretch is not mistaken
-for a cycle.
+refactorization that changes the rounding of the one stretch is not mistaken for a cycle.
 
 The compared state is the iterate ``x`` (including the slot ``κ``), the working set, and the
-discrete state that steers the engine: the stall count (capped where the Bland rule takes over),
-the number of bound perturbations and whether the bounds are perturbed (:func:`state_key`).
+discrete state that steers the engine: the stall count (capped) and whether the virtual
+perturbation is on (:func:`state_key`). Under that perturbation no working set can repeat
+(ROADMAP §6.4): the detector is a safety net against rounding.
 """
 
 from __future__ import annotations
@@ -31,14 +31,14 @@ from nppro._core.workspace import (
 )
 
 CONFIRM: int = 2  # returns to the snapshot that make a cycle
-KEY_STALL_CAP: int = 64  # stall counts above this are one state (the engine saturates at N_STALL)
+KEY_STALL_CAP: int = 64  # stall counts above this are one state
 
 
 @jit
-def state_key(stall: int, perturbations: int | np.int64, perturbed: bool | np.bool_) -> int:
-    """Encode the discrete state of the engine in one integer."""
+def state_key(stall: int, virtual: bool | np.bool_) -> int:
+    """Encode the discrete state of the engine in one integer: stall count, virtual mode."""
     s = stall if stall < KEY_STALL_CAP else KEY_STALL_CAP
-    return int((s * 16 + perturbations) * 2 + (1 if perturbed else 0))
+    return int(s * 2 + (1 if virtual else 0))
 
 
 @jit

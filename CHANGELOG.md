@@ -5,6 +5,25 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed (degeneracy)
+- Degenerate points are resolved by a **virtual perturbation** (Wolfe 1963; the lexicographic
+  rule in effect) instead of a real perturbation of the bounds followed by Bland's rule. At the
+  first step that does not lower the objective, the constraints tied at the point (and the
+  dependent active rows) get distinct virtual slacks and block in that order while the real
+  point stays put; ties inside that problem get slacks of the next level. Every step of the
+  local problem makes progress, so no working set repeats, and nothing has to be restored
+  (ROADMAP §6.4). Maros–Mészáros (dense): the same problems solved at 1e-6 and 1e-9, the
+  geometric mean time −21 %, the total time halved, restarts 10 → 2 (QSCSD1 3.7 → 0.36 s,
+  QSCORPIO 1.7 → 0.6 s). MPC and free-for-all unchanged. Degenerate random QPs take about 15 %
+  longer (ties are activated one per Newton solve).
+- `Result.stats` / `STAT_NAMES`: `perturbations` and `bland_steps` are replaced by
+  `degenerate_points` (virtual perturbations entered) and `virtual_steps` (zero-length steps
+  blocked by a virtual slack). The golden manifests are re-recorded with the new names;
+  qp_12_6, qp_30_20_eq and psd_20_10_rank12 take other paths (same optima).
+- Removed: `rules.perturb_bounds`, `unperturb_bounds`, `activate_tied`, the Bland options of
+  `ratio_test`, `activate` and `release_one`, `engine.N_STALL` and `N_PERTURB`. The workspace
+  buffers `lo0`, `hi0` are now `vslack`, `vside`.
+
 ### Added (benchmarks)
 - `benchmarks/vs_active_set.py`: nppro against DAQP and quadprog on the dense test sets, the
   measurement behind the *done when* of M8 (results of 2026-12-16 in `benchmarks/results/`).

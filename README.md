@@ -118,11 +118,12 @@ The same loop solves every problem class:
   start on an unchanged factor.
 
 **Degeneracy.** A degenerate vertex can make the iterates cycle through working sets
-without progress. The solver counts steps that do not lower the objective. After a few of
-them it perturbs the bounds of the inactive constraints by small, distinct, deterministic
-amounts, and it restores the true bounds once it is optimal. If stalls persist, it switches
-to Bland's lowest-index rule. A detector of exact repetition ends a true cycle with
-`NUMERICAL_ERROR` rather than running to the iteration limit.
+without progress. At the first step that does not lower the objective, the constraints tied
+at the point get distinct *virtual* slacks (Wolfe's perturbation, the lexicographic rule in
+effect): they block in that order while the real point and bounds stay put, so every step of
+the local problem makes progress and no working set repeats. Nothing has to be restored. A
+detector of exact repetition remains as a safety net against rounding and ends a true cycle
+with `NUMERICAL_ERROR` rather than running to the iteration limit.
 
 **Certified failures.** `INFEASIBLE` is returned only with a Farkas vector and `UNBOUNDED`
 only with a recession ray. Both come from work the solver has already done, such as the
@@ -188,7 +189,7 @@ step cap and release size follow from it. There are no mode flags or strategy cl
 Variables and affine rows share one index `k` (`k < n'` is a variable, `k = n' + j` is row
 `j`). Each constraint has a value `[x | Ax]`, two bounds, a rate of change `[d | Ad]`, a
 multiplier and an `int8` working-set code. One ratio test (Harris-relaxed for rows, exact
-for the box), one activation, one release and one bound perturbation serve both families.
+for the box), one activation, one release and one virtual perturbation serve both families.
 
 ### Static memory, compiled core
 
@@ -313,7 +314,7 @@ src/nppro/
     workspace.py    the static workspace and its footprint
     kernels.py      in-place numba kernels: UᵀDU, dyadic rotations, up/downdates, solves
     face.py         the face factor and its update operations
-    rules.py        ratio test, activation, release, residuals, bound perturbation
+    rules.py        ratio test, activation, release, residuals, virtual perturbation
     engine.py       the active-set loop shared by QP, LP and Phase I
     start.py        start pass, Phase I setup
     prox.py         proximal loop for semidefinite H

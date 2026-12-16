@@ -19,15 +19,15 @@
     "ws": "ws.bin"
   },
   "status": "OPTIMAL",
-  "objective": -19.865170161921,
-  "iterations": 19,
+  "objective": -19.865170161921004,
+  "iterations": 24,
   "phase1_iterations": 6,
-  "updates": 17,
-  "refactorizations": 5,
+  "updates": 20,
+  "refactorizations": 4,
   "stats": {
     "releases": 5,
-    "zero_steps": 3,
-    "perturbations": 0,
-    "bland_steps": 0
+    "zero_steps": 8,
+    "degenerate_points": 3,
+    "virtual_steps": 6
   }
 }
