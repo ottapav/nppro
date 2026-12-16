@@ -238,7 +238,7 @@ def test_the_work_of_a_restart_is_reported(monkeypatch: pytest.MonkeyPatch) -> N
     real = driver._attempt
     calls: list[int] = []
 
-    def first_fails(*args: object) -> int:
+    def first_fails(*args: Any) -> int:
         status = real(*args)
         calls.append(status)
         return engine.NUMERICAL_ERROR if len(calls) == 1 else status

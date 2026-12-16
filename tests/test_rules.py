@@ -292,7 +292,9 @@ def test_virtual_ratio_takes_the_smallest_slack_over_rate_and_ignores_receding_o
     w.vslack[:3] = [1.0, 0.5, 0.2]
     w.d[:3] = [-1.0, -0.25, 0.5]  # toward 0 at rate 1 and 0.25; toward 1 at rate 0.5
     rules.directions(w, 0.0)
-    assert rules.virtual_ratio(w, -1.0) == (2, pytest.approx(0.4))  # 0.2/0.5 < 1/1 < 0.5/0.25
+    arg, tau = rules.virtual_ratio(w, -1.0)
+    assert arg == 2  # 0.2/0.5 < 1/1 < 0.5/0.25
+    assert tau == pytest.approx(0.4)
     w.d[:3] = [1.0, 1.0, -1.0]  # every tied constraint moves away
     rules.directions(w, 0.0)
     assert rules.virtual_ratio(w, -1.0)[0] == -1
