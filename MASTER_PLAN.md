@@ -832,14 +832,23 @@ route), S3 (best-first and jump cost), per-face ρ, the C++ kernel spike T0, the
 itself, and the decision of §7.3, which needs S1: go only if the dual route or a Phase-I-free
 restart reaches 3× or better, otherwise pivot. The note proposes both S1 and S1b first.
 
+**Change of order (owner, 2026-12-16): finish `convex` before `discrete`.** E1 stops where it
+is (primal route measured, go/pivot open) and E2 does not start until the convex layer is
+finished as defined in roadmap M13: the two unsolved Maros–Mészáros problems, accuracy at 1e-9
+where another solver shows it is reachable, iterations on degenerate near-LP problems,
+proximal passes, a start without Phase I, and the convex part of the E5 checklist. The
+M8/M12 items that Appendix B schedules for E1 move to M13. The node-study counts are re-run
+when E1 resumes, since the projected path and the virtual perturbation changed the engine
+after they were taken.
+
 E3 starts after E2 (the dense path is done) and can run in parallel with E4; E5 needs both. T0 can start
 any time after E0 as a spike; the main translation waits for E5.
 
 ### 7.2 Critical path and parallel tracks
 
 ```
-stage P:  E0 ──► E1 ──► E2 ──► E4 ──► E5 (confirm and freeze)
-            │      └──(go/pivot)               │
+stage P:  E0 ──► M13 (finish convex) ──► E1 ──► E2 ──► E4 ──► E5 (confirm and freeze)
+            │                               └──(go/pivot)               │
             ├──► qpsolvers / qpbenchmark PRs (independent, start now)
             ├──► M8 / M12 items that E0–E1 need (Appendix B)
             ├──► E3 sparse in Python (after E2; parallel to E4)
@@ -1189,16 +1198,16 @@ facts quoted in §2.2.
 |---|---|---|---|
 | M8 item 1 lean Python layers | per-node overhead | **deferred** | superseded by the C++ boundary (E6); only cheap wins now |
 | M8 item 2 carry state across proximal passes | semidefinite nodes (L7) | E0/E1 | also lowers `convex` cost on semidefinite MPC |
-| M8 item 3 fewer proximal passes | semidefinite nodes | E1 (S2) | |
+| M8 item 3 fewer proximal passes | semidefinite nodes | **M13** (2026-12-16) | QUADCMPC1 first |
 | M8 item 4 batched rebuild | jump cost | E1 (S3) | rebuilds 3–4× faster |
 | M8 item 5 `refactor_every` from cost ratio | node loops | E1 | |
-| M8 item 6 start without Phase I for a violated equality | Phase I rate (L1) | E1 | |
+| M8 item 6 start without Phase I for a violated equality | Phase I rate (L1) | **M13** (2026-12-16) | before E1 resumes |
 | M8 dependent rows | reliability on degenerate nodes | done as 60/62 after release; open: QFORPLAN, QSCSD1 | triage at E5 |
 | M9 after release: qpsolvers and qpbenchmark PRs | independent evidence (§2.3) | start now, parallel | |
 | M10 packed storage | embedded footprint (K15) | T4/T7 | implemented in C++ |
 | M10 / §11.2 Rust core | no warm-up, C ABI, embedded | **replaced by C++ (E6)** | roadmap §11.2 and M10 rewritten |
 | M11 sparse | medium sparse convex, block-sparse propagation | E3 (Python, after the dense path), translated in E6 (T2, T4) | limited ambition |
-| M12 item 1 failure-mode generators | degenerate nodes | E1 | |
+| M12 item 1 failure-mode generators | degenerate nodes | **M13** (2026-12-16) | QCAPRI, QFORPLAN first |
 | M12 item 2 release rule with a merit | warm-start worst case (L2) | E0 | plus the hot-or-cold budget of §2.4.3, extending `minimize_with_restart` |
 | M12 item 3 event counters in `Result` | tree diagnostics, cost model | E0 | |
 | M12 items 4–5 profiling, regression problems | per-node cost model | E1 | |
