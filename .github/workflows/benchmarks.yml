@@ -4,7 +4,9 @@ name: Benchmarks
 # Each set is solved at two accuracy levels, with absolute tolerances equal to the level, and
 # judged by the benchmark's own measures. A problem solved in benchmarks/results/baseline.json
 # that is not solved now fails the job.
-# Runs on a merge to main and when a release is published, not on pull requests.
+# Runs on a merge to main, when a release is published, on pull requests that change the
+# solver, the benchmarks or the dependencies, and by hand. On a pull request: the check against
+# the baseline only (about 25 minutes; a newer push cancels the run).
 # On main: when the solved sets changed, the baseline is ratcheted and the results table and
 # the time plot of the Maros-Meszaros set at 1e-9 (benchmarks/plot.py) in the README are
 # rewritten, in one commit by github-actions. On a release: the check only (a tag cannot be
@@ -13,8 +15,16 @@ name: Benchmarks
 on:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - "src/**"
+      - "benchmarks/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/benchmarks.yml"
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,6 +35,7 @@ env:
 
 concurrency:
   group: benchmarks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   testsets:

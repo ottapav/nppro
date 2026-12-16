@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed (CI)
+- The benchmark check against `benchmarks/results/baseline.json` also runs on pull requests that
+  change the solver, the benchmarks or the dependencies, and by hand; a newer push cancels a
+  running check. Before, a regression showed only after the merge.
+
 ### Changed
 - The projected path search (the paper's Alg. 1) now runs on QP faces with active and inactive
   affine rows, not only on box QPs: one Newton solve activates every bound and row the path
