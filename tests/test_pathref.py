@@ -100,7 +100,12 @@ class TestUpdatedMatchesDense:
 @pytest.mark.parametrize(("n", "m", "scale"), CASES)
 @pytest.mark.parametrize("backend", ["dense", "updated"])
 def test_solve_reaches_the_engine_optimum(n: int, m: int, scale: float, backend: str) -> None:
-    """Both backends solve the QP to the engine's optimum, in far fewer outer iterations."""
+    """Both backends solve the QP to the engine's optimum in few outer iterations.
+
+    The engine follows the same path while the projection holds few rows (``path.row_cap``), so
+    its iteration count is no longer the one-event-per-iteration baseline; the reference, whose
+    projection is unbounded, needs at most a few more outer iterations than the engine.
+    """
     for seed in range(3):
         h, f, a, lb, ub, la, ua = _problem(n, m, seed, scale)
         engine = Solver(Problem(h, f, a, lb, ub, la, ua), Options()).solve()
@@ -111,7 +116,7 @@ def test_solve_reaches_the_engine_optimum(n: int, m: int, scale: float, backend:
         x_engine = np.asarray(engine.x, dtype=np.float64)
         assert _objective(h, f, ours.x) == pytest.approx(_objective(h, f, x_engine), abs=1e-8)
         assert ours.outer <= 45
-        assert ours.outer < engine.iterations
+        assert ours.outer <= engine.iterations + 5
 
 
 def test_without_rows_the_path_is_the_box_path() -> None:
