@@ -1014,7 +1014,10 @@ convex: an eigenvalue below `−ρ`, with `ρ = prox_rho·max|H|`). Everything n
 
 - One branch and one pull request per milestone (`mN-<name>`). The PR
   description copies the milestone's *Done when* list. CI runs ruff, ruff
-  format, mypy `--strict` and both pytest runs (§9).
+  format, mypy `--strict` and both pytest runs (§9). A PR that changes `src/`, `benchmarks/` or
+  the dependencies also runs the test sets against `benchmarks/results/baseline.json`
+  (`.github/workflows/benchmarks.yml`, about 25 minutes): a problem of the baseline that is no
+  longer solved fails it. On `main` the same job ratchets the baseline.
 - Conventional commit messages. `CHANGELOG.md` is updated in every PR.
 - Tags: `v0.1.0` after M4 (QP and LP behind the public API), `v0.2.0` after M6
   (semidefinite QP and separate presolve), `v1.0.0` after M8 (benchmarked and robust).
