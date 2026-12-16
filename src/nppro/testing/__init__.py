@@ -1,4 +1,4 @@
-"""Random test problems with known ("planted") solutions.
+"""Random test problems with known ("planted") solutions; golden artifacts and references below.
 
 Each generator first draws the solution ``x*``, decides which constraints are
 active and with what multipliers, and only then derives ``f`` and the bounds so

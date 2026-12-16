@@ -308,22 +308,58 @@ benchmark's own measures, and the table is rewritten when the solved sets change
 
 ## Package layout
 
+<!-- layout:start -->
 ```
-src/nppro/
-  api.py            Solver, solve_qp, solve_lp: setup, data map, refinement, results
-  problem.py, options.py, result.py, presolve.py, kkt.py, certificates.py, testing.py
-  _core/
-    workspace.py    the static workspace and its footprint
-    kernels.py      in-place numba kernels: UᵀDU, dyadic rotations, up/downdates, solves
-    face.py         the face factor and its update operations
-    rules.py        ratio test, activation, release, residuals, virtual perturbation
-    engine.py       the active-set loop shared by QP, LP and Phase I
-    start.py        start pass, Phase I setup
-    prox.py         proximal loop for semidefinite H
-    certificate.py  Farkas and ray certificates, implicit equalities
-    scaling.py      exact Ruiz scaling
-    profile.py      timers of the engine parts (NPPRO_PROFILE=1)
+src/nppro/           NPPro – Newton Projection with Proportioning for convex QP and LP
+  api.py             Public entry points: Solver, solve_qp and solve_lp
+  certificates.py    Independent check of the certificates a Result carries
+  _compile.py        Compile the solver ahead of the first solve (nppro.compile)
+  _interrupt.py      Ctrl-C support for Solver.solve (status INTERRUPTED)
+  kkt.py             KKT residuals – the independent optimality oracle
+  options.py         Solver options
+  presolve.py        Presolve as a separate, explicit step
+  problem.py         Problem data for NPPro
+  result.py          Solver result and status
+  _typing.py         Shared type aliases
+  convex/            nppro.convex – convex QP and LP: the solver as users know it
+  _core/             Compiled solver core (internal; not part of the public API)
+    certificate.py   Certificates of infeasibility, implicit equalities and unboundedness
+    cycle.py         Exact detection of a cycling run (Brent's algorithm on the state of the engine)
+    data.py          Data access: products of one row of A with a vector
+    driver.py        One solve: feasible start, Phase I if needed, then the proximal loop
+    engine.py        The active-set loop: one routine for QP, LP and the Phase I LP
+    face.py          The dyadic face factor W = [U | X] with R_S and its operations
+    invariants.py    Invariants of the working set, checked at every iteration under NPPRO_CHECK=1
+    _jit.py          Typed wrapper around numba.njit so that mypy keeps the signatures
+    kernels.py       In-place numba kernels for the face factor
+    measure.py       Residuals of the original problem at the end of a solve
+    path.py          Projected path search: many constraints per Newton direction
+    presolve_map.py  The data map and the postsolve of a presolved problem
+    profile.py       Timers around the parts of the engine, compiled in with NPPRO_PROFILE=1 (else nothing)
+    propagate.py     Bound propagation from row activities
+    prox.py          Proximal loop for a semidefinite Hessian
+    rules.py         Pure decision rules of the active-set loop
+    scaling.py       Ruiz equilibration of the problem data
+    start.py         Feasible start: clip, classify, forcing rows, Phase I setup
+    workspace.py     Static workspace: every buffer the solver touches, allocated once
+    wset.py          Changes of the working set, in one place
+  core/              nppro.core – the shared computational layer
+  discrete/          Mixed-integer layer on top of nppro.convex, not released yet
+    tree.py          Reference branch and bound over the node operations of nppro.Solver
+  testing/           Random test problems with known ("planted") solutions; golden artifacts and references below
+    golden.py        Golden artifacts: problems with recorded results, in a format a C++ test can read
+    golden_face.py   Golden artifacts of the face factor: recorded operation sequences
+    golden_trace.py  Golden engine traces: the structure of every iteration of a corpus solve
+    miqp.py          Mixed-integer test families and a brute-force oracle
+    pathref.py       Reference of the projected path search for QP with affine rows (numpy, no jit)
 ```
+<!-- layout:end -->
+
+`_core` is the implementation (private, compiled with numba). `core`, `convex` and `discrete`
+are the layers of [MASTER_PLAN.md](MASTER_PLAN.md): `core` and `convex` re-export what each
+layer may rely on, and `_core` becomes `core` once that contract has held through the
+branch-and-bound prototype. The block above is generated from the module docstrings
+(`python tools/readme_layout.py --update`); a test fails when it is stale.
 
 The design and its rationale are in [ROADMAP.md](ROADMAP.md), the changes in
 [CHANGELOG.md](CHANGELOG.md).
