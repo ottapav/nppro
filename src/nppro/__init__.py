@@ -36,4 +36,4 @@ __all__ = [
     "solve_lp",
     "solve_qp",
 ]
-__version__ = "0.1.2"
+__version__ = "0.1.3"

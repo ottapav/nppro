@@ -32,7 +32,7 @@ It is written for the setting where active-set methods excel: small and medium d
 solved many times with changing data, as in model predictive control (MPC). Each solve
 returns an exact vertex-type solution with its multipliers, or a certified reason why there is none.
 
-**Status:** alpha (0.1.2). Dense data; sparse input is accepted but converted to dense.
+**Status:** alpha (0.1.3). Dense data; sparse input is accepted but converted to dense.
 
 ## Contents
 
@@ -268,8 +268,10 @@ step through `Solver.update`. Warm-started NPPro has the lowest mean solve time 
 upward: at horizon 50, 6.3 ms against 17 ms for OSQP (at its looser default tolerance), 30 ms
 for quadprog and 44 ms for DAQP, all through qpsolvers. No solver failed, and the exact
 solvers agree on the objective to 1e-13 (`benchmarks/results/oscillating_masses_20261209.*`).
-Warm starts lower the mean iteration count by 25–45 %, but on some steps they need more
-iterations than a cold start would. That worst case is open work in the roadmap.
+Since 0.1.3 the projected path takes every bound and row it meets in one Newton solve: the
+largest warm-started step of the 20 configurations takes 9–23 iterations, against 8–22 for a
+cold start (135–216 before), and a warm step stays 2.5–4× faster than a cold one because it
+keeps the factor (ROADMAP M12).
 
 The test suite checks every `OPTIMAL` result against an independent KKT oracle and every
 certificate with `certificate_residuals`. It also checks the factor updates operation by
