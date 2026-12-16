@@ -1,0 +1,194 @@
+benchmarks/vs_active_set.py, main 6bd1d14 (before the workspace-carve fix), 2 vCPU VM, 2026-12-16
+nppro tol 1e-6 absolute; DAQP 0.12.1, quadprog 0.1.14 via qpsolvers 4.13, defaults; solved = residuals < 1e-6
+time = best of up to 3 calls after a warm-up, setup + solve, in ms; '--' = not solved
+
+## mpc
+problem                nppro            daqp        quadprog
+QUADCMPC3          29.775 ok       15.440 ok        1.723 --
+LIPMWALK26          0.354 ok        0.018 ok        0.027 ok
+LIPMWALK8           0.409 ok        0.022 ok        0.022 ok
+WHLIPBAL15          0.407 ok        0.028 ok        0.044 ok
+WHLIPBAL20          0.401 ok        0.028 ok        0.047 ok
+WHLIPBAL10          0.403 ok        0.026 ok        0.041 ok
+LIPMWALK15          0.365 ok        0.017 ok        0.023 ok
+LIPMWALK16          0.368 ok        0.018 ok        0.023 ok
+WHLIPBAL26          0.428 ok        0.026 ok        0.043 ok
+LIPMWALK5           0.356 ok        0.018 ok        0.025 ok
+LIPMWALK18          0.375 ok        0.022 ok        0.025 ok
+WHLIPBAL18          0.380 ok        0.027 ok        0.042 ok
+LIPMWALK22          0.410 ok        0.021 ok        0.023 ok
+LIPMWALK6           0.355 ok        0.018 ok        0.023 ok
+WHLIPBAL16          0.441 ok        0.034 ok        0.042 ok
+LIPMWALK0           0.403 ok        0.018 ok        0.024 ok
+WHLIPBAL28          0.421 ok        0.027 ok        0.044 ok
+WHLIPBAL3           0.413 ok        0.029 ok        0.042 ok
+LIPMWALK28          0.376 ok        0.017 ok        0.024 ok
+WHLIPBAL0           0.546 ok        0.086 ok        0.060 ok
+WHLIPBAL19          0.422 ok        0.027 ok        0.043 ok
+WHLIPBAL17          0.445 ok        0.027 ok        0.043 ok
+LIPMWALK20          0.353 ok        0.022 ok        0.024 ok
+WHLIPBAL25          0.381 ok        0.027 ok        0.043 ok
+LIPMWALK19          0.373 ok        0.017 ok        0.021 ok
+WHLIPBAL29          0.462 ok        0.029 ok        0.042 ok
+WHLIPBAL6           0.444 ok        0.027 ok        0.041 ok
+WHLIPBAL24          0.427 ok        0.027 ok        0.043 ok
+WHLIPBAL22          0.434 ok        0.029 ok        0.044 ok
+LIPMWALK11          0.430 ok        0.017 ok        0.021 ok
+WHLIPBAL1           0.504 ok        0.087 ok        0.054 ok
+LIPMWALK24          0.385 ok        0.018 ok        0.024 ok
+WHLIPBAL12          0.398 ok        0.027 ok        0.041 ok
+LIPMWALK25          0.415 ok        0.017 ok        0.023 ok
+LIPMWALK21          0.387 ok        0.019 ok        0.022 ok
+LIPMWALK9           0.382 ok        0.018 ok        0.022 ok
+WHLIPBAL8           0.442 ok        0.028 ok        0.046 ok
+LIPMWALK7           0.330 ok        0.018 ok        0.023 ok
+LIPMWALK23          0.398 ok        0.018 ok        0.022 ok
+LIPMWALK17          0.404 ok        0.018 ok        0.023 ok
+WHLIPBAL11          0.392 ok        0.027 ok        0.041 ok
+WHLIPBAL13          0.395 ok        0.027 ok        0.046 ok
+QUADCMPC1         219.658 ok      143.737 --        9.214 --
+WHLIPBAL14          0.435 ok        0.028 ok        0.042 ok
+QUADCMPC2          93.462 ok       55.334 --        5.216 --
+WHLIPBAL21          0.403 ok        0.027 ok        0.041 ok
+LIPMWALK2           0.382 ok        0.017 ok        0.024 ok
+LIPMWALK29          0.396 ok        0.019 ok        0.022 ok
+WHLIPBAL4           0.417 ok        0.027 ok        0.041 ok
+QUADCMPC4          24.458 ok       22.731 ok        2.169 --
+LIPMWALK27          0.432 ok        0.017 ok        0.025 ok
+LIPMWALK14          0.405 ok        0.017 ok        0.022 ok
+WHLIPBAL2           0.470 ok        0.085 ok        0.051 ok
+LIPMWALK10          0.364 ok        0.018 ok        0.023 ok
+WHLIPBAL9           0.445 ok        0.028 ok        0.042 ok
+LIPMWALK1           0.405 ok        0.018 ok        0.023 ok
+LIPMWALK3           0.459 ok        0.018 ok        0.023 ok
+LIPMWALK4           0.388 ok        0.017 ok        0.020 ok
+LIPMWALK12          0.377 ok        0.018 ok        0.021 ok
+WHLIPBAL5           0.433 ok        0.031 ok        0.042 ok
+WHLIPBAL27          0.412 ok        0.029 ok        0.041 ok
+WHLIPBAL23          0.439 ok        0.028 ok        0.055 ok
+LIPMWALK13          0.419 ok        0.017 ok        0.022 ok
+WHLIPBAL7           0.426 ok        0.032 ok        0.042 ok
+solved nppro 64, daqp 62, quadprog 60 of 64
+nppro / daqp on 62 solved by both: shift 10 s: 1.98x, shift 0.001 s: 4.28x
+nppro / quadprog on 60 solved by both: shift 10 s: 12.16x, shift 0.001 s: 12.17x
+
+## free_for_all_dense
+problem                nppro            daqp        quadprog
+QUADCMPC3          32.495 ok       15.774 ok        2.170 --
+ICULS1             60.948 --      239.813 --        1.227 --
+GNAR3               0.264 ok        0.012 ok        0.016 ok
+LIPMWALK0           0.443 ok        0.019 ok        0.022 ok
+WHLIPBAL3           0.456 ok        0.028 ok        0.042 ok
+ICULS0              0.558 ok        0.245 ok        0.015 --
+GNAR4               0.290 ok        0.013 ok        0.015 ok
+WHLIPBAL0           0.517 ok        0.092 ok        0.062 ok
+WHLIPBAL1           0.549 ok        0.085 ok        0.057 ok
+GNAR0               0.285 ok        0.012 ok        0.015 ok
+GNAR1               0.267 ok        0.012 ok        0.015 ok
+QUADCMPC1         237.279 ok      144.391 --       11.438 --
+QUADCMPC2          88.844 ok       54.913 --        4.872 --
+DOCSLS              0.274 ok        0.012 ok        0.016 ok
+LIPMWALK2           0.434 ok        0.022 ok        0.022 ok
+WHLIPBAL4           0.450 ok        0.028 ok        0.044 ok
+QUADCMPC4          24.178 ok       22.837 ok        2.129 --
+WHLIPBAL2           0.555 ok        0.085 ok        0.050 ok
+LIPMWALK1           0.405 ok        0.020 ok        0.023 ok
+LIPMWALK3           0.484 ok        0.019 ok        0.024 ok
+LIPMWALK4           0.422 ok        0.018 ok        0.021 ok
+GNAR2               0.306 ok        0.012 ok        0.015 ok
+solved nppro 21, daqp 19, quadprog 16 of 22
+nppro / daqp on 19 solved by both: shift 10 s: 1.62x, shift 0.001 s: 2.21x
+nppro / quadprog on 16 solved by both: shift 10 s: 13.93x, shift 0.001 s: 13.86x
+
+## maros_meszaros_dense
+problem                nppro            daqp        quadprog
+HS76                0.344 ok        0.017 ok        0.033 ok
+CVXQP3_S           38.019 ok        0.231 ok        0.090 --
+HS51                0.279 ok        0.016 ok        0.030 ok
+HS118               0.691 ok        0.035 ok        0.060 ok
+PRIMAL3           110.166 ok        3.861 ok        5.607 --
+QPCBLEND           25.684 ok        0.214 ok        2.006 ok
+CVXQP1_S            2.758 ok        0.378 ok        0.083 --
+QE226             357.075 ok       41.654 --        0.972 --
+PRIMAL1            13.349 ok        0.801 ok        0.959 --
+QCAPRI          15584.849 --       21.864 --        1.494 --
+LOTSCHD             0.470 ok        0.020 ok        0.022 --
+PRIMALC5            2.145 ok        3.965 --        0.716 --
+QBORE3D           624.389 ok        9.883 ok        1.209 --
+DUAL4               0.617 ok        0.127 ok        0.289 ok
+GENHS28             0.324 ok        0.019 ok        0.036 ok
+ZECEVIC2            0.294 ok        0.016 ok        0.017 --
+HS268               0.331 ok        0.015 ok        0.027 ok
+DPKLO1              1.697 ok        0.252 ok        0.103 --
+DUAL1               0.930 ok        0.188 ok        0.530 ok
+QFORPLAN          417.204 --      150.899 --        2.062 --
+QSCTAP1          2863.343 ok      117.963 ok        2.329 --
+QGROW7            563.327 ok       14.015 --        0.746 --
+CVXQP2_S            1.465 ok        0.609 ok        0.082 --
+DUALC2              2.585 ok        0.028 ok        0.026 --
+DUALC8              5.913 ok        0.057 ok        0.030 --
+QRECIPE             2.625 ok        1.831 ok        0.250 --
+DUALC5              3.069 ok        0.028 ok        0.047 ok
+HS52                0.282 ok        0.021 ok        0.030 ok
+QADLITTL            5.785 ok        1.297 --        0.053 --
+QSCSD1           3128.494 ok      496.252 ok        4.357 --
+QSTAIR           2638.281 ok       38.870 ok        2.080 --
+PRIMAL2            65.484 ok        2.839 ok        3.051 --
+QSHARE2B            9.079 ok        1.138 ok        0.046 --
+QSCFXM1          4122.916 ok       63.240 --        2.054 --
+TAME                0.328 ok        0.015 ok        0.029 ok
+PRIMALC1            1.406 ok        1.873 ok        0.260 --
+QPTEST              0.282 ok        0.015 ok        0.028 ok
+HS53                0.278 ok        0.016 ok        0.032 ok
+QBRANDY          1141.454 ok        6.101 ok        0.537 --
+QPCBOEI2           26.091 ok        1.327 ok        7.781 --
+DUALC1              2.405 ok        0.032 ok        0.059 ok
+QGROW15          5246.898 ok      132.784 ok        3.399 --
+QPCBOEI1          159.311 ok       21.063 ok      171.292 ok
+HS35MOD             0.264 ok        0.014 ok        0.026 ok
+QBEACONF           11.031 ok        5.663 ok        0.543 --
+VALUES              2.081 ok        7.460 ok        0.203 --
+S268                0.314 ok        0.015 ok        0.027 ok
+HS21                0.237 ok        0.014 ok        0.025 ok
+QSCAGR25         1238.803 ok       31.682 --        2.523 --
+QAFIRO              0.654 ok        0.046 --        0.027 --
+HS35                0.269 ok        0.013 ok        0.026 ok
+QSCAGR7            20.633 ok        1.125 ok        0.120 --
+QPCSTAIR          577.646 ok       17.429 ok      326.780 --
+QSHARE1B           66.304 ok       11.114 --        0.339 --
+QSC205             13.778 ok        2.206 --        0.346 --
+QISRAEL            20.032 ok        6.050 --        0.120 --
+PRIMALC2            1.430 ok        2.295 ok        0.241 --
+DUAL2               0.714 ok        0.211 ok        0.282 ok
+DUAL3               0.909 ok        0.329 ok        0.724 ok
+PRIMALC8            7.356 ok       20.572 ok        1.931 --
+QSCORPIO         1577.352 ok        9.482 ok        1.268 --
+QBANDM           2415.899 ok       26.605 --        1.967 --
+solved nppro 60, daqp 49, quadprog 21 of 62
+nppro / daqp on 49 solved by both: shift 10 s: 18.30x, shift 0.001 s: 5.30x
+nppro / quadprog on 21 solved by both: shift 10 s: 1.13x, shift 0.001 s: 2.58x
+
+## oscillating masses closed loop (benchmarks/oscillating_masses.py plant, 1000 steps, seed 0),
+## nppro.Problem with two-sided rows for warm and cold; iterations include Phase I
+q/horizon   before: warm max/cold max  now: warm max/cold max  warm mean/cold mean  ms warm/cold mean
+1/5                        13/15                    9/8                5.4/4.6           0.12/0.31   
+1/10                       19/24                   10/10               6.5/5.7           0.22/0.61   
+1/15                       27/32                   11/12               7.4/6.3           0.39/1.17   
+1/20                       34/41                   13/11               7.7/6.7           0.59/1.92   
+1/25                       40/49                   14/12               8.1/7.0           0.88/3.05   
+1/30                       51/56                   13/12               8.3/7.1           1.11/4.14   
+1/35                       65/63                   16/13               8.5/7.3           1.49/5.73   
+1/40                       61/67                   14/14               8.7/7.4           1.95/7.86   
+1/45                       73/78                   16/14               8.8/7.5           2.47/10.09  
+1/50                      135/80                   17/16               9.5/7.6           2.92/11.64  
+1000/5                     17/19                   10/12               6.5/6.1           0.13/0.31   
+1000/10                    29/36                   13/13               8.5/8.1           0.25/0.65   
+1000/15                    54/44                   16/17               9.9/9.4           0.45/1.31   
+1000/20                   113/63                   17/21              11.2/10.2          0.71/2.17   
+1000/25                   106/83                   20/18              11.6/10.7          1.00/3.26   
+1000/30                   110/95                   20/21              11.9/11.0          1.35/4.68   
+1000/35                   111/82                   19/21              12.1/11.2          1.79/6.44   
+1000/40                   142/115                  21/21              12.3/11.5          2.33/8.51   
+1000/45                   121/123                  22/21              12.6/11.6          3.09/11.03  
+1000/50                   216/122                  23/22              13.0/11.9          4.02/14.12  
+before = f3ec97d (parent of the path with rows), now = 6bd1d14
