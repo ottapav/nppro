@@ -18,6 +18,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   now stops after 45 passes at its rounding floor (`SUBOPTIMAL`, 3 057 iterations instead of
   26 010). QUADCMPC2 at 1e-9: 97 → 52 iterations. No other problem of the three test sets
   changes.
+- The engine accepts a free residual `φ` between its threshold and the rigorous rounding floor
+  of its evaluation only once a refinement on the face no longer halves it. The floor is a
+  worst-case bound that the actual error mostly stays far below, so faces were taken as
+  minimized too early. QCAPRI at 1e-6: from the iteration limit (26 015 iterations, a loop
+  that re-entered the same face) to `SUBOPTIMAL` at its rounding floor in 3 982; PRIMALC8 now
+  solved at 1e-9 (duality gap 4e-7 → 1e-10); Maros–Mészáros at 1e-9: 47 → 48 solved.
 
 ### Changed (documentation)
 - The *Package layout* section of the README is generated from the first lines of the module
