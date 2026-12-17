@@ -341,6 +341,8 @@ def iterate(
         noise = face.noise_level(H, w)
         thresh = dual_threshold(p, max(fnorm, rules.norm_inf(w.g, n1)))
         floor = rules.residual_floor(w, n1, hnorm, anorm)
+        if thresh < phi <= floor:  # the norm bound may hide a slope: the componentwise one
+            floor = min(floor, rules.residual_floor_free(H, w.A, w, rho))
         phi_ok = phi <= max(thresh, floor)
         if phi_ok and phi > thresh:
             # φ is below the rounding floor of its evaluation but above the threshold. The

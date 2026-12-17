@@ -112,6 +112,17 @@ def column(A: FloatArray, i: int | np.integer, out: FloatArray) -> None:
 
 
 @jit
+def column_abs_dot(
+    A: FloatArray, i: int | np.integer, rows: IntArray, v: FloatArray, count: int
+) -> float:
+    """``Σ_{q<count} |A[rows[q], i]·v[q]|``: column ``i`` on the listed rows, absolute."""
+    s = 0.0
+    for q in range(count):
+        s += abs(A[rows[q], i] * v[q])
+    return s
+
+
+@jit
 def row_gather_axpy(
     A: FloatArray, j: int | np.integer, perm: IntArray, alpha: float, out: FloatArray, nF: int
 ) -> None:

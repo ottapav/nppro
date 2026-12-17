@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Fixed
+- A free residual above the threshold is accepted as rounding only below a componentwise
+  bound of its rounding error, `max_F γ·(|H+ρI||x| + |fk| + |Ā|ᵀ|λ|)_i`
+  (`rules.residual_floor_free`), not only below the norm bound `γ·max|A|·‖λ‖₁`, which charges
+  every component with every multiplier. On QSCAGR25 the norm bound accepted a genuine
+  slope along the free directions as rounding: stationarity 1.2e-7 at 1e-9, `SUBOPTIMAL`;
+  now 2.2e-11, `OPTIMAL`.
+
 ## [0.2.0] - 2026-12-17
 
 ### Highlights
