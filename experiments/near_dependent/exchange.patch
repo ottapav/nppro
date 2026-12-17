@@ -1,0 +1,172 @@
+diff --git a/src/nppro/_core/engine.py b/src/nppro/_core/engine.py
+index 9138d63..926663c 100644
+--- a/src/nppro/_core/engine.py
++++ b/src/nppro/_core/engine.py
+@@ -386,6 +386,11 @@ def iterate(
+                 if violation > ROW_VIOLATION * tol_primal:
+                     if TRACE:
+                         print("  engine: row violation at exit", rules.row_violation(w))
++                        for jj in range(m):
++                            kk2 = n1 + jj
++                            viol = max(w.lo[kk2] - w.val[kk2], w.val[kk2] - w.hi[kk2])
++                            if viol > tol_primal:
++                                print("    row", kk2, "viol", viol, "ws", w.ws[kk2], "dep", w.dep[jj], "rpos", w.rpos[jj])
+                     status = NUMERICAL_ERROR
+                     break
+             status = OPTIMAL
+diff --git a/src/nppro/_core/face.py b/src/nppro/_core/face.py
+index 2f2241d..36fb106 100644
+--- a/src/nppro/_core/face.py
++++ b/src/nppro/_core/face.py
+@@ -39,7 +39,7 @@ from numpy.typing import NDArray
+ 
+ from nppro._core import data
+ from nppro._core import kernels as k
+-from nppro._core._jit import jit, plain_int
++from nppro._core._jit import TRACE, jit, plain_int
+ from nppro._core.kernels import IntArray
+ from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
+ from nppro._core.workspace import (
+@@ -63,6 +63,9 @@ from nppro._core.workspace import (
+ )
+ from nppro._typing import FloatArray
+ 
++import os
++X_STRICT = os.environ.get("X_STRICT", "1") == "1"
++
+ type DepArray = NDArray[np.int8]
+ 
+ # Return codes.
+@@ -180,6 +183,52 @@ def prove(H: FloatArray, A: FloatArray, w: Workspace, noise: float) -> int:
+     return proven
+ 
+ 
++@jit
++def exchange(H: FloatArray, A: FloatArray, w: Workspace, kc: int) -> int:
++    """Exchange the ignored active row ``kc`` (constraint index) for a factor row it depends on.
++
++    EXPERIMENT (M13 item 1). ``A_j = Σ c_q A_q + r`` over the factor rows; along ``d``
++    (``A_q d = 0``) ``A_j d = r·d = s``. With ``j`` in the factor instead of ``q``,
++    ``A_q d' = −r·d'/c_q ≈ −s/c_q``: release the ``q`` of largest ``|c_q|`` that this moves
++    into its feasible side. Returns the released row, or ``-1``.
++    """
++    n1 = w.W.shape[0]
++    j = kc - n1
++    nF = w.cnt[NF]
++    kk = w.cnt[K]
++    if kk == 0:
++        return -1
++    z = w.w
++    c = w.t
++    data.row_gather(A, np.int64(j), w.perm, nF, z)
++    if H.shape[0] > 0:
++        k.trsv_unit_t(w.W, nF, z)
++    k.gemv_xt(w.W, nF, kk, z, c)
++    k.ldl_solve(w.RS, kk, c)
++    s = w.dv[kc]
++    best = 0.0
++    pick = -1
++    for q in range(kk):
++        row = w.rows[q]
++        code = w.ws[n1 + row]
++        if code == FIXED or c[q] == 0.0:
++            continue
++        pred = -s / c[q]
++        if ((code == LOWER and pred > 0.0) or (code == UPPER and pred < 0.0)) and abs(c[q]) > best:
++            best = abs(c[q])
++            pick = row
++    if TRACE:
++        for q in range(kk):
++            if abs(c[q]) > 1e-12:
++                print("    c", w.rows[q] + n1, c[q], "code", w.ws[n1 + w.rows[q]])
++        print("    s", s, "pick", pick + n1)
++    if pick < 0:
++        return -1
++    w.ws[n1 + pick] = FREE
++    w.dep[pick] = DEP_NONE
++    return pick
++
++
+ # Candidate classes of _add_rows, in the order every path inserts them (numpy scalars: see
+ # profile.py): the rows of the factor before a rebuild (w.order, kept in their order), the
+ # rows that became active (pivoted), the DEPENDENT rows (pivoted).
+@@ -317,9 +366,9 @@ def _block_pivot(
+         piv = sb[c, c]
+         if kk == 0:
+             dep2 = t2
+-        elif dep[rows[K0 + c]] == DEP_BLOCKED:  # evidence: it blocked a step
++        elif dep[rows[K0 + c]] == DEP_BLOCKED and not X_STRICT:  # evidence: it blocked a step
+             dep2 = k.evidenced_tol2(math.sqrt(dmax / dmin), eps)
+-        elif dep[rows[K0 + c]] == DEP_PROVEN:  # proof: the direction moves it (prove)
++        elif dep[rows[K0 + c]] == DEP_PROVEN and not X_STRICT:  # proof: the direction moves it
+             dep2 = eps
+         else:
+             dep2 = k.dependent_tol2_from_kappa(math.sqrt(dmax / dmin), tau, eps)
+diff --git a/src/nppro/_core/rules.py b/src/nppro/_core/rules.py
+index 2b22e27..7d0a120 100644
+--- a/src/nppro/_core/rules.py
++++ b/src/nppro/_core/rules.py
+@@ -17,7 +17,7 @@ from __future__ import annotations
+ 
+ import numpy as np
+ 
+-from nppro._core import data
++from nppro._core import data, face
+ from nppro._core._jit import TRACE, jit, jit_inline, plain_int
+ from nppro._core.kernels import gemv, machine_eps, rounding_gamma
+ from nppro._core.workspace import (
+@@ -38,6 +38,9 @@ from nppro._core.wset import TO_FREE, TO_LOWER, TO_UPPER, at_bound, margin, set_
+ from nppro._typing import FloatArray
+ 
+ INF = float("inf")
++import os
++X_EXCHANGE = os.environ.get("X_EXCHANGE", "1") == "1"
++X_HARRIS = os.environ.get("X_HARRIS", "0") == "1"
+ 
+ 
+ @jit
+@@ -408,6 +411,7 @@ def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
+     n1 = w.W.shape[0]
+     nk = w.ws.shape[0]
+     alpha_max = INF
++    ignored_arg = -1  # an ignored row that limits the step (by its relaxed bound only)
+     for k in range(nk):
+         s = w.dv[k]
+         if s == 0.0:
+@@ -415,14 +419,15 @@ def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
+         c = w.ws[k]
+         if (c == LOWER and s > 0.0) or (c == UPPER and s < 0.0):
+             set_code(w, k, TO_FREE)  # a dependent row leaves its bound into the feasible side
+-        if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE) or _quiet(
+-            w.vside[k], s, floor
+-        ):
++        dep = w.dep[k - n1] if k >= n1 else DEP_NONE
++        harris = X_HARRIS and w.ws[k] != FREE and ignored(np.int64(dep))
++        if not (_blocks(w.ws[k], dep) or harris) or _quiet(w.vside[k], s, floor):
+             continue
+         relax = tol if k >= n1 else 0.0
+         a = breakpoint_of(w.val[k], w.lo[k], w.hi[k], s, relax)
+         if a < alpha_max:
+             alpha_max = a
++            ignored_arg = k if harris else -1
+     alpha = INF
+     arg = -1
+     if alpha_max == INF:
+@@ -441,6 +446,8 @@ def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
+             best = abs(s)
+             alpha = a
+             arg = k
++    if arg < 0 and ignored_arg >= 0:  # only an ignored row limits: up to its relaxed bound
++        return alpha_max, ignored_arg
+     return alpha, arg
+ 
+ 
+@@ -526,6 +533,8 @@ def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, floo
+             if k == arg and not ignored(np.int64(w.dep[k - n1])):
+                 w.val[k] = hi if c == UPPER or (c == FIXED and s > 0.0) else lo
+                 w.dep[k - n1] = DEP_BLOCKED
++                if X_EXCHANGE and face.exchange(H, w.A, w, k) >= 0:
++                    w.dep[k - n1] = DEP_NONE
+                 count += 1
+             continue
+         if k == arg:  # the blocking constraint: at the bound it moves toward, wherever it is

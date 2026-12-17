@@ -53,3 +53,50 @@ rows, so a row independent only to `√eps` cannot be held. DAQP's answer is an 
 blocking constraint that is dependent on the working set replaces one of the constraints it
 depends on (with the sign that keeps the step feasible), instead of joining as an active
 row without a multiplier. That is the candidate design for the rest of M13 item 1.
+
+## The exchange, first prototype (2026-12-17, `exchange.patch`, not adopted)
+
+`face.exchange` computes the coefficients `c` of a blocking dependent row over the factor
+rows (the least-squares solve of `face.prove`) and releases the factor row `q` of largest
+`|c_q|` whose predicted rate after the exchange, `−s/c_q` (`s` the blocking row's rate),
+moves it into its feasible side; the blocking row then takes `q`'s place in the factor.
+Environment switches in the patch: `X_EXCHANGE` (the exchange in `rules.activate`),
+`X_STRICT` (blocked and proven rows face the normal tolerance `τ_dep` instead of the
+lenient `16·eps·κ` and `eps`), `X_HARRIS` (rows ignored by the ratio test still block at
+their bound relaxed by `tol`).
+
+Clean solves of the family (200 seeds):
+
+| variant | δ = 1e-5 | 1e-7 | 1e-9 |
+|---|---|---|---|
+| `main` (with `DEP_UNRESOLVED`) | 186 | 160 | 190 |
+| exchange, lenient tolerances | 189 | 159 | 190 |
+| strict tolerance alone | 179 | 177 | 195 |
+| exchange and strict | 185 | 177 | 195 |
+| exchange, strict and Harris | 173 | 177 | 195 |
+
+With the lenient tolerances the exchange barely triggers: the blocked row is admitted with
+its tiny pivot instead, the factor becomes ill-conditioned, and the active rows end up to
+1e-2 off their bounds. The strict tolerance is what helps the family; the exchange is what
+keeps the strict tolerance from hurting the test sets (strict alone: QSCFXM1 at 1e-9 from
+3 565 to 20 812 iterations, QE226 3.6× slower, QCAPRI and QFORPLAN `NUMERICAL_ERROR`).
+
+Exchange and strict on the test sets (Maros–Mészáros; MPC and free-for-all unchanged):
+- 1e-9: 48 → 49 solved (+QADLITTL, +QSHARE2B, −QPCBOEI2).
+- faster: QSTAIR −43 %, QSCFXM1 −40 %, QBRANDY −36 % (1e-6 iterations).
+- slower: QGROW7 2.4×, QGROW15 +50 %, QPCBOEI1 +47 %; geometric mean 8.9 → 10.0 ms.
+- QFORPLAN: `SUBOPTIMAL` → `NUMERICAL_ERROR`. A row that no exchange fits stays ignored
+  (`DEP_UNRESOLVED`), and a Phase I step of length 6e5 carries it 0.13 past its bound.
+  Letting such rows block at their relaxed bound (`X_HARRIS`) makes QFORPLAN, QCAPRI and
+  QGROW7 loop to the iteration limit: the row blocks again at every step, and no exchange
+  frees it.
+
+**Reading.** The exchange is the right move when a fitting partner exists, and the strict
+tolerance is what keeps the factor well conditioned. What remains is the row for which no
+partner passes the sign test: neither ignoring it (drift) nor blocking on it (loop) works.
+Two ways on: (a) widen the exchange to the active variables of the dependency
+(`β_v = a_j[v] − Σ c_q A[q, v]` for a fixed `v`, released like a row) and to the
+variable-fixing case of QCAPRI (fixing `v` makes rows dependent: exchange `v` with a row);
+(b) remove the cause, the squared conditioning, with an orthogonal factor of the active
+rows (QR of `D^{1/2}X` instead of the Cholesky of `XᵀDX`), which represents rows
+independent down to `eps·κ` instead of `√eps`.
