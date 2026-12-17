@@ -114,7 +114,7 @@ def _counts(n: int, m: int) -> tuple[int, int, int]:
     """Return the float, int32 and int8 entry counts of a workspace (layout of ``_carve``)."""
     n1, p = sizes(n, m)
     floats = m * n1 + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 10 * n1 + 3 * m + 4 * p + n
-    floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
+    floats += (2 * n1 + 2 * p + ROW_BLOCK) * ROW_BLOCK
     c = min(ROW_BLOCK, p)
     floats += path_floats(n, m)
     return floats, 2 * n1 + 2 * p + m + c, 2 * n1 + 3 * m  # (the path's tails are not carved)
@@ -178,7 +178,9 @@ class Workspace(NamedTuple):
     v: FloatArray  # (p,) scratch
     zb: FloatArray  # (n', ROW_BLOCK) contiguous block Z = R⁻ᵀĀᵀ of rows being inserted
     tb: FloatArray  # (p, ROW_BLOCK) contiguous block T = R_S⁻ᵀXᵀZ
-    sb: FloatArray  # (ROW_BLOCK, ROW_BLOCK) Schur complement of the block
+    sb: FloatArray  # (ROW_BLOCK, ROW_BLOCK) coefficients and pivots of the block's rows
+    rb: FloatArray  # (n', ROW_BLOCK) residuals of the block's columns against X (face._add_rows)
+    cb: FloatArray  # (p, ROW_BLOCK) their coefficients in X, then the correction of T
     # bookkeeping
     perm: NDArray[np.int32]  # factor position -> variable
     pos: NDArray[np.int32]  # variable -> factor position (-1 if not free)
@@ -250,6 +252,7 @@ class Workspace(NamedTuple):
             y=val[n1:], dy=dv[n1:], r=z(m),
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
             zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
+            rb=z(n1, ROW_BLOCK), cb=z(p, ROW_BLOCK),
             perm=perm, pos=pos, rows=rows, rpos=rpos, order=order,
             dep=i8(m), ws=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
             cnt=cnt, prof=prof,
