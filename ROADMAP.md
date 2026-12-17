@@ -1886,6 +1886,16 @@ QUADCMPC1 241 ms (target 100 ms).
      halves `φ` and accepts the floor only when it no longer does (item 2): `SUBOPTIMAL` at the
      rounding floor of its gap (terms of 2e10) after 3 982 iterations. At 1e-9 QCAPRI still
      reaches the iteration limit.
+   - *Insertion pivots, done (2026-12-17, 0.2.0; `docs/decisions/M13-csne-pivots.md`):*
+     QCAPRI's remaining failure was false acceptances: exactly dependent rows (residual
+     1e-46) whose difference pivot `‖z‖² − ‖t‖²` cancelled to 1–5e-12, just above `τ_dep²`.
+     A block whose accepted pivot cancelled is now decided on explicit residuals (corrected
+     seminormal equations); rejections stand. QCAPRI `OPTIMAL` at 1e-6 in 0.69 s;
+     Maros–Mészáros at 1e-9 48 → 50 (QADLITTL, QSHARE1B, QSHARE2B). An orthogonal row factor
+     (`W = [U|V]`, a dyadic QR keeping `Q`) gave the same accuracy but its `V` fills in
+     (33–52 % against 1–4 % for `X`) and it was not adopted; its record is on the branch
+     `feat/orthogonal-row-factor`. Left for item 1: QFORPLAN at 1e-9 (`NUMERICAL_ERROR`),
+     the family's drifting measured-dependent rows and Phase I `κ` stop.
 2. *Accuracy at 1e-9.* On PRIMALC8, QSHARE2B and QPCBOEI1, find whether the rounding floor
    (`rules.residual_floor`) is too pessimistic or the multipliers are inexact; then re-judge
    the other ten.

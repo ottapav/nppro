@@ -32,7 +32,7 @@ It is written for the setting where active-set methods excel: small and medium d
 solved many times with changing data, as in model predictive control (MPC). Each solve
 returns an exact vertex-type solution with its multipliers, or a certified reason why there is none.
 
-**Status:** alpha (0.1.3). Dense data; sparse input is accepted but converted to dense.
+**Status:** alpha (0.2.0). Dense data; sparse input is accepted but converted to dense.
 
 ## Contents
 
