@@ -5,6 +5,19 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
+### Highlights
+- **Rank decisions on nearly dependent rows** no longer trust a pivot that cancelled: a row
+  is admitted to the factor on a sum of squares, from its explicit residual (corrected
+  seminormal equations), with the factor's representation and its sparsity unchanged. QCAPRI,
+  which looped until the iteration limit in 0.1.3, is solved.
+- **Proximal loop** (semidefinite `H`): passes that keep their face jump along the direction
+  of zero curvature; QFORPLAN stops after 45 passes instead of 7 600.
+- Maros–Mészáros (dense subset), as measured by CI: solved at 1e-6 60 → 62 of 62, at 1e-9
+  47 → 50; MPC 64/64 and free-for-all 21/22 and 20/22, unchanged. Total time at 1e-9 −35 %
+  (`docs/decisions/M13-csne-pivots.md`).
+
 ### Breaking
 - `Status.OPTIMAL_INACCURATE` is renamed `Status.SUBOPTIMAL` (value `"suboptimal"`): a KKT point
   whose unscaled residuals still miss the tolerance after refinement. The old name read as a
@@ -24,14 +37,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   minimized too early. QCAPRI at 1e-6: from the iteration limit (26 015 iterations, a loop
   that re-entered the same face) to `SUBOPTIMAL` at its rounding floor in 3 982; PRIMALC8 now
   solved at 1e-9 (duality gap 4e-7 → 1e-10); Maros–Mészáros at 1e-9: 47 → 48 solved.
-
 - A row's insertion pivot no longer trusts a cancelled difference `‖z‖² − ‖t‖²`. When a
   pivot the block accepts falls below 1e-4 of `‖z‖²`, the block is decided on explicit residuals
   `x − Xc` instead, with one correction (corrected seminormal equations), and a pivoted
   Gram–Schmidt within the block, so every pivot is a sum of squares. The representation of
   the factor is unchanged (`X` sparse, the dyadic factor of `XᵀDX`). QCAPRI is now solved
-  at 1e-6 (was `SUBOPTIMAL`); at 1e-9, QADLITTL, QSHARE2B and QSHARE1B are solved and
-  QPCBOEI2 is lost (Maros–Mészáros 48 → 50). The difference formula's false verdicts were
+  at 1e-6 (was `SUBOPTIMAL`); at 1e-9, QADLITTL, QSHARE2B and QSHARE1B are solved
+  (Maros–Mészáros 48 → 50), and QPCBOEI2 stops within the rounding of the measures
+  (below). The difference formula's false verdicts were
   exactly dependent rows accepted with pivots just above `τ_dep²`; rejections stand, so the
   dependent rows re-tested at every transition stay cheap. Total time unchanged at 1e-6,
   -35 % at 1e-9; geometric mean +5 to +9 % on Maros–Mészáros, from changed paths
