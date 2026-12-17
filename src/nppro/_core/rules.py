@@ -142,6 +142,30 @@ def residual_floor(w: Workspace, n1: int, hnorm: float, anorm: float) -> float:
 
 
 @jit
+def residual_floor_free(H: FloatArray, A: FloatArray, w: Workspace, rho: float) -> float:
+    """Componentwise rounding bound of the free residual, ``max_F γ·(|H+ρI||x| + |fk| + |Ā|ᵀ|λ|)``.
+
+    The same rigorous bound as :func:`residual_floor`, taken per free variable instead of
+    with norms: ``max|A|·‖λ‖₁`` charges every component with every multiplier times the
+    largest entry, while ``φ_i`` only sums ``A_qi·λ_q`` over the rows that touch variable
+    ``i``. On sparse rows with large multipliers the norm bound is orders of magnitude
+    above the error it bounds (QSCAGR25: it accepted a free residual that is a genuine
+    slope, 5e-8 in the original scale, as rounding). ``O(nF·(n + K))``.
+    """
+    nh = H.shape[0]
+    out = 0.0
+    for r in range(w.cnt[NF]):
+        i = w.perm[r]
+        s = abs(w.fk[i]) + rho * abs(w.x[i])
+        if i < nh:
+            for k in range(nh):
+                s += abs(H[i, k] * w.x[k])
+        s += data.column_abs_dot(A, i, w.rows, w.lam, w.cnt[K])
+        out = max(out, s)
+    return rounding_gamma(w.W.shape[0] + w.cnt[K] + 1, machine_eps(w.W)) * out
+
+
+@jit
 def objective_scale(w: Workspace, n: int) -> float:
     """Return ``max(|fkᵀx|, |xᵀ(g − fk)|)``: the size of the terms of the duality gap."""
     lin = 0.0
