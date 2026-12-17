@@ -14,8 +14,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   which looped until the iteration limit in 0.1.3, is solved.
 - **Proximal loop** (semidefinite `H`): passes that keep their face jump along the direction
   of zero curvature; QFORPLAN stops after 45 passes instead of 7 600.
-- Maros–Mészáros (dense subset), as measured by CI: solved at 1e-6 60 → 62 of 62, at 1e-9
-  47 → 50; MPC 64/64 and free-for-all 21/22 and 20/22, unchanged. Total time at 1e-9 −35 %
+- Maros–Mészáros (dense subset), as measured by CI: solved at 1e-6 60 → 61 of 62, at 1e-9
+  47 → 50; QFORPLAN at 1e-6 and QPCBOEI2 at 1e-9 stop within the rounding of the measures.
+  MPC 64/64 and free-for-all 21/22 and 20/22, unchanged. Total time at 1e-9 −35 %
   (`docs/decisions/M13-csne-pivots.md`).
 
 ### Breaking
