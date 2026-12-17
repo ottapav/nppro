@@ -102,6 +102,39 @@ Maros–Mészáros comes from different paths, not from the cost of a pivot: QPC
 
 ## Open
 
-* QPCBLEND and QE226: why the corrected verdicts lengthen their paths.
+* QPCBLEND and QE226: see below.
+
+## Why QE226 and QPCBLEND take longer paths (2026-12-17)
+
+Nothing is decided wrongly, and nothing costs more per iteration. These two problems now
+choose a different set of rows from a dependent set to put in the factor, and their paths
+are very sensitive to which set they choose.
+
+* With `CANCEL = 0` (never the residual path) both reproduce `main`'s paths exactly
+  (QE226 819 iterations, QPCBLEND 166). Every difference comes from the residual path.
+* Counting the rows each path accepts, the residual path agrees with the difference formula
+  in every block of QE226 (135 blocks) and QPCBLEND (24 blocks). The *sets* differ in a few
+  blocks: QE226 two (Phase I, iterations 26 and 28, `K ≈ 20`, `κ = 42`), QPCBLEND one (17 of
+  23 candidate rows, iteration 4). In each case the residual path accepts a different but
+  equally valid row from a dependent set, because the pivots compare in a different order at
+  the level of rounding.
+* Keeping the difference formula's numbers in every block whose sets agree does not restore
+  the paths (QE226 1487, QPCBLEND 284). A tie tolerance in the pivoted choice (a pivot must
+  beat the best one by a relative 1e-6 or 1e-3) moves QE226 to 2251 or 1293 iterations. The
+  path length follows the chosen set, in both directions.
+* The longer paths are degeneracy, not row work. QE226: degenerate points 75 → 146, zero
+  steps 609 → 1267, releases 227 → 330, with about 7.5 virtual steps per degenerate point
+  in both runs. QPCBLEND: degenerate points 22 → 33, zero steps 81 → 199.
+* Across Maros–Mészáros at 1e-6, the iteration counts of 26 problems change, in both
+  directions: from QCAPRI 0.46× and QSCTAP1 0.75× to QE226 1.99×, QPCBLEND 2.08× and QSCAGR7
+  2.62×. The total falls by 7 %.
+
+Which subset of a dependent set of tight rows joins the factor decides which rows carry
+multipliers. Only those rows can be released by their sign; the others stay active without
+a multiplier. On degenerate near-LP problems this choice sets the number of degenerate
+points the path visits. This belongs to M13 item 3 (iterations on degenerate near-LP
+problems). It is also the case for the exchange rule from the `near_dependent` family: a
+blocking row that depends on the working set replaces, chosen by sign, a row it depends
+on. Pivot rules alone do not make the path robust.
 * `CANCEL` was set once (1e-4), not tuned.
 * `κ` of the active rows has not been measured on the test sets (the `1/√eps` condition).
