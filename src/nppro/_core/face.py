@@ -674,7 +674,7 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
         kk -= 1
         w.cnt[K] = kk
         w.rpos[row] = -1
-        _reject(w, row)
+        _reject(w, np.int64(row))  # type: ignore[arg-type]
         _count(w)
     return OK
 

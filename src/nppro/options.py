@@ -60,10 +60,9 @@ class Options:
         clock every 16 iterations, so it stops within that many iterations of the limit,
         with status ``TIME_LIMIT``.
     refactor_every : int or None
-        Rebuild the factor from scratch after this many updates. ``None`` (default): only
-        when needed, that is when an update breaks down or a run fails its accuracy checks
-        (the solve then restarts once on a fresh factor). The benchmark data show no gain in
-        reliability from periodic rebuilds, and they cost up to half of a solve.
+        Rebuild the factor from scratch after this many updates. ``None`` (default): every
+        200 updates, besides when an update breaks down or a run fails its accuracy checks
+        (the solve then restarts once on a fresh factor).
     verbose : bool
         Print :meth:`Result.summary` after every solve (one line).
 

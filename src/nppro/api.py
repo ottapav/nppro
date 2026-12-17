@@ -60,6 +60,10 @@ PD_MARGIN = 0.01
 INTERRUPTIBLE_MIN_SIZE = 40
 # re-solves with tighter tolerances when the unscaled residuals miss (Solver._refine)
 REFINE_TRIES = 2
+# Updates of the orthogonal face factor between two rebuilds: the updates accumulate rounding.
+# Measured on the three test sets: never rebuilding loses 5 problems; every 50, 100 or 200
+# updates solve the same ones, and 200 is the fastest of the three.
+REFACTOR_EVERY = 200
 
 # Status code of Solver only (the engine never returns it): an optimal solve whose unscaled
 # residuals still miss the tolerances after the refinement (Solver._refine).
@@ -195,7 +199,7 @@ class Solver:
             tol_rel=o.relative_tolerance(dt),
             gamma_x=float(o.gamma_x),
             gamma_y=float(o.gamma_y),
-            refactor_every=2**62 if o.refactor_every is None else int(o.refactor_every),
+            refactor_every=REFACTOR_EVERY if o.refactor_every is None else int(o.refactor_every),
         )
         self._residuals = (math.inf, math.inf, math.inf)
         self._obj = math.inf
