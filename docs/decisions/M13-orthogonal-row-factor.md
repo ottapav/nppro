@@ -92,4 +92,55 @@ row independent to 3e-9 that joins the factor makes it ill-conditioned for every
 
 **Reading.** The orthogonal factor is more accurate (two more problems at 1e-9, one at 1e-6)
 and about 25 % slower in the geometric mean, up to 2× on problems dominated by the factor.
-It does not by itself remove the cause of the QCAPRI loop. Not merged; owner to decide.
+
+Correction: QCAPRI itself is solved (`OPTIMAL` at 1e-6, the floor at 1e-9). Its loop came from
+cancellation in the Schur pivots and downdate tests, which the orthogonal factor removes; the
+family's failures have a different cause (rows near-dependent at `τ_dep`, above).
+
+## Follow-ups to step 1
+
+**Local repair of `fix_var`.** A downdate that fails no longer forces a rebuild: the first
+row that becomes dependent on the new face is removed (dyadic deletion, rotations of `V`)
+and the downdate retried. Without periodic rebuilds this loses QSTAIR, QBRANDY, QPCSTAIR,
+QCAPRI and QPCBOEI2; with a rebuild every 200 updates (`api.REFACTOR_EVERY`, measured
+against 50 and 100) the three sets match or beat `main`: Maros–Mészáros 61/62 at 1e-6
+(geometric mean 14.3 ms, `main` 14.4), 49/62 at 1e-9 (14.7 ms, `main` 15.2).
+
+**Accuracy-based rebuild rules (tried, not adopted).** Two rules meant to replace the fixed
+interval, measured on the three sets (patch kept outside the repository):
+
+* rebuild when a step moves a factor row off its bound by more than `tol_primal`;
+* rebuild when the Newton direction moves a constraint released at a face minimizer back
+  toward its bound (it cannot, on an exact factor).
+
+Alone, they lose QCAPRI and QPCBOEI1 at 1e-9 and double the iterations of QBANDM. On top of
+the interval, they still add 23 % to the iterations at 1e-6 (QSTAIR 1290 → 5771). A
+rebuild does more than restore accuracy: it forgets the measured dependencies and puts the
+rows back in canonical order, and that is what the interval buys. It stays.
+
+**Where the time goes.** The slowdown is not in small problems: the median ratio per
+problem is 1.00 on free-for-all and MPC. It sits in problems where the factor dominates:
+QUADCMPC1–4 (1.6–1.9×), QSTAIR and QGROW15 (about 1.45×). The cause is fill-in. `X` keeps
+the sparsity of the rows (`U` is almost diagonal on these problems), and `V`, an orthogonal
+basis of the same span, does not:
+
+| problem | `nF` | `K` | nonzeros of `X` (`main`) | nonzeros of `V` |
+|---|---|---|---|---|
+| QUADCMPC3 | 384 | 192 | 1.7 % | 33 % |
+| QUADCMPC1 | 573 | 392 | 0.8 % | 34 % |
+| QSTAIR | 265 | 256 | 4.2 % | 52 % |
+| QGROW15 | 437 | 300 | 3.9 % | 37 % |
+| QSCTAP1 | 204 | 185 | 1.2 % | 35 % |
+
+Every kernel of `main` skips zeros of `X`, so its insertions, solves and row updates cost in
+proportion to the nonzeros. With `V` the cost is the dense `nF·K`, 10–40× more nonzeros. The
+kernels can recover a constant factor: four-way register blocking of the block projection
+gives 1.5× on dense blocks, and skipping zero blocks of `V` matters more than blocking
+(QUADCMPC3 66 → 57 ms, QUADCMPC1 437 → 347 ms). They cannot recover the fill.
+
+The alternative that keeps the sparsity is Q-less: keep `X` and the factor `U_S` of `main`,
+and compute each insertion pivot from an explicit residual `r = x − X c`, refined once
+(corrected seminormal equations, Björck). The pivot becomes a sum of squares, as with `V`,
+at the cost of three sparse passes over `X` per insertion instead of one. Its accuracy
+matches QR while `κ(X)` stays below about `1/√eps`, and it keeps the downdate of `main`. Not
+tried yet.

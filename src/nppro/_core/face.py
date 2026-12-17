@@ -264,11 +264,34 @@ def _block_project(
         for q in range(K0):
             for c in range(b):
                 cc[q, c] = 0.0
-        for r in range(nF):  # c = VᵀD r
-            dr = W[r, r] if hm else 1.0
-            zr = zb[r]
+        # c = VᵀD r, four rows of V at a time (four multiply-adds per load and store of c)
+        r = 0
+        while r + 3 < nF:
+            d0 = W[r, r] if hm else 1.0
+            d1 = W[r + 1, r + 1] if hm else 1.0
+            d2 = W[r + 2, r + 2] if hm else 1.0
+            d3 = W[r + 3, r + 3] if hm else 1.0
+            z0, z1, z2, z3 = zb[r], zb[r + 1], zb[r + 2], zb[r + 3]
+            w0 = W[r, n1 : n1 + K0]
+            w1 = W[r + 1, n1 : n1 + K0]
+            w2 = W[r + 2, n1 : n1 + K0]
+            w3 = W[r + 3, n1 : n1 + K0]
             for q in range(K0):
-                vq = W[r, n1 + q] * dr
+                v0 = w0[q] * d0
+                v1 = w1[q] * d1
+                v2 = w2[q] * d2
+                v3 = w3[q] * d3
+                if v0 == 0.0 and v1 == 0.0 and v2 == 0.0 and v3 == 0.0:
+                    continue  # V is often sparse (rows of disjoint support stay orthogonal)
+                cq = cc[q]
+                for c in range(b):
+                    cq[c] += (v0 * z0[c] + v1 * z1[c] + v2 * z2[c] + v3 * z3[c]) * need[c]
+            r += 4
+        for r1 in range(r, nF):
+            dr = W[r1, r1] if hm else 1.0
+            zr = zb[r1]
+            for q in range(K0):
+                vq = W[r1, n1 + q] * dr
                 if vq != 0.0:
                     cq = cc[q]
                     for c in range(b):
@@ -279,13 +302,23 @@ def _block_project(
                 cc[q, c] *= inv
         for c in range(b):
             res2[c] = 0.0
-        for r in range(nF):  # r −= V c, and its squared D-norm
+        for r in range(nF):  # r −= V c (four columns of V at a time), and its squared D-norm
             dr = W[r, r] if hm else 1.0
             zr = zb[r]
-            for q in range(K0):
-                vq = W[r, n1 + q]
+            wr = W[r, n1 : n1 + K0]
+            q = 0
+            while q + 3 < K0:
+                v0, v1, v2, v3 = wr[q], wr[q + 1], wr[q + 2], wr[q + 3]
+                q += 4
+                if v0 == 0.0 and v1 == 0.0 and v2 == 0.0 and v3 == 0.0:
+                    continue
+                c0, c1, c2, c3 = cc[q - 4], cc[q - 3], cc[q - 2], cc[q - 1]
+                for c in range(b):
+                    zr[c] -= v0 * c0[c] + v1 * c1[c] + v2 * c2[c] + v3 * c3[c]
+            for q1 in range(q, K0):
+                vq = wr[q1]
                 if vq != 0.0:
-                    cq = cc[q]
+                    cq = cc[q1]
                     for c in range(b):
                         zr[c] -= vq * cq[c]
             for c in range(b):
