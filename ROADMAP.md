@@ -1922,6 +1922,15 @@ QUADCMPC1 241 ms (target 100 ms).
      depends on, chosen by sign) instead of active rows without a multiplier.
 3. *Iterations on degenerate near-LP problems*: a virtual projected path, then the drop-row
    repair of `fix_var` again (M8). Judged by iterations and rebuilds against DAQP.
+   - *Sensitivity to the dependent subset (2026-12-17,
+     `docs/decisions/M13-csne-pivots.md`):* which rows of a dependent set of tight rows join
+     the factor, a choice decided at the level of rounding, sets the path length:
+     QE226 819 or 1628 iterations, QPCBLEND 166 or 346, through the number of degenerate
+     points (75 → 146). A tie tolerance in the pivoted choice moves QE226 to 1293 or 2251.
+     Choosing by sign instead (no re-test of dependent rows: they re-enter by blocking, in
+     the virtual perturbation's order) does not remove it: QE226 933 or 2230 with the two
+     pivot formulas, CVXQP1_S and QCAPRI worse. The sensitivity lies in the degenerate
+     path itself; judge item 3 by totals over the sets, not by single problems.
 4. *Proximal passes* (M8 items 2–3), QUADCMPC1 first.
 5. *Start without Phase I* (M8 item 6): 35–70 % of the compiled work on GNAR, DOCSLS and
    LIPMWALK; also used by the tree later (E1 S1b).
