@@ -18,7 +18,7 @@ and column deletion. Only the pivots of inserted rows change:
 
 * A block of rows is first factored as in `main` (difference formula `‖z‖² − ‖t‖²`, pivoted
   `LDLᵀ` of the block's Schur complement).
-* If a pivot it tested is below `CANCEL = 1e-4` of `‖z‖²`, it has cancelled: its relative
+* If a pivot it accepted is below `CANCEL = 1e-4` of `‖z‖²`, it has cancelled: its relative
   error, about `2·eps·κ/CANCEL`, may decide the rank test. The block is then decided on
   residuals instead (`face._block_residual`, `_block_pivot`):
   * `r = x − Xc` with `U_SᵀD_SU_S c = XᵀDx`, solved once more for `r` (Björck's corrected
@@ -65,9 +65,43 @@ geometric mean.
 A first version that always used residuals was much slower: QUADCMPC1 2.6 s instead of
 0.27 s, Maros–Mészáros 19.8 ms in the geometric mean.
 
+## Follow-up: only acceptances need the residuals
+
+The first version sent a block to residuals when any pivot it *tested* had cancelled. A trace of
+every tested pivot, by both formulas, on QCAPRI (5215 pivots) and QBORE3D (2228) shows:
+
+* above 1e-13 of `‖z‖²`, the two formulas agree within 10 % on every pivot;
+* every verdict that differs is a false acceptance by the difference formula: a row whose
+  residual is 1e-34 to 1e-46 of `‖x‖²` (exactly dependent) gets a pivot of 1.0e-12 to
+  5.1e-12, just above `τ_dep² = 1e-12`, and joins the factor (QCAPRI 7 such verdicts,
+  QBORE3D 3);
+* no row the difference formula rejects is independent by its residual.
+
+So only a cancelled pivot that the difference formula *accepts* needs the residuals. A
+rejection stands, as in `main`; a false rejection would be benign, because a dependency
+verdict is checked against the direction (`face.prove`). Most of the cost was the dependent
+rows re-tested at every transition, whose pivots always cancel; with this rule they never
+take the residual path.
+
+| set | tolerance | `main` | residuals on any cancelled pivot | on accepted ones only |
+|---|---|---|---|---|
+| Maros–Mészáros | 1e-6 | 60/62, 15.4 ms, 17.0 s | 61/62, 17.6 ms, 22.0 s | 61/62, 16.8 ms, 17.2 s |
+| Maros–Mészáros | 1e-9 | 48/62, 15.9 ms, 26.4 s | 50/62, 17.7 ms, 22.2 s | 50/62, 16.7 ms, 17.3 s |
+| free-for-all | 1e-6 | 21/22, 3.0 ms | 21/22, 3.4 ms | 21/22, 3.0 ms |
+| free-for-all | 1e-9 | 20/22, 3.1 ms | 20/22, 3.3 ms | 20/22, 3.3 ms |
+| MPC | 1e-6 | 64/64, 0.47 s total | 64/64, 0.61 s | 64/64, 0.47 s |
+| MPC | 1e-9 | 64/64, 0.60 s total | 64/64, 0.76 s | 64/64, 0.62 s |
+
+(Solved, geometric mean, total time. MPC is given by its total, because its geometric mean
+moves with the noise of sub-millisecond runs.)
+
+QUADCMPC1–4 are back to `main`'s times, QCAPRI takes 0.69 s (`main` 1.7 s, `SUBOPTIMAL`).
+Iterations at 1e-6 are 32 132 (`main` 34 736). The remaining 9 % of the geometric mean on
+Maros–Mészáros comes from different paths, not from the cost of a pivot: QPCBLEND
+166 → 346 iterations, QE226 819 → 1628.
+
 ## Open
 
-* The re-test of dependent rows dominates the remaining cost: a cheaper rejection of
-  clearly dependent rows would recover most of it.
+* QPCBLEND and QE226: why the corrected verdicts lengthen their paths.
 * `CANCEL` was set once (1e-4), not tuned.
 * `κ` of the active rows has not been measured on the test sets (the `1/√eps` condition).

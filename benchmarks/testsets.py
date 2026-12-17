@@ -103,7 +103,7 @@ def _child(path: str, kwargs: dict[str, Any], via_qpsolvers: bool, conn: Any) ->
            "found": r.status is nppro.Status.OPTIMAL, "phase1": r.phase1_iterations,
            "restart_iter": r.restart_iterations, "restarts": r.restarts,
            "work": r.iterations + r.phase1_iterations + r.restart_iterations}  # fmt: skip
-    if out["found"]:
+    if out["found"] or r.status is nppro.Status.SUBOPTIMAL:  # a point to measure
         q = _to_nppro(problem)
         k = nppro.kkt_residuals(q, r.x, r.lam_x, r.lam_A)  # qpbenchmark's measures
         out |= {"primal": k.primal, "dual": k.stationarity, "gap": k.gap}

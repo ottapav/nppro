@@ -7,7 +7,8 @@ baseline ``benchmarks/results/baseline.json``: for each set and level, the probl
 * A problem solved in the baseline and certainly not solved now — a measure above the level by
   more than its rounding floor (``testsets.rounding_floors``) — is a **regression**: the exit
   status is 1. A loss within the rounding is reported, not failed: the verdict of the
-  benchmark's measures depends on the platform there.
+  benchmark's measures depends on the platform there. So does nppro's own: a ``SUBOPTIMAL``
+  point whose measures are within their floors of the level is undecidable too.
 * A problem solved now and not in the baseline is reported; ``--update`` adds it to the
   baseline (a ratchet: once solved, a problem must stay solved). Nothing is updated when
   there is a regression.
@@ -56,9 +57,11 @@ def certainly_unsolved(row: dict[str, Any], level: float) -> bool:
     """Unsolved whatever the rounding of the measures (``testsets.rounding_floors``).
 
     A measure that exceeds ``level`` by less than its rounding floor could be below it on
-    another platform: such a problem is not a regression, it is reported as undecidable.
+    another platform: such a problem is not a regression, it is reported as undecidable. That
+    holds for a ``SUBOPTIMAL`` point too (its measures are recorded): nppro's own verdict at
+    the level is as platform-dependent as the benchmark's.
     """
-    if not row.get("found"):
+    if "primal" not in row:  # no point: not found at all, a timeout or a crash
         return True
     return any(
         row[name] - row.get(f"{name}_floor", 0.0) >= level for name in ("primal", "dual", "gap")
