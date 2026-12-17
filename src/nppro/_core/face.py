@@ -39,7 +39,7 @@ from numpy.typing import NDArray
 
 from nppro._core import data
 from nppro._core import kernels as k
-from nppro._core._jit import jit, plain_int
+from nppro._core._jit import FALSE, TRUE, jit, plain_int
 from nppro._core.kernels import IntArray
 from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro._core.workspace import (
@@ -272,7 +272,7 @@ def _block_schur(
 
 
 @jit
-def _block_pivot(
+def _block_ldl(
     RS: FloatArray, sb: FloatArray, znorm2: FloatArray, order: FloatArray, rows: IntArray,
     dep: DepArray, K0: int, b: int, budget: int, pivot: bool, tau: float, eps: float,
 ) -> int:  # fmt: skip
@@ -352,16 +352,252 @@ def _block_pivot(
 
 
 @jit
+def _x_solve(RS: FloatArray, cb: FloatArray, K0: int, b: int) -> None:
+    """``cb ← U_S⁻¹D_S⁻¹cb``: the coefficients in ``X`` of the projections ``s`` in ``cb``."""
+    for q in range(K0):
+        inv = 1.0 / RS[q, q]
+        for c in range(b):
+            cb[q, c] *= inv
+    for q in range(K0 - 1, -1, -1):
+        row = RS[q]
+        cq = cb[q]
+        for q2 in range(q + 1, K0):
+            v = row[q2]
+            if v != 0.0:
+                c2 = cb[q2]
+                for c in range(b):
+                    cq[c] -= v * c2[c]
+
+
+@jit
+def _x_subtract(W: FloatArray, rb: FloatArray, cb: FloatArray, K0: int, b: int, nF: int) -> None:
+    """``rb ← rb − X cb`` (``X`` is sparse when ``Ā`` is: its zeros are skipped)."""
+    n1 = W.shape[0]
+    for r in range(nF):
+        rr = rb[r]
+        wr = W[r]
+        for q in range(K0):
+            x = wr[n1 + q]
+            if x != 0.0:
+                cq = cb[q]
+                for c in range(b):
+                    rr[c] -= x * cq[c]
+
+
+@jit
+def _block_residual(
+    W: FloatArray, RS: FloatArray, zb: FloatArray, tb: FloatArray, rb: FloatArray,
+    cb: FloatArray, znorm2: FloatArray, res2: FloatArray, K0: int, b: int, nF: int, hm: bool,
+) -> None:  # fmt: skip
+    """Residuals ``r = x − Xc`` of the block's columns ``x = D⁻¹y`` against ``X``, in ``rb``.
+
+    The coefficients solve the seminormal equations ``U_SᵀD_SU_S c = XᵀDx``, ``s = U_S⁻ᵀXᵀDx``
+    being ``tb`` (:func:`_block_s`); one correction (Björck's corrected seminormal equations)
+    solves them again for the residual, ``s₂ = U_S⁻ᵀXᵀDr``, adds ``s₂`` to ``tb`` and
+    subtracts ``X c₂`` from ``r``. The pivot of a row is then a sum of squares,
+    ``res2[c] = rᵀDr``, not the difference ``‖z‖² − ‖t‖²`` of two nearly equal numbers;
+    its accuracy is that of a QR factorization while ``eps·κ(R_S)²`` is well below 1.
+    ``znorm2[c] = xᵀDx``, the scale of each rank test. ``X`` is read three times more than by
+    the difference formula, with its zeros skipped.
+    """
+    n1 = W.shape[0]
+    for c in range(b):
+        znorm2[c] = 0.0
+    for r in range(nF):
+        dr = W[r, r] if hm else 1.0
+        zr = zb[r]
+        rr = rb[r]
+        for c in range(b):
+            x = zr[c] / dr
+            rr[c] = x
+            znorm2[c] += dr * x * x
+    if K0 > 0:
+        for q in range(K0):
+            for c in range(b):
+                cb[q, c] = tb[q, c]
+        _x_solve(RS, cb, K0, b)
+        _x_subtract(W, rb, cb, K0, b, nF)
+        for q in range(K0):  # the correction: s₂ = U_S⁻ᵀXᵀDr
+            for c in range(b):
+                cb[q, c] = 0.0
+        for r in range(nF):
+            dr = W[r, r] if hm else 1.0
+            rr = rb[r]
+            wr = W[r]
+            for q in range(K0):
+                x = wr[n1 + q]
+                if x != 0.0:
+                    xd = x * dr
+                    cq = cb[q]
+                    for c in range(b):
+                        cq[c] += xd * rr[c]
+        for q in range(K0):
+            for q2 in range(q + 1, K0):
+                v = RS[q, q2]
+                if v != 0.0:
+                    for c in range(b):
+                        cb[q2, c] -= v * cb[q, c]
+        for q in range(K0):
+            for c in range(b):
+                tb[q, c] += cb[q, c]
+        _x_solve(RS, cb, K0, b)
+        _x_subtract(W, rb, cb, K0, b, nF)
+    for c in range(b):
+        res2[c] = 0.0
+    for r in range(nF):
+        dr = W[r, r] if hm else 1.0
+        rr = rb[r]
+        for c in range(b):
+            res2[c] += dr * rr[c] * rr[c]
+
+
+# a pivot of the difference formula below this part of ``‖z‖²`` has cancelled: its relative
+# error, about ``2·eps·κ(R_S)/CANCEL``, may decide the rank test, and the block is decided on
+# residuals (_block_residual) instead
+CANCEL: float = 1e-4
+
+# a column that keeps less than this part of its squared norm after the projection on a row of
+# its own block is projected once more on every accepted row of the block ("twice is enough")
+REORTH: float = 1e-6
+
+
+@jit
+def _block_project(
+    W: FloatArray, rb: FloatArray, sb: FloatArray, res2: FloatArray, mask: FloatArray,
+    lx: FloatArray, a: int, b: int, nF: int, hm: bool,
+) -> None:  # fmt: skip
+    """Project the columns ``x`` of ``rb`` with ``mask[x] = 1`` on the accepted column ``a``.
+
+    The coefficients go to ``sb[a, x]`` (added); ``res2`` follows the squared ``D``-norms of
+    the projected columns by the change of each row's square, over the rows where column
+    ``a`` is not zero. Two passes over the rows of ``rb``, each vectorized over the block's
+    columns; ``lx`` is scratch.
+    """
+    for x in range(b):
+        lx[x] = 0.0
+    for r in range(nF):
+        dr = W[r, r] if hm else 1.0
+        rr = rb[r]
+        ra = rr[a] * dr
+        if ra != 0.0:
+            for x in range(b):
+                lx[x] += ra * rr[x]
+    inv = 1.0 / sb[a, a]
+    for x in range(b):
+        lx[x] *= inv * mask[x]
+        sb[a, x] += lx[x]
+    for r in range(nF):  # rows where column a is zero do not change (residuals are sparse)
+        rr = rb[r]
+        ra = rr[a]
+        if ra != 0.0:
+            dr = W[r, r] if hm else 1.0
+            for x in range(b):
+                old = rr[x]
+                v = old - lx[x] * ra
+                rr[x] = v
+                res2[x] += dr * (v * v - old * old) * mask[x]
+
+
+@jit
+def _block_pivot(
+    W: FloatArray, RS: FloatArray, rb: FloatArray, sb: FloatArray, znorm2: FloatArray,
+    res2: FloatArray, order: FloatArray, scratch: FloatArray, rows: IntArray, dep: DepArray,
+    K0: int, b: int, budget: int, pivot: bool, tau: float, eps: float, nF: int, hm: bool,
+) -> int:  # fmt: skip
+    """Pivoted Gram–Schmidt of the block's residuals with the rank test of each pivot.
+
+    Each step takes, among the columns left, the one with the largest relative pivot
+    ``res2[c]/‖x_c‖²`` (the first one left if not ``pivot``) and tests it as a single
+    insertion does (per row: a blocked row has the lower evidenced floor, a proven one the
+    floor ``eps``). Which rows of a nearly dependent set join the factor is decided by
+    conditioning, not by their index (as QR with column pivoting). An accepted column
+    ``c`` is projected out of the columns left (``sb[c, x]`` its coefficient in column ``x``,
+    the entry of ``U_S``; ``sb[c, c]`` its pivot, the weight of the new row of ``R_S``) and
+    their pivots are summed again, as squares; a column that lost all but ``REORTH`` of its
+    squared norm is projected once more on every accepted column of the block.
+
+    Writes ``order[c]``: order of acceptance + 1, ``0`` dependent. At most ``budget`` columns
+    are accepted. Returns their number. ``scratch`` holds at least ``3·b`` entries.
+    """
+    mask = scratch[:b]
+    before = scratch[b : 2 * b]
+    lx = scratch[2 * b : 3 * b]
+    t2 = tau * tau
+    dmax = 0.0  # extreme weights of R_S (κ² = dmax/dmin)
+    dmin = 0.0
+    if K0 > 0:
+        dmax = RS[0, 0]
+        dmin = RS[0, 0]
+        for q in range(1, K0):
+            dmax = max(dmax, RS[q, q])
+            dmin = min(dmin, RS[q, q])
+    for c in range(b):
+        order[c] = -1.0  # still a candidate
+        for x in range(b):
+            sb[c, x] = 0.0
+    kk = K0
+    accepted = 0
+    while accepted < budget:
+        best = b  # none yet
+        ratio = 0.0
+        for c in range(b):
+            if order[c] < 0.0 and znorm2[c] > 0.0:
+                rc = res2[c] / znorm2[c]
+                if best == b or (pivot and rc > ratio):
+                    best = c
+                    ratio = rc
+        if best == b:
+            break
+        c = best
+        piv = res2[c]
+        if kk == 0:
+            dep2 = t2
+        elif dep[rows[K0 + c]] == DEP_BLOCKED:  # evidence: it blocked a step
+            dep2 = k.evidenced_tol2(math.sqrt(dmax / dmin), eps)
+        elif dep[rows[K0 + c]] == DEP_PROVEN:  # proof: the direction moves it (prove)
+            dep2 = eps
+        else:
+            dep2 = k.dependent_tol2_from_kappa(math.sqrt(dmax / dmin), tau, eps)
+        if not (piv > dep2 * znorm2[c]):
+            order[c] = 0.0  # dependent; a column with a lower floor may still pass
+            continue
+        if kk == 0:
+            dmax = piv
+            dmin = piv
+        else:
+            dmax = max(dmax, piv)
+            dmin = min(dmin, piv)
+        kk += 1
+        accepted += 1
+        order[c] = float(accepted)
+        sb[c, c] = piv
+        for x in range(b):
+            mask[x] = 1.0 if order[x] < 0.0 else 0.0
+            before[x] = res2[x]
+        _block_project(W, rb, sb, res2, mask, lx, c, b, nF, hm)
+        again = False  # columns that lost all but REORTH of their squared norm: once more
+        for x in range(b):
+            mask[x] = 1.0 if order[x] < 0.0 and res2[x] < REORTH * before[x] else 0.0
+            again = again or mask[x] != 0.0
+        if again:
+            for a in range(b):
+                if order[a] >= 1.0:
+                    _block_project(W, rb, sb, res2, mask, lx, a, b, nF, hm)
+    return accepted
+
+
+@jit
 def _block_write(
     W: FloatArray, RS: FloatArray, zb: FloatArray, tb: FloatArray, sb: FloatArray,
     order: FloatArray, cand: FloatArray, rows: IntArray, rpos: IntArray,
-    dep: DepArray, K0: int, b: int, accepted: int, nF: int, hm: bool,
+    dep: DepArray, K0: int, b: int, accepted: int, nF: int, hm: bool, sym: bool,
 ) -> None:  # fmt: skip
     """Write the accepted columns into the factor at ``K0, K0+1, …``, in the order of acceptance.
 
     Column ``K0 + a`` of ``X`` is ``D⁻¹y`` (``y`` in the identity metric), of ``U_S``
-    ``D_S⁻¹s`` and the eliminated block row, its weight the pivot. ``cand`` holds the
-    candidate rows (``rows[K0:]`` is overwritten here).
+    ``D_S⁻¹s`` (``s`` corrected) and the coefficients of the block's columns accepted
+    before it (``sb[x, c]``; ``sb[min(x, c), max(x, c)]`` if ``sym``: :func:`_block_ldl`), its
+    weight the pivot. ``cand`` holds the candidate rows (``rows[K0:]`` is overwritten here).
     """
     n1 = W.shape[0]
     for a in range(accepted):
@@ -377,7 +613,7 @@ def _block_write(
         for x in range(b):
             o = order[x]
             if o >= 1.0 and o < float(a + 1):
-                RS[K0 + int(o) - 1, K0 + a] = sb[min(x, c), max(x, c)]
+                RS[K0 + int(o) - 1, K0 + a] = sb[min(x, c), max(x, c)] if sym else sb[x, c]
         RS[K0 + a, K0 + a] = sb[c, c]
         rows[K0 + a] = row
         rpos[row] = K0 + a
@@ -444,17 +680,28 @@ def _add_rows(
         nb = int(b)  # (a counter from 0: a literal type would compile a second copy)
         _block_y(A, w.W, w.zb, w.perm, w.rows, K0, nb, nF, hm)
         _block_s(w.W, w.RS, w.zb, w.tb, K0, nb, nF)
+        # the difference formula first; its pivots are accurate unless they cancel
         _block_schur(w.W, w.RS, w.zb, w.tb, w.sb, w.u, K0, nb, nF, hm)
-        accepted = _block_pivot(
+        accepted = _block_ldl(
             w.RS, w.sb, w.u, w.v, w.rows, w.dep, K0, nb, int(budget - joined), kind != ROWS_KEPT,
             tau, eps,
         )  # fmt: skip
+        sym = TRUE
+        for c in range(b):
+            if w.v[c] >= 0.0 and w.sb[c, c] < CANCEL * w.u[c]:
+                sym = FALSE  # a tested pivot lost digits: decide the block on residuals
+        if not sym:
+            _block_residual(w.W, w.RS, w.zb, w.tb, w.rb, w.cb, w.u, w.t, K0, nb, nF, hm)
+            accepted = _block_pivot(
+                w.W, w.RS, w.rb, w.sb, w.u, w.t, w.v, w.cb.reshape(-1), w.rows, w.dep, K0, nb,
+                int(budget - joined), kind != ROWS_KEPT, tau, eps, nF, hm,
+            )  # fmt: skip
         joined += accepted
         for c in range(b):  # the candidates (rows[K0:] is overwritten by the write)
             w.tmp[c] = float(w.rows[K0 + c])
         _block_write(
             w.W, w.RS, w.zb, w.tb, w.sb, w.v, w.tmp, w.rows, w.rpos, w.dep, K0, nb, int(accepted),
-            nF, hm,
+            nF, hm, sym,
         )  # fmt: skip
         for c in range(b):
             if w.v[c] < 1.0:
