@@ -348,7 +348,7 @@ def directions(w: Workspace, noise: float) -> None:
 
 
 @jit
-def ignored(dep: int) -> bool:
+def ignored(dep: int | np.integer) -> bool:
     """Whether an active row's motion is the error of the direction: it never blocks.
 
     ``DEP_MEASURED`` (blocked, then measured dependent) and ``DEP_UNRESOLVED`` (proven to
@@ -523,7 +523,7 @@ def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, floo
         hi = w.hi[k]
         c = w.ws[k]
         if c != FREE:  # dependent active row: only as the blocking constraint
-            if k == arg and not ignored(plain_int(w.dep[k - n1])):
+            if k == arg and not ignored(np.int64(w.dep[k - n1])):
                 w.val[k] = hi if c == UPPER or (c == FIXED and s > 0.0) else lo
                 w.dep[k - n1] = DEP_BLOCKED
                 count += 1
@@ -586,7 +586,7 @@ def enter_virtual(w: Workspace, tol: float) -> int:
             side = -1.0 if b == LOWER else (1.0 if b == UPPER else 0.0)
         elif (
             k >= n1 and w.rpos[k - n1] < 0 and c in (LOWER, UPPER)
-            and not ignored(plain_int(w.dep[k - n1]))
+            and not ignored(np.int64(w.dep[k - n1]))
         ):  # fmt: skip
             side = -1.0 if c == LOWER else 1.0
             set_code(w, k, TO_FREE)
@@ -626,7 +626,7 @@ def join_virtual(w: Workspace, tol: float) -> None:
             side = -1.0 if b == LOWER else (1.0 if b == UPPER else 0.0)
         elif (
             k >= n1 and w.rpos[k - n1] < 0 and c in (LOWER, UPPER)
-            and not ignored(plain_int(w.dep[k - n1]))
+            and not ignored(np.int64(w.dep[k - n1]))
         ):  # fmt: skip
             side = -1.0 if c == LOWER else 1.0
             set_code(w, k, TO_FREE)
