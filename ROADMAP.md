@@ -1901,6 +1901,15 @@ QUADCMPC1 241 ms (target 100 ms).
      to the iteration limit and a numerical error; for the stopping test of the proximal loop
      it only adds passes (QISRAEL 5 → 12). QCAPRI's path is sensitive to these details, so its
      fix by the φ rule is not yet robust: item 1 stays open for it.
+   - *Small reproductions (2026-12-17, `experiments/near_dependent`):* a family of small
+     semidefinite near-LPs with tight rows `c₁A_i + c₂A_k + β·e_v + δ·noise`. Exact dependence
+     is handled (200/200); near `τ_dep` most fail (δ = 1e-7: 104/200), while DAQP solves all.
+     First mechanism fixed: a proven row the factor still rejects (`DEP_UNRESOLVED`) stalled
+     the run until the cycle detector (δ = 1e-7: 160/200; test sets unchanged). Left: rows
+     measured dependent that drift past their bounds, and Phase I ending at `κ ≈ 1e-7`. Both
+     come from the squared conditioning of the Schur complement; the candidate design is
+     DAQP's exchange (a blocking constraint dependent on the working set replaces one it
+     depends on, chosen by sign) instead of active rows without a multiplier.
 3. *Iterations on degenerate near-LP problems*: a virtual projected path, then the drop-row
    repair of `fix_var` again (M8). Judged by iterations and rebuilds against DAQP.
 4. *Proximal passes* (M8 items 2–3), QUADCMPC1 first.
