@@ -44,6 +44,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   `test_near_dependent.py`): at `δ = 1e-7`, 104 → 160 of 200 solved cleanly. No problem of
   the three test sets changes.
 
+### Changed (benchmarks)
+- The regression gate (`benchmarks/report.py`) judges a `SUBOPTIMAL` point by the benchmark's
+  measures and their rounding floors, as it judges an `OPTIMAL` one: within the floors of the
+  level, the loss is reported as undecidable, not failed (`benchmarks/testsets.py` now records
+  the measures of a `SUBOPTIMAL` point). QPCBOEI2 at 1e-9 stops at a duality gap of 3.7e-9 on
+  an objective of 8.2e6, two units in the last place; whether nppro calls that `OPTIMAL`
+  depends on the platform and the order of operations.
+
 ### Changed (documentation)
 - The *Package layout* section of the README is generated from the first lines of the module
   docstrings (`tools/readme_layout.py --update`) and lists every module and package; it had
