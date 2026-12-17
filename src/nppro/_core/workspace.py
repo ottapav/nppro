@@ -53,6 +53,9 @@ DEP_MEASURED: int = (
     3  # blocked, then measured dependent: ignored by the ratio test until the face grows
 )
 DEP_PROVEN: int = 4  # measured dependent, but the direction moves it: independent (face.prove)
+DEP_UNRESOLVED: int = (
+    5  # proven, but its pivot is below eps: the factor cannot hold it; ignored as DEP_MEASURED
+)
 
 # Indices into the integer counter array ``cnt``.
 NF: int = 0  # number of free variables (rows/columns of R)

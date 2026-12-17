@@ -25,6 +25,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   that re-entered the same face) to `SUBOPTIMAL` at its rounding floor in 3 982; PRIMALC8 now
   solved at 1e-9 (duality gap 4e-7 → 1e-10); Maros–Mészáros at 1e-9: 47 → 48 solved.
 
+- An active row that `face.prove` shows to move with the direction but whose Schur pivot is
+  still below `eps` times its size becomes `DEP_UNRESOLVED` and is not proven again until the
+  face grows. Before, it was proven and rejected at every iteration, with no change of the
+  iterate, until the cycle detector ended the run. Found on a new family of small problems
+  with nearly dependent tight rows (`experiments/near_dependent`, test
+  `test_near_dependent.py`): at `δ = 1e-7`, 104 → 160 of 200 solved cleanly. No problem of
+  the three test sets changes.
+
 ### Changed (documentation)
 - The *Package layout* section of the README is generated from the first lines of the module
   docstrings (`tools/readme_layout.py --update`) and lists every module and package; it had

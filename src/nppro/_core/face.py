@@ -48,6 +48,7 @@ from nppro._core.workspace import (
     DEP_MEASURED,
     DEP_NONE,
     DEP_PROVEN,
+    DEP_UNRESOLVED,
     FIXED,
     FREE,
     LOWER,
@@ -91,16 +92,29 @@ def wants_factor(code: int, dep: int) -> bool:
 
 @jit
 def _reject(w: Workspace, j: int) -> None:
-    """Record that active row ``j`` was found dependent on this face."""
+    """Record that active row ``j`` was found dependent on this face.
+
+    A proven row (:func:`prove`) that is still rejected has its pivot below ``eps`` times its
+    size, where the Schur complement cannot tell it from 0: it becomes ``DEP_UNRESOLVED``,
+    which :func:`prove` does not try again. As ``DEP_MEASURED`` it would be proven and
+    rejected at every iteration, with no change of the iterate, until the cycle detector
+    stopped the run.
+    """
     d = w.dep[j]
-    w.dep[j] = DEP_MEASURED if d in (DEP_BLOCKED, DEP_PROVEN) else max(d, DEP_FLOOR)
+    if d == DEP_PROVEN:
+        w.dep[j] = DEP_UNRESOLVED
+    else:
+        w.dep[j] = DEP_MEASURED if d == DEP_BLOCKED else max(d, DEP_FLOOR)
 
 
 @jit
 def forget_measured(w: Workspace) -> None:
-    """Forget the measured dependencies: the face grew, those rows may be independent now."""
+    """Forget the measured dependencies: the face grew, those rows may be independent now.
+
+    Both ``DEP_MEASURED`` and ``DEP_UNRESOLVED`` go back to ``DEP_FLOOR``.
+    """
     for j in range(w.dep.shape[0]):
-        if w.dep[j] == DEP_MEASURED:
+        if w.dep[j] in (DEP_MEASURED, DEP_UNRESOLVED):
             w.dep[j] = DEP_FLOOR
 
 
