@@ -26,13 +26,15 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   solved at 1e-9 (duality gap 4e-7 → 1e-10); Maros–Mészáros at 1e-9: 47 → 48 solved.
 
 - A row's insertion pivot no longer trusts a cancelled difference `‖z‖² − ‖t‖²`. When a
-  pivot of a block falls below 1e-4 of `‖z‖²`, the block is decided on explicit residuals
+  pivot the block accepts falls below 1e-4 of `‖z‖²`, the block is decided on explicit residuals
   `x − Xc` instead, with one correction (corrected seminormal equations), and a pivoted
   Gram–Schmidt within the block, so every pivot is a sum of squares. The representation of
   the factor is unchanged (`X` sparse, the dyadic factor of `XᵀDX`). QCAPRI is now solved
   at 1e-6 (was `SUBOPTIMAL`); at 1e-9, QADLITTL, QSHARE2B and QSHARE1B are solved and
-  QPCBOEI2 is lost (Maros–Mészáros 48 → 50). Geometric mean about 15 % slower on
-  Maros–Mészáros, where dependent rows are re-tested on residuals
+  QPCBOEI2 is lost (Maros–Mészáros 48 → 50). The difference formula's false verdicts were
+  exactly dependent rows accepted with pivots just above `τ_dep²`; rejections stand, so the
+  dependent rows re-tested at every transition stay cheap. Total time unchanged at 1e-6,
+  -35 % at 1e-9; geometric mean +5 to +9 % on Maros–Mészáros, from changed paths
   (`docs/decisions/M13-csne-pivots.md`).
 - An active row that `face.prove` shows to move with the direction but whose Schur pivot is
   still below `eps` times its size becomes `DEP_UNRESOLVED` and is not proven again until the
