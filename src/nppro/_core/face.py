@@ -452,8 +452,11 @@ def _block_residual(
 
 
 # a pivot of the difference formula below this part of ``‖z‖²`` has cancelled: its relative
-# error, about ``2·eps·κ(R_S)/CANCEL``, may decide the rank test, and the block is decided on
-# residuals (_block_residual) instead
+# error, about ``2·eps·κ(R_S)/CANCEL``, may decide the rank test. A row it accepts on such a
+# pivot may be dependent (QCAPRI: rows with residual 1e-46 had pivots 5e-12 > τ²), so the
+# block is decided on residuals (_block_residual) instead. A row it rejects stays rejected:
+# a dependency verdict is checked against the direction (prove), and the dependent rows
+# re-tested at every transition would otherwise all take the residual path.
 CANCEL: float = 1e-4
 
 # a column that keeps less than this part of its squared norm after the projection on a row of
@@ -688,8 +691,8 @@ def _add_rows(
         )  # fmt: skip
         sym = TRUE
         for c in range(b):
-            if w.v[c] >= 0.0 and w.sb[c, c] < CANCEL * w.u[c]:
-                sym = FALSE  # a tested pivot lost digits: decide the block on residuals
+            if w.v[c] >= 1.0 and w.sb[c, c] < CANCEL * w.u[c]:
+                sym = FALSE  # an accepted pivot lost digits: decide the block on residuals
         if not sym:
             _block_residual(w.W, w.RS, w.zb, w.tb, w.rb, w.cb, w.u, w.t, K0, nb, nF, hm)
             accepted = _block_pivot(
