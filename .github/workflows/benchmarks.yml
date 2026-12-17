@@ -84,7 +84,8 @@ jobs:
         run: uv run python benchmarks/report.py results --summary "$GITHUB_STEP_SUMMARY"
 
   compare:
-    if: github.ref == 'refs/heads/main'
+    # on main, and on any branch by hand (to try it; only main records)
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
