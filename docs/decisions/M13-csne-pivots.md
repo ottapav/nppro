@@ -136,5 +136,24 @@ points the path visits. This belongs to M13 item 3 (iterations on degenerate nea
 problems). It is also the case for the exchange rule from the `near_dependent` family: a
 blocking row that depends on the working set replaces, chosen by sign, a row it depends
 on. Pivot rules alone do not make the path robust.
+
+**A sign rule instead of the pivot rule does not either (tested).** The re-test of dependent
+rows (`face._retest_dependent`) is the one place where a pivot size, not a sign, chooses
+which tight rows enter the factor. Switched off, a dependent active row leaves when the
+direction moves it into its feasible side and re-enters only by blocking the ratio test,
+in the order of the virtual perturbation: by sign, as an exchange would choose.
+
+| problem | re-test on | re-test off | re-test off, `CANCEL = 0` |
+|---|---|---|---|
+| QE226 | 1628 | 933 | 2230 |
+| QPCBLEND | 346 | 397 | 465 |
+| QSCAGR7 | 194 + 171 | 142 + 272 | 145 + 269 |
+| CVXQP1_S | 19 + 49 | 45 + 87 | |
+| QCAPRI | 903 + 643 | 1079 + 814 | `NUMERICAL_ERROR` |
+
+(Iterations, Phase II + Phase I where both.) With the re-test off, the path still swings with
+the pivot formula (QE226 933 or 2230), so the sensitivity does not come from the re-test's
+choice: the ratio test's choices at degenerate points carry it too. The re-test stays; an
+exchange is not a cure for this sensitivity.
 * `CANCEL` was set once (1e-4), not tuned.
 * `κ` of the active rows has not been measured on the test sets (the `1/√eps` condition).
