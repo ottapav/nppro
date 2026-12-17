@@ -1,7 +1,7 @@
 # Prototype: insertion pivots from corrected seminormal equations (M13 item 1)
 
 Branch `feat/csne-pivots`, from `main`. It is the alternative to the orthogonal factor
-(`feat/orthogonal-row-factor`, `docs/decisions/M13-orthogonal-row-factor.md` there) that keeps
+(branch `feat/orthogonal-row-factor`, with its decision record) that keeps
 `main`'s representation.
 
 ## Why
