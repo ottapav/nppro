@@ -579,7 +579,7 @@ def remove_rows(w: Workspace) -> int:
     removed = 0
     kk = kk0
     rec = w.zb.reshape(-1)  # the rotations for V, applied in batches (one pass over V each)
-    end = 0
+    end: int = np.int64(0)  # type: ignore[assignment]  # not a literal: one signature
     for q in range(kk0 - 1, -1, -1):  # decreasing: the positions below q do not move
         j = w.rows[q]
         if row_active(w.ws[c0 + j]):
