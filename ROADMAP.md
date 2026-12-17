@@ -1911,6 +1911,19 @@ QUADCMPC1 241 ms (target 100 ms).
      to the iteration limit and a numerical error; for the stopping test of the proximal loop
      it only adds passes (QISRAEL 5 → 12). QCAPRI's path is sensitive to these details, so its
      fix by the φ rule is not yet robust: item 1 stays open for it.
+   - *The rest of Maros–Mészáros at 1e-9 (2026-12-17, after 0.2.0):* of the 12 problems that
+     qpbenchmark counts unsolved, 10 meet every measure within its rounding floor. Their
+     residual is the duality gap (2e-9 to 6e-8), which both nppro's and qpbenchmark's formulas
+     evaluate with an error near `eps·Σ|terms|` (terms of 1e6 to 1e8), so the two disagree
+     (QGROW7: 1.5e-8 against 0; QSCAGR7: 0 against 7.5e-9). Evaluating the gap in
+     complementarity form (`xᵀr + Σ λ·(bound − value)`, no cancellation) gives 4e-9 on QGROW7:
+     the true gap is primal rounding (2e-10) times the multipliers, not measurement noise. Not
+     resolvable at 1e-9 absolute; not pursued.
+     QSCAGR25 was different: stationarity 1.2e-7 against a floor of 6.9e-8. The engine's
+     rounding bound for `φ` (`γ·max|A|·‖λ‖₁`) was 1e3 times too large on its sparse rows with
+     multipliers up to 1.5e5, and accepted a genuine slope as rounding. A componentwise bound
+     (`rules.residual_floor_free`) fixes it: 2.2e-11, `OPTIMAL`. QFORPLAN (`NUMERICAL_ERROR`,
+     stationarity 3.7e5) is the one real failure left at 1e-9.
    - *Small reproductions (2026-12-17, `experiments/near_dependent`):* a family of small
      semidefinite near-LPs with tight rows `c₁A_i + c₂A_k + β·e_v + δ·noise`. Exact dependence
      is handled (200/200); near `τ_dep` most fail (δ = 1e-7: 104/200), while DAQP solves all.
