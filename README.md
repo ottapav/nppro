@@ -244,11 +244,11 @@ written by CI:
 <!-- benchmarks:start -->
 | Test set | Problems | Solved at 1e-6 | Solved at 1e-9 | Unsolved at 1e-6 |
 |---|---|---|---|---|
-| Maros–Mészáros (dense subset) | 62 | 62 | 50 | – |
+| Maros–Mészáros (dense subset) | 62 | 61 | 50 | QFORPLAN |
 | MPC | 64 | 64 | 64 | – |
 | Free-for-all (dense) | 22 | 21 | 20 | ICULS1 |
 
-Measured on 2026-12-17 at `a881831` (nppro 0.1.3): each set is solved twice, with
+Measured on 2026-12-17 at `43a69da` (nppro 0.1.3): each set is solved twice, with
 `tol_primal = tol_dual` equal to the level and `tol_rel = 0`, and judged by the
 benchmark's absolute primal, dual and gap measures. A problem solved once must
 stay solved: CI fails on a regression (`benchmarks/report.py`).
