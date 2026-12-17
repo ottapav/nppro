@@ -229,7 +229,7 @@ def test_dependent_row_is_flagged_and_leaves_factor_unchanged() -> None:
     assert h.dependent(2)
 
 
-def test_fix_var_breakdown_when_rows_become_dependent() -> None:
+def test_fix_var_drops_a_row_that_becomes_dependent() -> None:
     # two rows that coincide on the free set once variable 2 is fixed
     n = 3
     H = np.eye(n)
@@ -238,9 +238,11 @@ def test_fix_var_breakdown_when_rows_become_dependent() -> None:
     assert h.reset() == face.OK
     assert h.add(0) == face.OK
     assert h.add(1) == face.OK
-    assert h.fix(2) == face.BREAKDOWN
-    assert h.reset() == face.OK
-    assert int(h.w.cnt[K]) == 1  # the second row is now dependent
+    assert h.fix(2) == face.OK  # the second row becomes dependent without a rebuild
+    assert int(h.w.cnt[K]) == 1
+    assert h.dependent(1)
+    assert h.reset() == face.OK  # a rebuild chooses the same row
+    assert int(h.w.cnt[K]) == 1
     assert h.dependent(1)
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core.face import BREAKDOWN, DEPENDENT, INVALID, OK
+from nppro._core.face import DEPENDENT, INVALID, OK
 from nppro._typing import FloatArray
 
 
@@ -116,7 +116,14 @@ class ReferenceFace:
             alpha2 = float(np.exp(ld_new - ld_old)) if sign > 0 else 0.0
             self._note(alpha2)
             if not alpha2 > self.tau**2:
-                code = BREAKDOWN
+                # the factor keeps the rows that stay independent, in its order (face.fix_var)
+                self.free = new_free
+                kept: list[int] = []
+                for j in self.rows:
+                    if self._independent(kept, j):
+                        kept.append(j)
+                self.rows = kept
+                return code
         self.free = new_free
         return code
 

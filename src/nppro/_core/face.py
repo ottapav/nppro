@@ -613,8 +613,12 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
     :func:`kernels.dyadic_delete`); the row ``t`` of ``V`` left over with its weight ``g``
     leaves the Gram matrix of ``V``, ``D_S − g ttᵀ = MᵀD̄M``, and ``V M⁻¹``, ``M U_S`` restore
     ``VᵀDV = D_S`` (:func:`kernels.rank_one_downdate_coef`, :func:`kernels.rank_one_apply`).
-    Returns ``OK``, ``BREAKDOWN`` (the remaining active rows became dependent: the caller
-    must :func:`reset`) or ``INVALID``.
+    If the active rows lose their rank on the smaller face (``1 − g tᵀD_S⁻¹t`` below the
+    rank test), the first factor row at which the prefix sums of that quantity do becomes
+    dependent: its column is deleted (:func:`kernels.dyadic_delete_cols`, the row left over
+    rotated with ``V``) and the downdate is tried again. These are the rows a rebuild in the
+    factor order would reject, found without one (ROADMAP M8: rebuilds after ``fix_var``
+    were most of the time of QGROW15). Returns ``OK`` or ``INVALID``.
     """
     hm = H.shape[0] > 0
     W = w.W
@@ -625,10 +629,8 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
     if p < 0:
         return INVALID
     t = w.t
-    if hm:
+    if hm:  # the carry row nF - 1 is the row of V left over
         g = k.dyadic_delete(W, p, nF, W, c0, c0 + kk)
-        for q in range(kk):
-            t[q] = W[nF - 1, c0 + q]
     else:
         g = 1.0
         for q in range(kk):
@@ -636,6 +638,8 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
         for r in range(p, nF - 1):
             for q in range(kk):
                 W[r, c0 + q] = W[r + 1, c0 + q]
+        for q in range(kk):
+            W[nF - 1, c0 + q] = t[q]
     for r in range(p, nF - 1):
         pv = w.perm[r + 1]
         w.perm[r] = pv
@@ -643,11 +647,35 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
     w.pos[i] = -1
     w.cnt[NF] = nF - 1
     _count(w)
-    if kk > 0:
-        tau2 = k.dependent_tol2(w.RS, kk, tau, k.machine_eps(W))
-        if k.rank_one_downdate_coef(w.RS, kk, t, g, w.u, w.v, tau2) != 0:
-            return BREAKDOWN
-        k.rank_one_apply(w.RS, kk, t, w.u, w.v, W, nF - 1, c0, w.zb.reshape(-1)[:kk])
+    eps = k.machine_eps(W)
+    rec = w.zb.reshape(-1)
+    while kk > 0:
+        for q in range(kk):
+            t[q] = W[nF - 1, c0 + q]
+        tau2 = k.dependent_tol2(w.RS, kk, tau, eps)
+        if k.rank_one_downdate_coef(w.RS, kk, t, g, w.u, w.v, tau2) == 0:
+            k.rank_one_apply(w.RS, kk, t, w.u, w.v, W, nF - 1, c0, rec[:kk])
+            break
+        # the rows lose their rank: the first factor row whose prefix does (the rows before it
+        # stay independent) becomes dependent, as a rebuild in the factor order would decide
+        j = kk - 1
+        acc = 0.0
+        for q in range(kk):
+            acc += t[q] * t[q] / w.RS[q, q]
+            if not (1.0 - g * acc > tau2):
+                j = q
+                break
+        end = k.dyadic_delete_cols(w.RS, j, kk, rec, np.int64(0))  # type: ignore[arg-type]
+        k.apply_col_rotations(W, nF, c0, rec, end)  # with the row left over
+        row = w.rows[j]
+        for q in range(j, kk - 1):
+            w.rows[q] = w.rows[q + 1]
+            w.rpos[w.rows[q]] = q
+        kk -= 1
+        w.cnt[K] = kk
+        w.rpos[row] = -1
+        _reject(w, row)
+        _count(w)
     return OK
 
 
