@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- `benchmarks/compare.py`: the Maros–Mészáros problems at 1e-9 with nppro, OSQP, DAQP and
+  quadprog on one machine, each judged by the benchmark's measures. On every merge to `main`
+  the Benchmarks workflow runs it and redraws its performance profile and the time plot in the
+  README (`benchmarks/plot.py`).
+
 ### Fixed
 - A free residual above the threshold is accepted as rounding only below a componentwise
   bound of its rounding error, `max_F γ·(|H+ρI||x| + |fk| + |Ā|ᵀ|λ|)_i`
