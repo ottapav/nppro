@@ -15,17 +15,42 @@ loop stops when it is small. If the original problem is unbounded, the passes
 drift along a recession ray, and the proximal step ``x − x_k`` becomes one;
 every pass tests it with :func:`certificate.ray_ok`.
 
+Extrapolation. If a pass moved by ``d = x − x_k`` with ``H d = 0`` (a direction of zero
+curvature, the LP part of the problem), the optimality conditions of the pass,
+``H x + f + ρ d + Nλ = 0``, hold at ``x + t·d`` for every ``t ≥ 0`` with the same ``λ``
+and the weight ``ρ/(1 + t)``. So the next passes would repeat the step ``d`` until a
+constraint blocks it, one pass each. The loop instead moves the centre at once to
+``x + (t_max − 1)·d`` (``t_max`` the step to the first blocking constraint), which is one
+proximal step with a smaller weight (convergent for weights bounded above), and leaves the
+last step, with its activation, to the next pass. This needs a pass that kept its face (no
+factor update: ``d`` lies in it) and a constraint that blocks ``d`` (otherwise ``d`` is a ray
+candidate for :func:`certificate.ray_ok`), and goes no farther than the passes left in the
+budget could. The computed ``d`` carries the rounding of the passes, so ``H d`` is zero only
+up to it: the move also stops at the minimum of the objective along ``d``, which keeps it a
+descent step and also shortens passes along weakly curved directions (QFORPLAN: 7 600
+passes to 45).
+
 With ``ρ = 0`` (a positive definite ``H``, or an LP) the first pass is the
 whole solve: there is a single code path for every QP.
 """
 
 from __future__ import annotations
 
-from nppro._core import certificate, engine, kernels, rules
-from nppro._core._jit import FALSE, TRUE, jit
+from nppro._core import certificate, data, engine, kernels, rules
+from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
-from nppro._core.workspace import ITER, OUTER_ITER, Params, Workspace
+from nppro._core.workspace import (
+    FREE,
+    ITER,
+    OUTER_ITER,
+    REFACTS,
+    UPDATES,
+    Params,
+    Workspace,
+)
 from nppro._typing import FloatArray
+
+INF = float("inf")
 
 
 @jit
@@ -50,7 +75,7 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
     passes = 0
     hnorm = rules.matrix_row_norm(H, 0.0)
     eps = kernels.machine_eps(w.W)
-    fresh = True
+    fresh = TRUE
     while iters < max_iter:
         status = engine.iterate(H, w, rho, p, max_iter - iters, fresh, FALSE)
         passes += 1
@@ -77,6 +102,9 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
         thresh = engine.dual_threshold(p, max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n)))
         thresh_gap = engine.dual_threshold(p, rules.objective_scale(w, n))
         timer_stop(w, P_OUTER, t0)
+        if TRACE:
+            print("  prox: pass", passes, "iterations", w.cnt[ITER], "rho*step", rho * step,
+                  "of", max(thresh, floor), "rho*gap", rho * abs(gap))  # fmt: skip
         if rho * step <= max(thresh, floor) and rho * abs(gap) <= thresh_gap + floor_gap:
             break
         for i in range(n):
@@ -88,6 +116,32 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
             certificate.set_ray(w, w.tmp)
             status = engine.UNBOUNDED
             break
+        # the passes would repeat the step along a direction of zero curvature until it is
+        # blocked (module docstring): move there at once, one step short, and not beyond the
+        # minimum of the objective along it (cᵀHc is zero only up to rounding)
+        block = 0.0  # a pass that changed its face does not repeat
+        curvature = 0.0
+        if w.cnt[UPDATES] == 0 and w.cnt[REFACTS] == 0:
+            block, curvature = blocking_step(H, w, w.tmp, eps)
+        slope = 0.0  # (H x + f)ᵀc; w.g holds H x + f + ρ(x − x_k) = H x + f + ρ·step·c
+        for i in range(n):
+            slope += (w.g[i] - rho * step * w.tmp[i]) * w.tmp[i]
+        reach = 0.0
+        if slope < 0.0:
+            reach = block if curvature <= 0.0 else min(block, -slope / curvature)
+        # never farther than the passes left in the budget could go, one step each
+        jump = min(reach, (max_iter - iters) * step) - step
+        if jump > step and block < INF:  # unblocked: a ray, which ray_ok judges, not a jump
+            if TRACE:
+                print("  prox: extrapolate by", jump / step, "steps")
+            for i in range(n):
+                w.x[i] += jump * w.tmp[i]
+            for i in range(n1):
+                w.xk[i] = w.x[i]
+                w.fk[i] = w.f[i] - rho * w.xk[i]
+            fresh = TRUE  # g and y at the new x
+            status = engine.MAX_ITER
+            continue
         # next pass: centre x_k ← x; g = (H + ρI)x + fk follows the change of fk exactly
         # (fk_new − fk_old = −ρ(x − x_k), one rounding per entry); y = A x is unchanged
         for i in range(n1):
@@ -95,7 +149,7 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
             w.xk[i] = w.x[i]
             w.fk[i] = w.f[i] - rho * w.xk[i]
             w.g[i] += shift
-        fresh = False
+        fresh = FALSE
         status = engine.MAX_ITER  # a pass that is not the last leaves the budget as the verdict
     # the multipliers of the original problem: gradient H x + f
     for i in range(n1):
@@ -107,3 +161,41 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
     w.cnt[ITER] = iters
     w.cnt[OUTER_ITER] = passes
     return status
+
+
+@jit
+def blocking_step(H: FloatArray, w: Workspace, c: FloatArray, eps: float) -> tuple[float, float]:
+    """``(t, cᵀHc)`` with ``t ≥ 0`` the largest step for which ``x + t·c`` is feasible.
+
+    For a direction of a pass that kept its face (no factor update): the variables of the
+    working set do not move, and the rows in the factor move only by the rounding of the
+    face solve (the next pass puts them back onto their bounds), so neither blocks. Free
+    constraints and dependent active rows do; a row that ``c`` moves only by the rounding
+    error of evaluating ``A_j c`` (a rigorous bound) does not. Needs ``w.y = A x`` exact.
+    """
+    n = w.W.shape[0] - 1
+    nh = H.shape[0]
+    curvature = 0.0
+    for i in range(nh):
+        hc = 0.0
+        for j in range(nh):
+            hc += H[i, j] * c[j]
+        curvature += c[i] * hc
+    step = INF
+    for i in range(n):
+        if w.ws[i] != FREE:
+            continue
+        if c[i] > 0.0 and w.ub[i] < INF:
+            step = min(step, (w.ub[i] - w.x[i]) / c[i])
+        elif c[i] < 0.0 and w.lb[i] > -INF:
+            step = min(step, (w.lb[i] - w.x[i]) / c[i])
+    for j in range(w.A.shape[0]):
+        if w.rpos[j] >= 0:
+            continue
+        cy, size = data.row_dot_abs0(w.A, j, c, n)
+        floor = kernels.rounding_gamma(n, eps) * size
+        if cy > floor and w.ubA[j] < INF:
+            step = min(step, (w.ubA[j] - w.y[j]) / cy)
+        elif cy < -floor and w.lbA[j] > -INF:
+            step = min(step, (w.lbA[j] - w.y[j]) / cy)
+    return max(step, 0.0), curvature
