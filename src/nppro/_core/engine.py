@@ -273,6 +273,7 @@ def iterate(
     hnorm = rules.matrix_row_norm(H, rho)  # for the rounding floor of the residuals
     anorm = rules.norm_inf(w.A.ravel(), w.A.size) if m > 0 else 0.0
     virtual = FALSE  # the tied constraints block by virtual slacks (rules.enter_virtual)
+    floor_phi = INF  # φ of the last refinement below the rounding floor
     status = MAX_ITER
     for _ in range(max_iter):
         # the first check of a run waits for iteration TIME_CHECK unless a deadline is set: a
@@ -341,6 +342,13 @@ def iterate(
         thresh = dual_threshold(p, max(fnorm, rules.norm_inf(w.g, n1)))
         floor = rules.residual_floor(w, n1, hnorm, anorm)
         phi_ok = phi <= max(thresh, floor)
+        if phi_ok and phi > thresh:
+            # φ is below the rounding floor of its evaluation but above the threshold. The
+            # floor is a worst-case bound (γ_n times the size of the terms) that the actual
+            # error is mostly far below: refine on the face while that halves φ, and accept
+            # the floor only once a refinement no longer helps
+            phi_ok = phi >= 0.5 * floor_phi
+            floor_phi = phi
         if phi_ok and phi != 0.0:
             gap, rounding = rules.free_gap(w, floor)
             phi_ok = abs(gap) <= dual_threshold(p, rules.objective_scale(w, n1)) + rounding

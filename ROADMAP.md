@@ -1878,10 +1878,29 @@ QUADCMPC1 241 ms (target 100 ms).
      the rows dependent while the rate of the variable is above the noise floor of the ratio
      test: the two tests disagree on the same near-dependency. Staying in the virtual
      perturbation after a real step that does not lower the objective solves QCAPRI at 1e-6
-     but breaks QFORPLAN; not adopted.
+     but breaks QFORPLAN; not adopted. Neither is treating the variable as noise (it never
+     blocks): the real steps then carry it 10–40 units past its bound.
+   - *QCAPRI at 1e-6, done (2026-12-17):* the face of the loop was accepted as minimized with
+     `φ = 2e-5`, above the threshold but below the rigorous rounding floor; each loop then
+     took the Newton step that had been skipped. The engine now refines on the face while that
+     halves `φ` and accepts the floor only when it no longer does (item 2): `SUBOPTIMAL` at the
+     rounding floor of its gap (terms of 2e10) after 3 982 iterations. At 1e-9 QCAPRI still
+     reaches the iteration limit.
 2. *Accuracy at 1e-9.* On PRIMALC8, QSHARE2B and QPCBOEI1, find whether the rounding floor
    (`rules.residual_floor`) is too pessimistic or the multipliers are inexact; then re-judge
    the other ten.
+   - *PRIMALC8, done (2026-12-17):* the floor was too pessimistic. The fresh gradient gave
+     `φ = 2.9e-12` against a worst-case floor of 4.2e-12, and the engine stopped there; one
+     more Newton step on the face gives the stationarity 4e-13 and the gap 1e-10 that DAQP
+     reaches. Rule: below the floor, refine while that halves `φ`. Maros–Mészáros at 1e-9:
+     47 → 48; QGROW7 now ends `OPTIMAL` by nppro's measure but not by qpbenchmark's.
+   - *QSHARE2B, QPCBOEI1:* unchanged. Their stationarity already meets 1e-9 (2e-10); the gap
+     (4e-9, 1e-8) is that residual times `x`.
+   - *Tried, not adopted:* the same rule for the engine's gap test (`free_gap`) gains QSHARE1B
+     and QADLITTL at 1e-9 but loses QPCBOEI2 there, and QCAPRI and QFORPLAN at 1e-6 fall back
+     to the iteration limit and a numerical error; for the stopping test of the proximal loop
+     it only adds passes (QISRAEL 5 → 12). QCAPRI's path is sensitive to these details, so its
+     fix by the φ rule is not yet robust: item 1 stays open for it.
 3. *Iterations on degenerate near-LP problems*: a virtual projected path, then the drop-row
    repair of `fix_var` again (M8). Judged by iterations and rebuilds against DAQP.
 4. *Proximal passes* (M8 items 2–3), QUADCMPC1 first.
