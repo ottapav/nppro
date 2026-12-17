@@ -11,8 +11,9 @@ Conventions
 * The vectors ``d, hd, w, tmp, lam, t, u, v`` are indexed by *factor position*
   (``d[r]`` belongs to variable ``perm[r]``, ``lam[q]`` to row ``rows[q]``),
   not by variable.
-* The face factor ``[R | X]`` lives in ``W``: ``R = W[:nF, :nF]`` and
-  ``X = W[:nF, n':n'+K]``.
+* The face factor ``[U | V]`` lives in ``W``: ``U`` (with ``D`` on its diagonal) in
+  ``W[:nF, :nF]`` and ``V`` in ``W[:nF, n':n'+K]``; ``RS[:K, :K]`` holds ``U_S`` with ``D_S``
+  on its diagonal (``face.py``).
 * The projected path (``path.py``) keeps its data between two face transitions only: in the
   row-block scratch of the factor (``zb`` holds ``N = H̃Āᵀ`` by factor position, ``sb`` the
   Gram factor of ``ĀĀᵀ``) and in the **tails** of ``fbuf`` and ``ibuf``, which no field
@@ -114,7 +115,7 @@ def _counts(n: int, m: int) -> tuple[int, int, int]:
     """Return the float, int32 and int8 entry counts of a workspace (layout of ``_carve``)."""
     n1, p = sizes(n, m)
     floats = m * n1 + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 10 * n1 + 3 * m + 4 * p + n
-    floats += (n1 + p + ROW_BLOCK) * ROW_BLOCK
+    floats += (n1 + 2 * p + ROW_BLOCK + 2) * ROW_BLOCK
     c = min(ROW_BLOCK, p)
     floats += path_floats(n, m)
     return floats, 2 * n1 + 2 * p + m + c, 2 * n1 + 3 * m  # (the path's tails are not carved)
@@ -170,15 +171,16 @@ class Workspace(NamedTuple):
     dy: FloatArray  # (m,) A d
     r: FloatArray  # (m,) Phase I direction
     # face factor
-    W: FloatArray  # (n', n'+p): [R | X]
-    RS: FloatArray  # (p, p): Schur factor
+    W: FloatArray  # (n', n'+p): [U | V] (face.py)
+    RS: FloatArray  # (p, p): U_S with D_S on its diagonal, X = V U_S, VᵀDV = D_S
     lam: FloatArray  # (p,) multipliers of the factor rows
     t: FloatArray  # (p,) scratch
     u: FloatArray  # (p,) scratch
     v: FloatArray  # (p,) scratch
-    zb: FloatArray  # (n', ROW_BLOCK) contiguous block Z = R⁻ᵀĀᵀ of rows being inserted
-    tb: FloatArray  # (p, ROW_BLOCK) contiguous block T = R_S⁻ᵀXᵀZ
-    sb: FloatArray  # (ROW_BLOCK, ROW_BLOCK) Schur complement of the block
+    zb: FloatArray  # (n', ROW_BLOCK) contiguous block of rows being inserted: Y, then residuals
+    tb: FloatArray  # (p, ROW_BLOCK) their coefficients against V
+    cb: FloatArray  # (p, ROW_BLOCK) the coefficients of the second projection
+    sb: FloatArray  # (ROW_BLOCK + 2, ROW_BLOCK) Gram–Schmidt of the block, two scratch rows
     # bookkeeping
     perm: NDArray[np.int32]  # factor position -> variable
     pos: NDArray[np.int32]  # variable -> factor position (-1 if not free)
@@ -249,7 +251,8 @@ class Workspace(NamedTuple):
             x=val[:n1], g=z(n1), d=z(n1), hd=z(n1), w=z(n1), tmp=z(n1), xk=z(n1), fk=z(n1),
             y=val[n1:], dy=dv[n1:], r=z(m),
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
-            zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
+            zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), cb=z(p, ROW_BLOCK),
+            sb=z(ROW_BLOCK + 2, ROW_BLOCK),
             perm=perm, pos=pos, rows=rows, rpos=rpos, order=order,
             dep=i8(m), ws=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
             cnt=cnt, prof=prof,

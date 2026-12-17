@@ -25,7 +25,7 @@ CORE = Path(__file__).resolve().parent.parent / "src" / "nppro" / "_core"
 # may only go down. When one drops, lower it here.
 DIRECT_A_ACCESSES = {
     "certificate.py": 3,
-    "face.py": 3,
+    "face.py": 2,
     "invariants.py": 1,
     "propagate.py": 2,
     "rules.py": 2,

@@ -328,7 +328,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     data.py          Data access: products of one row of A with a vector
     driver.py        One solve: feasible start, Phase I if needed, then the proximal loop
     engine.py        The active-set loop: one routine for QP, LP and the Phase I LP
-    face.py          The dyadic face factor W = [U | X] with R_S and its operations
+    face.py          The dyadic face factor W = [U | V] with U_S and its operations
     invariants.py    Invariants of the working set, checked at every iteration under NPPRO_CHECK=1
     _jit.py          Typed wrapper around numba.njit so that mypy keeps the signatures
     kernels.py       In-place numba kernels for the face factor

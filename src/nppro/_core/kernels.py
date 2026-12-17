@@ -367,6 +367,210 @@ def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: i
     return float(gi)
 
 
+# ------------------------------------------- the orthogonal row factor X = V U_S (face.py)
+@jit
+def dyadic_delete_cols(RS: FloatArray, p: int, K: int, rec: FloatArray, at: int) -> int:
+    """Delete column ``p`` of ``RS[:K,:K]``, recording the rotations for the columns of ``V``.
+
+    The rotations of :func:`dyadic_delete` on the rows of ``U_S``. Each is recorded in ``rec``
+    from entry ``at`` on as four numbers ``(r, a, c₁, c₂)`` for :func:`apply_col_rotations`:
+    the carry (row ``r``, weight ``g_i``, leading ``a``, column ``v_i`` of ``V``) and row
+    ``r+1`` (weight ``g_j``, column ``v_j``) become rows of weights ``h_i = g_i a² + g_j`` and
+    ``h_j = g_i g_j/h_i``, and the columns ``v_j + a v_i`` and ``c₁v_i − c₂v_j`` with
+    ``c₁ = g_j/h_i``, ``c₂ = a g_i/h_i``: ``Σ_r v_r u_r`` (= ``X``) is unchanged, and the new
+    columns are ``D``-orthogonal with squared ``D``-norms ``h_i``, ``h_j``. The last carry, a
+    zero row of ``U_S``, leaves with its column. Returns the new end of ``rec``.
+    """
+    for i in range(p):  # the rows above lose column p
+        for j in range(p, K - 1):
+            RS[i, j] = RS[i, j + 1]
+    gi = RS[p, p]
+    for j in range(p, K - 1):
+        RS[p, j] = RS[p, j + 1]
+    for r in range(p, K - 1):
+        gj = RS[r + 1, r + 1]
+        for j in range(r + 1, K - 1):
+            RS[r + 1, j] = RS[r + 1, j + 1]
+        a = RS[r, r]
+        hi = gi * a * a + gj
+        hj = gi * (gj / hi)
+        nu = a * gi
+        top = RS[r, r + 1 : K - 1]
+        bot = RS[r + 1, r + 1 : K - 1]
+        for j in range(top.shape[0]):
+            xi = top[j]
+            xj = bot[j]
+            bot[j] = xi - xj * a
+            top[j] = (gj * xj + nu * xi) / hi
+        RS[r, r] = hi
+        RS[r + 1, r] = 0.0
+        rec[at] = r
+        rec[at + 1] = a
+        rec[at + 2] = gj / hi
+        rec[at + 3] = nu / hi
+        at += 4
+        gi = hj
+    return at
+
+
+@jit
+def apply_col_rotations(W: FloatArray, nF: int, c0: int, rec: FloatArray, end: int) -> None:
+    """Apply the column rotations recorded by :func:`dyadic_delete_cols` to ``V = W[:nF, c0:]``.
+
+    One pass over the rows of ``V``, each taking every recorded rotation in order: a batch of
+    row removals reads ``V`` once. Four rows at a time: four independent chains.
+    """
+    i = 0
+    while i + 3 < nF:
+        r0 = W[i, c0:]
+        r1 = W[i + 1, c0:]
+        r2 = W[i + 2, c0:]
+        r3 = W[i + 3, c0:]
+        for e in range(0, end, 4):
+            r = int(rec[e])
+            a = rec[e + 1]
+            c1 = rec[e + 2]
+            c2 = rec[e + 3]
+            x0, y0 = r0[r], r0[r + 1]
+            x1, y1 = r1[r], r1[r + 1]
+            x2, y2 = r2[r], r2[r + 1]
+            x3, y3 = r3[r], r3[r + 1]
+            r0[r] = y0 + a * x0
+            r1[r] = y1 + a * x1
+            r2[r] = y2 + a * x2
+            r3[r] = y3 + a * x3
+            r0[r + 1] = c1 * x0 - c2 * y0
+            r1[r + 1] = c1 * x1 - c2 * y1
+            r2[r + 1] = c1 * x2 - c2 * y2
+            r3[r + 1] = c1 * x3 - c2 * y3
+        i += 4
+    for i2 in range(i, nF):
+        row = W[i2, c0:]
+        for e in range(0, end, 4):
+            r = int(rec[e])
+            a = rec[e + 1]
+            vi = row[r]
+            vj = row[r + 1]
+            row[r] = vj + a * vi
+            row[r + 1] = rec[e + 2] * vi - rec[e + 3] * vj
+
+
+@jit
+def rank_one_update_coef(RS: FloatArray, K: int, t: FloatArray, g: float, coef: FloatArray,
+                         diag: FloatArray) -> None:  # fmt: skip
+    """``D_S + g ttᵀ = MᵀD̄M`` (``g > 0``; Gill, Golub, Murray and Saunders 1974, method C1).
+
+    ``M`` is unit upper triangular with ``M_kj = coef_k t_j`` right of the diagonal; writes
+    ``coef`` and ``D̄`` (``diag``). Every weight is a sum of positive terms.
+    """
+    beta = g
+    for k in range(K):
+        dk = RS[k, k]
+        tk = t[k]
+        dbar = dk + beta * tk * tk
+        coef[k] = beta * tk / dbar
+        diag[k] = dbar
+        beta = beta * (dk / dbar)
+
+
+@jit
+def rank_one_downdate_coef(
+    RS: FloatArray, K: int, t: FloatArray, g: float, coef: FloatArray, diag: FloatArray,
+    tau2: float,
+) -> int:  # fmt: skip
+    """``D_S − g ttᵀ = MᵀD̄M`` (``g > 0``; method C2 of the same paper), as :func:`ldl_downdate`.
+
+    With ``σ_k = α²/g + Σ_{j≥k} t_j²/d_j`` (sums of positive terms, from the last row
+    back): ``d̄_k = d_k σ_{k+1}/σ_k`` and ``M_kj = −t_k t_j/(d_k σ_{k+1})``. Returns ``1``,
+    writing nothing, if ``α² = 1 − g tᵀD_S⁻¹t ≤ tau2`` (the rows became dependent), else 0.
+    """
+    s2 = 0.0
+    for k in range(K):
+        s2 += t[k] * t[k] / RS[k, k]
+    alpha2 = 1.0 - g * s2
+    if not (alpha2 > tau2):
+        return 1
+    sig = alpha2 / g
+    for k in range(K - 1, -1, -1):
+        dk = RS[k, k]
+        sk = sig + t[k] * t[k] / dk  # σ_k from σ_{k+1}
+        diag[k] = dk * (sig / sk)
+        coef[k] = -t[k] / (dk * sig)
+        sig = sk
+    return 0
+
+
+@jit
+def rank_one_apply(
+    RS: FloatArray, K: int, t: FloatArray, coef: FloatArray, diag: FloatArray, W: FloatArray,
+    nF: int, c0: int, z: FloatArray,
+) -> None:  # fmt: skip
+    """``V ← V M⁻¹``, ``U_S ← M U_S``, ``D_S ← D̄`` for ``M_kj = coef_k t_j`` (``j > k``).
+
+    ``X = V U_S`` is unchanged and ``VᵀDV`` becomes ``D̄`` when ``MᵀD̄M`` is the Gram matrix
+    of the columns of ``V`` (see the ``*_coef`` kernels). ``V M⁻¹`` is one pass over the rows
+    of ``V = W[:nF, c0:c0+K]`` with a running sum, ``M U_S`` one pass over ``U_S`` from the
+    last row up with the running row ``z`` (length ``K``): ``O(nF·K + K²)``.
+    """
+    # row i: a_{j+1} = a_j (1 − t_j coef_j) + v'_j coef_j and v_j = v'_j − t_j a_j, one
+    # multiply-add on the chain per entry; eight rows at a time: eight independent chains
+    i = 0
+    while i + 7 < nF:
+        r0 = W[i, c0 : c0 + K]
+        r1 = W[i + 1, c0 : c0 + K]
+        r2 = W[i + 2, c0 : c0 + K]
+        r3 = W[i + 3, c0 : c0 + K]
+        r4 = W[i + 4, c0 : c0 + K]
+        r5 = W[i + 5, c0 : c0 + K]
+        r6 = W[i + 6, c0 : c0 + K]
+        r7 = W[i + 7, c0 : c0 + K]
+        a0 = a1 = a2 = a3 = a4 = a5 = a6 = a7 = 0.0
+        for j in range(K):
+            tj = t[j]
+            cj = coef[j]
+            mj = 1.0 - tj * cj
+            x0, x1, x2, x3 = r0[j], r1[j], r2[j], r3[j]
+            x4, x5, x6, x7 = r4[j], r5[j], r6[j], r7[j]
+            r0[j] = x0 - tj * a0
+            r1[j] = x1 - tj * a1
+            r2[j] = x2 - tj * a2
+            r3[j] = x3 - tj * a3
+            r4[j] = x4 - tj * a4
+            r5[j] = x5 - tj * a5
+            r6[j] = x6 - tj * a6
+            r7[j] = x7 - tj * a7
+            a0 = a0 * mj + x0 * cj
+            a1 = a1 * mj + x1 * cj
+            a2 = a2 * mj + x2 * cj
+            a3 = a3 * mj + x3 * cj
+            a4 = a4 * mj + x4 * cj
+            a5 = a5 * mj + x5 * cj
+            a6 = a6 * mj + x6 * cj
+            a7 = a7 * mj + x7 * cj
+        i += 8
+    for i2 in range(i, nF):
+        row = W[i2, c0 : c0 + K]
+        acc = 0.0
+        for j in range(K):
+            x = row[j]
+            row[j] = x - t[j] * acc
+            acc = acc * (1.0 - t[j] * coef[j]) + x * coef[j]
+    for j in range(K):
+        z[j] = 0.0
+    for k in range(K - 1, -1, -1):  # z = Σ_{j>k} t_j U_S[j, :] (the old rows)
+        ck = coef[k]
+        tk = t[k]
+        row = RS[k, k + 1 : K]
+        zt = z[k + 1 : K]
+        for j in range(row.shape[0]):
+            old = row[j]
+            row[j] = old + ck * zt[j]
+            zt[j] += tk * old
+        z[k] += tk
+    for k in range(K):
+        RS[k, k] = diag[k]
+
+
 # --------------------------------------------------------------------------- rank-one up/downdate
 @jit
 def ldl_update(RS: FloatArray, K: int, v: FloatArray, g: float) -> None:
