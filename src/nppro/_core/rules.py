@@ -157,6 +157,7 @@ def residual_floor_free(H: Metric, A: FloatArray, w: Workspace, rho: float) -> f
     """
     nh = metric.rows(H)
     out = 0.0
+    metric.prepare_abs(H, w.x)
     for r in range(w.cnt[NF]):
         i = w.perm[r]
         s = abs(w.fk[i]) + rho * abs(w.x[i])
@@ -518,6 +519,7 @@ def step(H: Metric, w: Workspace, length: float, tol: float) -> bool:
         return progress
     for r in range(nF):
         w.g[w.perm[r]] += length * w.hd[r]
+    metric.prepare_gather(H, w.perm, w.d, nF)
     for i in range(nh):
         if w.pos[i] < 0:
             s = metric.row_gather_dot(H, i, w.perm, w.d, nF, 0.0)

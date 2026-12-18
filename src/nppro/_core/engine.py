@@ -397,7 +397,12 @@ def iterate(
                 g_exact = True
                 at_min = False
                 continue
-            if metric.refines_by_step(H) and refines < MAX_REFINE and w.cnt[NF] > w.cnt[K]:
+            if (
+                metric.refines_by_step(H)
+                and rho == 0.0  # a direct solve; a proximal pass is a regularized subproblem
+                and refines < MAX_REFINE
+                and w.cnt[NF] > w.cnt[K]
+            ):
                 # least squares: the Newton step from the fresh Cᵀ(Cx − d) corrects what φ
                 # cannot see (metric.refines_by_step); take it while it at least halves
                 size = rules.norm_inf(w.d, w.cnt[NF])

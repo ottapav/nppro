@@ -58,8 +58,8 @@ def test_the_factor_metric_reads_c_and_d() -> None:
     out = np.zeros(5)
     metric.gradient_term(M, x, out)
     np.testing.assert_allclose(out, C.T @ (C @ x - d), rtol=1e-13, atol=1e-13)
-    assert metric.rows(M) == 5 and metric.extra_terms(M) == 9
-    assert metric.offset_norm(M) == pytest.approx(np.max(np.abs(C).T @ np.abs(d)))
+    assert metric.rows(M) == 5 and metric.extra_terms(M) == 5  # a tall fit: its triangle
+    assert metric.offset_norm(M) == pytest.approx(np.max(np.abs(M.C).T @ np.abs(M.d)))
     assert metric.entry(M, 1, 3) == pytest.approx((C.T @ C)[1, 3])
     assert metric.refines_by_step(M) and not metric.refines_by_step(np.eye(2))
 
@@ -103,6 +103,19 @@ def test_the_pivot_of_a_joining_variable_is_its_schur_complement() -> None:
     r = C[:, i] - CF @ z
     assert g == pytest.approx(r @ r + rho * (z @ z) + rho, rel=1e-6)
     assert g > rho
+
+
+def test_a_tall_fit_is_reduced_to_its_triangle() -> None:
+    """``½‖Cx − d‖² = ½‖Rx − Q₁ᵀd‖² + const``: same ``CᵀC``, same gradient, ``n`` rows."""
+    rng = np.random.default_rng(12)
+    C, d = rng.standard_normal((40, 6)), rng.standard_normal(40)
+    M = _factor_metric(C, d, np.ones(6), 1.0, np.float64)
+    assert M.C.shape == (6, 6) and np.allclose(np.tril(M.C, -1), 0.0)
+    np.testing.assert_allclose(M.C.T @ M.C, C.T @ C, atol=1e-12)
+    x = rng.standard_normal(6)
+    out = np.zeros(6)
+    metric.gradient_term(M, x, out)
+    np.testing.assert_allclose(out, C.T @ (C @ x - d), atol=1e-12)
 
 
 # --------------------------------------------------------------------------- solving
@@ -199,3 +212,44 @@ def test_options_are_passed_through() -> None:
     C, _ = conditioned(10, 4, 10.0, 0)
     r = solve_ls(C, np.ones(10), options=Options(tol_dual=1e-6))
     assert r.status is Status.OPTIMAL
+
+
+# --------------------------------------------------------------------------- low rank
+def test_a_low_rank_factor_reads_c_and_forms_no_n_by_n_array() -> None:
+    rng = np.random.default_rng(11)
+    C, d = rng.standard_normal((2, 9)), rng.standard_normal(2)
+    M = _factor_metric(C, d, np.ones(9), 1.0, np.float64)
+    assert M.low and M.H.size == 0 and M.B.size == 0
+    H = C.T @ C
+    x, v = rng.standard_normal(9), rng.standard_normal(9)
+    perm = rng.permutation(9).astype(np.int32)
+    assert metric.entry(M, 2, 7) == pytest.approx(H[2, 7])
+    metric.prepare_dot(M, x)
+    assert metric.row_dot(M, 3, x, 0.5) == pytest.approx(0.5 + H[3] @ x)
+    metric.prepare_gather(M, perm, v, 5)
+    assert metric.row_gather_dot(M, 3, perm, v, 5, 0.0) == pytest.approx(H[3, perm[:5]] @ v[:5])
+    metric.prepare_abs(M, x)
+    bound = (np.abs(C).T @ (np.abs(C) @ np.abs(x) + np.abs(d)))[6]
+    assert metric.row_abs_dot(M, 6, x, 0.0) == pytest.approx(bound)
+    assert metric.row_norm1(M, 1, 0.0) == pytest.approx((np.abs(C).T @ np.abs(C))[1].sum())
+    y = np.zeros(9)
+    metric.column_axpy(M, 4, 2.0, y)
+    np.testing.assert_allclose(y, 2.0 * H[:, 4], atol=1e-13)
+    y = np.ones(9)
+    metric.mul_add(M, x, y)
+    np.testing.assert_allclose(y, 1.0 + H @ x, atol=1e-13)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_a_low_rank_fit_agrees_with_the_qp_form(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    n, mc = 30, 6
+    C, d = rng.standard_normal((mc, n)), rng.standard_normal(mc)
+    A = rng.standard_normal((5, n))
+    kw = {"lb": -0.5, "ub": 0.5, "A": A, "lbA": -1.0, "ubA": 1.0}
+    r = solve_ls(C, d, **kw)  # type: ignore[arg-type]
+    q = solve_qp(C.T @ C, -(C.T @ d), **kw)  # type: ignore[arg-type]
+    assert r.status is Status.OPTIMAL and q.status is Status.OPTIMAL
+    fit = 0.5 * np.sum((C @ r.x - d) ** 2)
+    assert fit == pytest.approx(0.5 * np.sum((C @ q.x - d) ** 2), abs=1e-9)
+    assert r.dual_residual <= 1e-9 and r.primal_residual <= 1e-9

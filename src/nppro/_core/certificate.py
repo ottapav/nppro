@@ -184,6 +184,7 @@ def ray_ok(H: Metric, w: Workspace, c: FloatArray, tol_primal: float, tol_dual: 
             return False
     if not fd < -tol_dual * s:
         return False
+    metric.prepare_dot(H, c)
     for i in range(nh):
         hd = metric.row_dot(H, i, c, 0.0)
         if abs(hd) > tol_dual * s:

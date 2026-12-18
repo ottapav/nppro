@@ -260,6 +260,7 @@ def _columns(
     for r in range(nF):
         if st[r] != MOVING:
             pa[r] = 0.0
+    metric.prepare_gather(H, perm, pa, nF)
     for r in range(nF):
         if st[r] != MOVING:
             continue

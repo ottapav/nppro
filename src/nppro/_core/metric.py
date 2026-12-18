@@ -17,8 +17,15 @@ Python by ``isinstance``), so each compiled path holds the code of one storage o
   The gradient term ``Cᵀ(Cx − d)``, the face factor and the pivot of a joining variable come
   from ``C`` (below);
   the other reads, which steer the search but do not set the accuracy of the solution (the
-  path, the update of the gradient between refreshes, the scaling), read the formed
-  ``CᵀC``, and the rounding bounds read ``|C|ᵀ|C|`` and ``|C|ᵀ|d|``.
+  path, the update of the gradient between refreshes), read the formed ``CᵀC``, or ``C``
+  itself if it has at most a quarter as many rows as columns (``low``: then no ``n × n``
+  array exists, and a read costs ``mc`` instead of one entry or ``n``). The rounding bounds
+  read ``|C|ᵀ|C|`` and ``|C|ᵀ|d|``.
+
+A caller that reads many rows against one vector (``row_dot``, ``row_gather_dot``,
+``row_abs_dot``) first calls the matching ``prepare_*`` with that vector: a low-rank factor
+forms its product with ``C`` there once (``mc`` entries), and each row is then one dot of
+length ``mc``. For a dense ``H`` (and a factor with its ``CᵀC``) ``prepare_*`` does nothing.
 
 The gradient term of a :class:`Factor` subtracts ``d`` in the space of the fit: its rounding
 error ``δr`` reaches the step only as ``(CᵀC)⁻¹Cᵀδr = C⁺δr``, of norm ``κ(C)/‖C‖``, while
@@ -41,6 +48,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import types as pytypes
 from collections.abc import Callable
 from typing import Any, NamedTuple, TypeVar
 
@@ -57,10 +65,12 @@ from nppro._typing import FloatArray
 class Factor(NamedTuple):
     """The metric ``H = CᵀC`` of least squares, with the arrays its functions use.
 
-    ``C`` (``mc × n``) and ``d`` (``mc``) are the data; ``H`` (``n × n``) is ``CᵀC`` formed
-    once, for the reads that steer the search; ``B = |C|ᵀ|C|`` and ``e = |C|ᵀ|d|`` are for
-    the rounding bounds. ``r`` (``mc``), ``z`` and ``s`` (``n``) are scratch vectors of this
-    metric: a solver owns its own.
+    ``C`` (``mc × n``) and ``d`` (``mc``) are the data. ``H = CᵀC`` and ``B = |C|ᵀ|C|`` are
+    formed once (``n × n``) for the reads that steer the search, unless ``low``
+    (``4·mc ≤ n``: then both are ``0 × 0`` and the reads use ``C``). ``cn`` holds
+    ``‖C[:, i]‖²``, ``bn`` the row sums of ``|C|ᵀ|C|`` and ``e = |C|ᵀ|d|``, for the pivots and
+    the rounding bounds. ``r``, ``u`` (``mc``), ``z`` and ``s`` (``n``) are scratch vectors of
+    this metric: a solver owns its own.
     """
 
     H: FloatArray
@@ -68,41 +78,63 @@ class Factor(NamedTuple):
     C: FloatArray
     d: FloatArray
     e: FloatArray
+    cn: FloatArray
+    bn: FloatArray
     r: FloatArray
+    u: FloatArray
     z: FloatArray
     s: FloatArray
+    low: bool
 
 
 Metric = FloatArray | Factor
 F = TypeVar("F", bound=Callable[..., Any])
 
 
-def _by_storage(dense: Callable[..., Any], factor: Callable[..., Any]) -> Callable[[F], F]:
-    """Make the decorated stub call ``dense`` on an array and ``factor`` on a :class:`Factor`.
+def _bare(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Return the Python function behind ``fn`` without its annotations.
 
-    The stub gives the signature (its body is not run). In plain Python the choice is an
-    ``isinstance`` test; in compiled code a numba ``overload`` makes it when the caller is
-    typed, and inlines the call, so a compiled path holds one branch only.
+    numba compares the parameters of an overload's typing and implementing functions,
+    annotations included, and the dense and factor versions annotate ``H`` differently.
+    """
+    py = getattr(fn, "py_func", fn)
+    out = pytypes.FunctionType(
+        py.__code__, py.__globals__, py.__name__, py.__defaults__, py.__closure__
+    )
+    out.__qualname__ = py.__qualname__
+    return out
+
+
+def _by_storage(dense: Callable[..., Any], factor: Callable[..., Any]) -> Callable[[F], F]:
+    """Make the decorated stub run ``dense`` on an array and ``factor`` on a :class:`Factor`.
+
+    The stub gives the signature (its body is not run); ``dense`` and ``factor`` take the same
+    parameter names. In plain Python the choice is an ``isinstance`` test. In compiled code a
+    numba ``overload`` makes it when the caller is typed and returns the chosen function
+    itself as the implementation, which numba inlines once: a compiled path holds one branch
+    only, with no call in between (a wrapper that calls an inlined function is inlined twice,
+    which numba's IR checks reject in large callers).
     """
 
     def decorate(stub: F) -> F:
         names = list(inspect.signature(stub).parameters)
+        for impl in (dense, factor):
+            got = list(inspect.signature(getattr(impl, "py_func", impl)).parameters)
+            if got != names:
+                raise TypeError(f"{stub.__name__}: {impl.__name__} takes {got}, not {names}")
         p, h = ", ".join(names), names[0]
         ns: dict[str, Any] = {"dense": dense, "factor": factor, "Factor": Factor, "types": types}
         exec(  # the source is built from the stub's own parameter names
-            f"def run({p}):\n"
-            f"    return (factor if isinstance({h}, Factor) else dense)({p})\n"
-            f"def typed({p}):\n"
-            f"    if isinstance({h}, types.Array):\n"
-            f"        def impl({p}):\n"
-            f"            return dense({p})\n"
-            f"    else:\n"
-            f"        def impl({p}):\n"
-            f"            return factor({p})\n"
-            f"    return impl\n",
+            f"def run({p}):\n    return (factor if isinstance({h}, Factor) else dense)({p})\n",
             ns,
         )
-        overload(ns["run"], inline="always")(ns["typed"])
+        d_py, f_py = _bare(dense), _bare(factor)
+
+        def typed(*args: Any) -> Callable[..., Any]:
+            return d_py if isinstance(args[0], types.Array) else f_py
+
+        typed.__signature__ = inspect.signature(d_py)  # type: ignore[attr-defined]
+        overload(ns["run"], inline="always")(typed)
         return functools.update_wrapper(ns["run"], stub)  # type: ignore[return-value]
 
     return decorate
@@ -116,7 +148,7 @@ def _rows_dense(H: FloatArray) -> int:
 
 @jit_inline
 def _extra_terms_dense(H: FloatArray) -> int:
-    return 0
+    return 0 * int(H.shape[0])  # an int64 zero: a constant 0 types as a literal (its own copy)
 
 
 @jit_inline
@@ -182,6 +214,16 @@ def _row_norm1_dense(H: FloatArray, i: int | np.integer, s0: float) -> float:
 def _column_axpy_dense(H: FloatArray, j: int | np.integer, alpha: float, y: FloatArray) -> None:
     for i in range(H.shape[0]):
         y[i] += alpha * H[i, j]
+
+
+@jit_inline
+def _prepare_dot_dense(H: FloatArray, x: FloatArray) -> None:
+    return None
+
+
+@jit_inline
+def _prepare_gather_dense(H: FloatArray, perm: IntArray, v: FloatArray, count: int) -> None:
+    return None
 
 
 @jit_inline
@@ -288,76 +330,163 @@ def _definiteness_dense(
 
 # --------------------------------------------------------------------------- H = CᵀC
 @jit_inline
-def _rows_factor(M: Factor) -> int:
-    return int(M.H.shape[0])
+def _rows_factor(H: Factor) -> int:
+    return int(H.C.shape[1])
 
 
 @jit_inline
-def _extra_terms_factor(M: Factor) -> int:
-    return int(M.C.shape[0])  # Cᵀ(Cx) sums mc terms more per component than H x
+def _extra_terms_factor(H: Factor) -> int:
+    return int(H.C.shape[0])  # Cᵀ(Cx − d) sums mc terms more per component than H x
 
 
 @jit_inline
-def _entry_factor(M: Factor, i: int | np.integer, j: int | np.integer) -> float:
-    return M.H[i, j]  # type: ignore[no-any-return]
+def _product(C: FloatArray, x: FloatArray, u: FloatArray) -> None:
+    """``u = C x``, the columns with ``x_j = 0`` skipped."""
+    for q in range(u.shape[0]):
+        u[q] = 0.0
+    for j in range(C.shape[1]):
+        xj = x[j]
+        if xj != 0.0:
+            for q in range(u.shape[0]):
+                u[q] += C[q, j] * xj
 
 
 @jit_inline
-def _gradient_term_factor(M: Factor, x: FloatArray, out: FloatArray) -> None:
-    n = M.H.shape[0]
-    r = M.r
-    k.gemv(M.C, x, n, r)
+def _column_dot(C: FloatArray, i: int | np.integer, u: FloatArray) -> float:
+    """``Σ_q C[q, i] u[q]``."""
+    s = 0.0
+    for q in range(C.shape[0]):
+        s += C[q, i] * u[q]
+    return s
+
+
+@jit_inline
+def _entry_factor(H: Factor, i: int | np.integer, j: int | np.integer) -> float:
+    s = 0.0
+    if H.low:
+        for q in range(H.C.shape[0]):
+            s += H.C[q, i] * H.C[q, j]
+    else:
+        s += H.H[i, j]
+    return s
+
+
+@jit_inline
+def _gradient_term_factor(H: Factor, x: FloatArray, out: FloatArray) -> None:
+    n = H.C.shape[1]
+    r = H.r
+    k.gemv(H.C, x, n, r)
     for q in range(r.shape[0]):  # r = C x − d: the cancellation, in the space of the fit
-        r[q] -= M.d[q]
+        r[q] -= H.d[q]
     for i in range(n):
         out[i] = 0.0
-    k.gemv_t_add(M.C, r, n, out)  # out = Cᵀ r
+    k.gemv_t_add(H.C, r, n, out)  # out = Cᵀ r
 
 
 @jit_inline
-def _refines_by_step_factor(M: Factor) -> bool:
+def _refines_by_step_factor(H: Factor) -> bool:
     return True
 
 
 @jit_inline
-def _offset_norm_factor(M: Factor) -> float:
+def _offset_norm_factor(H: Factor) -> float:
     out = 0.0
-    for i in range(M.e.shape[0]):
-        out = max(out, M.e[i])
+    for i in range(H.e.shape[0]):
+        out = max(out, H.e[i])
     return out
 
 
 @jit_inline
-def _mul_add_factor(M: Factor, x: FloatArray, out: FloatArray) -> None:
-    k.gemv_t_add(M.H, x, M.H.shape[0], out)
+def _mul_add_factor(H: Factor, x: FloatArray, out: FloatArray) -> None:
+    n = H.C.shape[1]
+    if H.low:
+        _product(H.C, x, H.r)  # r = C x
+        k.gemv_t_add(H.C, H.r, n, out)  # out += Cᵀ r
+    else:
+        k.gemv_t_add(H.H, x, n, out)
 
 
 @jit_inline
-def _row_dot_factor(M: Factor, i: int | np.integer, x: FloatArray, s0: float) -> float:
-    return _row_dot_dense(M.H, i, x, s0)
+def _prepare_dot_factor(H: Factor, x: FloatArray) -> None:
+    if H.low:
+        _product(H.C, x, H.u)
+
+
+@jit_inline
+def _prepare_gather_factor(H: Factor, perm: IntArray, v: FloatArray, count: int) -> None:
+    if H.low:  # u = Σ_t C[:, perm[t]] v[t]
+        u, C = H.u, H.C
+        for q in range(u.shape[0]):
+            u[q] = 0.0
+        for t in range(count):
+            vt = v[t]
+            if vt != 0.0:
+                col = perm[t]
+                for q in range(u.shape[0]):
+                    u[q] += C[q, col] * vt
+
+
+@jit_inline
+def _prepare_abs_factor(H: Factor, x: FloatArray) -> None:
+    if H.low:  # u = |C||x|
+        u, C = H.u, H.C
+        for q in range(u.shape[0]):
+            s = 0.0
+            for j in range(C.shape[1]):
+                s += abs(C[q, j] * x[j])
+            u[q] = s
+
+
+@jit_inline
+def _row_dot_factor(H: Factor, i: int | np.integer, x: FloatArray, s0: float) -> float:
+    s = s0
+    if H.low:
+        s += _column_dot(H.C, i, H.u)  # after prepare_dot(H, x)
+    else:
+        s = _row_dot_dense(H.H, i, x, s0)
+    return s
 
 
 @jit_inline
 def _row_gather_dot_factor(
-    M: Factor, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
+    H: Factor, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
 ) -> float:
-    return _row_gather_dot_dense(M.H, i, perm, v, count, s0)
+    s = s0
+    if H.low:
+        s += _column_dot(H.C, i, H.u)  # after prepare_gather(H, perm, v, count)
+    else:
+        s = _row_gather_dot_dense(H.H, i, perm, v, count, s0)
+    return s
 
 
 @jit_inline
-def _row_abs_dot_factor(M: Factor, i: int | np.integer, x: FloatArray, s0: float) -> float:
+def _row_abs_dot_factor(H: Factor, i: int | np.integer, x: FloatArray, s0: float) -> float:
     # |C|ᵀ(|C||x| + |d|) bounds the rounding of Cᵀ(Cx − d)
-    return _row_abs_dot_dense(M.B, i, x, s0 + M.e[i])
+    s = s0 + H.e[i]
+    if H.low:  # after prepare_abs(H, x)
+        for q in range(H.C.shape[0]):
+            s += abs(H.C[q, i]) * H.u[q]
+    else:
+        s = _row_abs_dot_dense(H.B, i, x, s)
+    return s  # type: ignore[no-any-return]
 
 
 @jit_inline
-def _row_norm1_factor(M: Factor, i: int | np.integer, s0: float) -> float:
-    return _row_norm1_dense(M.B, i, s0)
+def _row_norm1_factor(H: Factor, i: int | np.integer, s0: float) -> float:
+    return s0 + H.bn[i]  # type: ignore[no-any-return]
 
 
 @jit_inline
-def _column_axpy_factor(M: Factor, j: int | np.integer, alpha: float, y: FloatArray) -> None:
-    _column_axpy_dense(M.H, j, alpha, y)
+def _column_axpy_factor(H: Factor, j: int | np.integer, alpha: float, y: FloatArray) -> None:
+    if H.low:
+        C = H.C
+        for i in range(C.shape[1]):  # y += alpha·Cᵀ C[:, j]
+            s = 0.0
+            for q in range(C.shape[0]):
+                s += C[q, i] * C[q, j]
+            y[i] += alpha * s
+    else:
+        _column_axpy_dense(H.H, j, alpha, y)
 
 
 @jit_inline
@@ -375,23 +504,23 @@ def _add_row(W: FloatArray, n: int, v: FloatArray) -> None:
             continue
         d = W[i, i]
         hi = g * a * a + d
-        hj = g * (d / hi)
-        nu = a * g
+        cbar = d / hi  # Gentleman's c̄ = d/d′ and s̄ = g·a/d′: no division in the loop
+        sbar = (a * g) / hi
         row = W[i, i + 1 : n]
         vt = v[i + 1 : n]
         for j in range(row.shape[0]):
             xi = vt[j]
             xj = row[j]
             vt[j] = xi - xj * a
-            row[j] = (d * xj + nu * xi) / hi
+            row[j] = cbar * xj + sbar * xi
         W[i, i] = hi
-        g = hj
+        g = g * cbar
         if g == 0.0:
-            return
+            break
 
 
 @jit
-def _ldl_factor(M: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
     """Write the dyadic QR of ``[C[:, F]; √ρ I]`` into ``W[:nF, :nF]`` (``UᵀDU = C_FᵀC_F + ρI``).
 
     Starts from ``U = I, D = ρ`` and adds the rows of ``C`` one at a time with weight one
@@ -406,14 +535,14 @@ def _ldl_factor(M: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -
         for j in range(nF):
             W[i, j] = 0.0
         W[i, i] = rho
-    t = M.z
-    C = M.C
+    t = H.z
+    C = H.C
     for q in range(C.shape[0]):
         for r in range(nF):
             t[r] = C[q, perm[r]]
         _add_row(W, nF, t)
     for i in range(nF):
-        d0 = M.B[perm[i], perm[i]] + rho  # ‖C[:, F_i]‖² + ρ
+        d0 = H.cn[perm[i]] + rho  # ‖C[:, F_i]‖² + ρ
         if not (d0 > 0.0 and W[i, i] > eps * d0):
             return i + 1
     return 0
@@ -421,7 +550,7 @@ def _ldl_factor(M: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -
 
 @jit
 def _join_pivot_factor(
-    M: Factor, i: int | np.integer, perm: IntArray, nF: int, W: FloatArray,
+    H: Factor, i: int | np.integer, perm: IntArray, nF: int, W: FloatArray,
     u: FloatArray, rho: float, g: float,
 ) -> float:  # fmt: skip
     """Return the pivot of variable ``i`` joining the factor, ``‖r‖² + ρ‖z‖² + ρ``.
@@ -432,7 +561,7 @@ def _join_pivot_factor(
     again. The Schur complement ``‖c‖² + ρ − hᵀH̄_F⁻¹h`` equals ``‖r‖² + ρ‖z‖² + ρ``: a sum of
     non-negative terms, at least ``ρ``. ``g`` (the difference form) is not used.
     """
-    z, s, r, C = M.z, M.s, M.r, M.C
+    z, s, r, C = H.z, H.s, H.r, H.C
     mc = C.shape[0]
     for t in range(nF):
         z[t] = u[t] / W[t, t]
@@ -470,7 +599,7 @@ DIRECT_MARGIN = 100.0  # a factor is solved directly if every pivot d_i > 100·�
 
 @jit
 def _definiteness_factor(
-    M: Factor, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
+    H: Factor, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
 ) -> int:
     """``0`` if the QR of ``C`` (``ρ = 0``) has every pivot ``d_i > 100·ε·‖C[:, i]‖²``, else ``1``.
 
@@ -480,14 +609,14 @@ def _definiteness_factor(
     (corrected seminormal steps) converge to the accuracy of the QR factor. The dense test
     (``H − ρ/100·I`` positive definite) stops at ``κ(C)² < 10⁸``, much earlier.
     """
-    n = M.H.shape[0]
+    n = H.C.shape[1]
     for i in range(n):
         perm[i] = i
-    if _ldl_factor(M, perm, n, 0.0, W) != 0:
+    if _ldl_factor(H, perm, n, 0.0, W) != 0:
         return 1
     eps = k.machine_eps(W)
     for i in range(n):
-        if not W[i, i] > DIRECT_MARGIN * eps * M.B[i, i]:
+        if not W[i, i] > DIRECT_MARGIN * eps * H.cn[i]:
             return 1
     return 0
 
@@ -551,9 +680,27 @@ def mul_add(H: Metric, x: FloatArray, out: FloatArray) -> None:
     raise NotImplementedError
 
 
+@_by_storage(_prepare_dot_dense, _prepare_dot_factor)
+def prepare_dot(H: Metric, x: FloatArray) -> None:
+    """Prepare :func:`row_dot` against ``x`` (a low-rank factor forms ``u = C x``)."""
+    raise NotImplementedError
+
+
+@_by_storage(_prepare_gather_dense, _prepare_gather_factor)
+def prepare_gather(H: Metric, perm: IntArray, v: FloatArray, count: int) -> None:
+    """Prepare :func:`row_gather_dot` against ``v`` on ``perm[:count]``."""
+    raise NotImplementedError
+
+
+@_by_storage(_prepare_dot_dense, _prepare_abs_factor)
+def prepare_abs(H: Metric, x: FloatArray) -> None:
+    """Prepare :func:`row_abs_dot` against ``x`` (a low-rank factor forms ``u = |C||x|``)."""
+    raise NotImplementedError
+
+
 @_by_storage(_row_dot_dense, _row_dot_factor)
 def row_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> float:
-    """``s0 + Σ_{j<nh} H[i, j] x[j]``, ``j`` ascending."""
+    """``s0 + Σ_{j<nh} H[i, j] x[j]``, ``j`` ascending (after ``prepare_dot(H, x)``)."""
     raise NotImplementedError
 
 
@@ -561,13 +708,13 @@ def row_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> float:
 def row_gather_dot(
     H: Metric, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
 ) -> float:
-    """``s0 + Σ_{t<count} H[i, perm[t]] v[t]``, ``t`` ascending."""
+    """``s0 + Σ_{t<count} H[i, perm[t]] v[t]``, ``t`` ascending (after ``prepare_gather``)."""
     raise NotImplementedError
 
 
 @_by_storage(_row_abs_dot_dense, _row_abs_dot_factor)
 def row_abs_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> float:
-    """``s0 + Σ_{j<nh} |H[i, j] x[j]|``, ``j`` ascending.
+    """``s0 + Σ_{j<nh} |H[i, j] x[j]|``, ``j`` ascending (after ``prepare_abs(H, x)``).
 
     The rounding bound of component ``i`` of the gradient term; for a factor
     ``(|C|ᵀ(|C||x| + |d|))_i``.
