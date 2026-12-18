@@ -1,15 +1,17 @@
-"""Solve a qpbenchmark test set with nppro, OSQP, DAQP and quadprog (README figure, CI).
+"""Solve a qpbenchmark test set with nppro and other QP solvers (README figure, CI).
 
 All solvers run on the same machine in the same job, one process per solve, so their times can
 be compared problem by problem (``benchmarks/plot.py`` draws the performance profile).
 
 * **nppro** is called as ``testsets.py`` calls it: directly, setup and solve timed together,
   after a first call that compiles. It counts as found only with status ``OPTIMAL``.
-* **OSQP, DAQP, quadprog** go through ``qpsolvers.solve_problem`` with the settings
+* **The others** (``--solvers``; default OSQP, DAQP, quadprog; ``all`` for every solver that
+  qpsolvers finds installed) go through ``qpsolvers.solve_problem`` with the settings
   qpbenchmark uses at this accuracy (``SolverSettings.set_eps_abs(tol)``, ``set_eps_rel(0)``,
-  ``set_time_limit(timeout)``; quadprog has no settings). A first call on a two-variable QP
-  loads the solver, then the problem is solved and timed once. Found is the solver's own
-  verdict as qpsolvers reports it.
+  ``set_time_limit(timeout)``; some solvers have no time limit, and are stopped 30 s after
+  it). A first call on a two-variable QP loads the solver, then the problem is solved and
+  timed once. Found is the solver's own verdict as qpsolvers reports it. The JAX solvers run
+  in 64-bit floats (``jax_enable_x64``; qpsolvers leaves JAX's 32-bit default).
 
 Every solver is judged by qpbenchmark's rule: found, and the absolute primal residual, dual
 residual and duality gap of qpsolvers all below ``tol`` (``report.solved``). A solve longer than
@@ -39,8 +41,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 from report import solved
 from testsets import TEST_SETS, run_one
 
-OTHERS = ("osqp", "daqp", "quadprog")
-SOLVERS = ("nppro", *OTHERS)
+DEFAULT = ("osqp", "daqp", "quadprog")
+JAX = ("jaxopt_osqp", "qpax")
+DIST = {"highs": "highspy", "proxqp": "proxsuite", "gurobi": "gurobipy", "jaxopt_osqp": "jaxopt",
+        "sip": "sip-qp-python", "qpswift": "qpSWIFT", "mosek": "Mosek"}  # fmt: skip
 
 
 def _settings(solver: str, tol: float, timeout: float) -> dict[str, Any]:
@@ -62,6 +66,10 @@ def _child(path: str, solver: str, kwargs: dict[str, Any], conn: Any) -> None:
     import qpsolvers
 
     warnings.simplefilter("ignore")  # qpsolvers' notes on matrix conversions (timed, as there)
+    if solver in JAX:  # 64-bit floats: in JAX's default 32 bits no tolerance below ~1e-7 holds
+        import jax
+
+        jax.config.update("jax_enable_x64", True)
     from qpbenchmark import Problem
 
     problem = Problem.load(path)
@@ -107,7 +115,7 @@ def _version(dist: str) -> str:
 
         return str(nppro.__version__)
     try:
-        return importlib.metadata.version(dist)
+        return importlib.metadata.version(DIST.get(dist, dist))
     except importlib.metadata.PackageNotFoundError:
         return "?"
 
@@ -121,7 +129,17 @@ def main() -> None:
     ap.add_argument("--only", nargs="*", default=None)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--cache", type=Path, default=Path("/tmp/nppro_testsets"))
+    ap.add_argument("--solvers", nargs="*", default=list(DEFAULT),
+                    help="solvers besides nppro, or 'all' (every one qpsolvers finds)")  # fmt: skip
     args = ap.parse_args()
+    import qpsolvers
+
+    others = tuple(
+        s
+        for s in (qpsolvers.available_solvers if args.solvers == ["all"] else args.solvers)
+        if s != "nppro"
+    )
+    solvers = ("nppro", *others)
 
     sys.path.insert(0, str(args.repo.resolve()))
     module, cls = TEST_SETS[args.test_set]
@@ -130,7 +148,7 @@ def main() -> None:
     cache.mkdir(parents=True, exist_ok=True)
     nppro_kwargs = {"tol_primal": args.tol, "tol_dual": args.tol, "tol_rel": 0.0,
                     "time_limit": args.timeout}  # fmt: skip
-    settings = {s: _settings(s, args.tol, args.timeout) for s in OTHERS}
+    settings = {s: _settings(s, args.tol, args.timeout) for s in others}
 
     rows = []
     for problem in test_set:
@@ -143,37 +161,43 @@ def main() -> None:
         m = sum(0 if M is None else M.shape[0] for M in (problem.G, problem.A))
         row: dict[str, Any] = {"name": problem.name, "n": n, "m": m}
         row["nppro"] = run_one(str(path), nppro_kwargs, args.timeout, False)
-        for s in OTHERS:
+        for s in others:
             row[s] = run_other(str(path), s, settings[s], args.timeout)
         rows.append(row)
         cells = []
-        for s in SOLVERS:
+        for s in solvers:
             r = row[s]
             t = f"{1e3 * r['time']:9.2f} ms" if "time" in r else " " * 12
             cells.append(f"{s} {t} {'+' if solved(r, args.tol) else '-'}")
         print(f"{problem.name:<12} " + " | ".join(cells), flush=True)
+        if args.out:  # after every problem: a long run keeps what it measured
+            _write(args, solvers, rows)
 
     print(f"\n{args.test_set}: {len(rows)} problems at {args.tol:.0e}")
-    for s in SOLVERS:
-        print(f"  {s:<9} solved {sum(solved(r[s], args.tol) for r in rows)}")
+    for s in solvers:
+        print(f"  {s:<12} solved {sum(solved(r[s], args.tol) for r in rows)}")
     if args.out:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(
-            json.dumps(
-                {
-                    "test_set": args.test_set,
-                    "tol": args.tol,
-                    "timeout": args.timeout,
-                    "date": datetime.now(UTC).isoformat(timespec="seconds"),
-                    "machine": platform.processor() or platform.machine(),
-                    "python": platform.python_version(),
-                    "versions": {s: _version(s) for s in (*SOLVERS, "qpsolvers", "qpbenchmark")},
-                    "solvers": list(SOLVERS),
-                    "rows": rows,
-                },
-                indent=1,
-            )
+        _write(args, solvers, rows)
+
+
+def _write(args: argparse.Namespace, solvers: tuple[str, ...], rows: list[dict[str, Any]]) -> None:
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(
+        json.dumps(
+            {
+                "test_set": args.test_set,
+                "tol": args.tol,
+                "timeout": args.timeout,
+                "date": datetime.now(UTC).isoformat(timespec="seconds"),
+                "machine": platform.processor() or platform.machine(),
+                "python": platform.python_version(),
+                "versions": {s: _version(s) for s in (*solvers, "qpsolvers", "qpbenchmark")},
+                "solvers": list(solvers),
+                "rows": rows,
+            },
+            indent=1,
         )
+    )
 
 
 if __name__ == "__main__":

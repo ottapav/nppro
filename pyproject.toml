@@ -47,7 +47,24 @@ test = [
 ]
 bench = [{ include-group = "test" }, "osqp>=1.0"]
 lint = ["ruff>=0.12", "mypy>=1.17"]
-testsets = [{ include-group = "bench" }, "qpbenchmark>=2.7", "matplotlib>=3.10", "daqp>=0.7"]
+testsets = [{ include-group = "bench" }, "qpbenchmark>=2.7", "matplotlib>=3.10"]
+# benchmarks/compare.py: the solvers that qpsolvers wraps and pip installs without a licence
+# (their wheels exist up to Python 3.14, so only the compare job installs them)
+compare = [
+    { include-group = "testsets" },
+    "clarabel>=0.11",
+    "cvxopt>=1.3",
+    "daqp>=0.7",
+    "ecos>=2.0",
+    "jaxopt>=0.8",
+    "kvxopt>=1.3",
+    "piqp>=0.6",
+    "proxsuite>=0.7",
+    "qpalm>=1.2",
+    "qpax>=0.0.9",
+    "scs>=3.2",
+    "sip-qp-python>=0.0.2",
+]
 dev = [{ include-group = "bench" }, { include-group = "lint" }]
 
 [tool.hatch.version]
