@@ -19,7 +19,7 @@ the workspace; none of them searches. All tolerances are relative.
 
 from __future__ import annotations
 
-from nppro._core import data, kernels, wset
+from nppro._core import data, kernels, metric, wset
 from nppro._core._jit import jit
 from nppro._core.workspace import NF, Workspace
 from nppro._typing import FloatArray
@@ -167,7 +167,7 @@ def ray_ok(H: FloatArray, w: Workspace, c: FloatArray, tol_primal: float, tol_du
     variable or row may move toward a finite bound.
     """
     n = w.W.shape[0] - 1
-    nh = H.shape[0]
+    nh = metric.rows(H)
     s = 1.0
     for i in range(n):
         if abs(w.fk[i]) > s:
@@ -184,9 +184,7 @@ def ray_ok(H: FloatArray, w: Workspace, c: FloatArray, tol_primal: float, tol_du
     if not fd < -tol_dual * s:
         return False
     for i in range(nh):
-        hd = 0.0
-        for j in range(nh):
-            hd += H[i, j] * c[j]
+        hd = metric.row_dot(H, i, c, 0.0)
         if abs(hd) > tol_dual * s:
             return False
     for j in range(w.A.shape[0]):

@@ -1959,6 +1959,15 @@ QUADCMPC1 241 ms (target 100 ms).
 6. *Loose ends and the convex freeze*: implicit equalities (§6.7), float32 runs of the test
    sets, M8's target in counts for the Python stage and in seconds for the C++ build, review
    of the public API, the convex part of the E5 checklist.
+   - *Metric access layer, done (2026-12-18):* every read of `H` by the core goes through
+     `_core/metric.py` (products, one entry, row sums plain, gathered or absolute, a column
+     added to a vector, the dyadic factor of `H[F,F] + ρI`), as `A` goes through `data.py`;
+     the LP's empty `H` is `metric.rows(H) == 0`. Results are bitwise unchanged, and
+     `tests/test_data.py` keeps the core from reading `H` directly. It prepares a second
+     storage of the metric: a factor `C` with `H = CᵀC` (least squares, condensed MPC,
+     factor-model portfolios), whose face factor is built row by row from `[C_F; √ρ I]` with
+     positive weights only (no pivot breakdown) and works with `κ(C)` instead of `κ(C)²` when
+     the data come as `C`.
 
 **Done when:** items 1–6 are closed or triaged with a measured reason; no test set solves fewer
 problems than in the table above.

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from nppro._core import metric
 from nppro._core._jit import jit
 from nppro._typing import FloatArray
 
@@ -56,7 +57,7 @@ def _compute(H: FloatArray, A: FloatArray, f: FloatArray, D: FloatArray, E: Floa
     """
     n = D.shape[0]
     m = E.shape[0]
-    nh = H.shape[0]
+    nh = metric.rows(H)
     col = np.zeros(n)
     row = np.zeros(m)
     for i in range(n):
@@ -70,7 +71,7 @@ def _compute(H: FloatArray, A: FloatArray, f: FloatArray, D: FloatArray, E: Floa
             row[j] = 0.0
         for i in range(nh):
             for k in range(nh):
-                col[k] = max(col[k], abs(H[i, k]) * D[i] * D[k])
+                col[k] = max(col[k], abs(metric.entry(H, i, k)) * D[i] * D[k])
         for j in range(m):
             for k in range(n):
                 a = abs(A[j, k]) * E[j] * D[k]
@@ -105,7 +106,7 @@ def _compute(H: FloatArray, A: FloatArray, f: FloatArray, D: FloatArray, E: Floa
         for k in range(nh):
             c = 0.0
             for i in range(nh):
-                c = max(c, abs(H[i, k]) * D[i] * D[k])
+                c = max(c, abs(metric.entry(H, i, k)) * D[i] * D[k])
             mean += c
         size = max(size, mean / nh)
     if size == 0.0:

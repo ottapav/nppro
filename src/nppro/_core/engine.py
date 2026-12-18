@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import certificate, cycle, face, invariants, kernels, path, rules
+from nppro._core import certificate, cycle, face, invariants, kernels, metric, path, rules
 from nppro._core._jit import CHECK, FALSE, TRACE, TRUE, clock, jit, jit_inline
 from nppro._core.profile import (
     P_ACTIVATE,
@@ -112,8 +112,8 @@ VARS = rules.VARS
 @jit
 def recompute_gradient(H: FloatArray, w: Workspace, rho: float) -> None:
     """``g ← (H + ρI) x + fk``. ``H`` has ``nh`` rows (none in the identity metric: ``g = fk``)."""
-    nh = H.shape[0]
-    kernels.gemv(H, w.x, nh, w.g)
+    nh = metric.rows(H)
+    metric.mul(H, w.x, w.g)
     for i in range(nh):
         w.g[i] = w.g[i] + rho * w.x[i] + w.fk[i]
     for i in range(nh, w.g.shape[0]):
@@ -256,7 +256,7 @@ def iterate(
     refactor_every = p.refactor_every
     n1 = w.W.shape[0]
     m = w.A.shape[0]
-    lp = H.shape[0] == 0
+    lp = metric.rows(H) == 0
     capacity = path.row_capacity(w)  # rows a projected path may hold (workspace.path_rows)
     w.cnt[ITER] = 0
     w.cnt[UPDATES] = 0

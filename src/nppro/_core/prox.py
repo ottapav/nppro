@@ -36,7 +36,7 @@ whole solve: there is a single code path for every QP.
 
 from __future__ import annotations
 
-from nppro._core import certificate, data, engine, kernels, rules
+from nppro._core import certificate, data, engine, kernels, metric, rules
 from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
 from nppro._core.workspace import (
@@ -174,12 +174,10 @@ def blocking_step(H: FloatArray, w: Workspace, c: FloatArray, eps: float) -> tup
     error of evaluating ``A_j c`` (a rigorous bound) does not. Needs ``w.y = A x`` exact.
     """
     n = w.W.shape[0] - 1
-    nh = H.shape[0]
+    nh = metric.rows(H)
     curvature = 0.0
     for i in range(nh):
-        hc = 0.0
-        for j in range(nh):
-            hc += H[i, j] * c[j]
+        hc = metric.row_dot(H, i, c, 0.0)
         curvature += c[i] * hc
     step = INF
     for i in range(n):

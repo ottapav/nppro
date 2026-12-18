@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed
+- Every read of `H` by the compiled core goes through the new module `_core/metric.py` (results
+  bitwise unchanged); `ldl_inplace` and `definiteness` moved there from `_core/kernels.py`. A
+  test keeps the core from reading `H` directly, so that another storage of the quadratic term
+  (a factor `C` with `H = CᵀC`) replaces one module.
+
 ### Added
 - `benchmarks/compare.py`: the Maros–Mészáros problems at 1e-9 with nppro and 15 other solvers
   (Clarabel, CVXOPT, DAQP, ECOS, HiGHS, jaxopt OSQP, KVXOPT, OSQP, PIQP, ProxQP, QPALM, qpax,

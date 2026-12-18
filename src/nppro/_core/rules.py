@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import data
+from nppro._core import data, metric
 from nppro._core._jit import TRACE, jit, jit_inline, plain_int
 from nppro._core.kernels import gemv, machine_eps, rounding_gamma
 from nppro._core.workspace import (
@@ -117,11 +117,8 @@ def free_gap(w: Workspace, phi_floor: float) -> tuple[float, float]:
 def matrix_row_norm(H: FloatArray, rho: float) -> float:
     """``‖H + ρI‖∞``, the largest absolute row sum (0 for an empty ``H``)."""
     out = 0.0
-    for i in range(H.shape[0]):
-        s = rho
-        for j in range(H.shape[0]):
-            s += abs(H[i, j])
-        out = max(out, s)
+    for i in range(metric.rows(H)):
+        out = max(out, metric.row_norm1(H, i, rho))
     return out
 
 
@@ -152,14 +149,13 @@ def residual_floor_free(H: FloatArray, A: FloatArray, w: Workspace, rho: float) 
     above the error it bounds (QSCAGR25: it accepted a free residual that is a genuine
     slope, 5e-8 in the original scale, as rounding). ``O(nF·(n + K))``.
     """
-    nh = H.shape[0]
+    nh = metric.rows(H)
     out = 0.0
     for r in range(w.cnt[NF]):
         i = w.perm[r]
         s = abs(w.fk[i]) + rho * abs(w.x[i])
         if i < nh:
-            for k in range(nh):
-                s += abs(H[i, k] * w.x[k])
+            s = metric.row_abs_dot(H, i, w.x, s)
         s += data.column_abs_dot(A, i, w.rows, w.lam, w.cnt[K])
         out = max(out, s)
     return rounding_gamma(w.W.shape[0] + w.cnt[K] + 1, machine_eps(w.W)) * out
@@ -300,10 +296,9 @@ def move_to(H: FloatArray, w: Workspace, rho: float, k: int, value: float) -> No
     w.val[k] = value
     if k >= n1:
         return
-    nh = H.shape[0]
+    nh = metric.rows(H)
     if k < nh:
-        for i in range(nh):
-            w.g[i] += delta * H[i, k]
+        metric.column_axpy(H, k, delta, w.g)
         w.g[k] += delta * rho
     for j in range(w.A.shape[0]):
         if w.rpos[j] < 0:
@@ -500,7 +495,7 @@ def step(H: FloatArray, w: Workspace, length: float, tol: float) -> bool:
     objective ``½(fk + g)ᵀx``, both before the step.
     """
     nF = w.cnt[NF]
-    nh = H.shape[0]
+    nh = metric.rows(H)
     obj = objective(w)
     gd = 0.0
     dhd = 0.0
@@ -517,9 +512,7 @@ def step(H: FloatArray, w: Workspace, length: float, tol: float) -> bool:
         w.g[w.perm[r]] += length * w.hd[r]
     for i in range(nh):
         if w.pos[i] < 0:
-            s = 0.0
-            for r in range(nF):
-                s += H[i, w.perm[r]] * w.d[r]
+            s = metric.row_gather_dot(H, i, w.perm, w.d, nF, 0.0)
             w.g[i] += length * s
     return progress
 
