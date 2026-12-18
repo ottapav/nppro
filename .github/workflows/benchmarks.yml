@@ -8,8 +8,8 @@ name: Benchmarks
 # solver, the benchmarks or the dependencies, and by hand. On a pull request and a release: the
 # check against the baseline only (about 25 minutes; on a pull request a newer push cancels the
 # run; a tag cannot be pushed to main).
-# On main, two more jobs. `compare` solves the Maros-Meszaros set at 1e-9 with nppro, OSQP, DAQP
-# and quadprog on one machine (benchmarks/compare.py). `record` then ratchets the baseline,
+# On main, two more jobs. `compare` solves the Maros-Meszaros set at 1e-9 with nppro and 15 other
+# solvers on one machine, one at a time (benchmarks/compare.py; about an hour). `record` then ratchets the baseline,
 # rewrites the results table when the solved sets changed, and redraws the time plot and the
 # performance profile (benchmarks/plot.py), in one commit by github-actions. Timings differ on
 # every run, so the figures change on every merge.
@@ -33,7 +33,7 @@ permissions:
 
 env:
   UV_LOCKED: "1"   # uv.lock is the dependency set: fail if it is out of date, never re-resolve
-  UV_NO_SYNC: "1"  # uv run keeps the environment of the install step (the testsets group)
+  UV_NO_SYNC: "1"  # uv run keeps the environment of the install step (the testsets or compare group)
 
 concurrency:
   group: benchmarks-${{ github.ref }}
@@ -87,14 +87,14 @@ jobs:
     # on main, and on any branch by hand (to try it; only main records)
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"  # released wheels of every solver (OSQP has none for 3.15 yet)
       - name: Install (from uv.lock)
-        run: uv sync --python 3.14 --group testsets
+        run: uv sync --python 3.14 --group compare
       - name: Fetch the test set (pinned commit)
         run: |
           git init -q /tmp/maros_meszaros_qpbenchmark
@@ -106,7 +106,9 @@ jobs:
         run: |
           mkdir -p results
           uv run python benchmarks/compare.py maros_meszaros_dense /tmp/maros_meszaros_qpbenchmark \
-            --tol 1e-9 --timeout 60 --out results/compare_maros_meszaros_dense_1e-9.json
+            --solvers clarabel cvxopt daqp ecos highs jaxopt_osqp kvxopt osqp piqp proxqp qpalm \
+            qpax quadprog scs sip --tol 1e-9 --timeout 60 \
+            --out results/compare_maros_meszaros_dense_1e-9.json
       - name: Upload the results
         uses: actions/upload-artifact@v4
         with:
