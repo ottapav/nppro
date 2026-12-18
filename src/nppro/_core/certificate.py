@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from nppro._core import data, kernels, metric, wset
 from nppro._core._jit import jit
+from nppro._core.metric import Metric
 from nppro._core.workspace import NF, Workspace
 from nppro._typing import FloatArray
 
@@ -159,7 +160,7 @@ def set_ray(w: Workspace, v: FloatArray) -> None:
 
 
 @jit
-def ray_ok(H: FloatArray, w: Workspace, c: FloatArray, tol_primal: float, tol_dual: float) -> bool:
+def ray_ok(H: Metric, w: Workspace, c: FloatArray, tol_primal: float, tol_dual: float) -> bool:
     """Return True if the ray ``c[:n]`` (max-norm 1) proves that the objective is unbounded below.
 
     The ray must be a direction of zero curvature (``H d ≈ 0``) along which the

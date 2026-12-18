@@ -8,7 +8,7 @@ doi:10.1080/10556788.2024.2436180.
 """
 
 from nppro._compile import compile
-from nppro.api import NodeState, Solver, solve_lp, solve_qp
+from nppro.api import NodeState, Solver, solve_lp, solve_ls, solve_qp
 from nppro.certificates import CertificateResiduals, certificate_residuals
 from nppro.kkt import KKTResiduals, kkt_residuals
 from nppro.options import Options
@@ -34,6 +34,7 @@ __all__ = [
     "kkt_residuals",
     "presolve",
     "solve_lp",
+    "solve_ls",
     "solve_qp",
 ]
 __version__ = "0.2.0"

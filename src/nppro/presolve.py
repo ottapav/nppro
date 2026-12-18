@@ -347,7 +347,7 @@ def presolve(problem: Problem, options: PresolveOptions | None = None) -> Presol
     )
     return PresolvedProblem(
         None if problem.H is None else problem.H.copy(),
-        problem.f.copy(), problem.lb.copy(), problem.ub.copy(),
+        problem.qp_f.copy(), problem.lb.copy(), problem.ub.copy(),
         problem.lbA.copy(), problem.ubA.copy(),
         np.ascontiguousarray(rows, dtype=dt),
         PresolveMap(kind, target, scale.astype(dt)),

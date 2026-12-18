@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from nppro._core import certificate, engine, face, prox, start
 from nppro._core._jit import TRACE, TRUE, jit
+from nppro._core.metric import Metric
 from nppro._core.profile import P_START, timer_start, timer_stop
 from nppro._core.workspace import (
     ATTEMPTS,
@@ -25,9 +26,7 @@ from nppro._typing import FloatArray
 
 
 @jit
-def _attempt(
-    H: FloatArray, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int
-) -> int:
+def _attempt(H: Metric, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
     """One pass of :func:`minimize_with_restart`."""
     tol_primal = p.tol_primal
     n = w.W.shape[0] - 1
@@ -72,7 +71,7 @@ def _attempt(
 
 @jit
 def minimize_with_restart(
-    H: FloatArray,
+    H: Metric,
     H0: FloatArray,
     w: Workspace,
     rho: float,

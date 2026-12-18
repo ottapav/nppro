@@ -72,7 +72,9 @@ solver.solve().x                         # [1.0, 1.0]
 solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0]
 ```
 
-`solve_lp` takes the same arguments without `H`. The [user guide](docs/user-guide.md) covers
+`solve_lp` takes the same arguments without `H`. `solve_ls(C, d, …)` solves least squares
+`½‖Cx − d‖²` with the factor kept, to about `κ(C)·ε` where the QP form `H = CᵀC` loses
+`κ(C)²` ([decision record](docs/decisions/M13-least-squares.md)). The [user guide](docs/user-guide.md) covers
 the options, statuses, warm start, memory, float32, time limits, threads and presolve.
 
 ## The method
@@ -326,7 +328,7 @@ benchmark's own measures, and the table is rewritten when the solved sets change
 <!-- layout:start -->
 ```
 src/nppro/           NPPro – Newton Projection with Proportioning for convex QP and LP
-  api.py             Public entry points: Solver, solve_qp and solve_lp
+  api.py             Public entry points: Solver, solve_qp, solve_ls and solve_lp
   certificates.py    Independent check of the certificates a Result carries
   _compile.py        Compile the solver ahead of the first solve (nppro.compile)
   _interrupt.py      Ctrl-C support for Solver.solve (status INTERRUPTED)

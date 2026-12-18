@@ -30,6 +30,12 @@ class Problem:
     ----------
     H : array_like of shape (n, n) or None
         Symmetric Hessian. ``None`` (or an all-zero matrix) defines an LP.
+    C, d : array_like of shapes (mc, n) and (mc,), optional (keywords)
+        Least squares: the objective is ``½‖Cx − d‖² + fᵀx`` (``d`` defaults to zero). Give
+        ``H`` or ``C``, not both. The solver keeps the factor: it computes the gradient as
+        ``Cᵀ(Cx − d) + f`` and factors ``C`` by QR, so its accuracy depends on ``κ(C)``
+        instead of ``κ(C)²``. ``H`` holds the formed ``CᵀC`` and :attr:`qp_f` the linear
+        term ``f − Cᵀd`` of the same problem as a QP (presolve, certificates).
     f : array_like of shape (n,)
         Linear cost term.
     A : array_like of shape (m, n), optional
@@ -47,7 +53,8 @@ class Problem:
     ValueError
         If shapes are inconsistent, data contain NaN, ``H``/``f``/``A`` contain
         infinite values, ``H`` is not symmetric (up to a relative 1e-6; the symmetric part
-        is used), a lower bound is ``+inf`` or an upper bound is ``-inf``.
+        is used), a lower bound is ``+inf`` or an upper bound is ``-inf``, both ``H``
+        and ``C`` are given, or ``d`` without ``C``.
 
     Notes
     -----
@@ -67,9 +74,11 @@ class Problem:
     array([-inf])
     """
 
-    __slots__ = ("A", "H", "dtype", "f", "lb", "lbA", "ub", "ubA")
+    __slots__ = ("A", "C", "H", "d", "dtype", "f", "lb", "lbA", "ub", "ubA")
 
     H: FloatArray | None
+    C: FloatArray | None
+    d: FloatArray | None
     f: FloatArray
     A: FloatArray
     lb: FloatArray
@@ -88,6 +97,8 @@ class Problem:
         lbA: ArrayLike | None = None,
         ubA: ArrayLike | None = None,
         *,
+        C: ArrayLike | None = None,
+        d: ArrayLike | None = None,
         dtype: DType = np.float64,
     ) -> None:
         if dtype not in (np.float64, np.float32):
@@ -100,7 +111,27 @@ class Problem:
         n = f_arr.size
 
         H_arr: FloatArray | None = None
-        if H is not None:
+        C_arr: FloatArray | None = None
+        d_arr: FloatArray | None = None
+        if H is not None and C is not None:
+            raise ValueError("give H or C (H = CᵀC), not both")
+        if d is not None and C is None:
+            raise ValueError("d is the target of the least-squares term ½‖Cx − d‖²: give C")
+        if C is not None:
+            C_arr = _as_array(C, "C", dtype)
+            if C_arr.ndim != 2 or C_arr.shape[1] != n:
+                raise ValueError(f"C must have shape (mc, {n}), got {C_arr.shape}")
+            _require_finite(C_arr, "C")
+            mc = C_arr.shape[0]
+            d_arr = np.zeros(mc, dtype=dtype) if d is None else _as_array(d, "d", dtype)
+            if d_arr.shape != (mc,):
+                raise ValueError(f"d must have shape ({mc},), got {d_arr.shape}")
+            _require_finite(d_arr, "d")
+            if np.any(C_arr):
+                H_arr = C_arr.T @ C_arr
+            else:
+                C_arr = d_arr = None  # an all-zero factor is an LP (the constant ½‖d‖² aside)
+        elif H is not None:
             H_arr = _as_array(H, "H", dtype)
             if H_arr.shape != (n, n):
                 raise ValueError(f"H must have shape ({n}, {n}), got {H_arr.shape}")
@@ -127,6 +158,8 @@ class Problem:
 
         self.dtype = dtype
         self.H = _freeze(H_arr)
+        self.C = _freeze(C_arr)
+        self.d = _freeze(d_arr)
         self.f = _freeze(f_arr)
         self.A = _freeze(A_arr)
         self.lb = _freeze(_bound(lb, "lb", n, -np.inf, dtype))
@@ -150,17 +183,32 @@ class Problem:
         """``True`` if the problem has no quadratic term."""
         return self.H is None
 
+    @property
+    def qp_f(self) -> FloatArray:
+        """The linear term of the problem as a QP: ``f``, or ``f − Cᵀd`` for least squares."""
+        if self.C is None or self.d is None:
+            return self.f
+        out: FloatArray = (self.f.astype(np.float64) - self.C.T.astype(np.float64) @ self.d).astype(
+            self.dtype
+        )
+        return out
+
     # ------------------------------------------------------------------ helpers
     def objective(self, x: ArrayLike) -> float:
-        """Evaluate ``½ xᵀHx + fᵀx``."""
+        """Evaluate ``½ xᵀHx + fᵀx`` (least squares: ``½‖Cx − d‖² + fᵀx``)."""
         x_arr: FloatArray = np.asarray(x, dtype=self.dtype)
         val = float(np.dot(self.f, x_arr))
-        if self.H is not None:
+        if self.C is not None and self.d is not None:
+            res = np.dot(self.C, x_arr) - self.d
+            val += 0.5 * float(np.dot(res, res))
+        elif self.H is not None:
             val += 0.5 * float(np.dot(x_arr, np.dot(self.H, x_arr)))
         return val
 
     def __repr__(self) -> str:
         kind = "LP" if self.is_lp else "QP"
+        if self.C is not None:
+            kind = f"least squares, mc={self.C.shape[0]}"
         return f"Problem({kind}, n={self.n}, m={self.m}, dtype={self.dtype.__name__})"
 
 

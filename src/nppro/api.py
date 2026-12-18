@@ -1,4 +1,4 @@
-"""Public entry points (ROADMAP §3): ``Solver``, ``solve_qp`` and ``solve_lp``.
+"""Public entry points (ROADMAP §3): ``Solver``, ``solve_qp``, ``solve_ls`` and ``solve_lp``.
 
 ``Solver`` owns the static workspace and makes one compiled call per
 ``solve()``. The one-shot functions are a ``Solver`` that is used once.
@@ -133,7 +133,7 @@ class Solver:
             A, m_red = problem.A, m
         # scaling (ROADMAP M7): the workspace holds H̃ = c·DHD, f̃ = c·Df, Ã = EAD
         if self._opts.scaling:
-            D, E, c = scaling.compute(problem.H, A, problem.f)
+            D, E, c = scaling.compute(problem.H, A, getattr(problem, "qp_f", problem.f))
         else:
             D, E, c = np.ones(n), np.ones(m_red), 1.0
         self._D: FloatArray = D.astype(dt)
@@ -141,8 +141,15 @@ class Solver:
         self._c = float(c)
         # H is copied (scaled), so the solver does not depend on the caller's array
         # (D, E and c are powers of two: the scaled entries are exact)
+        C = getattr(problem, "C", None)  # least squares, H = CᵀC (not after presolve)
+        # for least squares: (C, d, f) to report ½‖Cx − d‖² + fᵀx
+        self._ls: tuple[FloatArray, FloatArray, FloatArray] | None = None
         if problem.H is None:
-            self._H: FloatArray = self._H0
+            self._H: metric.Metric = self._H0
+        elif C is not None:
+            d: FloatArray = problem.d  # type: ignore[union-attr,assignment]
+            self._H = _factor_metric(C, d, D, c, dt)
+            self._ls = (C, d, problem.f)
         else:
             self._H = np.empty((n, n), dtype=dt)
             kernels.scale_into(problem.H, D, D, c, self._H)
@@ -241,7 +248,9 @@ class Solver:
         """
         arrays = [self._D, self._E, self._x_out, self._ws_out, self._cert_out,
                   self._lam_x_out, self._lam_A_out]  # fmt: skip
-        if self._H is not self._H0:
+        if isinstance(self._H, metric.Factor):
+            arrays.extend(self._H)
+        elif self._H is not self._H0:
             arrays.append(self._H)
         extra = sum(a.nbytes for a in arrays)
         if self._pm is not None:
@@ -373,6 +382,9 @@ class Solver:
         for dst, src in ((w.f, w0.f), (w.A, w0.A), (w.lo, w0.lo), (w.hi, w0.hi), (w.x, w0.x)):
             np.copyto(dst, src)
         new._w = w
+        if isinstance(self._H, metric.Factor):  # shares C, CᵀC and |C|ᵀ|C|, not the scratch
+            F = self._H
+            new._H = F._replace(r=np.zeros_like(F.r), z=np.zeros_like(F.z), s=np.zeros_like(F.s))
         new._x_out = np.zeros(n, dtype=dt)
         new._ws_out = np.zeros(n + self._m, dtype=np.int8)
         new._cert_out = np.zeros(n + self._m, dtype=dt)
@@ -539,7 +551,7 @@ class Solver:
         ``W`` and ``perm`` are scratch and the face needs no invalidation afterwards.
         """
         w = self._w
-        scale = kernels.max_abs(self._H)
+        scale = kernels.max_abs(self._H.H if isinstance(self._H, metric.Factor) else self._H)
         first, rho = (r * scale for r in self._opts.proximal_weights(self._dtype))
         rho = max(first, rho)
         kind = metric.definiteness(self._H, w.perm, -PD_MARGIN * rho, rho, w.W)
@@ -550,6 +562,8 @@ class Solver:
                 f"-{rho:.3g} (prox_rho times the largest entry of H); only convex "
                 "problems are supported"
             )
+        if strict and isinstance(self._H, metric.Factor):
+            return 0.0, rho  # direct, with the proximal weight for a restart (a dependent face)
         return (0.0, 0.0) if strict else (first, rho)
 
     def _read_counts(self) -> tuple[int, int, int, int, int]:
@@ -588,6 +602,11 @@ class Solver:
         )  # fmt: skip
         self._residuals = (primal, dual, gap)
         self._obj = obj
+        if self._ls is not None:  # the engine's objective omits the terms of d: use the data
+            C, d, f = (a.astype(np.float64) for a in self._ls)
+            x = self._x_out.astype(np.float64)
+            res = C @ x - d
+            self._obj = 0.5 * float(res @ res) + float(f @ x)
         self._has_cert = has_cert
         return dscale, gscale
 
@@ -740,6 +759,29 @@ class Solver:
             presolve_map.postsolve_dual(pm, ms, z, y, out_z, out_y)
 
 
+def _factor_metric(
+    C: FloatArray, d: FloatArray, D: FloatArray, c: float, dt: DType
+) -> metric.Factor:
+    """Return the scaled least-squares metric: ``C̃ = √c·C·D``, ``d̃ = √c·d``.
+
+    Then ``½‖C̃x̃ − d̃‖² = c·½‖Cx − d‖²`` for ``x = D x̃``, and ``C̃ᵀC̃ = c·DHD`` as for ``H``.
+    """
+    Cs = (np.sqrt(c) * C.astype(np.float64) * D.astype(np.float64)).astype(dt)
+    ds = (np.sqrt(c) * d.astype(np.float64)).astype(dt)
+    absC = np.abs(Cs)
+    mc, n = Cs.shape
+    return metric.Factor(
+        H=np.ascontiguousarray(Cs.T @ Cs),
+        B=np.ascontiguousarray(absC.T @ absC),
+        C=np.ascontiguousarray(Cs),
+        d=ds,
+        e=(absC.T @ np.abs(ds)).astype(dt),
+        r=np.zeros(mc, dtype=dt),
+        z=np.zeros(n, dtype=dt),
+        s=np.zeros(n, dtype=dt),
+    )
+
+
 def _readonly[T: np.ndarray](a: T) -> T:
     view = a.view()
     view.flags.writeable = False
@@ -806,6 +848,53 @@ def solve_qp(
     """
     problem = Problem(H, f, A, lb, ub, lbA, ubA, dtype=dtype)
     return Solver(_presolve(problem) if presolve else problem, options).solve(x0).copy()
+
+
+def solve_ls(
+    C: ArrayLike,
+    d: ArrayLike,
+    A: ArrayLike | None = None,
+    lb: ArrayLike | None = None,
+    ub: ArrayLike | None = None,
+    lbA: ArrayLike | None = None,
+    ubA: ArrayLike | None = None,
+    *,
+    x0: ArrayLike | None = None,
+    options: Options | None = None,
+    dtype: DType = np.float64,
+) -> Result:
+    """Solve the least-squares problem ``min ½‖Cx − d‖²  s.t.  lb ≤ x ≤ ub,  lbA ≤ A x ≤ ubA``.
+
+    The quadratic term stays a factor: the solver computes ``Cᵀ(Cx)`` and factors ``C``
+    by QR, never the product ``CᵀC``, so its accuracy depends on ``κ(C)``, not ``κ(C)²``
+    (:class:`~nppro.Problem` with ``C``). A rank-deficient ``C`` (fewer rows than
+    variables, or dependent columns) is fine: the solver regularizes it.
+
+    Parameters
+    ----------
+    C, d
+        The fit: ``C`` of shape ``(mc, n)``, ``d`` of shape ``(mc,)``.
+    A, lbA, ubA, lb, ub, x0, options, dtype
+        As in :func:`solve_qp`.
+
+    Returns
+    -------
+    Result
+        As in :func:`solve_qp`: the multipliers follow ``Cᵀ(Cx − d) + lam_x + Aᵀ lam_A = 0``,
+        and ``Result.objective`` is ``½‖Cx − d‖²``.
+
+    Examples
+    --------
+    >>> r = solve_ls([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]], [1.0, 2.0, 2.0], lb=0.0)
+    >>> r.status.name, np.round(r.x, 6).tolist()
+    ('OPTIMAL', [0.666667, 1.666667])
+    """
+    C_arr = np.asarray(C)
+    if C_arr.ndim != 2:
+        raise ValueError(f"C must be a 2-D array, got shape {C_arr.shape}")
+    f = np.zeros(C_arr.shape[1])
+    problem = Problem(None, f, A, lb, ub, lbA, ubA, C=C, d=d, dtype=dtype)
+    return Solver(problem, options).solve(x0).copy()
 
 
 def solve_lp(

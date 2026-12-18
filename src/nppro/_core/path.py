@@ -58,6 +58,7 @@ from nppro._core import data, metric
 from nppro._core import kernels as k
 from nppro._core._jit import jit
 from nppro._core.kernels import IntArray
+from nppro._core.metric import Metric
 from nppro._core.rules import breakpoint_of, made_progress, objective
 from nppro._core.workspace import FREE, LOWER, NF, ROW_BLOCK, UPPER, K, Workspace
 from nppro._core.wset import set_code, toward
@@ -166,7 +167,7 @@ def explicit_views(w: Workspace) -> tuple[FloatArray, FloatArray, IntArray]:
 # --------------------------------------------------------------------------- explicit state
 @jit
 def _materialize(
-    H: FloatArray, rho: float, a_cur: float, frozen: int | np.integer, nF: int,
+    H: Metric, rho: float, a_cur: float, frozen: int | np.integer, nF: int,
     perm: IntArray, st: FloatArray, d: FloatArray, hd: FloatArray, gs: FloatArray,
     g: FloatArray, dv: FloatArray, pa: FloatArray, pb: FloatArray,
 ) -> None:  # fmt: skip
@@ -245,7 +246,7 @@ def _border(
 
 @jit
 def _columns(
-    H: FloatArray, A: FloatArray, rho: float, q: int | np.integer, nF: int,
+    H: Metric, A: FloatArray, rho: float, q: int | np.integer, nF: int,
     perm: IntArray, st: FloatArray, pa: FloatArray, N: FloatArray, Z: FloatArray,
     thr: FloatArray, prow: IntArray,
 ) -> None:  # fmt: skip
@@ -274,7 +275,7 @@ def _columns(
 
 @jit
 def _freeze(
-    H: FloatArray, A: FloatArray, tau: float, r: int | np.integer, kk: int | np.integer,
+    H: Metric, A: FloatArray, tau: float, r: int | np.integer, kk: int | np.integer,
     nz: int | np.integer, nF: int, perm: IntArray, st: FloatArray, d: FloatArray,
     hd: FloatArray, dy: FloatArray, thr: FloatArray, col: FloatArray, pv: FloatArray,
     G: FloatArray, N: FloatArray, Z: FloatArray, prow: IntArray,
@@ -482,7 +483,7 @@ def _segment(
 # --------------------------------------------------------------------------- the search
 @jit
 def _lazy(
-    H: FloatArray, A: FloatArray, rho: float, n1: int, nF: int, k0: int, perm: IntArray,
+    H: Metric, A: FloatArray, rho: float, n1: int, nF: int, k0: int, perm: IntArray,
     pos: IntArray, x: FloatArray, g: FloatArray, lb: FloatArray, ub: FloatArray, d: FloatArray,
     hd: FloatArray, gs: FloatArray, st: FloatArray, log: FloatArray, dy: FloatArray,
     thr: FloatArray, y: FloatArray, lbA: FloatArray, ubA: FloatArray, col: FloatArray,
@@ -563,7 +564,7 @@ def _lazy(
 
 @jit
 def _explicit(
-    H: FloatArray, w: Workspace, rho: float, tol_primal: float, tau: float, capacity: int,
+    H: Metric, w: Workspace, rho: float, tol_primal: float, tau: float, capacity: int,
     thr: FloatArray, col: FloatArray, pa: FloatArray, pb: FloatArray, ev: int, a_cur: float,
     frozen: int, moving: int, events: int, decrease: float, length: float, dd0: float,
 ) -> tuple[int, float, float]:  # fmt: skip
@@ -680,7 +681,7 @@ def _explicit(
 
 @jit
 def search(
-    H: FloatArray,
+    H: Metric,
     w: Workspace,
     rho: float,
     tol_primal: float,
@@ -768,7 +769,7 @@ def search(
 
 @jit
 def _finish(
-    H: FloatArray,
+    H: Metric,
     w: Workspace,
     thr: FloatArray,
     rho: float,
