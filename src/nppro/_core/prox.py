@@ -177,6 +177,7 @@ def blocking_step(H: Metric, w: Workspace, c: FloatArray, eps: float) -> tuple[f
     n = w.W.shape[0] - 1
     nh = metric.rows(H)
     curvature = 0.0
+    metric.prepare_dot(H, c)
     for i in range(nh):
         hc = metric.row_dot(H, i, c, 0.0)
         curvature += c[i] * hc

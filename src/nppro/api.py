@@ -249,7 +249,7 @@ class Solver:
         arrays = [self._D, self._E, self._x_out, self._ws_out, self._cert_out,
                   self._lam_x_out, self._lam_A_out]  # fmt: skip
         if isinstance(self._H, metric.Factor):
-            arrays.extend(self._H)
+            arrays.extend(a for a in self._H if isinstance(a, np.ndarray))
         elif self._H is not self._H0:
             arrays.append(self._H)
         extra = sum(a.nbytes for a in arrays)
@@ -384,7 +384,10 @@ class Solver:
         new._w = w
         if isinstance(self._H, metric.Factor):  # shares C, CᵀC and |C|ᵀ|C|, not the scratch
             F = self._H
-            new._H = F._replace(r=np.zeros_like(F.r), z=np.zeros_like(F.z), s=np.zeros_like(F.s))
+            new._H = F._replace(
+                r=np.zeros_like(F.r), u=np.zeros_like(F.u), z=np.zeros_like(F.z),
+                s=np.zeros_like(F.s),
+            )  # fmt: skip
         new._x_out = np.zeros(n, dtype=dt)
         new._ws_out = np.zeros(n + self._m, dtype=np.int8)
         new._cert_out = np.zeros(n + self._m, dtype=dt)
@@ -551,7 +554,10 @@ class Solver:
         ``W`` and ``perm`` are scratch and the face needs no invalidation afterwards.
         """
         w = self._w
-        scale = kernels.max_abs(self._H.H if isinstance(self._H, metric.Factor) else self._H)
+        if isinstance(self._H, metric.Factor):
+            scale = float(np.max(self._H.cn))  # max|CᵀC| is on the diagonal
+        else:
+            scale = kernels.max_abs(self._H)
         first, rho = (r * scale for r in self._opts.proximal_weights(self._dtype))
         rho = max(first, rho)
         kind = metric.definiteness(self._H, w.perm, -PD_MARGIN * rho, rho, w.W)
@@ -765,20 +771,34 @@ def _factor_metric(
     """Return the scaled least-squares metric: ``C̃ = √c·C·D``, ``d̃ = √c·d``.
 
     Then ``½‖C̃x̃ − d̃‖² = c·½‖Cx − d‖²`` for ``x = D x̃``, and ``C̃ᵀC̃ = c·DHD`` as for ``H``.
+    A tall ``C̃`` (more rows than columns) is replaced by the triangle ``R`` of ``[C̃ | d̃]``
+    and ``d̃`` by ``Q₁ᵀd̃``, its last column (``numpy.linalg.qr(mode="r")``: no ``Q`` formed).
+    The residual ``Rx − Q₁ᵀd`` differs from ``Cx − d`` by an orthogonal map and a constant,
+    so the solver's accuracy is the same, and every read costs ``n`` instead of ``mc``.
     """
     Cs = (np.sqrt(c) * C.astype(np.float64) * D.astype(np.float64)).astype(dt)
     ds = (np.sqrt(c) * d.astype(np.float64)).astype(dt)
-    absC = np.abs(Cs)
     mc, n = Cs.shape
+    if mc > n:  # a tall fit: its triangle, ½‖Cx − d‖² = ½‖Rx − Q₁ᵀd‖² + const
+        # Householder QR of [C | d] without Q (LAPACK geqrf): the last column is Q₁ᵀd
+        Rd = np.linalg.qr(np.column_stack([Cs, ds]).astype(np.float64), mode="r")
+        Cs, ds, mc = Rd[:n, :n].astype(dt), Rd[:n, n].astype(dt), n
+    absC = np.abs(Cs)
+    low = 4 * mc <= n  # low rank: read C (mc per read), form no n × n array
+    none = np.zeros((0, 0), dtype=dt)
     return metric.Factor(
-        H=np.ascontiguousarray(Cs.T @ Cs),
-        B=np.ascontiguousarray(absC.T @ absC),
+        H=none if low else np.ascontiguousarray(Cs.T @ Cs),
+        B=none if low else np.ascontiguousarray(absC.T @ absC),
         C=np.ascontiguousarray(Cs),
         d=ds,
         e=(absC.T @ np.abs(ds)).astype(dt),
+        cn=np.einsum("qi,qi->i", Cs, Cs).astype(dt),
+        bn=(absC.T @ absC.sum(axis=1)).astype(dt),
         r=np.zeros(mc, dtype=dt),
+        u=np.zeros(mc, dtype=dt),
         z=np.zeros(n, dtype=dt),
         s=np.zeros(n, dtype=dt),
+        low=low,
     )
 
 

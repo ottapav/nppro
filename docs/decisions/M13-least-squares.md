@@ -63,10 +63,38 @@ would be needed.
 A dense `H` is unchanged: the three test sets at 1e-6 and 1e-9 give the same status,
 iterations, work counts and measures as `main`, bit for bit.
 
+## Speed (follow-up)
+
+* **Tall fits** (`mc > n`) are reduced once to their triangle: the R-only Householder QR of
+  `[C | d]` (`numpy.linalg.qr(mode="r")`, no `Q` formed) gives `R` and `Q₁ᵀd` in its last
+  column, and `½‖Cx − d‖² = ½‖Rx − Q₁ᵀd‖² + const`. Every later read costs `n` instead of
+  `mc`; the residual is still formed in the space of the fit, so the accuracy is the same.
+* **Low rank** (`4·mc ≤ n`): the reads that steer the search use `C` (a product with `C`
+  once per vector through `metric.prepare_*`, then dots of length `mc`), and no `n × n`
+  array is formed. Between `n/4` and `n` the formed `CᵀC` is cheaper for those reads.
+* The row update of the face factor uses Gentleman's `c̄ = d/d′`, `s̄ = g·a/d′` (no division
+  in the inner loop), and the refinement at the optimum runs in a direct solve only (a
+  proximal pass is a regularized subproblem).
+
+Time per one-shot solve (box and 20–40 rows, `solve_qp` timed on a formed `H`):
+
+| `n` | `mc` | `solve_ls` | `solve_qp(CᵀC)` |
+|---|---|---|---|
+| 200 | 20 | 1.1 ms | 1.4 ms |
+| 400 | 20 | 2.6 ms | 5.5 ms |
+| 400 | 80 | 5.4 ms | 6.7 ms |
+| 800 | 40 | 12.2 ms | 30.8 ms |
+| 800 | 400 | 114 ms | 52 ms |
+| 400 | 800 | 22 ms | 6.7 ms |
+
+The last two rows are the price of the accuracy: the QR of the face costs `mc·n_F²` against
+the `n_F³/3` of `LDLᵀ` (800×400, semidefinite), and the one-time QR and setup of a tall fit
+(400 columns, 800 rows; a solve on a kept `Solver` takes 5 ms against 4.7 ms).
+`nppro.compile()` compiles the least-squares path too.
+
 ## Not done
 
-* The products that steer the search read the formed `CᵀC` (`n²` memory and work). For
-  `mc ≪ n` (low rank) they could use `C`: the speed side of the factor form.
-* `nppro.compile()` compiles the dense metric only; the first least-squares solve compiles
-  the core for the factor (about a minute).
+* A QR with `Q` for `κ(C) > 10⁸` (decided against for now: the solver stays Q-less).
 * Presolve turns a least-squares problem into its QP (`Problem.qp_f`, the formed `CᵀC`).
+* `Problem` keeps the formed `CᵀC` (`n²` memory once) for presolve, the certificates and the
+  scaling.

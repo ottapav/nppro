@@ -1,11 +1,13 @@
-"""Compile-once checks: every compiled function has one specialization per dtype, and
-:func:`nppro.compile` reaches every path that a solve can take.
+"""Compile-once checks: every compiled function has one specialization per dtype and storage
+of the metric, and :func:`nppro.compile` reaches every path that a solve can take.
 
 numba compiles a separate copy of a function for every distinct tuple of argument types.
 A Python ``int`` or ``bool`` constant passed as an argument is typed as a literal (each
 value its own type), a read-only array differs from a writeable one, and an omitted
 default argument differs from a passed one: each slip silently doubles the compile time
-of the function and of everything it calls. The run needs an empty cache (a function
+of the function and of everything it calls. A function that takes the metric has one copy
+for a dense ``H`` and one for a least-squares ``metric.Factor``: two storages, by design.
+The run needs an empty cache (a function
 loaded from the cache does not list the signatures of its callees), so it happens in a
 subprocess with its own ``NUMBA_CACHE_DIR``; it takes about two minutes.
 """
@@ -34,7 +36,7 @@ SCRIPT = textwrap.dedent(
     import importlib, json, pkgutil, sys
     import numba, numpy as np
     import nppro, nppro._core as core
-    from nppro import Options, Solver, presolve
+    from nppro import Options, Problem, Solver, presolve
     from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp
 
     def census():
@@ -62,6 +64,15 @@ SCRIPT = textwrap.dedent(
                 s.solve()
                 s.update(f=p.f * 0.5).solve()
             Solver(random_infeasible(10, 6, seed=seed, qp=seed > 0, dtype=dt)[0]).solve()
+            rng = np.random.default_rng(seed)
+            for mc in (16, 5):  # least squares, direct and proximal
+                C, d = rng.standard_normal((mc, 12)), rng.standard_normal(mc)
+                A = rng.standard_normal((4, 12))
+                p = Problem(None, np.zeros(12), A=A, ubA=0.5, lb=-1.0, ub=1.0, C=C, d=d, dtype=dt)
+                Solver(p).solve()
+                s = Solver(p, Options(scaling=False))
+                s.solve()
+                s.update(ub=0.5).solve()
     after_solves = census()
     json.dump({"compile": after_compile, "solves": after_solves}, sys.stdout)
     """
@@ -81,13 +92,17 @@ def census(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, list
     return census
 
 
+def _kind(signature: list[str]) -> tuple[bool, bool]:
+    """(float32, least-squares metric) of one specialization."""
+    return any("float32" in a for a in signature), any("Factor" in a for a in signature)
+
+
 def test_one_specialization_per_dtype(census: dict[str, dict[str, list[list[str]]]]) -> None:
     excess = {}
     for name, sigs in census["solves"].items():
-        n32 = sum(any("float32" in a for a in s) for s in sigs)
-        n64 = len(sigs) - n32
+        kinds = [_kind(s) for s in sigs]
         limit = ALLOWED.get(name, 1)
-        if n32 > limit or n64 > limit:
+        if any(kinds.count(k) > limit for k in set(kinds)):
             excess[name] = sigs
     assert not excess, json.dumps(excess, indent=1)
 
