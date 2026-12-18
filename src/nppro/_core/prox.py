@@ -38,6 +38,7 @@ from __future__ import annotations
 
 from nppro._core import certificate, data, engine, kernels, metric, rules
 from nppro._core._jit import FALSE, TRACE, TRUE, jit
+from nppro._core.metric import Metric
 from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
 from nppro._core.workspace import (
     FREE,
@@ -54,7 +55,7 @@ INF = float("inf")
 
 
 @jit
-def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
+def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
     """Minimize ``½xᵀHx + fᵀx`` (``f`` in ``w.f``) from the feasible ``w.x`` and ``w.ws``.
 
     All passes share the budget ``max_iter``. On return ``w.cnt`` holds the
@@ -95,8 +96,8 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
             size += abs(w.x[i] * w.g[i])
         # ρ(x − x_k) is the dual residual of the original problem; below the rounding error of
         # evaluating H x + f (a rigorous bound) and of the gap it cannot be resolved further
-        floor = kernels.rounding_gamma(n + 1, eps) * (
-            hnorm * rules.norm_inf(w.x, n) + rules.norm_inf(w.f, n)
+        floor = kernels.rounding_gamma(n + 1 + metric.extra_terms(H), eps) * (
+            hnorm * rules.norm_inf(w.x, n) + rules.norm_inf(w.f, n) + metric.offset_norm(H)
         )
         floor_gap = kernels.rounding_gamma(n, eps) * size + xsum * floor
         thresh = engine.dual_threshold(p, max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n)))
@@ -164,7 +165,7 @@ def minimize_proximal(H: FloatArray, w: Workspace, rho: float, p: Params, max_it
 
 
 @jit
-def blocking_step(H: FloatArray, w: Workspace, c: FloatArray, eps: float) -> tuple[float, float]:
+def blocking_step(H: Metric, w: Workspace, c: FloatArray, eps: float) -> tuple[float, float]:
     """``(t, cᵀHc)`` with ``t ≥ 0`` the largest step for which ``x + t·c`` is feasible.
 
     For a direction of a pass that kept its face (no factor update): the variables of the

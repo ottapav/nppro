@@ -1,0 +1,201 @@
+"""Least squares with the quadratic term as a factor, ``½‖Cx − d‖² + fᵀx`` (``metric.Factor``)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import nppro
+from nppro import Options, Problem, Solver, Status, solve_ls, solve_qp
+from nppro._core import metric
+from nppro.api import _factor_metric
+
+
+def conditioned(mc: int, n: int, kappa: float, seed: int) -> tuple[np.ndarray, np.random.Generator]:
+    """A matrix ``C`` (``mc × n``) with singular values from 1 down to ``1/kappa``."""
+    rng = np.random.default_rng(seed)
+    U, _ = np.linalg.qr(rng.standard_normal((mc, n)))
+    V, _ = np.linalg.qr(rng.standard_normal((n, n)))
+    return (U * np.logspace(0, -np.log10(kappa), n)) @ V.T, rng
+
+
+# --------------------------------------------------------------------------- the problem
+def test_problem_holds_the_factor_and_its_qp_form() -> None:
+    C = np.array([[1.0, 2.0], [0.0, 1.0], [1.0, 0.0]])
+    d = np.array([1.0, -1.0, 2.0])
+    f = np.array([0.5, 0.0])
+    p = Problem(None, f, C=C, d=d)
+    np.testing.assert_array_equal(p.H, C.T @ C)
+    np.testing.assert_allclose(p.qp_f, f - C.T @ d)
+    x = np.array([0.3, -0.7])
+    assert p.objective(x) == pytest.approx(0.5 * np.sum((C @ x - d) ** 2) + f @ x)
+    assert not p.is_lp
+    assert "least squares, mc=3" in repr(p)
+    assert p.C is not None and not p.C.flags.writeable
+
+
+def test_problem_rejects_inconsistent_factors() -> None:
+    C = np.ones((3, 2))
+    with pytest.raises(ValueError, match="not both"):
+        Problem(np.eye(2), [0.0, 0.0], C=C)
+    with pytest.raises(ValueError, match="give C"):
+        Problem(None, [0.0, 0.0], d=[1.0, 2.0, 3.0])
+    with pytest.raises(ValueError, match="C must have shape"):
+        Problem(None, [0.0, 0.0], C=np.ones((3, 3)))
+    with pytest.raises(ValueError, match="d must have shape"):
+        Problem(None, [0.0, 0.0], C=C, d=[1.0, 2.0])
+    with pytest.raises(ValueError, match="infinite"):
+        Problem(None, [0.0, 0.0], C=C, d=[1.0, np.inf, 0.0])
+    assert Problem(None, [1.0, 0.0], C=np.zeros((3, 2))).is_lp
+
+
+# --------------------------------------------------------------------------- the metric
+def test_the_factor_metric_reads_c_and_d() -> None:
+    rng = np.random.default_rng(1)
+    C, d = rng.standard_normal((9, 5)), rng.standard_normal(9)
+    M = _factor_metric(C, d, np.ones(5), 1.0, np.float64)
+    x = rng.standard_normal(5)
+    out = np.zeros(5)
+    metric.gradient_term(M, x, out)
+    np.testing.assert_allclose(out, C.T @ (C @ x - d), rtol=1e-13, atol=1e-13)
+    assert metric.rows(M) == 5 and metric.extra_terms(M) == 9
+    assert metric.offset_norm(M) == pytest.approx(np.max(np.abs(C).T @ np.abs(d)))
+    assert metric.entry(M, 1, 3) == pytest.approx((C.T @ C)[1, 3])
+    assert metric.refines_by_step(M) and not metric.refines_by_step(np.eye(2))
+
+
+@pytest.mark.parametrize("rho", [0.0, 0.3])
+def test_the_factor_of_a_face_is_the_qr_of_its_columns(rho: float) -> None:
+    rng = np.random.default_rng(2)
+    C = rng.standard_normal((12, 7))
+    M = _factor_metric(C, np.zeros(12), np.ones(7), 1.0, np.float64)
+    perm = np.array([3, 0, 6, 1, 5, 2, 4], dtype=np.int32)
+    nF = 5
+    W = np.zeros((7, 9))
+    assert metric.ldl_inplace(M, perm, nF, rho, W) == 0
+    U = np.triu(W[:nF, :nF], 1) + np.eye(nF)
+    CF = C[:, perm[:nF]]
+    D = np.diag(np.diag(W[:nF, :nF]))
+    np.testing.assert_allclose(U.T @ D @ U, CF.T @ CF + rho * np.eye(nF), atol=1e-12)
+
+
+def test_a_dependent_column_is_a_zero_pivot_without_proximal_weight() -> None:
+    C = np.array([[1.0, 2.0, 0.0], [1.0, 2.0, 1.0], [0.0, 0.0, 1.0]])  # column 1 = 2·column 0
+    M = _factor_metric(C, np.zeros(3), np.ones(3), 1.0, np.float64)
+    perm = np.arange(3, dtype=np.int32)
+    assert metric.ldl_inplace(M, perm, 3, 0.0, np.zeros((3, 4))) == 2
+    assert metric.ldl_inplace(M, perm, 3, 1e-3, np.zeros((3, 4))) == 0
+
+
+def test_the_pivot_of_a_joining_variable_is_its_schur_complement() -> None:
+    C, _ = conditioned(20, 8, 1e6, 3)
+    rho, nF, i = 1e-9, 6, 7
+    M = _factor_metric(C, np.zeros(20), np.ones(8), 1.0, np.float64)
+    perm = np.arange(8, dtype=np.int32)
+    W = np.zeros((8, 10))
+    metric.ldl_inplace(M, perm, nF, rho, W)
+    h = C[:, :nF].T @ C[:, i]
+    U = np.triu(W[:nF, :nF], 1) + np.eye(nF)
+    u = np.linalg.solve(U.T, h)
+    g = metric.join_pivot(M, np.int64(i), perm, nF, W, u, rho, -1.0)
+    CF = C[:, :nF]
+    z = np.linalg.solve(CF.T @ CF + rho * np.eye(nF), h)
+    r = C[:, i] - CF @ z
+    assert g == pytest.approx(r @ r + rho * (z @ z) + rho, rel=1e-6)
+    assert g > rho
+
+
+# --------------------------------------------------------------------------- solving
+@pytest.mark.parametrize("seed", range(3))
+def test_solve_ls_agrees_with_the_qp_form_on_well_conditioned_data(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    C, d = rng.standard_normal((25, 10)), rng.standard_normal(25)
+    A = rng.standard_normal((3, 10))
+    kw = {"lb": -0.4, "ub": 0.6, "A": A, "lbA": -0.5, "ubA": [0.5, 0.5, 0.2]}
+    r = solve_ls(C, d, **kw)  # type: ignore[arg-type]
+    q = solve_qp(C.T @ C, -(C.T @ d), **kw)  # type: ignore[arg-type]
+    assert r.status is Status.OPTIMAL and q.status is Status.OPTIMAL
+    np.testing.assert_allclose(r.x, q.x, atol=1e-8)
+    assert r.objective == pytest.approx(0.5 * np.sum((C @ r.x - d) ** 2), rel=1e-12)
+    assert r.dual_residual <= 1e-9 and r.primal_residual <= 1e-9
+
+
+@pytest.mark.parametrize("kappa", [1e4, 1e6, 1e8])
+def test_the_accuracy_follows_the_condition_of_c_not_of_ctc(kappa: float) -> None:
+    """A zero residual fit inside the box: ``x*`` is the solution, to about ``κ(C)·ε``.
+
+    The same data as a QP (``H = CᵀC``) lose ``κ(C)²ε``: 1e-7 at ``κ = 1e4``, all digits from
+    ``1e6`` (``docs/decisions/M13-least-squares.md``).
+    """
+    for seed in range(2):
+        C, rng = conditioned(30, 12, kappa, seed)
+        xs = rng.uniform(-0.5, 0.5, 12)
+        r = solve_ls(C, C @ xs, lb=-1.0, ub=1.0)
+        assert r.status is Status.OPTIMAL
+        assert np.max(np.abs(r.x - xs)) <= 100 * kappa * np.finfo(float).eps
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_an_ill_conditioned_fit_with_active_bounds_matches_the_reduced_fit(seed: int) -> None:
+    C, rng = conditioned(30, 12, 1e6, seed)
+    d = C @ rng.uniform(-1.0, 1.0, 12) + 1e-3 * rng.standard_normal(30)
+    lb, ub = -0.8 * np.ones(12), 0.8 * np.ones(12)
+    r = solve_ls(C, d, lb=lb, ub=ub)
+    assert r.status is Status.OPTIMAL
+    x = r.x
+    at_lb, at_ub = np.abs(x - lb) < 1e-12, np.abs(x - ub) < 1e-12
+    free = ~(at_lb | at_ub)
+    assert 0 < free.sum() < 12
+    ref = np.linalg.lstsq(C[:, free], d - C[:, ~free] @ x[~free], rcond=None)[0]
+    assert np.max(np.abs(x[free] - ref)) <= 1e-10
+    g = C.T @ (C @ x - d)  # the bound multipliers are −g
+    assert np.all(g[at_lb] >= -1e-9) and np.all(g[at_ub] <= 1e-9)
+
+
+def test_a_rank_deficient_fit_is_regularized() -> None:
+    rng = np.random.default_rng(5)
+    C, d = rng.standard_normal((6, 20)), rng.standard_normal(6)
+    r = solve_ls(C, d, lb=-1.0, ub=1.0, A=np.ones((1, 20)), lbA=2.0, ubA=2.0)
+    assert r.status is Status.OPTIMAL
+    assert 0.5 * np.sum((C @ r.x - d) ** 2) <= 1e-12  # 6 equations, 20 unknowns: an exact fit
+    assert abs(r.x.sum() - 2.0) <= 1e-9 and np.all(np.abs(r.x) <= 1.0 + 1e-12)
+
+
+def test_float32() -> None:
+    rng = np.random.default_rng(7)
+    C, d = rng.standard_normal((15, 6)), rng.standard_normal(15)
+    r32 = solve_ls(C, d, lb=-0.3, ub=0.3, dtype=np.float32)
+    r64 = solve_ls(C, d, lb=-0.3, ub=0.3)
+    assert r32.status is Status.OPTIMAL and r32.x.dtype == np.float32
+    np.testing.assert_allclose(r32.x, r64.x, atol=1e-4)
+
+
+def test_a_linear_term_outside_the_fit() -> None:
+    rng = np.random.default_rng(8)
+    C, d, f = rng.standard_normal((10, 4)), rng.standard_normal(10), rng.standard_normal(4)
+    r = Solver(Problem(None, f, C=C, d=d, lb=-1.0, ub=1.0)).solve()
+    q = solve_qp(C.T @ C, f - C.T @ d, lb=-1.0, ub=1.0)
+    np.testing.assert_allclose(r.x, q.x, atol=1e-9)
+    assert r.objective == pytest.approx(0.5 * np.sum((C @ r.x - d) ** 2) + f @ r.x, rel=1e-12)
+
+
+def test_fork_and_presolve() -> None:
+    rng = np.random.default_rng(9)
+    C, d = rng.standard_normal((12, 5)), rng.standard_normal(12)
+    p = Problem(None, np.zeros(5), A=rng.standard_normal((2, 5)), ubA=0.1, C=C, d=d, lb=-1.0)
+    s = Solver(p)
+    t = s.fork()
+    assert isinstance(s._H, metric.Factor) and isinstance(t._H, metric.Factor)
+    assert t._H.C is s._H.C and t._H.r is not s._H.r and t._H.z is not s._H.z
+    x = s.solve().x.copy()
+    np.testing.assert_allclose(t.solve().x, x, atol=1e-12)
+    # presolve continues as the QP CᵀC (no factor), with the same solution
+    pre = Solver(nppro.presolve(p)).solve()
+    assert pre.status is Status.OPTIMAL
+    np.testing.assert_allclose(pre.x, x, atol=1e-8)
+
+
+def test_options_are_passed_through() -> None:
+    C, _ = conditioned(10, 4, 10.0, 0)
+    r = solve_ls(C, np.ones(10), options=Options(tol_dual=1e-6))
+    assert r.status is Status.OPTIMAL

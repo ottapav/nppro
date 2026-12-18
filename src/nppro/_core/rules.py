@@ -20,6 +20,7 @@ import numpy as np
 from nppro._core import data, metric
 from nppro._core._jit import TRACE, jit, jit_inline, plain_int
 from nppro._core.kernels import gemv, machine_eps, rounding_gamma
+from nppro._core.metric import Metric
 from nppro._core.workspace import (
     DEP_BLOCKED,
     DEP_MEASURED,
@@ -114,7 +115,7 @@ def free_gap(w: Workspace, phi_floor: float) -> tuple[float, float]:
 
 
 @jit
-def matrix_row_norm(H: FloatArray, rho: float) -> float:
+def matrix_row_norm(H: Metric, rho: float) -> float:
     """``‖H + ρI‖∞``, the largest absolute row sum (0 for an empty ``H``)."""
     out = 0.0
     for i in range(metric.rows(H)):
@@ -123,23 +124,28 @@ def matrix_row_norm(H: FloatArray, rho: float) -> float:
 
 
 @jit
-def residual_floor(w: Workspace, n1: int, hnorm: float, anorm: float) -> float:
+def residual_floor(
+    w: Workspace, n1: int, hnorm: float, anorm: float, extra: int, offset: float
+) -> float:
     """Rigorous bound on the rounding error of the reduced gradient ``ĝ = (H+ρI)x + fk + Āᵀλ``.
 
     Each component is a sum of at most ``n' + K + 1`` products, so its computed value is
     within ``γ_{n'+K+1}·(‖H+ρI‖∞‖x‖∞ + ‖fk‖∞ + max|A|·‖λ‖₁)`` of the exact one
     (``hnorm = ‖H+ρI‖∞``, ``anorm = max|A_ij|``). A free residual ``φ`` below this
-    cannot be told apart from zero: it passes any threshold.
+    cannot be told apart from zero: it passes any threshold. ``extra`` adds the terms the
+    metric's product has beyond ``n'`` (``metric.extra_terms``: the ``mc`` of ``Cᵀ(Cx)``,
+    whose ``hnorm`` is ``‖|C|ᵀ|C| + ρI‖∞``), ``offset`` the part of the bound not scaled by
+    ``x`` (``metric.offset_norm``: ``‖|C|ᵀ|d|‖∞``, ``0`` for a dense ``H``).
     """
     lam1 = 0.0
     for q in range(w.cnt[K]):
         lam1 += abs(w.lam[q])
-    size = hnorm * norm_inf(w.x, n1) + norm_inf(w.fk, n1) + anorm * lam1
-    return rounding_gamma(n1 + w.cnt[K] + 1, machine_eps(w.W)) * size
+    size = hnorm * norm_inf(w.x, n1) + norm_inf(w.fk, n1) + anorm * lam1 + offset
+    return rounding_gamma(n1 + w.cnt[K] + 1 + extra, machine_eps(w.W)) * size
 
 
 @jit
-def residual_floor_free(H: FloatArray, A: FloatArray, w: Workspace, rho: float) -> float:
+def residual_floor_free(H: Metric, A: FloatArray, w: Workspace, rho: float) -> float:
     """Componentwise rounding bound of the free residual, ``max_F γ·(|H+ρI||x| + |fk| + |Ā|ᵀ|λ|)``.
 
     The same rigorous bound as :func:`residual_floor`, taken per free variable instead of
@@ -158,7 +164,9 @@ def residual_floor_free(H: FloatArray, A: FloatArray, w: Workspace, rho: float) 
             s = metric.row_abs_dot(H, i, w.x, s)
         s += data.column_abs_dot(A, i, w.rows, w.lam, w.cnt[K])
         out = max(out, s)
-    return rounding_gamma(w.W.shape[0] + w.cnt[K] + 1, machine_eps(w.W)) * out
+    return (
+        rounding_gamma(w.W.shape[0] + w.cnt[K] + 1 + metric.extra_terms(H), machine_eps(w.W)) * out
+    )
 
 
 @jit
@@ -282,7 +290,7 @@ _GOLDEN: float = 0.6180339887498949
 
 
 @jit
-def move_to(H: FloatArray, w: Workspace, rho: float, k: int, value: float) -> None:
+def move_to(H: Metric, w: Workspace, rho: float, k: int, value: float) -> None:
     """Set the value of constraint ``k``: ``x_k`` (``g`` and ``y`` follow) or ``y_j``.
 
     Moving a variable is exact; ``y`` of the rows outside the factor follows it (those in the
@@ -483,7 +491,7 @@ def made_progress(decrease: float, obj: float, tol: float) -> bool:
 
 
 @jit
-def step(H: FloatArray, w: Workspace, length: float, tol: float) -> bool:
+def step(H: Metric, w: Workspace, length: float, tol: float) -> bool:
     """Advance the constraints along the direction (``val += length·dv``) and ``g``.
 
     Returns whether the step lowered the objective by more than ``tol·max(1, |obj|)``. A
@@ -518,7 +526,7 @@ def step(H: FloatArray, w: Workspace, length: float, tol: float) -> bool:
 
 
 @jit
-def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, floor: float) -> int:
+def activate(H: Metric, w: Workspace, rho: float, arg: int, tol: float, floor: float) -> int:
     """Activate the constraints that reached a bound in a blocked step.
 
     The blocking constraint ``arg`` is always activated; any other inactive moving
@@ -556,7 +564,7 @@ def activate(H: FloatArray, w: Workspace, rho: float, arg: int, tol: float, floo
 
 
 @jit_inline
-def _snap_active(H: FloatArray, w: Workspace, rho: float, k: int, code: int) -> None:
+def _snap_active(H: Metric, w: Workspace, rho: float, k: int, code: int) -> None:
     """Constraint ``k`` joins the working set at the bound ``code``, its value snapped to it."""
     move_to(H, w, rho, k, w.lo[k] if code == LOWER else w.hi[k])
     set_code(w, k, code)
@@ -716,7 +724,7 @@ def virtual_ratio(w: Workspace, floor: float) -> tuple[int, float]:
 
 
 @jit
-def virtual_step(H: FloatArray, w: Workspace, rho: float, arg: int, tau: float) -> None:
+def virtual_step(H: Metric, w: Workspace, rho: float, arg: int, tau: float) -> None:
     """Advance the virtual slacks by ``tau`` along ``dv`` and activate ``arg`` at its bound."""
     for k in range(w.ws.shape[0]):
         side = w.vside[k]

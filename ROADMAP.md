@@ -1968,6 +1968,13 @@ QUADCMPC1 241 ms (target 100 ms).
      factor-model portfolios), whose face factor is built row by row from `[C_F; √ρ I]` with
      positive weights only (no pivot breakdown) and works with `κ(C)` instead of `κ(C)²` when
      the data come as `C`.
+   - *Least squares, done (2026-12-18; `docs/decisions/M13-least-squares.md`):* `solve_ls` and
+     `Problem(C=…, d=…)`; the metric `metric.Factor` takes the gradient term `Cᵀ(Cx − d)`, the
+     face factor (dyadic QR of `[C_F; √ρ I]`) and the pivot of a joining variable (a sum of
+     squares) from `C`, solves directly up to `κ(C)² ε < 1/100`, and refines the optimum by
+     corrected seminormal steps. Accurate to `κ(C)·ε` up to `κ(C) ≈ 10⁸`; the QP form fails
+     from `10⁶`. Open: the low-rank speed (`mc ≪ n`), compiling the factor path in
+     `nppro.compile()`, and `κ(C) > 10⁸` (a QR with `Q`).
 
 **Done when:** items 1–6 are closed or triaged with a measured reason; no test set solves fewer
 problems than in the table above.

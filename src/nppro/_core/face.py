@@ -41,6 +41,7 @@ from nppro._core import data, metric
 from nppro._core import kernels as k
 from nppro._core._jit import FALSE, TRUE, jit, plain_int
 from nppro._core.kernels import IntArray
+from nppro._core.metric import Metric
 from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro._core.workspace import (
     DEP_BLOCKED,
@@ -128,7 +129,7 @@ def any_measured(dep: DepArray) -> bool:
 
 
 @jit
-def prove(H: FloatArray, A: FloatArray, w: Workspace, noise: float) -> int:
+def prove(H: Metric, A: FloatArray, w: Workspace, noise: float) -> int:
     """Check the rows measured dependent against the direction ``d`` of :func:`newton_direction`.
 
     A row is measured dependent (``DEP_MEASURED``) when its pivot is below the rounding
@@ -714,7 +715,7 @@ def _add_rows(
 
 
 @jit
-def _retest_dependent(H: FloatArray, A: FloatArray, w: Workspace, tau: float, budget: int) -> None:
+def _retest_dependent(H: Metric, A: FloatArray, w: Workspace, tau: float, budget: int) -> None:
     """Put up to ``budget`` ``DEPENDENT`` rows that are independent on this face into the factor.
 
     Freeing a variable or removing a row raises the rank of the active rows on the face
@@ -795,7 +796,7 @@ def remove_rows(w: Workspace) -> int:
 
 
 @jit
-def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
+def fix_var(H: Metric, w: Workspace, i: int, tau: float) -> int:
     """Variable ``i`` becomes active (leaves the free set).
 
     Its column leaves ``U`` (dyadic rotations, :func:`kernels.dyadic_delete`); the row of
@@ -842,7 +843,7 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
 
 
 @jit
-def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> int:
+def free_var(H: Metric, A: FloatArray, w: Workspace, i: int, rho: float) -> int:
     """Variable ``i`` is released: append it to the free set (position ``nF``).
 
     The new row of ``[U | X]`` has weight ``g``, the pivot of ``H̄`` bordered by the new
@@ -868,7 +869,7 @@ def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> 
         uu = 0.0
         for r in range(nF):
             uu += u[r] * u[r] / W[r, r]
-        g = d0 - uu
+        g = metric.join_pivot(H, i, w.perm, nF, W, u, rho, d0 - uu)
         if not (d0 > 0.0 and g > k.machine_eps(W) * d0):
             return BREAKDOWN
         k.gemv_xt(W, nF, kk, u, t)  # XᵀD u
@@ -894,7 +895,7 @@ def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> 
 
 
 @jit
-def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) -> int:
+def reset(H: Metric, A: FloatArray, w: Workspace, rho: float, tau: float) -> int:
     """Rebuild the factor for the face given by ``w.ws`` (start, refactorization).
 
     Free variables are those with ``ws == FREE``. The rows go in by class
@@ -943,7 +944,7 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
 
 
 @jit
-def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) -> int:
+def transition(H: Metric, A: FloatArray, w: Workspace, rho: float, tau: float) -> int:
     """Move the factor to the face described by ``w.ws``.
 
     Applies the differences through the four update operations (rows out,
@@ -1105,7 +1106,7 @@ def _backward(W: FloatArray, d: FloatArray, t: FloatArray, nF: int, kk: int, hm:
 
 
 @jit
-def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
+def newton_direction(H: Metric, A: FloatArray, w: Workspace) -> None:
     """Newton direction on the face from the gradient ``w.g`` (by variable).
 
     Writes, by factor position: ``w.d`` (direction with ``Ā d = 0`` minimizing
@@ -1157,7 +1158,7 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
 
 
 @jit
-def restore(H: FloatArray, A: FloatArray, w: Workspace) -> bool:
+def restore(H: Metric, A: FloatArray, w: Workspace) -> bool:
     """Move ``x`` back onto the bounds of the active rows of the factor (no allocation).
 
     Rows activated within the Harris tolerance, and the rounding of long steps,
@@ -1217,7 +1218,7 @@ def invalidate(w: Workspace) -> None:
 
 
 @jit
-def noise_level(H: FloatArray, w: Workspace) -> float:
+def noise_level(H: Metric, w: Workspace) -> float:
     """Relative size of the rounding noise in ``A d`` for a direction from :func:`solve`.
 
     ``16·eps·max(1, κ_R², κ_S²)``, where ``κ_R`` and ``κ_S`` are the diagonal

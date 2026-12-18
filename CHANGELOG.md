@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- Least squares with the factor kept: `solve_ls(C, d, …)` and `Problem(None, f, …, C=…, d=…)`
+  for `½‖Cx − d‖² + fᵀx`. The solver computes the gradient as `Cᵀ(Cx − d)`, factors the face
+  by a row-by-row dyadic QR of `C`, and refines the optimum by corrected seminormal steps: the
+  solution is accurate to about `κ(C)·ε` up to `κ(C) ≈ 10⁸`, where the same problem given as
+  `H = CᵀC` loses `κ(C)²ε` and fails from `κ(C) ≈ 10⁶` (`docs/decisions/M13-least-squares.md`).
+  `Problem.qp_f` is the linear term of its QP form, `f − Cᵀd`.
+
 ### Changed
 - Every read of `H` by the compiled core goes through the new module `_core/metric.py` (results
   bitwise unchanged); `ldl_inplace` and `definiteness` moved there from `_core/kernels.py`. A

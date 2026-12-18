@@ -45,6 +45,7 @@ import numpy as np
 
 from nppro._core import certificate, cycle, face, invariants, kernels, metric, path, rules
 from nppro._core._jit import CHECK, FALSE, TRACE, TRUE, clock, jit, jit_inline
+from nppro._core.metric import Metric
 from nppro._core.profile import (
     P_ACTIVATE,
     P_FINALIZE,
@@ -82,7 +83,6 @@ from nppro._core.workspace import (
     Params,
     Workspace,
 )
-from nppro._typing import FloatArray
 
 INF = float("inf")
 
@@ -95,6 +95,7 @@ UNBOUNDED: int = 4
 TIME_LIMIT: int = 5
 INTERRUPTED: int = 6
 TIME_CHECK: int = 16  # iterations between two reads of the clock (when a deadline is set)
+MAX_REFINE: int = 10  # refining Newton steps at the optimum (metric.refines_by_step)
 CYCLE_START: int = 32  # iterations of a run before the cycle detector starts looking
 
 N_VIRTUAL: int = 1  # stalled steps before the virtual perturbation (rules.enter_virtual)
@@ -110,10 +111,10 @@ VARS = rules.VARS
 
 
 @jit
-def recompute_gradient(H: FloatArray, w: Workspace, rho: float) -> None:
+def recompute_gradient(H: Metric, w: Workspace, rho: float) -> None:
     """``g ← (H + ρI) x + fk``. ``H`` has ``nh`` rows (none in the identity metric: ``g = fk``)."""
     nh = metric.rows(H)
-    metric.mul(H, w.x, w.g)
+    metric.gradient_term(H, w.x, w.g)
     for i in range(nh):
         w.g[i] = w.g[i] + rho * w.x[i] + w.fk[i]
     for i in range(nh, w.g.shape[0]):
@@ -121,14 +122,14 @@ def recompute_gradient(H: FloatArray, w: Workspace, rho: float) -> None:
 
 
 @jit
-def refresh(H: FloatArray, w: Workspace, rho: float) -> None:
+def refresh(H: Metric, w: Workspace, rho: float) -> None:
     """Exact gradient and exact row activity ``y = A x`` from the current ``x``."""
     recompute_gradient(H, w, rho)
     rules.row_activity(w)
 
 
 @jit
-def finalize(H: FloatArray, w: Workspace, rho: float, optimal: bool) -> None:
+def finalize(H: Metric, w: Workspace, rho: float, optimal: bool) -> None:
     """Exact gradient and the output multipliers.
 
     ``lam_A`` is the face multiplier of the active rows (only trusted when the
@@ -160,7 +161,7 @@ CONTINUE: int = -1  # _step: no exit
 
 @jit_inline
 def _step(
-    H: FloatArray, w: Workspace, rho: float, p: Params, noise: float, lp: bool, quiet: bool,
+    H: Metric, w: Workspace, rho: float, p: Params, noise: float, lp: bool, quiet: bool,
     capacity: int, refining: bool,
 ) -> tuple[int, bool, bool, float]:  # fmt: skip
     """One step from the face's Newton direction: the projected path, or a ratio-test step.
@@ -226,7 +227,7 @@ def _step(
 
 @jit
 def iterate(
-    H: FloatArray,
+    H: Metric,
     w: Workspace,
     rho: float,
     p: Params,
@@ -281,6 +282,8 @@ def iterate(
     anorm = rules.norm_inf(w.A.ravel(), w.A.size) if m > 0 else 0.0
     virtual = FALSE  # the tied constraints block by virtual slacks (rules.enter_virtual)
     floor_phi = INF  # φ of the last refinement below the rounding floor
+    last_refine = INF  # the last refining Newton step at the optimum (metric.refines_by_step)
+    refines = 0
     status = MAX_ITER
     for _ in range(max_iter):
         # the first check of a run waits for iteration TIME_CHECK unless a deadline is set: a
@@ -347,7 +350,9 @@ def iterate(
         beta_a = rules.chopped_residual(w, n1, n1 + m)
         noise = face.noise_level(H, w)
         thresh = dual_threshold(p, max(fnorm, rules.norm_inf(w.g, n1)))
-        floor = rules.residual_floor(w, n1, hnorm, anorm)
+        floor = rules.residual_floor(
+            w, n1, hnorm, anorm, metric.extra_terms(H), metric.offset_norm(H)
+        )
         if thresh < phi <= floor:  # the norm bound may hide a slope: the componentwise one
             floor = min(floor, rules.residual_floor_free(H, w.A, w, rho))
         phi_ok = phi <= max(thresh, floor)
@@ -392,6 +397,20 @@ def iterate(
                 g_exact = True
                 at_min = False
                 continue
+            if metric.refines_by_step(H) and refines < MAX_REFINE and w.cnt[NF] > w.cnt[K]:
+                # least squares: the Newton step from the fresh Cᵀ(Cx − d) corrects what φ
+                # cannot see (metric.refines_by_step); take it while it at least halves
+                size = rules.norm_inf(w.d, w.cnt[NF])
+                least = kernels.machine_eps(w.W) * rules.norm_inf(w.x, n1)  # no digit left
+                if least < size <= 0.5 * last_refine:
+                    last_refine = size
+                    refines += 1
+                    _, _, _, step = _step(H, w, rho, p, noise, lp, FALSE, capacity, TRUE)
+                    if step >= 0.0:  # taken (a step that would activate a constraint is not)
+                        g_exact = False
+                        restored = False
+                        at_min = True
+                        continue
             if m > 0:
                 t0 = timer_start()
                 rules.row_activity(w)

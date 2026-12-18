@@ -15,7 +15,8 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 |---|---|
 | `solve_qp(H, f, A=…, lb=…, ub=…, lbA=…, ubA=…, options=…, presolve=…)` | one-shot QP |
 | `solve_lp(f, …)` | one-shot LP |
-| `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data |
+| `solve_ls(C, d, …)` | one-shot least squares `½‖Cx − d‖²`, accurate to `κ(C)` (not `κ(C)²`) |
+| `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` instead of `H` for `½‖Cx − d‖² + fᵀx` |
 | `Solver(problem, options)` | static workspace for repeated solves |
 | `presolve(problem)` | structure of `A` analysed once (`Solver(presolved)`) |
 | `nppro.compile(dtypes)` | compile ahead of the first solve (see the README) |

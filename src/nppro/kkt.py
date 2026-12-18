@@ -102,7 +102,13 @@ def kkt_residuals(
     primal = max(_violation(x_, problem.lb, problem.ub), _violation(y, problem.lbA, problem.ubA))
 
     grad = problem.f.astype(np.float64) + lx + A.T @ la
-    if problem.H is not None:
+    C = getattr(problem, "C", None)  # least squares: H x + f as Cᵀ(Cx − d) + f
+    res = None
+    if C is not None:
+        C64 = np.asarray(C, dtype=np.float64)
+        res = C64 @ x_ - np.asarray(problem.d, dtype=np.float64)
+        grad += C64.T @ res
+    elif problem.H is not None:
         grad += problem.H.astype(np.float64) @ x_
     stationarity = _norm_inf(grad)
 
@@ -115,7 +121,9 @@ def kkt_residuals(
     )
 
     gap = float(x_ @ problem.f.astype(np.float64))
-    if problem.H is not None:
+    if res is not None:
+        gap += float((C64 @ x_) @ res)  # xᵀ(Hx + f) − fᵀx = (Cx)ᵀ(Cx − d)
+    elif problem.H is not None:
         gap += float(x_ @ (problem.H.astype(np.float64) @ x_))
     gap += _finite_support(lx, problem.lb, problem.ub) + _finite_support(
         la, problem.lbA, problem.ubA
