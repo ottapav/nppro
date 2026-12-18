@@ -259,6 +259,18 @@ stay solved: CI fails on a regression (`benchmarks/report.py`).
   <img src="docs/assets/maros_meszaros_time.svg" alt="Setup and solve time of every Maros–Mészáros problem at absolute tolerance 1e-9, against problem size">
 </picture>
 
+The same problems at 1e-9 with OSQP, DAQP and quadprog, all four solvers on one CI machine:
+the curve of a solver is the fraction of the problems it solves within a factor τ of the
+fastest solver's time on that problem (a performance profile). The others are called through
+qpsolvers with qpbenchmark's settings at this accuracy, and every solver is judged by the
+benchmark's measures as above, with a time limit of 60 s (`benchmarks/compare.py`). CI redraws
+the figure on every merge to `main`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/maros_meszaros_profile-dark.svg">
+  <img src="docs/assets/maros_meszaros_profile.svg" alt="Performance profile of NPPro, OSQP, DAQP and quadprog on the Maros–Mészáros problems at absolute tolerance 1e-9">
+</picture>
+
 On the MPC set the geometric mean time of a solve, setup included, is about 1 ms. The
 unsolved problems and the open work are listed in the [roadmap](ROADMAP.md).
 

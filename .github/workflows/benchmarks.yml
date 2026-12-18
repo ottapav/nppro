@@ -5,12 +5,14 @@ name: Benchmarks
 # judged by the benchmark's own measures. A problem solved in benchmarks/results/baseline.json
 # that is not solved now fails the job.
 # Runs on a merge to main, when a release is published, on pull requests that change the
-# solver, the benchmarks or the dependencies, and by hand. On a pull request: the check against
-# the baseline only (about 25 minutes; a newer push cancels the run).
-# On main: when the solved sets changed, the baseline is ratcheted and the results table and
-# the time plot of the Maros-Meszaros set at 1e-9 (benchmarks/plot.py) in the README are
-# rewritten, in one commit by github-actions. On a release: the check only (a tag cannot be
-# pushed to main).
+# solver, the benchmarks or the dependencies, and by hand. On a pull request and a release: the
+# check against the baseline only (about 25 minutes; on a pull request a newer push cancels the
+# run; a tag cannot be pushed to main).
+# On main, two more jobs. `compare` solves the Maros-Meszaros set at 1e-9 with nppro, OSQP, DAQP
+# and quadprog on one machine (benchmarks/compare.py). `record` then ratchets the baseline,
+# rewrites the results table when the solved sets changed, and redraws the time plot and the
+# performance profile (benchmarks/plot.py), in one commit by github-actions. Timings differ on
+# every run, so the figures change on every merge.
 
 on:
   push:
@@ -41,8 +43,6 @@ jobs:
   testsets:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    permissions:
-      contents: write  # the results commit on main
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -81,23 +81,71 @@ jobs:
           name: testsets
           path: results/
       - name: Check against the baseline
-        if: github.ref != 'refs/heads/main'
         run: uv run python benchmarks/report.py results --summary "$GITHUB_STEP_SUMMARY"
-      - name: Check, and record the results
-        if: github.ref == 'refs/heads/main'
+
+  compare:
+    # on main, and on any branch by hand (to try it; only main records)
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"  # released wheels of every solver (OSQP has none for 3.15 yet)
+      - name: Install (from uv.lock)
+        run: uv sync --python 3.14 --group testsets
+      - name: Fetch the test set (pinned commit)
+        run: |
+          git init -q /tmp/maros_meszaros_qpbenchmark
+          git -C /tmp/maros_meszaros_qpbenchmark fetch -q --depth 1 \
+            https://github.com/qpsolvers/maros_meszaros_qpbenchmark \
+            afa738d9a66aca7f5ae223034c72f2e9c6866aff
+          git -C /tmp/maros_meszaros_qpbenchmark checkout -q FETCH_HEAD
+      - name: Solve with every solver
+        run: |
+          mkdir -p results
+          uv run python benchmarks/compare.py maros_meszaros_dense /tmp/maros_meszaros_qpbenchmark \
+            --tol 1e-9 --timeout 60 --out results/compare_maros_meszaros_dense_1e-9.json
+      - name: Upload the results
+        uses: actions/upload-artifact@v4
+        with:
+          name: compare
+          path: results/
+
+  record:
+    # after the check passed; without the comparison (a failed compare job) the profile is kept
+    needs: [testsets, compare]
+    if: always() && github.ref == 'refs/heads/main' && needs.testsets.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # the results commit on main
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+      - name: Install (from uv.lock)
+        run: uv sync --python 3.15 --group testsets
+      - name: Download the results
+        uses: actions/download-artifact@v4
+        with:
+          path: results
+          merge-multiple: true
+      - name: Record the results, draw the figures
         run: |
           uv run python benchmarks/report.py results --update --summary "$GITHUB_STEP_SUMMARY" \
             --commit "$GITHUB_SHA"
-          if git diff --quiet -- README.md benchmarks/results/baseline.json; then
-            echo "Solved sets unchanged: nothing to commit"
+          uv run python benchmarks/plot.py results
+          if [ -z "$(git status --porcelain -- README.md benchmarks/results/baseline.json docs/assets)" ]; then
+            echo "Nothing changed: nothing to commit"
             exit 0
           fi
-          # the time plot follows the table: timings differ on every run, solved sets do not
-          uv run python benchmarks/plot.py results
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md benchmarks/results/baseline.json docs/assets/maros_meszaros_time*.svg
-          git commit -m "Benchmarks: update the results table [skip ci]" \
+          git add README.md benchmarks/results/baseline.json docs/assets/maros_meszaros_*.svg
+          git commit -m "Benchmarks: update the results and figures [skip ci]" \
             -m "Measured at $GITHUB_SHA by the Benchmarks workflow."
           for attempt in 1 2 3; do  # main may have moved during the run
             git pull --rebase origin main && git push origin HEAD:main && exit 0
