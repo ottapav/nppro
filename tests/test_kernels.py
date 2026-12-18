@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from nppro._core import kernels as k
+from nppro._core import metric
 
 DTYPES = [np.float64, np.float32]
 TOL: dict[Any, float] = {np.float64: 1e-10, np.float32: 2e-3}
@@ -77,7 +78,7 @@ def test_ldl_inplace_on_a_permuted_subset(dtype: Any, rho: float, n: int) -> Non
     h = (q @ q.T / n + np.eye(n + 4)).astype(dtype)
     perm = rng.permutation(n + 4)[:n].astype(np.int32)
     w = np.full((n + 2, n + 2), np.nan, dtype=dtype)
-    assert k.ldl_inplace(h, perm, n, rho, w) == 0
+    assert metric.ldl_inplace(h, perm, n, rho, w) == 0
     ref = h.astype(np.float64)[np.ix_(perm, perm)] + rho * np.eye(n)
     np.testing.assert_allclose(gram(w, n), ref, rtol=TOL[dtype], atol=TOL[dtype])
     assert np.all(np.diag(w[:n, :n]) > 0)
@@ -86,9 +87,9 @@ def test_ldl_inplace_on_a_permuted_subset(dtype: Any, rho: float, n: int) -> Non
 def test_ldl_inplace_reports_the_failing_pivot() -> None:
     h = np.array([[1.0, 2.0], [2.0, 1.0]])  # indefinite
     perm = np.array([0, 1], dtype=np.int32)
-    assert k.ldl_inplace(h, perm, 2, 0.0, np.zeros((2, 2))) == 2
+    assert metric.ldl_inplace(h, perm, 2, 0.0, np.zeros((2, 2))) == 2
     singular = np.array([[1.0, 1.0], [1.0, 1.0]])
-    assert k.ldl_inplace(singular, perm, 2, 0.0, np.zeros((2, 2))) == 2
+    assert metric.ldl_inplace(singular, perm, 2, 0.0, np.zeros((2, 2))) == 2
 
 
 @pytest.mark.parametrize("dtype", DTYPES)

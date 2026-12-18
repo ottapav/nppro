@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import data
+from nppro._core import data, metric
 from nppro._core import kernels as k
 from nppro._core._jit import jit
 from nppro._core.kernels import IntArray
@@ -178,7 +178,6 @@ def _materialize(
     ``g + a_cur·H̃d`` (``O(n_F)``); otherwise both come from one product with ``H`` each, over
     the non-zero entries (``O(n·n_F)``).
     """
-    nh = H.shape[0]
     for r in range(nF):  # a moving variable has moved a_cur·d_r, a frozen one a_r·d_r
         dv[perm[r]] = (a_cur if st[r] == MOVING else hd[r]) * d[r]
     if frozen == 0:
@@ -193,13 +192,13 @@ def _materialize(
             pa[perm[r]] = d[r]
         else:
             d[r] = 0.0
-    k.gemv_t_add(H, pa, nh, pb)  # H d over the moving variables
+    metric.mul_add(H, pa, pb)  # H d over the moving variables
     for r in range(nF):
         if st[r] == MOVING:
             hd[r] = pb[perm[r]] + rho * d[r]
     for i in range(pb.shape[0]):
         pb[i] = 0.0
-    k.gemv_t_add(H, dv, nh, pb)  # H Δx
+    metric.mul_add(H, dv, pb)  # H Δx
     for r in range(nF):
         if st[r] == MOVING:
             i = perm[r]
@@ -255,7 +254,7 @@ def _columns(
     ``N = H̃Āᵀ`` on the moving positions (``O(n_F²)``), ``Z = AĀᵀ`` on the inactive rows
     (``O(m n_F)``).
     """
-    nh = H.shape[0]
+    nh = metric.rows(H)
     data.row_gather(A, np.int64(prow[q]), perm, nF, pa)
     for r in range(nF):
         if st[r] != MOVING:
@@ -266,9 +265,7 @@ def _columns(
         i = perm[r]
         s = rho * pa[r]
         if i < nh:
-            hrow = H[i]
-            for t in range(nF):
-                s += hrow[perm[t]] * pa[t]
+            s = metric.row_gather_dot(H, i, perm, pa, nF, s)
         N[r, q] = s
     for jj in range(Z.shape[0]):
         if thr[jj] >= 0.0:
@@ -291,7 +288,7 @@ def _freeze(
     """
     kk = int(kk)
     nz = int(nz)
-    nh = H.shape[0]
+    nh = metric.rows(H)
     i = np.int64(perm[r])
     di = d[r]
     abar = pv[1]
@@ -305,7 +302,7 @@ def _freeze(
     for t in range(nF):
         if st[t] != MOVING:
             continue
-        hti = H[i, perm[t]] if i < nh else 0.0
+        hti = metric.entry(H, i, perm[t]) if i < nh else 0.0
         hd[t] -= di * hti
         nrow = N[t, :nz]
         for q in range(nz):
@@ -545,12 +542,12 @@ def _lazy(
         for t in range(frozen):
             v = int(log[t])
             rv = pos[v]
-            h = H[i, v] * d[rv]
+            h = metric.entry(H, i, v) * d[rv]
             su += h
             sg += h * (a_cur - hd[rv])
         u0 = hd[r]
         slope -= di * (g[i] + a_cur * u0 - sg)
-        curv += di * (di * (H[i, i] + rho) - 2.0 * (u0 - su))
+        curv += di * (di * (metric.entry(H, i, i) + rho) - 2.0 * (u0 - su))
         hd[r] = a_cur  # (its parameter, for the displacement)
         log[frozen] = float(i)
         frozen += 1
@@ -793,7 +790,7 @@ def _finish(
     variable, ``a_r·d_r`` for a frozen one (``hd[r]`` holds its parameter ``a_r``).
     """
     nF = w.cnt[NF]
-    nh = H.shape[0]
+    nh = metric.rows(H)
     x = w.x
     st = w.tmp
     if lazy:
@@ -826,7 +823,7 @@ def _finish(
         w.dv[i] = bound - x[i]
         x[i] = bound
         set_code(w, np.int64(i), np.int64(UPPER if code == UPPER else LOWER))  # type: ignore[arg-type]
-    k.gemv_t_add(H, w.dv, nh, w.g)  # g += H Δx (the rows of H are the columns: H is symmetric)
+    metric.mul_add(H, w.dv, w.g)  # g += H Δx (the rows of H are the columns: H is symmetric)
     for i in range(nh):
         w.g[i] += rho * w.dv[i]
     return made_progress(decrease, obj, tol_dual), activated, length

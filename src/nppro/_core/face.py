@@ -37,7 +37,7 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core import data
+from nppro._core import data, metric
 from nppro._core import kernels as k
 from nppro._core._jit import FALSE, TRUE, jit, plain_int
 from nppro._core.kernels import IntArray
@@ -144,7 +144,7 @@ def prove(H: FloatArray, A: FloatArray, w: Workspace, noise: float) -> int:
     """
     nF = w.cnt[NF]
     kk = w.cnt[K]
-    hm = H.shape[0] > 0
+    hm = metric.rows(H) > 0
     z = w.w  # scratch (position-indexed), free after the direction
     c = w.t
     e = w.u  # A_q d of the factor rows, computed once when needed
@@ -720,7 +720,7 @@ def _retest_dependent(H: FloatArray, A: FloatArray, w: Workspace, tau: float, bu
     Freeing a variable or removing a row raises the rank of the active rows on the face
     by at most one, so ``budget`` is the number of such changes just made.
     """
-    joined = _add_rows(A, w, tau, H.shape[0] > 0, ROWS_DEPENDENT, budget, NO_COUNT)
+    joined = _add_rows(A, w, tau, metric.rows(H) > 0, ROWS_DEPENDENT, budget, NO_COUNT)
     for _ in range(joined):
         _count(w)
 
@@ -803,7 +803,7 @@ def fix_var(H: FloatArray, w: Workspace, i: int, tau: float) -> int:
     Returns ``OK``, ``BREAKDOWN`` (the remaining active rows became dependent: the
     caller must :func:`reset`) or ``INVALID``.
     """
-    hm = H.shape[0] > 0
+    hm = metric.rows(H) > 0
     W = w.W
     nF = w.cnt[NF]
     kk = w.cnt[K]
@@ -850,21 +850,21 @@ def free_var(H: FloatArray, A: FloatArray, w: Workspace, i: int, rho: float) -> 
     Returns ``OK``, ``BREAKDOWN`` (the new pivot is not positive; the factor is
     unchanged) or ``INVALID``.
     """
-    hm = H.shape[0] > 0
+    hm = metric.rows(H) > 0
     W = w.W
     nF = w.cnt[NF]
     kk = w.cnt[K]
     c0 = W.shape[0]
-    if i < 0 or i >= w.pos.shape[0] or w.pos[i] >= 0 or nF >= c0 or (hm and i >= H.shape[0]):
+    if i < 0 or i >= w.pos.shape[0] or w.pos[i] >= 0 or nF >= c0 or (hm and i >= metric.rows(H)):
         return INVALID
     t = w.t
     g = 1.0
     if hm:
         u = w.tmp  # U⁻ᵀ h = D u (u the new column of U)
         for r in range(nF):
-            u[r] = H[w.perm[r], i]
+            u[r] = metric.entry(H, w.perm[r], i)
         k.trsv_unit_t(W, nF, u)
-        d0 = H[i, i] + rho
+        d0 = metric.entry(H, i, i) + rho
         uu = 0.0
         for r in range(nF):
             uu += u[r] * u[r] / W[r, r]
@@ -906,7 +906,7 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
     ``BREAKDOWN`` (``H[F,F] + ρI`` is not positive definite) or ``INVALID`` (κ free with the
     ``H`` metric).
     """
-    hm = H.shape[0] > 0
+    hm = metric.rows(H) > 0
     n1 = w.W.shape[0]
     kept = w.cnt[K]  # the rows of the factor go in first, in their order (canonical choice)
     for q in range(kept):
@@ -919,7 +919,7 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
     nF = np.int64(0)  # not a literal: ldl_inplace below compiles once
     for i in range(n1):
         if w.ws[i] == FREE:
-            if hm and i >= H.shape[0]:
+            if hm and i >= metric.rows(H):
                 w.cnt[NF] = 0
                 w.cnt[K] = 0
                 return INVALID
@@ -928,7 +928,7 @@ def reset(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: float) ->
             nF += 1
     w.cnt[NF] = nF
     w.cnt[K] = 0
-    if hm and k.ldl_inplace(H, w.perm, nF, rho, w.W) != 0:  # type: ignore[arg-type]
+    if hm and metric.ldl_inplace(H, w.perm, nF, rho, w.W) != 0:  # type: ignore[arg-type]
         return BREAKDOWN
     big = A.shape[0] + 1
     _add_rows(A, w, tau, hm, ROWS_KEPT, big, kept)
@@ -994,7 +994,7 @@ def transition(H: FloatArray, A: FloatArray, w: Workspace, rho: float, tau: floa
     if grown > 0:
         forget_measured(w)
     t0 = timer_start()
-    joined = _add_rows(A, w, tau, H.shape[0] > 0, ROWS_NEW, m + 1, NO_COUNT)
+    joined = _add_rows(A, w, tau, metric.rows(H) > 0, ROWS_NEW, m + 1, NO_COUNT)
     for _ in range(joined):
         _count(w)
     timer_stop(w, P_ADD, t0)
@@ -1123,7 +1123,7 @@ def newton_direction(H: FloatArray, A: FloatArray, w: Workspace) -> None:
     cache: forward substitution with ``Xᵀy`` accumulated alongside, ``d̃`` with ``XᵀDd̃``
     alongside, and back substitution with the correction ``X t`` inside.
     """
-    hm = H.shape[0] > 0
+    hm = metric.rows(H) > 0
     W = w.W
     nF = w.cnt[NF]
     kk = w.cnt[K]
@@ -1188,7 +1188,7 @@ def restore(H: FloatArray, A: FloatArray, w: Workspace) -> bool:
     k.ldl_solve(w.RS, kk, t)
     v = w.w
     k.gemv_x(w.W, nF, kk, t, v)
-    if H.shape[0] > 0:
+    if metric.rows(H) > 0:
         k.trsv_unit(w.W, nF, v)
     for r in range(nF):
         i = w.perm[r]
@@ -1228,7 +1228,7 @@ def noise_level(H: FloatArray, w: Workspace) -> float:
     squared. Rows whose ``|A_j d|`` is below this fraction of the size of its
     terms do not move (ROADMAP §7.5).
     """
-    kr2 = k.diag_ratio(w.W, w.cnt[NF]) if H.shape[0] > 0 else 1.0
+    kr2 = k.diag_ratio(w.W, w.cnt[NF]) if metric.rows(H) > 0 else 1.0
     ks2 = k.diag_ratio(w.RS, w.cnt[K])
     c = max(1.0, kr2, ks2)
     return 16.0 * k.machine_eps(w.W) * c

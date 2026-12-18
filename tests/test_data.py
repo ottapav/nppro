@@ -1,9 +1,10 @@
-"""Data-access layer (ROADMAP §11.1 items 3 and 4, §12.2; MASTER_PLAN E0)."""
+"""Data-access layers for ``A`` and the metric ``H`` (ROADMAP §11.1, §12.2; MASTER_PLAN E0)."""
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
+from typing import TypeGuard
 
 import numpy as np
 import pytest
@@ -57,6 +58,37 @@ def test_direct_accesses_of_the_matrix_only_shrink() -> None:
         assert found.get(name, 0) == limit, (
             f"{name}: lower DIRECT_A_ACCESSES to {found.get(name, 0)}"
         )
+
+
+METRIC_NAMES = {"H", "H0"}  # the names the core gives the quadratic term
+
+
+def _is_metric_read(node: ast.AST) -> TypeGuard[ast.expr]:
+    """A subscript or attribute of ``H``, or a kernel call that takes ``H``."""
+    if isinstance(node, (ast.Subscript, ast.Attribute)):
+        return isinstance(node.value, ast.Name) and node.value.id in METRIC_NAMES
+    return (
+        isinstance(node, ast.Call)
+        and ast.unparse(node.func).startswith(("k.", "kernels.", "data."))
+        and any(isinstance(a, ast.Name) and a.id in METRIC_NAMES for a in node.args)
+    )
+
+
+def _metric_reads(path: Path) -> list[str]:
+    """Return the reads of ``H`` outside :mod:`nppro._core.metric`, as ``line: code``."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [f"{n.lineno}: {ast.unparse(n)}" for n in ast.walk(tree) if _is_metric_read(n)]
+
+
+def test_the_core_reads_the_metric_only_through_its_layer() -> None:
+    """Every read of ``H`` in the core goes through ``metric`` (so another storage of the
+    metric, such as a factor ``C`` with ``H = CᵀC``, replaces one module)."""
+    found = {
+        p.name: reads
+        for p in sorted(CORE.glob("*.py"))
+        if p.name != "metric.py" and (reads := _metric_reads(p))
+    }
+    assert not found, found
 
 
 @pytest.mark.parametrize("seed", range(5))

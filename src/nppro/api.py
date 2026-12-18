@@ -13,7 +13,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nppro._core import driver, engine, kernels, measure, presolve_map, scaling
+from nppro._core import driver, engine, kernels, measure, metric, presolve_map, scaling
 from nppro._core.workspace import (
     ATTEMPTS,
     CYCLED,
@@ -542,7 +542,7 @@ class Solver:
         scale = kernels.max_abs(self._H)
         first, rho = (r * scale for r in self._opts.proximal_weights(self._dtype))
         rho = max(first, rho)
-        kind = kernels.definiteness(self._H, w.perm, -PD_MARGIN * rho, rho, w.W)
+        kind = metric.definiteness(self._H, w.perm, -PD_MARGIN * rho, rho, w.W)
         strict, convex = kind == 0, kind <= 1
         if not convex:
             raise ValueError(

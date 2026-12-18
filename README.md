@@ -348,6 +348,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     _jit.py          Typed wrapper around numba.njit so that mypy keeps the signatures
     kernels.py       In-place numba kernels for the face factor
     measure.py       Residuals of the original problem at the end of a solve
+    metric.py        Metric access: every read of H by the core
     path.py          Projected path search: many constraints per Newton direction
     presolve_map.py  The data map and the postsolve of a presolved problem
     profile.py       Timers around the parts of the engine, compiled in with NPPRO_PROFILE=1 (else nothing)
