@@ -1922,8 +1922,17 @@ QUADCMPC1 241 ms (target 100 ms).
      QSCAGR25 was different: stationarity 1.2e-7 against a floor of 6.9e-8. The engine's
      rounding bound for `φ` (`γ·max|A|·‖λ‖₁`) was 1e3 times too large on its sparse rows with
      multipliers up to 1.5e5, and accepted a genuine slope as rounding. A componentwise bound
-     (`rules.residual_floor_free`) fixes it: 2.2e-11, `OPTIMAL`. QFORPLAN (`NUMERICAL_ERROR`,
-     stationarity 3.7e5) is the one real failure left at 1e-9.
+     (`rules.residual_floor_free`) fixes it: 2.2e-11, `OPTIMAL`.
+     QFORPLAN at 1e-9 (`NUMERICAL_ERROR`, stationarity 3.7e5): the refinement below the
+     floor ("refine while φ halves") took steps along rounding noise. At a degenerate point
+     they went through the virtual ratio test, whose noise rates fixed variable 320; fixing it
+     made two rows dependent, its multiplier came out wrong by 7e6, it was released, and the
+     three iterations repeated until the cycle detector stopped the run. A refinement is now a
+     polish: a real step even at a degenerate point, and when a constraint would block it,
+     the residual is accepted instead. QFORPLAN ends `SUBOPTIMAL` within the rounding
+     (stationarity 5.6e-9, floor 4.1e-6). Resetting the comparison of `φ` at every change of
+     face instead made it worse (iteration limit). All 12 problems left unsolved at 1e-9 are
+     now within the rounding of qpbenchmark's measures.
    - *Small reproductions (2026-12-17, `experiments/near_dependent`):* a family of small
      semidefinite near-LPs with tight rows `c₁A_i + c₂A_k + β·e_v + δ·noise`. Exact dependence
      is handled (200/200); near `τ_dep` most fail (δ = 1e-7: 104/200), while DAQP solves all.

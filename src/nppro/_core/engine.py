@@ -161,7 +161,7 @@ CONTINUE: int = -1  # _step: no exit
 @jit_inline
 def _step(
     H: FloatArray, w: Workspace, rho: float, p: Params, noise: float, lp: bool, quiet: bool,
-    capacity: int,
+    capacity: int, refining: bool,
 ) -> tuple[int, bool, bool, float]:  # fmt: skip
     """One step from the face's Newton direction: the projected path, or a ratio-test step.
 
@@ -176,11 +176,14 @@ def _step(
     the objective fell (the stall test of :func:`rules.made_progress`), whether constraints
     were activated, and the length of the step. Inlined into :func:`iterate` (structure, no
     call). ``quiet``: under the virtual perturbation the path is not taken, and tied constraints
-    at a noise rate neither block nor tie (``rules.rate_floor``).
+    at a noise rate neither block nor tie (``rules.rate_floor``). ``refining``: the step
+    refines a residual below its rounding floor; if a constraint would block it before the
+    full Newton step, nothing moves and the length is ``-1`` (the residual is accepted: a
+    step that activates a constraint is not a refinement).
     """
     m = w.A.shape[0]
     tol_primal = p.tol_primal
-    if not lp and not quiet and (m == 0 or path.applies(w, capacity)):
+    if not lp and not quiet and not refining and (m == 0 or path.applies(w, capacity)):
         t0 = timer_start()
         progress, activated, length = path.search(
             H, w, rho, tol_primal, p.tol_dual, p.tau_dep, noise, capacity
@@ -194,6 +197,10 @@ def _step(
     floor = rules.rate_floor(w, quiet)
     alpha, arg = rules.ratio_test(w, tol_primal, floor)
     timer_stop(w, P_RATIO, t0)
+    if refining and alpha <= 1.0:
+        if TRACE:
+            print("  refinement blocked by", arg, "at", alpha, ": the residual is accepted")
+        return CONTINUE, False, False, -1.0
     if lp:
         if alpha == INF:  # no breakpoint along a descent direction
             ok = certificate.fill_ray(w) and certificate.ray_ok(
@@ -344,13 +351,18 @@ def iterate(
         if thresh < phi <= floor:  # the norm bound may hide a slope: the componentwise one
             floor = min(floor, rules.residual_floor_free(H, w.A, w, rho))
         phi_ok = phi <= max(thresh, floor)
+        refining = FALSE
         if phi_ok and phi > thresh:
             # φ is below the rounding floor of its evaluation but above the threshold. The
             # floor is a worst-case bound (γ_n times the size of the terms) that the actual
             # error is mostly far below: refine on the face while that halves φ, and accept
-            # the floor only once a refinement no longer helps
+            # the floor only once a refinement no longer helps. A refinement is a real step:
+            # at a degenerate point it does not go through the virtual ratio test, where its
+            # noise rates would activate tied constraints (QFORPLAN at 1e-9: a variable fixed
+            # and released in turn, a three-iteration cycle, NUMERICAL_ERROR)
             phi_ok = phi >= 0.5 * floor_phi
             floor_phi = phi
+            refining = not phi_ok
         if phi_ok and phi != 0.0:
             gap, rounding = rules.free_gap(w, floor)
             phi_ok = abs(gap) <= dual_threshold(p, rules.objective_scale(w, n1)) + rounding
@@ -409,7 +421,7 @@ def iterate(
         if face.any_measured(w.dep) and face.prove(H, w.A, w, noise) > 0:
             at_min = False
             continue
-        if virtual:
+        if virtual and not refining:
             # A tied constraint the direction moves toward its bound blocks at real length 0,
             # by its virtual slack. Otherwise the real step follows.
             t0 = timer_start()
@@ -430,8 +442,11 @@ def iterate(
                 g_exact = lp
                 restored = False
                 continue
-        code, progress, blocked, step = _step(H, w, rho, p, noise, lp, virtual, capacity)
-        if virtual and step > 0.0:  # a real step of positive length: the point is left
+        code, progress, blocked, step = _step(H, w, rho, p, noise, lp, virtual, capacity, refining)
+        if step < 0.0:  # a refinement that would activate a constraint: accept the residual
+            at_min = True  # as the face minimizer (φ taken as 0); the direction and λ still hold
+            continue
+        if virtual and step > 0.0 and not refining:  # a real step: the point is left
             rules.leave_virtual(w)
             virtual = FALSE
             w.cnt[STALL] = 0

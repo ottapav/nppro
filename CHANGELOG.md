@@ -12,6 +12,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   every component with every multiplier. On QSCAGR25 the norm bound accepted a genuine
   slope along the free directions as rounding: stationarity 1.2e-7 at 1e-9, `SUBOPTIMAL`;
   now 2.2e-11, `OPTIMAL`.
+- A refinement of a free residual below its rounding floor is a polish, not a move: it no
+  longer activates constraints. If a constraint would block the full Newton step, or at a
+  degenerate point the virtual ratio test would take the step, the residual is accepted
+  instead. Its noise rates had fixed and released a variable in turn on QFORPLAN at 1e-9, a
+  three-iteration cycle ending in `NUMERICAL_ERROR` (stationarity 3.7e5); it now ends
+  `SUBOPTIMAL` within the rounding of the measures (stationarity 5.6e-9).
 
 ## [0.2.0] - 2026-12-17
 
