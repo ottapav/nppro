@@ -25,8 +25,9 @@ def compile(dtypes: Iterable[DType] = (np.float64,)) -> float:
     second). Calling this once, for example in a Docker build step or after ``pip
     install``, moves that cost out of the first solve. It solves a handful of tiny problems
     that together reach every compiled path: QP and LP, the proximal outer loop of a
-    semidefinite QP, infeasibility and unboundedness certificates, warm-started
-    re-solves, unscaled problems and presolve.
+    semidefinite QP, least squares with the factor kept (direct and proximal),
+    infeasibility and unboundedness certificates, warm-started re-solves, unscaled problems
+    and presolve.
 
     Parameters
     ----------
@@ -41,12 +42,17 @@ def compile(dtypes: Iterable[DType] = (np.float64,)) -> float:
         f = np.array([-1.0, -1.0, 1.0])
         A = np.array([[1.0, 1.0, 0.0], [0.0, 1.0, 1.0]])
         lb, ub = np.zeros(3), np.ones(3)
+        C = np.array([[1.0, 0.5, 0.0], [0.0, 1.0, 0.5], [0.5, 0.0, 1.0], [1.0, 1.0, 1.0]])
+        d = np.array([1.0, -1.0, 0.5, 2.0])
         problems = [
             Problem(H, f, A=A, lbA=[0.5, -np.inf], ubA=[1.0, 1.0], lb=lb, ub=ub, dtype=dt),
             Problem(None, f, A=A, lbA=[1.0, 0.0], ubA=[1.0, 2.0], lb=lb, ub=ub, dtype=dt),
             Problem(H_semi, f, A=A, lbA=[0.5, 0.0], lb=lb, ub=ub, dtype=dt),
             Problem(H, f, A=A[[0, 0]], lbA=[2.0, -np.inf], ubA=[np.inf, 1.0], dtype=dt),
             Problem(None, f, lb=[0.0, 0.0, -np.inf], ub=[1.0, 1.0, np.inf], dtype=dt),
+            # least squares: C of full column rank (direct), and of rank 1 (proximal)
+            Problem(None, f, A=A, ubA=[1.0, 1.0], lb=lb, ub=ub, C=C, d=d, dtype=dt),
+            Problem(None, f, A=A, lbA=[0.5, 0.0], lb=lb, ub=ub, C=C[:1], d=d[:1], dtype=dt),
         ]
         for p in problems:
             Solver(p).solve()

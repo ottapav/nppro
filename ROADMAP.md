@@ -1973,8 +1973,9 @@ QUADCMPC1 241 ms (target 100 ms).
      face factor (dyadic QR of `[C_F; √ρ I]`) and the pivot of a joining variable (a sum of
      squares) from `C`, solves directly up to `κ(C)² ε < 1/100`, and refines the optimum by
      corrected seminormal steps. Accurate to `κ(C)·ε` up to `κ(C) ≈ 10⁸`; the QP form fails
-     from `10⁶`. Open: the low-rank speed (`mc ≪ n`), compiling the factor path in
-     `nppro.compile()`, and `κ(C) > 10⁸` (a QR with `Q`).
+     from `10⁶`. Then (same day): tall fits reduced to their triangle (R-only QR), low-rank
+     fits read through `C`, the factor path in `nppro.compile()`. Open: `κ(C) > 10⁸` (a QR
+     with `Q`; the solver stays Q-less for now).
 
 **Done when:** items 1–6 are closed or triaged with a measured reason; no test set solves fewer
 problems than in the table above.

@@ -12,6 +12,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   solution is accurate to about `κ(C)·ε` up to `κ(C) ≈ 10⁸`, where the same problem given as
   `H = CᵀC` loses `κ(C)²ε` and fails from `κ(C) ≈ 10⁶` (`docs/decisions/M13-least-squares.md`).
   `Problem.qp_f` is the linear term of its QP form, `f − Cᵀd`.
+- Least squares, speed: a tall fit (`mc > n`) is reduced once to the triangle of `[C | d]`
+  (R-only QR, no `Q`), a low-rank fit (`4·mc ≤ n`) is read through `C` without an `n × n`
+  array, and `nppro.compile()` compiles the least-squares path. Low-rank fits solve up to
+  2.5× faster than the same data as a QP.
 
 ### Changed
 - Every read of `H` by the compiled core goes through the new module `_core/metric.py` (results
