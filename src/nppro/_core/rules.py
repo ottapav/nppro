@@ -19,7 +19,7 @@ import numpy as np
 
 from nppro._core import data, metric
 from nppro._core._jit import TRACE, jit, jit_inline, plain_int
-from nppro._core.kernels import gemv, machine_eps, rounding_gamma
+from nppro._core.kernels import ROUNDING, gemv, machine_eps, rounding_gamma
 from nppro._core.metric import Metric
 from nppro._core.workspace import (
     DEP_BLOCKED,
@@ -325,7 +325,7 @@ def row_violation(w: Workspace) -> float:
     """Largest violation of ``lbA ≤ A x ≤ ubA`` beyond rounding, relative to the bound.
 
     ``y`` must be exact. From each violation the rounding error of evaluating
-    ``y_j``, ``16·eps·‖A_j‖₁‖x‖∞``, is deducted, and the rest is divided by
+    ``y_j``, ``ROUNDING·eps·‖A_j‖₁‖x‖∞``, is deducted, and the rest is divided by
     ``max(1, |bound|)``, so the result is comparable to a tolerance.
     """
     n = w.x.shape[0]
@@ -345,7 +345,7 @@ def row_violation(w: Workspace) -> float:
             scale = max(scale, abs(hi))
         if v > 0.0:
             row = data.row_norm1(w.A, np.int64(j), n)
-            v = max(0.0, v - 16.0 * eps * row * xmax) / scale
+            v = max(0.0, v - ROUNDING * eps * row * xmax) / scale
             if v > out:
                 out = v
     return out

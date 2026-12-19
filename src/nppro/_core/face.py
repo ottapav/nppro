@@ -133,7 +133,7 @@ def prove(H: Metric, A: FloatArray, w: Workspace, noise: float) -> int:
     """Check the rows measured dependent against the direction ``d`` of :func:`newton_direction`.
 
     A row is measured dependent (``DEP_MEASURED``) when its pivot is below the rounding
-    floor ``16·eps·κ``: on an ill-conditioned face that means the pivot cannot be told from
+    floor ``ROUNDING·eps·κ``: on an ill-conditioned face that means the pivot cannot be told from
     0, not that it is 0. The direction tells: if ``A_j = Σ c_q A_q`` over the factor rows,
     then ``A_j d = Σ c_q (A_q d)``, the error of ``d`` on the factor rows carried over. ``c``
     is the least-squares solution ``(XᵀDX)⁻¹XᵀU⁻ᵀa_j`` (exact for a dependent row), and a
@@ -1157,6 +1157,13 @@ def newton_direction(H: Metric, A: FloatArray, w: Workspace) -> None:
             hd[r] = d[r]
 
 
+# restore() acts on a row residual above RESTORE_FLOOR·eps times the size of its terms, below
+# kernels.ROUNDING: a correction costs one solve and moves x by about the residual, so acting on
+# a residual of rounding size does no harm, while leaving a real one makes the residuals of the
+# solution miss (ROUNDING here loses QSHARE1B at 1e-9: SUBOPTIMAL instead of OPTIMAL).
+RESTORE_FLOOR: float = 4.0
+
+
 @jit
 def restore(H: Metric, A: FloatArray, w: Workspace) -> bool:
     """Move ``x`` back onto the bounds of the active rows of the factor (no allocation).
@@ -1182,7 +1189,7 @@ def restore(H: Metric, A: FloatArray, w: Workspace) -> bool:
         b = w.ubA[j] if w.ws[n1 + j] == UPPER else w.lbA[j]
         s, size = data.row_dot_abs(A, np.int64(j), w.x, n1, abs(b))
         t[q] = b - s
-        if abs(t[q]) > 4.0 * eps * size:
+        if abs(t[q]) > RESTORE_FLOOR * eps * size:
             off = True
     if not off:
         return False
@@ -1221,7 +1228,7 @@ def invalidate(w: Workspace) -> None:
 def noise_level(H: Metric, w: Workspace) -> float:
     """Relative size of the rounding noise in ``A d`` for a direction from :func:`solve`.
 
-    ``16·eps·max(1, κ_R², κ_S²)``, where ``κ_R`` and ``κ_S`` are the diagonal
+    ``ROUNDING·eps·max(1, κ_R², κ_S²)``, where ``κ_R`` and ``κ_S`` are the diagonal
     ratios of ``D^½U`` and ``D_S^½U_S`` (lower bounds of their condition numbers; the
     ratio of the weights ``D`` is ``κ²``). The
     direction is ``H̄⁻¹`` applied to the gradient, and ``Ā d = 0`` is enforced
@@ -1232,4 +1239,4 @@ def noise_level(H: Metric, w: Workspace) -> float:
     kr2 = k.diag_ratio(w.W, w.cnt[NF]) if metric.rows(H) > 0 else 1.0
     ks2 = k.diag_ratio(w.RS, w.cnt[K])
     c = max(1.0, kr2, ks2)
-    return 16.0 * k.machine_eps(w.W) * c
+    return k.ROUNDING * k.machine_eps(w.W) * c
