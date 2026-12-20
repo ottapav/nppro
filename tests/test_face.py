@@ -66,12 +66,12 @@ class Harness:
     ) -> Harness:
         m, n1 = A.shape
         w = Workspace.allocate(n1 - 1, m, dtype)
-        w.A[:] = A
+        w.A_dense[:] = A
         hm = H is not None
         h = np.zeros((0, 0), dtype=dtype) if H is None else np.asarray(H, dtype=dtype)
         if hm:
             w.ws[n1 - 1] = FIXED  # κ never free with the H metric
-        return cls(w, h, w.A, rho, TAU[dtype], hm)
+        return cls(w, h, w.A_dense, rho, TAU[dtype], hm)
 
     # ---- operations (ws follows the factor)
     def reset(self) -> int:
@@ -473,7 +473,7 @@ def test_restore_moves_x_back_onto_the_active_rows() -> None:
 def _clone(h: Harness) -> Harness:
     """A harness on a copy of the workspace (same factor, same working set)."""
     w = h.w.copy()
-    return Harness(w, h.H, w.A, h.rho, h.tau, h.hmetric)
+    return Harness(w, h.H, w.A_dense, h.rho, h.tau, h.hmetric)
 
 
 def _dependent(h: Harness) -> set[int]:

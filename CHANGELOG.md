@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Added
+- `Options(sparse=True)` keeps `A` inside the solver by compressed rows (`_core/data.Csr`).
+  The results are bitwise those of the dense storage, which the 296 test-set solves and
+  `tests/test_sparse.py` check. The face factor stays dense, so this is the first step of the
+  sparse path, not yet a speed-up: on the dense test sets a solve takes 0.9× to 1.1× the dense
+  time (median per set), at most 1.9× (`docs/decisions/E3-data-access.md`).
+  `nppro.compile(sparse=True)` also compiles that path.
 - Least squares with the factor kept: `solve_ls(C, d, …)` and `Problem(None, f, …, C=…, d=…)`
   for `½‖Cx − d‖² + fᵀx`. The solver computes the gradient as `Cᵀ(Cx − d)`, factors the face
   by a row-by-row dyadic QR of `C`, and refines the optimum by corrected seminormal steps: the

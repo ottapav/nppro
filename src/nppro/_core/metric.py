@@ -46,17 +46,12 @@ compile no specialization of their own for each index type or read-only ``H``.
 
 from __future__ import annotations
 
-import inspect
-import types as pytypes
-from collections.abc import Callable
-from typing import Any, NamedTuple, TypeVar
+from typing import NamedTuple
 
 import numpy as np
-from numba.core import types
-from numba.extending import overload
 
 from nppro._core import kernels as k
-from nppro._core._jit import jit, jit_inline
+from nppro._core._jit import by_storage, jit, jit_inline
 from nppro._core.kernels import IntArray
 from nppro._typing import FloatArray
 
@@ -87,54 +82,6 @@ class Factor(NamedTuple):
 
 
 Metric = FloatArray | Factor
-F = TypeVar("F", bound=Callable[..., Any])
-
-
-def _bare(fn: Callable[..., Any]) -> Callable[..., Any]:
-    """Return the Python function behind ``fn`` without its annotations.
-
-    numba compares the parameters of an overload's typing and implementing functions,
-    annotations included, and the dense and factor versions annotate ``H`` differently.
-    """
-    py = getattr(fn, "py_func", fn)
-    out = pytypes.FunctionType(
-        py.__code__, py.__globals__, py.__name__, py.__defaults__, py.__closure__
-    )
-    out.__qualname__ = py.__qualname__
-    return out
-
-
-def _by_storage(dense: Callable[..., Any], factor: Callable[..., Any]) -> Callable[[F], F]:
-    """Make the decorated function run ``dense`` on an array and ``factor`` on a :class:`Factor`.
-
-    The decorated function is the plain-Python choice: its body calls ``factor`` if its first
-    argument is a :class:`Factor`, else ``dense``, with its own parameters. In compiled code a
-    numba ``overload`` makes the choice when the caller is typed and returns the chosen
-    function itself as the implementation, which numba inlines once: a compiled path holds one
-    branch only, with no call in between (a wrapper that calls an inlined function is inlined
-    twice, which numba's IR checks reject in large callers). All three take the same parameter
-    names, and the body must name both implementations; both are checked here.
-    """
-
-    def decorate(fn: F) -> F:
-        names = list(inspect.signature(fn).parameters)
-        for impl in (dense, factor):
-            py = getattr(impl, "py_func", impl)
-            got = list(inspect.signature(py).parameters)
-            if got != names:
-                raise TypeError(f"{fn.__name__}: {py.__name__} takes {got}, not {names}")
-            if py.__name__ not in fn.__code__.co_names:
-                raise TypeError(f"{fn.__name__}: its body does not call {py.__name__}")
-        d_py, f_py = _bare(dense), _bare(factor)
-
-        def typed(*args: Any) -> Callable[..., Any]:
-            return d_py if isinstance(args[0], types.Array) else f_py
-
-        typed.__signature__ = inspect.signature(d_py)  # type: ignore[attr-defined]
-        overload(fn, inline="always")(typed)
-        return fn
-
-    return decorate
 
 
 # --------------------------------------------------------------------------- dense H
@@ -619,7 +566,7 @@ def _definiteness_factor(
 
 
 # --------------------------------------------------------------------------- the interface
-@_by_storage(_rows_dense, _rows_factor)
+@by_storage(_rows_dense, _rows_factor)
 def rows(H: Metric) -> int:
     """Return the number of rows of the metric (``0``: the identity metric, no ``H``)."""
     if isinstance(H, Factor):
@@ -627,7 +574,7 @@ def rows(H: Metric) -> int:
     return _rows_dense(H)
 
 
-@_by_storage(_extra_terms_dense, _extra_terms_factor)
+@by_storage(_extra_terms_dense, _extra_terms_factor)
 def extra_terms(H: Metric) -> int:
     """Terms per component of the gradient's product beyond those of ``H x`` (rounding)."""
     if isinstance(H, Factor):
@@ -635,7 +582,7 @@ def extra_terms(H: Metric) -> int:
     return _extra_terms_dense(H)
 
 
-@_by_storage(_entry_dense, _entry_factor)
+@by_storage(_entry_dense, _entry_factor)
 def entry(H: Metric, i: int | np.integer, j: int | np.integer) -> float:
     """``H[i, j]`` (``i, j < rows(H)``), in the dtype of ``H``."""
     if isinstance(H, Factor):
@@ -643,7 +590,7 @@ def entry(H: Metric, i: int | np.integer, j: int | np.integer) -> float:
     return _entry_dense(H, i, j)
 
 
-@_by_storage(_gradient_term_dense, _gradient_term_factor)
+@by_storage(_gradient_term_dense, _gradient_term_factor)
 def gradient_term(H: Metric, x: FloatArray, out: FloatArray) -> None:
     """``out[i]`` for ``i < nh``: ``(H x)_i`` (``kernels.gemv``), or ``(Cᵀ(Cx − d))_i``.
 
@@ -655,7 +602,7 @@ def gradient_term(H: Metric, x: FloatArray, out: FloatArray) -> None:
     return _gradient_term_dense(H, x, out)
 
 
-@_by_storage(_refines_by_step_dense, _refines_by_step_factor)
+@by_storage(_refines_by_step_dense, _refines_by_step_factor)
 def refines_by_step(H: Metric) -> bool:
     """Whether the engine refines the optimum by its Newton steps (a factor) or stops at ``φ``.
 
@@ -669,7 +616,7 @@ def refines_by_step(H: Metric) -> bool:
     return _refines_by_step_dense(H)
 
 
-@_by_storage(_offset_norm_dense, _offset_norm_factor)
+@by_storage(_offset_norm_dense, _offset_norm_factor)
 def offset_norm(H: Metric) -> float:
     """``‖|C|ᵀ|d|‖∞``, the part of the gradient term's rounding bound not scaled by ``x``.
 
@@ -680,7 +627,7 @@ def offset_norm(H: Metric) -> float:
     return _offset_norm_dense(H)
 
 
-@_by_storage(_mul_add_dense, _mul_add_factor)
+@by_storage(_mul_add_dense, _mul_add_factor)
 def mul_add(H: Metric, x: FloatArray, out: FloatArray) -> None:
     """``out += H x``, as ``out[i] += Σ_j H[j, i] x[j]`` with the terms ``x[j] = 0`` skipped.
 
@@ -691,7 +638,7 @@ def mul_add(H: Metric, x: FloatArray, out: FloatArray) -> None:
     return _mul_add_dense(H, x, out)
 
 
-@_by_storage(_prepare_dot_dense, _prepare_dot_factor)
+@by_storage(_prepare_dot_dense, _prepare_dot_factor)
 def prepare_dot(H: Metric, x: FloatArray) -> None:
     """Prepare :func:`row_dot` against ``x`` (a low-rank factor forms ``u = C x``)."""
     if isinstance(H, Factor):
@@ -699,7 +646,7 @@ def prepare_dot(H: Metric, x: FloatArray) -> None:
     return _prepare_dot_dense(H, x)
 
 
-@_by_storage(_prepare_gather_dense, _prepare_gather_factor)
+@by_storage(_prepare_gather_dense, _prepare_gather_factor)
 def prepare_gather(H: Metric, perm: IntArray, v: FloatArray, count: int) -> None:
     """Prepare :func:`row_gather_dot` against ``v`` on ``perm[:count]``."""
     if isinstance(H, Factor):
@@ -707,7 +654,7 @@ def prepare_gather(H: Metric, perm: IntArray, v: FloatArray, count: int) -> None
     return _prepare_gather_dense(H, perm, v, count)
 
 
-@_by_storage(_prepare_dot_dense, _prepare_abs_factor)
+@by_storage(_prepare_dot_dense, _prepare_abs_factor)
 def prepare_abs(H: Metric, x: FloatArray) -> None:
     """Prepare :func:`row_abs_dot` against ``x`` (a low-rank factor forms ``u = |C||x|``)."""
     if isinstance(H, Factor):
@@ -715,7 +662,7 @@ def prepare_abs(H: Metric, x: FloatArray) -> None:
     return _prepare_dot_dense(H, x)
 
 
-@_by_storage(_row_dot_dense, _row_dot_factor)
+@by_storage(_row_dot_dense, _row_dot_factor)
 def row_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> float:
     """``s0 + Σ_{j<nh} H[i, j] x[j]``, ``j`` ascending (after ``prepare_dot(H, x)``)."""
     if isinstance(H, Factor):
@@ -723,7 +670,7 @@ def row_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> float:
     return _row_dot_dense(H, i, x, s0)
 
 
-@_by_storage(_row_gather_dot_dense, _row_gather_dot_factor)
+@by_storage(_row_gather_dot_dense, _row_gather_dot_factor)
 def row_gather_dot(
     H: Metric, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
 ) -> float:
@@ -733,7 +680,7 @@ def row_gather_dot(
     return _row_gather_dot_dense(H, i, perm, v, count, s0)
 
 
-@_by_storage(_row_abs_dot_dense, _row_abs_dot_factor)
+@by_storage(_row_abs_dot_dense, _row_abs_dot_factor)
 def row_abs_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> float:
     """``s0 + Σ_{j<nh} |H[i, j] x[j]|``, ``j`` ascending (after ``prepare_abs(H, x)``).
 
@@ -745,7 +692,7 @@ def row_abs_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> flo
     return _row_abs_dot_dense(H, i, x, s0)
 
 
-@_by_storage(_row_norm1_dense, _row_norm1_factor)
+@by_storage(_row_norm1_dense, _row_norm1_factor)
 def row_norm1(H: Metric, i: int | np.integer, s0: float) -> float:
     """``s0 + Σ_{j<nh} |H[i, j]|``, ``j`` ascending (a rounding bound; ``|C|ᵀ|C|``)."""
     if isinstance(H, Factor):
@@ -753,7 +700,7 @@ def row_norm1(H: Metric, i: int | np.integer, s0: float) -> float:
     return _row_norm1_dense(H, i, s0)
 
 
-@_by_storage(_column_axpy_dense, _column_axpy_factor)
+@by_storage(_column_axpy_dense, _column_axpy_factor)
 def column_axpy(H: Metric, j: int | np.integer, alpha: float, y: FloatArray) -> None:
     """``y[i] += alpha·H[i, j]`` for ``i < nh``."""
     if isinstance(H, Factor):
@@ -761,7 +708,7 @@ def column_axpy(H: Metric, j: int | np.integer, alpha: float, y: FloatArray) -> 
     return _column_axpy_dense(H, j, alpha, y)
 
 
-@_by_storage(_ldl_dense, _ldl_factor)
+@by_storage(_ldl_dense, _ldl_factor)
 def ldl_inplace(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
     """Write the dyadic factor ``U, D`` of ``H[F,F] + rho I`` into ``W[:nF,:nF]``.
 
@@ -775,7 +722,7 @@ def ldl_inplace(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -
     return _ldl_dense(H, perm, nF, rho, W)
 
 
-@_by_storage(_join_pivot_dense, _join_pivot_factor)
+@by_storage(_join_pivot_dense, _join_pivot_factor)
 def join_pivot(
     H: Metric, i: int | np.integer, perm: IntArray, nF: int, W: FloatArray,
     u: FloatArray, rho: float, g: float,
@@ -790,7 +737,7 @@ def join_pivot(
     return _join_pivot_dense(H, i, perm, nF, W, u, rho, g)
 
 
-@_by_storage(_definiteness_dense, _definiteness_factor)
+@by_storage(_definiteness_dense, _definiteness_factor)
 def definiteness(
     H: Metric, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
 ) -> int:

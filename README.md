@@ -342,7 +342,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
   _core/             Compiled solver core (internal; not part of the public API)
     certificate.py   Certificates of infeasibility, implicit equalities and unboundedness
     cycle.py         Exact detection of a cycling run (Brent's algorithm on the state of the engine)
-    data.py          Data access: products of one row of A with a vector
+    data.py          Data access: every read of A by the core
     driver.py        One solve: feasible start, Phase I if needed, then the proximal loop
     engine.py        The active-set loop: one routine for QP, LP and the Phase I LP
     face.py          The dyadic face factor W = [U | X] with R_S and its operations

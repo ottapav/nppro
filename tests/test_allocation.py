@@ -50,7 +50,7 @@ def runtime_allocations() -> int:
 def build(n: int, m: int, hmetric: bool, dtype: Any) -> tuple[Any, Workspace]:
     rng = np.random.default_rng(0)
     w = Workspace.allocate(n, m, dtype)
-    w.A[:] = rng.standard_normal((m, n + 1))
+    w.A_dense[:] = rng.standard_normal((m, n + 1))
     q = rng.standard_normal((n, n))
     h = (q @ q.T / n + np.eye(n)).astype(dtype) if hmetric else np.zeros((0, 0), dtype=dtype)
     if hmetric:

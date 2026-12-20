@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import os
 import time
+import types as pytypes
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 import numba
 import numpy as np
+from numba.core import types
+from numba.extending import overload
 
 # NPPRO_TRACE=1 compiles the engine's iteration log in (engine.TRACE) and, because a
 # cached compilation would not see the switch, turns the on-disk cache off.
@@ -99,3 +103,56 @@ FALSE: bool = cast("bool", np.False_)
 def plain_int(value: int) -> int:
     """Return ``value`` as an ``int64`` scalar (not a numba literal as a compiled argument)."""
     return cast("int", np.int64(value))
+
+
+# ---------------------------------------------------------------- a choice of storage
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def _bare(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Return the Python function behind ``fn`` without its annotations.
+
+    numba compares the parameters of an overload's typing and implementing functions,
+    annotations included, and the two versions annotate their first argument differently.
+    """
+    py = getattr(fn, "py_func", fn)
+    out = pytypes.FunctionType(
+        py.__code__, py.__globals__, py.__name__, py.__defaults__, py.__closure__
+    )
+    out.__qualname__ = py.__qualname__
+    return out
+
+
+def by_storage(dense: Callable[..., Any], other: Callable[..., Any]) -> Callable[[F], F]:
+    """Make the decorated function run ``dense`` on an array and ``other`` on anything else.
+
+    Used where one matrix has two storages: ``H`` (``metric.py``: an array or a least-squares
+    ``Factor``) and ``A`` (``data.py``: an array or ``Csr``). The decorated function is the
+    plain-Python choice: its body calls ``other`` if its first argument is of the other
+    storage, else ``dense``, with its own parameters. In compiled code a numba ``overload``
+    makes the choice when the caller is typed and returns the chosen function itself as the
+    implementation, which numba inlines once: a compiled path holds one branch only, with no
+    call in between (a wrapper that calls an inlined function is inlined twice, which numba's
+    IR checks reject in large callers). All three take the same parameter names, and the body
+    must name both implementations; both are checked here.
+    """
+
+    def decorate(fn: F) -> F:
+        names = list(inspect.signature(fn).parameters)
+        for impl in (dense, other):
+            py = getattr(impl, "py_func", impl)
+            got = list(inspect.signature(py).parameters)
+            if got != names:
+                raise TypeError(f"{fn.__name__}: {py.__name__} takes {got}, not {names}")
+            if py.__name__ not in fn.__code__.co_names:
+                raise TypeError(f"{fn.__name__}: its body does not call {py.__name__}")
+        d_py, o_py = _bare(dense), _bare(other)
+
+        def typed(*args: Any) -> Callable[..., Any]:
+            return d_py if isinstance(args[0], types.Array) else o_py
+
+        typed.__signature__ = inspect.signature(d_py)  # type: ignore[attr-defined]
+        overload(fn, inline="always")(typed)
+        return fn
+
+    return decorate

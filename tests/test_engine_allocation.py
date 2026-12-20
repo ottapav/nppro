@@ -43,7 +43,7 @@ def prepared(n: int, seed: int, active: float, m: int = 0) -> tuple[Any, Workspa
     w.ub[:n] = problem.ub
     if m:
         assert problem.A is not None
-        w.A[:, :n] = problem.A
+        w.A_dense[:, :n] = problem.A
         w.lbA[:] = problem.lbA
         w.ubA[:] = problem.ubA
         w.x[:n] = feasible_start(problem, planted, np.random.default_rng(seed), "vertex")

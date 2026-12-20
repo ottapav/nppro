@@ -40,6 +40,7 @@ from numpy.typing import NDArray
 from nppro._core import data, metric
 from nppro._core import kernels as k
 from nppro._core._jit import FALSE, TRUE, jit, plain_int
+from nppro._core.data import Matrix
 from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
@@ -129,7 +130,7 @@ def any_measured(dep: DepArray) -> bool:
 
 
 @jit
-def prove(H: Metric, A: FloatArray, w: Workspace, noise: float) -> int:
+def prove(H: Metric, A: Matrix, w: Workspace, noise: float) -> int:
     """Check the rows measured dependent against the direction ``d`` of :func:`newton_direction`.
 
     A row is measured dependent (``DEP_MEASURED``) when its pivot is below the rounding
@@ -192,7 +193,7 @@ NO_COLS = plain_int(0)  # empty column range of dyadic_delete (int64: see profil
 # --------------------------------------------------------------------------- internal operations
 @jit
 def _block_y(
-    A: FloatArray, W: FloatArray, zb: FloatArray, perm: IntArray, rows: IntArray, K0: int,
+    A: Matrix, W: FloatArray, zb: FloatArray, perm: IntArray, rows: IntArray, K0: int,
     b: int, nF: int, hm: bool,
 ) -> None:  # fmt: skip
     """``Y = U⁻ᵀĀᵀ`` for the block's ``b`` rows ``rows[K0:K0+b]``, in ``zb`` (by position).
@@ -200,10 +201,12 @@ def _block_y(
     One forward substitution for all columns: ``U`` is read once per block. In the identity
     metric (``hm`` false) ``Y = Āᵀ``.
     """
-    for r in range(nF):
-        pr = perm[r]
-        for c in range(b):
-            zb[r, c] = data.entry(A, rows[K0 + c], pr)
+    for c in range(b):
+        j = rows[K0 + c]
+        data.load_row(A, j)
+        for r in range(nF):
+            zb[r, c] = data.loaded(A, j, perm[r])
+        data.unload_row(A, j)
     if hm:
         for i in range(nF):
             zi = zb[i]
@@ -626,7 +629,7 @@ def _block_write(
 
 @jit
 def _add_rows(
-    A: FloatArray, w: Workspace, tau: float, hm: bool, kind: int, budget: int, count: int
+    A: Matrix, w: Workspace, tau: float, hm: bool, kind: int, budget: int, count: int
 ) -> int:
     """Insert one class of candidate rows into the factor, ``ROW_BLOCK`` at a time.
 
@@ -715,7 +718,7 @@ def _add_rows(
 
 
 @jit
-def _retest_dependent(H: Metric, A: FloatArray, w: Workspace, tau: float, budget: int) -> None:
+def _retest_dependent(H: Metric, A: Matrix, w: Workspace, tau: float, budget: int) -> None:
     """Put up to ``budget`` ``DEPENDENT`` rows that are independent on this face into the factor.
 
     Freeing a variable or removing a row raises the rank of the active rows on the face
@@ -843,7 +846,7 @@ def fix_var(H: Metric, w: Workspace, i: int, tau: float) -> int:
 
 
 @jit
-def free_var(H: Metric, A: FloatArray, w: Workspace, i: int, rho: float) -> int:
+def free_var(H: Metric, A: Matrix, w: Workspace, i: int, rho: float) -> int:
     """Variable ``i`` is released: append it to the free set (position ``nF``).
 
     The new row of ``[U | X]`` has weight ``g``, the pivot of ``H̄`` bordered by the new
@@ -895,7 +898,7 @@ def free_var(H: Metric, A: FloatArray, w: Workspace, i: int, rho: float) -> int:
 
 
 @jit
-def reset(H: Metric, A: FloatArray, w: Workspace, rho: float, tau: float) -> int:
+def reset(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> int:
     """Rebuild the factor for the face given by ``w.ws`` (start, refactorization).
 
     Free variables are those with ``ws == FREE``. The rows go in by class
@@ -944,7 +947,7 @@ def reset(H: Metric, A: FloatArray, w: Workspace, rho: float, tau: float) -> int
 
 
 @jit
-def transition(H: Metric, A: FloatArray, w: Workspace, rho: float, tau: float) -> int:
+def transition(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> int:
     """Move the factor to the face described by ``w.ws``.
 
     Applies the differences through the four update operations (rows out,
@@ -1106,7 +1109,7 @@ def _backward(W: FloatArray, d: FloatArray, t: FloatArray, nF: int, kk: int, hm:
 
 
 @jit
-def newton_direction(H: Metric, A: FloatArray, w: Workspace) -> None:
+def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
     """Newton direction on the face from the gradient ``w.g`` (by variable).
 
     Writes, by factor position: ``w.d`` (direction with ``Ā d = 0`` minimizing
@@ -1165,7 +1168,7 @@ RESTORE_FLOOR: float = 4.0
 
 
 @jit
-def restore(H: Metric, A: FloatArray, w: Workspace) -> bool:
+def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
     """Move ``x`` back onto the bounds of the active rows of the factor (no allocation).
 
     Rows activated within the Harris tolerance, and the rounding of long steps,

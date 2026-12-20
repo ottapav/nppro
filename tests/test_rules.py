@@ -43,7 +43,7 @@ def test_box_start_clips_and_classifies() -> None:
 
 def test_reduced_gradient_collects_the_multipliers_of_all_constraints() -> None:
     w = Workspace.allocate(2, 2)
-    w.A[:, :2] = [[1.0, 2.0], [3.0, 4.0]]
+    w.A_dense[:, :2] = [[1.0, 2.0], [3.0, 4.0]]
     w.g[:2] = [1.0, 1.0]
     w.ws[:3] = [LOWER, FREE, FIXED]
     w.ws[3:] = [UPPER, LOWER]
@@ -176,8 +176,8 @@ def test_ratio_test_box_never_prefers_a_later_breakpoint() -> None:
 def two_rows(lbA: list[float], ubA: list[float], coef: list[float]) -> Workspace:
     w = Workspace.allocate(2, 2)
     w.lb[:2], w.ub[:2] = -INF, INF
-    w.A[0, :2] = [coef[0], 0.0]
-    w.A[1, :2] = [0.0, coef[1]]
+    w.A_dense[0, :2] = [coef[0], 0.0]
+    w.A_dense[1, :2] = [0.0, coef[1]]
     w.lbA[:], w.ubA[:] = lbA, ubA
     set_free(w, [0, 1])
     w.d[:2] = [1.0, 1.0]
@@ -256,15 +256,15 @@ def test_phase1_column_is_normalized() -> None:
     w = Workspace.allocate(2, 2)
     w.lb[:3] = -INF
     w.ub[:3] = INF
-    w.A[:, :2] = [[1.0, 0.0], [0.0, 1.0]]
+    w.A_dense[:, :2] = [[1.0, 0.0], [0.0, 1.0]]
     w.lbA[:] = [5000.0, -INF]
     w.ubA[:] = [INF, -2.0]
     start.box_start(w, 2, 1e-9)
     assert start.row_start(w, 1e-9) == start.ROWS_VIOLATED
     start.phase1_setup(w, 1e-9)
-    assert np.max(np.abs(w.A[:, 2])) == 1.0
+    assert np.max(np.abs(w.A_dense[:, 2])) == 1.0
     assert w.x[2] == w.ub[2] == 5000.0
-    np.testing.assert_allclose(w.A[:, :3] @ w.x[:3], [5000.0, -2.0])  # feasible at the start
+    np.testing.assert_allclose(w.A_dense[:, :3] @ w.x[:3], [5000.0, -2.0])  # feasible at the start
 
 
 # --------------------------------------------------------------------------- virtual perturbation

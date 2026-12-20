@@ -2263,7 +2263,10 @@ translated to C++ in T2 and T4, with the sparse `LDLᵀ` written in the library 
 
 1. Data-access layer complete for dense (§11.1 item 3), dispatch stub, CSR kernels with
    tests against dense (bitwise where the summation order is the same: CSR rows in
-   column order are).
+   column order are). **Done** (#33, `Options(sparse=True)`): every read of `A` goes
+   through `_core/data.py`. Only the accessors have a CSR version, and gathers keep the
+   factor order by binary search, so all 296 test-set solves are bitwise equal to dense
+   (`docs/decisions/E3-data-access.md`). Next: a scipy `A` without a dense copy.
 2. `ldl.py` against `scipy`'s dense solves on random quasi-definite systems; symbolic
    sizes exact (static memory).
 3. `face_schur.py` against `face.py` on the same faces: the same directions and

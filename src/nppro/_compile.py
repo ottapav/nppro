@@ -16,7 +16,7 @@ from nppro.problem import Problem
 __all__ = ["compile"]
 
 
-def compile(dtypes: Iterable[DType] = (np.float64,)) -> float:
+def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) -> float:
     """Compile every solver path for the given dtypes and return the seconds it took.
 
     The computational core is compiled by numba on first use and the machine code is cached
@@ -34,6 +34,9 @@ def compile(dtypes: Iterable[DType] = (np.float64,)) -> float:
     dtypes : iterable of numpy.float64, numpy.float32
         Floating-point types to compile for. A path compiled for one type is not
         reused by the other.
+    sparse : bool
+        Also compile the path of ``Options(sparse=True)`` (``A`` by compressed rows), which
+        is compiled separately and doubles the time.
     """
     t0 = time.perf_counter()
     for dt in dtypes:
@@ -54,11 +57,12 @@ def compile(dtypes: Iterable[DType] = (np.float64,)) -> float:
             Problem(None, f, A=A, ubA=[1.0, 1.0], lb=lb, ub=ub, C=C, d=d, dtype=dt),
             Problem(None, f, A=A, lbA=[0.5, 0.0], lb=lb, ub=ub, C=C[:1], d=d[:1], dtype=dt),
         ]
-        for p in problems:
-            Solver(p).solve()
-            Solver(p, Options(scaling=False)).solve()
-            Solver(presolve(p)).solve()
-        s = Solver(problems[0])
-        s.solve()
-        s.update(lb=[0.25, 0.0, 0.0]).solve()
+        for sp in (False, True) if sparse else (False,):
+            for p in problems:
+                Solver(p, Options(sparse=sp)).solve()
+                Solver(p, Options(scaling=False, sparse=sp)).solve()
+                Solver(presolve(p), Options(sparse=sp)).solve()
+            s = Solver(problems[0], Options(sparse=sp))
+            s.solve()
+            s.update(lb=[0.25, 0.0, 0.0]).solve()
     return time.perf_counter() - t0
