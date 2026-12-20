@@ -34,6 +34,13 @@ The whole-matrix uses do not show up as subscripts, but they read `A` too:
 * A row loop becomes `for p in range(data.row_begin(A, j), data.row_end(A, j, ncols))` with
   `data.col(A, j, p)` and `data.val(A, j, p)`. Dense: `p` is the column and the inlined loop is
   the loop it replaces. CSR: `p` walks the row's nonzeros in index order.
+* **Gathers keep the factor's order.** `row_gather`, `row_dot_gather` and
+  `row_gather_axpy` sum over the free set in factor order (`perm`), not by column. A CSR row
+  therefore scatters into a dense scratch row of length `n'`, then runs the dense gather and
+  clears the scratch. That costs `nnz(row) + nF` and keeps the sums bitwise equal. A faster
+  sparse face reads rows its own way (step 3).
+* **Columns** come from a CSC index built once at setup that holds positions in the CSR
+  values, not copies, so a write to the κ slot is seen by both.
 * **The κ column** gets a reserved last slot in every CSR row. Phase I writes it in O(1)
   (`data.set_kappa`), and as the last index it keeps every sum in index order.
 * **Gate**: dense results bitwise unchanged on the 296 test-set solves, and the same 296 solves
@@ -41,6 +48,16 @@ The whole-matrix uses do not show up as subscripts, but they read `A` too:
   floating-point sum, apart from the sign of a zero result, so equality is the
   right test, not closeness. The compile census allows one specialization per dtype and per
   storage of `A`. The direct-access count in `test_data.py` drops to zero.
+
+## Progress
+
+1. **Done (this branch):** every read of `A` goes through `data`, dense only. The row and column
+   loops use `row_begin/row_end/row_col/row_val` and `col_*`, single entries use `entry`, the
+   κ column uses `kappa/set_kappa`, and the whole-matrix uses go through `mul`, `mul_t_add` and
+   `max_abs`. `test_data.py` now forbids any other read of `A` in the core: on `main` it
+   finds 27 (20 subscripts and 7 whole-matrix uses).
+2. **Next:** `data.Csr` and the storage dispatch (the `_by_storage` of `metric.py`, moved to
+   `_jit.py` and shared), a CSR workspace, and the CSR-equals-dense gate.
 
 ## Not in this step
 

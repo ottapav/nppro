@@ -18,6 +18,7 @@ tightened: the stale range is wider, so it is still valid, and the next sweep se
 
 from __future__ import annotations
 
+from nppro._core import data
 from nppro._core._jit import jit
 from nppro._core.kernels import IntArray
 from nppro._typing import FloatArray
@@ -47,8 +48,9 @@ def _activity(
     amax = 0.0
     nmin = 0
     nmax = 0
-    for i in range(A.shape[1]):
-        a = A[j, i]
+    for p in range(data.row_begin(A, j), data.row_end(A, j, A.shape[1])):
+        i = data.row_col(A, j, p)
+        a = data.row_val(A, j, p)
         if a == 0.0:
             continue
         lo, hi, lo_inf, hi_inf = _term(a, lb[i], ub[i])
@@ -167,8 +169,9 @@ def propagate(
                 return _done(changed, int(ntight), int(sweeps), INFEASIBLE)
             if nmax == 0 and amax < lbA[j] - slack * (1.0 + abs(lbA[j]) + scale):
                 return _done(changed, int(ntight), int(sweeps), INFEASIBLE)
-            for i in range(n):
-                a = A[j, i]
+            for p in range(data.row_begin(A, j), data.row_end(A, j, n)):
+                i = data.row_col(A, j, p)
+                a = data.row_val(A, j, p)
                 if a == 0.0:
                     continue
                 lo, hi, lo_inf, hi_inf = _term(a, lb[i], ub[i])

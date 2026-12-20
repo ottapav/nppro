@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core._jit import jit
+from nppro._core import kernels
+from nppro._core._jit import jit, jit_inline
 from nppro._core.kernels import IntArray
 from nppro._typing import FloatArray
 
@@ -138,3 +139,108 @@ def row_norm1(A: FloatArray, j: int | np.integer, ncols: int) -> float:
     for i in range(ncols):
         s += abs(A[j, i])
     return s
+
+
+# ------------------------------------------------------------------------- the whole matrix
+@jit_inline
+def mul(A: FloatArray, x: FloatArray, ncols: int, out: FloatArray) -> None:
+    """``out[j] = Σ_{i<ncols} A[j, i] x[i]`` for every row (``kernels.gemv``)."""
+    kernels.gemv(A, x, ncols, out)
+
+
+@jit_inline
+def mul_t_add(A: FloatArray, y: FloatArray, ncols: int, out: FloatArray) -> None:
+    """``out[i] += Σ_j A[j, i] y[j]`` for ``i < ncols``, rows with ``y[j] = 0`` skipped."""
+    kernels.gemv_t_add(A, y, ncols, out)
+
+
+@jit
+def max_abs(A: FloatArray) -> float:
+    """``max |A[j, i]|`` over every entry (0 for an empty ``A``), rows in order."""
+    out = 0.0
+    for j in range(A.shape[0]):
+        for i in range(A.shape[1]):
+            a = abs(A[j, i])
+            if a > out:
+                out = a
+    return out
+
+
+# ------------------------------------------------------------ entries of a row, a column, one
+# A loop over the entries of row ``j`` with column below ``ncols``,
+#
+#     for p in range(data.row_begin(A, j), data.row_end(A, j, ncols)):
+#         i = data.row_col(A, j, p)
+#         a = data.row_val(A, j, p)
+#
+# visits the columns in ascending order. Dense: ``p`` is the column, every entry is visited, and
+# the inlined loop is the loop it replaces. A sparse storage visits its stored entries only, in
+# the same order, so every sum keeps its order (a skipped zero term changes no sum). A column
+# is walked the same way (``col_*``: rows ascending). These are inlined: they exist for
+# structure and compile no code of their own.
+
+
+@jit_inline
+def row_begin(A: FloatArray, j: int | np.integer) -> int:
+    """First position of row ``j``."""
+    return 0
+
+
+@jit_inline
+def row_end(A: FloatArray, j: int | np.integer, ncols: int | np.integer) -> int:
+    """End of row ``j`` among the columns below ``ncols``."""
+    return int(ncols)
+
+
+@jit_inline
+def row_col(A: FloatArray, j: int | np.integer, p: int | np.integer) -> int:
+    """Column of position ``p`` of row ``j``."""
+    return int(p)
+
+
+@jit_inline
+def row_val(A: FloatArray, j: int | np.integer, p: int | np.integer) -> float:
+    """Entry at position ``p`` of row ``j``."""
+    return A[j, p]  # type: ignore[no-any-return]
+
+
+@jit_inline
+def col_begin(A: FloatArray, i: int | np.integer) -> int:
+    """First position of column ``i``."""
+    return 0
+
+
+@jit_inline
+def col_end(A: FloatArray, i: int | np.integer) -> int:
+    """End of column ``i`` (every row)."""
+    return int(A.shape[0])
+
+
+@jit_inline
+def col_row(A: FloatArray, i: int | np.integer, p: int | np.integer) -> int:
+    """Row of position ``p`` of column ``i``."""
+    return int(p)
+
+
+@jit_inline
+def col_val(A: FloatArray, i: int | np.integer, p: int | np.integer) -> float:
+    """Entry at position ``p`` of column ``i``."""
+    return A[p, i]  # type: ignore[no-any-return]
+
+
+@jit_inline
+def entry(A: FloatArray, j: int | np.integer, i: int | np.integer) -> float:
+    """``A[j, i]`` (a sparse storage searches row ``j``)."""
+    return A[j, i]  # type: ignore[no-any-return]
+
+
+@jit_inline
+def kappa(A: FloatArray, j: int | np.integer) -> float:
+    """Entry of row ``j`` in the last column, Phase I's ``κ`` (a slot of every row)."""
+    return A[j, A.shape[1] - 1]  # type: ignore[no-any-return]
+
+
+@jit_inline
+def set_kappa(A: FloatArray, j: int | np.integer, value: float) -> None:
+    """Set the entry of row ``j`` in ``κ``'s column."""
+    A[j, A.shape[1] - 1] = value

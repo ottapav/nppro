@@ -7,7 +7,7 @@ around it.
 
 from __future__ import annotations
 
-from nppro._core import certificate, rules, wset
+from nppro._core import certificate, data, rules, wset
 from nppro._core._jit import FALSE, TRUE, jit
 from nppro._core.workspace import FIXED, FREE, LOWER, UPPER, Workspace
 from nppro._core.wset import margin
@@ -75,8 +75,9 @@ def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
         low_inf = False
         high_inf = False
         size = 0.0
-        for i in range(n):
-            a = w.A[j, i]
+        for p in range(data.row_begin(w.A, j), data.row_end(w.A, j, n)):
+            i = data.row_col(w.A, j, p)
+            a = data.row_val(w.A, j, p)
             if a == 0.0:
                 continue
             lo = w.lb[i]
@@ -100,8 +101,8 @@ def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
             if slack < -tol * max(1.0, abs(lbA), size):
                 certificate.clear(w)
                 w.cert[n1 + j] = -1.0
-                for i in range(n):
-                    w.cert[i] = w.A[j, i]
+                for p in range(data.row_begin(w.A, j), data.row_end(w.A, j, n)):
+                    w.cert[data.row_col(w.A, j, p)] = data.row_val(w.A, j, p)
                 return ROWS_INFEASIBLE
             if slack <= tol * max(1.0, abs(lbA), size):
                 certificate.force_row(w, j, FALSE)
@@ -110,8 +111,8 @@ def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
             if slack < -tol * max(1.0, abs(ubA), size):
                 certificate.clear(w)
                 w.cert[n1 + j] = 1.0
-                for i in range(n):
-                    w.cert[i] = -w.A[j, i]
+                for p in range(data.row_begin(w.A, j), data.row_end(w.A, j, n)):
+                    w.cert[data.row_col(w.A, j, p)] = -data.row_val(w.A, j, p)
                 return ROWS_INFEASIBLE
             if slack <= tol * max(1.0, abs(ubA), size):
                 certificate.force_row(w, j, TRUE)
@@ -192,13 +193,13 @@ def phase1_setup(w: Workspace, tol: float) -> None:
         elif hi < INF and yj > hi + margin(tol, hi):
             r = hi - yj
             wset.set_code(w, n1 + j, wset.TO_UPPER)
-        w.A[j, n] = r
+        data.set_kappa(w.A, j, r)
     size = 0.0
     for j in range(w.A.shape[0]):
-        size = max(size, abs(w.A[j, n]))
+        size = max(size, abs(data.kappa(w.A, j)))
     if size > 0.0:
         for j in range(w.A.shape[0]):
-            w.A[j, n] /= size
+            data.set_kappa(w.A, j, data.kappa(w.A, j) / size)
     else:
         size = 1.0
     w.x[n] = size
@@ -217,7 +218,7 @@ def phase1_feasible(w: Workspace, tol: float) -> bool:
     kappa = w.x[n]
     worst = 0.0
     for j in range(w.A.shape[0]):
-        r = w.A[j, n]
+        r = data.kappa(w.A, j)
         if r == 0.0:
             continue
         bound = w.lbA[j] if r > 0.0 else w.ubA[j]  # the bound the row missed
@@ -233,7 +234,7 @@ def phase1_restore(w: Workspace) -> None:
     n1 = w.W.shape[0]
     n = n1 - 1
     for j in range(w.A.shape[0]):
-        w.A[j, n] = 0.0
+        data.set_kappa(w.A, j, 0.0)
     w.x[n] = 0.0
     w.lb[n] = 0.0
     w.ub[n] = 0.0

@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import certificate, cycle, face, invariants, kernels, metric, path, rules
+from nppro._core import certificate, cycle, data, face, invariants, kernels, metric, path, rules
 from nppro._core._jit import CHECK, FALSE, TRACE, TRUE, clock, jit, jit_inline
 from nppro._core.metric import Metric
 from nppro._core.profile import (
@@ -145,7 +145,7 @@ def finalize(H: Metric, w: Workspace, rho: float, optimal: bool) -> None:
     n = w.lam_x.shape[0]
     for i in range(n):
         w.lam_x[i] = w.g[i]
-    kernels.gemv_t_add(w.A, w.lam_A, n, w.lam_x)  # g + Aᵀλ, row-wise (contiguous)
+    data.mul_t_add(w.A, w.lam_A, n, w.lam_x)  # g + Aᵀλ, row-wise (contiguous)
     for i in range(n):
         w.lam_x[i] = 0.0 if w.ws[i] == FREE else -w.lam_x[i]
 
@@ -279,7 +279,7 @@ def iterate(
     restores = 0
     same_face = 0  # full Newton steps without a change of the working set
     hnorm = rules.matrix_row_norm(H, rho)  # for the rounding floor of the residuals
-    anorm = rules.norm_inf(w.A.ravel(), w.A.size) if m > 0 else 0.0
+    anorm = data.max_abs(w.A)
     virtual = FALSE  # the tied constraints block by virtual slacks (rules.enter_virtual)
     floor_phi = INF  # φ of the last refinement below the rounding floor
     last_refine = INF  # the last refining Newton step at the optimum (metric.refines_by_step)

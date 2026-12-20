@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from nppro._core import data
 from nppro._core._jit import jit
 from nppro._core.face import wants_factor
 from nppro._core.workspace import DEP_NONE, FIXED, FREE, LOWER, UPPER, Workspace
@@ -95,9 +96,7 @@ def check(w: Workspace, tol: float, it: int) -> int:
                 _note(count, worst, arg, FACTOR_ROWS, 1.0, j)
         elif wants_factor(c, w.dep[j]):
             _note(count, worst, arg, FACTOR_ROWS, 1.0, j)
-        s = 0.0
-        for i in range(n1):
-            s += w.A[j, i] * w.x[i]
+        s = data.row_dot(w.A, j, w.x, n1)
         drift = abs(s - w.y[j]) / max(1.0, abs(s))
         if drift > tol:
             _note(count, worst, arg, Y_DRIFT, drift / tol, j)

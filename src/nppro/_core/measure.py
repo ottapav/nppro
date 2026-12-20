@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core import kernels, scaling
+from nppro._core import data, scaling
 from nppro._core._jit import jit
 from nppro._core.workspace import DEPENDENT, FREE, Workspace
 from nppro._typing import FloatArray
@@ -47,9 +47,9 @@ def residuals(
     r = w.tmp  # scratch: g + lam_x + Aᵀ lam_A, the stationarity residual
     for i in range(n):
         r[i] = w.g[i] + w.lam_x[i]
-    kernels.gemv_t_add(w.A, w.lam_A, n, r)
+    data.mul_t_add(w.A, w.lam_A, n, r)
     y = w.dy  # scratch: A x
-    kernels.gemv(w.A, w.x, n, y)
+    data.mul(w.A, w.x, n, y)
     for i in range(n):
         s = r[i]
         dual = max(dual, abs(s) / (c * D[i]))

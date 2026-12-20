@@ -21,43 +21,49 @@ from test_face import (
 
 CORE = Path(__file__).resolve().parent.parent / "src" / "nppro" / "_core"
 
-# Direct subscripts ``A[...]`` outside the data-access kernels, per file. The sparse storage
-# (MASTER_PLAN E3) replaces each of these by a call into ``data`` / ``kernels``; the numbers
-# may only go down. When one drops, lower it here.
-DIRECT_A_ACCESSES = {
-    "certificate.py": 3,
-    "face.py": 3,
-    "invariants.py": 1,
-    "propagate.py": 2,
-    "rules.py": 2,
-    "scaling.py": 1,
-    "start.py": 8,
-}
-DATA_ACCESS_MODULES = {"kernels.py", "data.py"}
+DATA_NAMES = {"A"}  # the name the core gives the constraint matrix (also ``w.A``)
 
 
-def _direct_accesses(path: Path) -> int:
-    count = 0
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Subscript):
-            v = node.value
-            name = v.id if isinstance(v, ast.Name) else getattr(v, "attr", None)
-            count += name == "A"
-    return count
+def _is_data_read(node: ast.AST) -> TypeGuard[ast.expr]:
+    """A subscript or attribute of ``A`` / ``w.A``, or a kernel call that takes it."""
 
-
-def test_direct_accesses_of_the_matrix_only_shrink() -> None:
-    found = {
-        p.name: n
-        for p in sorted(CORE.glob("*.py"))
-        if p.name not in DATA_ACCESS_MODULES and (n := _direct_accesses(p))
-    }
-    for name, n in found.items():
-        assert n <= DIRECT_A_ACCESSES.get(name, 0), f"{name}: {n} direct accesses of A"
-    for name, limit in DIRECT_A_ACCESSES.items():
-        assert found.get(name, 0) == limit, (
-            f"{name}: lower DIRECT_A_ACCESSES to {found.get(name, 0)}"
+    def is_a(v: ast.AST) -> bool:
+        return (isinstance(v, ast.Name) and v.id in DATA_NAMES) or (
+            isinstance(v, ast.Attribute) and v.attr in DATA_NAMES
         )
+
+    if isinstance(node, ast.Subscript):
+        return is_a(node.value)
+    if isinstance(node, ast.Attribute):
+        return is_a(node.value) and node.attr not in {"shape", "dtype"}
+    return (
+        isinstance(node, ast.Call)
+        and not ast.unparse(node.func).startswith(("data.", "metric."))
+        and any(is_a(a) for a in node.args)
+        and ast.unparse(node.func).split(".")[-1] in _KERNEL_NAMES
+    )
+
+
+_KERNEL_NAMES = {
+    name
+    for name in dir(__import__("nppro._core.kernels", fromlist=["x"]))
+    if not name.startswith("_")
+}
+
+
+def test_the_core_reads_the_matrix_only_through_data() -> None:
+    """Every read of ``A`` in the core goes through ``data`` (so a sparse storage of ``A``
+    replaces one module, MASTER_PLAN E3): no subscript, no attribute but shape and dtype, no
+    kernel that takes it."""
+    found = {}
+    for p in sorted(CORE.glob("*.py")):
+        if p.name in {"data.py", "kernels.py"}:
+            continue
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        reads = [f"{n.lineno}: {ast.unparse(n)}" for n in ast.walk(tree) if _is_data_read(n)]
+        if reads:
+            found[p.name] = reads
+    assert not found, found
 
 
 METRIC_NAMES = {"H", "H0"}  # the names the core gives the quadratic term
