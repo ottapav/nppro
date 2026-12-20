@@ -46,8 +46,7 @@ class _Face:
         self.n1 = n1
         self.m = m
         self.w = Workspace.allocate(n1 - 1, m, np.float64)
-        assert isinstance(self.w.A, np.ndarray)
-        self.w.A[:] = A
+        self.w.A_dense[:] = A
         self.hm = H is not None
         self.H = np.zeros((0, 0)) if H is None else np.ascontiguousarray(H, dtype=np.float64)
         if self.hm:

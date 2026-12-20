@@ -128,7 +128,7 @@ def _face_with_rows(
     ua[:k] = y0[:k]  # the first k rows are active at their upper bound
     n1 = n + 1
     w = Workspace.allocate(n, m)
-    w.A[:, :n] = a
+    w.A_dense[:, :n] = a
     w.f[:n] = f
     w.fk[:n] = f
     w.lb[:n], w.ub[:n] = lb, ub

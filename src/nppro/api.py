@@ -164,10 +164,9 @@ class Solver:
         self._w = Workspace.allocate(n, m_red, dt)
         w = self._w
         w.f[:n] = c * D * problem.f
-        assert isinstance(w.A, np.ndarray)  # a new workspace holds A dense
-        kernels.scale_into(A, E, D, 1.0, w.A)
+        kernels.scale_into(A, E, D, 1.0, w.A_dense)
         if self._opts.sparse:  # by compressed rows (bitwise the dense results)
-            self._w = w = w._replace(A=data.csr(w.A))
+            self._w = w = w._replace(A=data.csr(w.A_dense))
         self._tol_p = self._opts.internal_primal_tolerance(dt)
         self._tol_d = self._opts.dual_tolerance(dt)
         self._tau = engine.TAU_DEP[dt.__name__]
@@ -397,8 +396,7 @@ class Solver:
         if isinstance(w0.A, data.Csr):  # shares the structure; own values and scratch
             w = w._replace(A=w0.A._replace(values=w0.A.values.copy(), row=np.zeros_like(w0.A.row)))
         else:
-            assert isinstance(w.A, np.ndarray)
-            np.copyto(w.A, w0.A)
+            np.copyto(w.A_dense, w0.A)
         new._w = w
         if isinstance(self._H, metric.Factor):  # shares C, CᵀC and |C|ᵀ|C|, not the scratch
             F = self._H

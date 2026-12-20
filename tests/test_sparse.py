@@ -12,9 +12,10 @@ import pytest
 
 from nppro import Options, Problem, Solver, presolve
 from nppro._core import data
+from nppro._typing import FloatArray
 
 
-def _sparse(m: int, n: int, seed: int, density: float = 0.3) -> np.ndarray:
+def _sparse(m: int, n: int, seed: int, density: float = 0.3) -> FloatArray:
     rng = np.random.default_rng(seed)
     A = rng.standard_normal((m, n)) * (rng.random((m, n)) < density)
     A[0] = 0.0  # an empty row
@@ -77,12 +78,12 @@ def test_csr_holds_the_nonzeros_and_every_kappa_slot() -> None:
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
 def test_kernels_agree_bitwise(dtype: type) -> None:
-    A = _sparse(7, 10, seed=1).astype(dtype)
+    A: FloatArray = _sparse(7, 10, seed=1).astype(dtype)
     S = data.csr(A)
     rng = np.random.default_rng(2)
-    x = rng.standard_normal(10).astype(dtype)
-    perm = rng.permutation(10).astype(np.int64)
-    rows = np.array([5, 1, 3], dtype=np.int64)
+    x: FloatArray = rng.standard_normal(10).astype(dtype)
+    perm = rng.permutation(10).astype(np.int32)  # as the workspace's
+    rows = np.array([5, 1, 3], dtype=np.int32)
     for j in range(7):
         for ncols in (10, 9, 4):
             assert data.row_dot(A, j, x, ncols) == data.row_dot(S, j, x, ncols)
@@ -93,14 +94,15 @@ def test_kernels_agree_bitwise(dtype: type) -> None:
             assert data.entry(A, j, i) == data.entry(S, j, i)
         assert data.kappa(A, j) == data.kappa(S, j)
     for i in range(10):
-        u, v = np.zeros(7, dtype), np.ones(7, dtype)
+        u: FloatArray = np.zeros(7, dtype)
+        v: FloatArray = np.ones(7, dtype)
         data.column(A, i, u)
         data.column(S, i, v)
         np.testing.assert_array_equal(u, v)
         a = data.column_abs_dot(A, i, rows, x, 3)
         assert a == data.column_abs_dot(S, i, rows, x, 3)
     assert data.max_abs(A) == data.max_abs(S)
-    y = rng.standard_normal(7).astype(dtype)
+    y: FloatArray = rng.standard_normal(7).astype(dtype)
     y[2] = 0.0
     for ncols in (10, 9):
         u, v = np.zeros(7, dtype), np.zeros(7, dtype)
@@ -139,7 +141,7 @@ def test_presolve_fork_and_update_agree_bitwise() -> None:
 def test_gathers_leave_the_scratch_row_zero() -> None:
     A = _sparse(5, 9, seed=3)
     S = data.csr(A)
-    perm = np.arange(9, dtype=np.int64)[::-1].copy()
+    perm = np.arange(9, dtype=np.int32)[::-1].copy()
     out = np.zeros(9)
     for j in range(5):
         data.row_gather(S, j, perm, 9, out)

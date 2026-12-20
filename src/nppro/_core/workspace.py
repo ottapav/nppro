@@ -267,6 +267,12 @@ class Workspace(NamedTuple):
         nf, ni, nb = _counts(n, m)
         return np.dtype(dtype).itemsize * nf + 4 * ni + nb + 8 * N_COUNTERS + 8 * 2 * N_PARTS
 
+    @property
+    def A_dense(self) -> FloatArray:  # noqa: N802 (A as the field, the math notation)
+        """``A`` as an array, as every new workspace holds it (``Csr`` comes later)."""
+        assert isinstance(self.A, np.ndarray), "A is held by compressed rows"
+        return self.A
+
     def total_bytes(self) -> int:
         """Sum of the actual buffer sizes (equals :meth:`nbytes`)."""
         return sum(int(a.nbytes) for a in (self.fbuf, self.ibuf, self.bbuf, self.cnt, self.prof))
