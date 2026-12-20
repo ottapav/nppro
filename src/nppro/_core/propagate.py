@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from nppro._core import data
 from nppro._core._jit import jit
+from nppro._core.data import Matrix
 from nppro._core.kernels import IntArray
 from nppro._typing import FloatArray
 
@@ -40,9 +41,7 @@ def _term(a: float, lb: float, ub: float) -> tuple[float, float, bool, bool]:
 
 
 @jit
-def _activity(
-    A: FloatArray, j: int, lb: FloatArray, ub: FloatArray
-) -> tuple[float, float, int, int]:
+def _activity(A: Matrix, j: int, lb: FloatArray, ub: FloatArray) -> tuple[float, float, int, int]:
     """Return the activity range of row ``j``: finite parts and infinite terms of each side."""
     amin = 0.0
     amax = 0.0
@@ -136,7 +135,7 @@ def _done(changed: IntArray, ntight: int, sweeps: int, status: int) -> int:
 
 @jit
 def propagate(
-    A: FloatArray,
+    A: Matrix,
     lbA: FloatArray,
     ubA: FloatArray,
     lb: FloatArray,

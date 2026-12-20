@@ -34,6 +34,7 @@ from typing import Any, NamedTuple, Self
 import numpy as np
 from numpy.typing import NDArray
 
+from nppro._core.data import Matrix
 from nppro._core.profile import N_PARTS
 from nppro._typing import DType, FloatArray
 
@@ -148,7 +149,7 @@ class Workspace(NamedTuple):
     ub: FloatArray
     lbA: FloatArray
     ubA: FloatArray
-    A: FloatArray  # (m, n'): reduced A plus the κ column
+    A: Matrix  # (m, n'): reduced A plus the κ column, dense or Csr (data.py)
     # constraints in the unified index (n'+m); the per-family arrays are views of these
     val: FloatArray  # [x | y]
     lo: FloatArray  # [lb | lbA]

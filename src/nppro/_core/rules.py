@@ -19,6 +19,7 @@ import numpy as np
 
 from nppro._core import data, metric
 from nppro._core._jit import TRACE, jit, jit_inline, plain_int
+from nppro._core.data import Matrix
 from nppro._core.kernels import ROUNDING, machine_eps, rounding_gamma
 from nppro._core.metric import Metric
 from nppro._core.workspace import (
@@ -53,7 +54,7 @@ def norm_inf(v: FloatArray, n: int) -> float:
 
 
 @jit
-def reduced_gradient(A: FloatArray, w: Workspace) -> None:
+def reduced_gradient(A: Matrix, w: Workspace) -> None:
     """Write ``ĝ = g + Āᵀλ`` (indexed by variable) into ``w.tmp`` and the multipliers into ``w.mu``.
 
     ``λ`` is ``w.lam`` from the last :func:`face.newton_direction`. On the free variables
@@ -145,7 +146,7 @@ def residual_floor(
 
 
 @jit
-def residual_floor_free(H: Metric, A: FloatArray, w: Workspace, rho: float) -> float:
+def residual_floor_free(H: Metric, A: Matrix, w: Workspace, rho: float) -> float:
     """Componentwise rounding bound of the free residual, ``max_F γ·(|H+ρI||x| + |fk| + |Ā|ᵀ|λ|)``.
 
     The same rigorous bound as :func:`residual_floor`, taken per free variable instead of

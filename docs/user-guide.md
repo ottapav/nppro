@@ -68,7 +68,9 @@ describe the path; no decision of the solver reads them.
 
 `tol_primal`, `tol_dual`, `tol_rel` (default `1e-9` for float64, `1e-4` for float32;
 `tol_rel` defaults to `tol_dual`), `max_iter`, `time_limit`, `scaling` (Ruiz scaling by powers of
-two, exact; default on), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
+two, exact; default on), `sparse` (keep `A` by compressed rows inside the solver: bitwise the
+dense results; the face factor stays dense, so this is a step towards sparse problems, not yet a
+speed-up), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
 `gamma_x`, `gamma_y` (proportioning parameters of the paper), `verbose`. All are validated in
 `Options`.
 

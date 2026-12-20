@@ -1,66 +1,68 @@
-# Sparse step 1: every read of `A` through one layer (E3)
-
-Planned on branch `feat/data-access`, from `main` after the constants cleanup.
+# Sparse step 1: `A` through one layer, dense or CSR (E3)
 
 ## Why
 
 E3 (MASTER_PLAN) adds a sparse path with the same method: the same rules, rank tests and
-projected path, with only the storage of `A`, `H` and the face changing. The metric
-layer (#29) did this for `H`, so a second storage (the least-squares factor, #30) replaced one
-module. `A` needs the same before CSR data can reach the core.
-
-## What is left
-
-`tests/test_data.py` counts 20 direct subscripts of `A` outside `data.py` and `kernels.py`.
-They fall into three groups:
-
-* **Row loops** (scaling 1, propagate 2, invariants 1, start 3, certificate 2, rules 1):
-  every entry of one row in index order. In CSR they are loops over the row's nonzeros.
-* **Single entries and columns** (face 3, rules 1, certificate 1): `A[j, i]` for given
-  `j, i`, or a column gathered on the active rows. In CSR an entry is a binary search in its
-  sorted row, and a column is a read of a CSC copy that is built once at setup.
-* **Writes of the Phase I column** (start 4 reads and writes of `A[j, n]`): `κ`'s column
-  lives inside `A` as its last column.
-
-The whole-matrix uses do not show up as subscripts, but they read `A` too:
-`kernels.gemv` and `gemv_t_add` on `w.A` (engine, measure, certificate, rules), and
-`w.A.ravel()` for `‖A‖∞` (engine). They become `data` functions with the same summation order.
+projected path, with only the storage of `A`, `H` and the face changing. The metric layer (#29)
+did this for `H`, so a second storage (the least-squares factor, #30) replaced one module. This
+step does the same for `A`.
 
 ## Design
 
-* `data.py` gets the storage dispatch of `metric._by_storage`: a dense array, or a `data.Csr`
-  (`indptr`, `indices`, `values`, `ncols`, plus the CSC copy). Each compiled path holds one
-  storage only.
-* A row loop becomes `for p in range(data.row_begin(A, j), data.row_end(A, j, ncols))` with
-  `data.col(A, j, p)` and `data.val(A, j, p)`. Dense: `p` is the column and the inlined loop is
-  the loop it replaces. CSR: `p` walks the row's nonzeros in index order.
-* **Gathers keep the factor's order.** `row_gather`, `row_dot_gather` and
-  `row_gather_axpy` sum over the free set in factor order (`perm`), not by column. A CSR row
-  therefore scatters into a dense scratch row of length `n'`, then runs the dense gather and
-  clears the scratch. That costs `nnz(row) + nF` and keeps the sums bitwise equal. A faster
-  sparse face reads rows its own way (step 3).
-* **Columns** come from a CSC index built once at setup that holds positions in the CSR
-  values, not copies, so a write to the κ slot is seen by both.
-* **The κ column** gets a reserved last slot in every CSR row. Phase I writes it in O(1)
-  (`data.set_kappa`), and as the last index it keeps every sum in index order.
-* **Gate**: dense results bitwise unchanged on the 296 test-set solves, and the same 296 solves
-  with `A` stored as CSR bitwise equal to dense. Skipping a zero term changes no
-  floating-point sum, apart from the sign of a zero result, so equality is the
-  right test, not closeness. The compile census allows one specialization per dtype and per
-  storage of `A`. The direct-access count in `test_data.py` drops to zero.
+* **One layer.** Every read of `A` by the core goes through `_core/data.py`.
+  `tests/test_data.py` forbids any other read: a subscript, an attribute other than shape and
+  dtype, or a kernel call on `A`. On `main` before #33 it found 27.
+* **Two storages, chosen at compile time.** `A` is either a dense array or a `data.Csr`. The
+  choice is made by `_jit.by_storage` (moved from `metric.py` and shared with it), so each
+  compiled path holds the code of one storage only. `Options(sparse=True)` turns the scaled `A`
+  into a `Csr` after scaling.
+* **Only the accessors have two versions.** Those are the walk over a row's entries
+  (`row_begin/row_end/row_col/row_val`), the walk over a column's entries (`col_*`), a loaded
+  row (`load_row/loaded/unload_row`), one entry (`entry`) and the κ slot (`kappa/set_kappa`).
+  Every kernel is written once on top of them.
+  The exceptions are `mul` and `mul_t_add`, whose dense versions keep the four-row `kernels.gemv`.
+* **`Csr`.** Each row's nonzeros are stored in ascending column order, followed by a slot for κ,
+  Phase I's column, which is stored even when zero. Phase I writes it in O(1), and as the last
+  index it keeps every sum in index order. The column index holds positions in the row values,
+  not copies, so a write of κ is seen by both.
+* **Gathers keep the factor's order.** `row_gather`, `row_dot_gather` and their relatives sum
+  over the free set in factor order (`perm`), not by column. A CSR row is therefore scattered
+  into a scratch row of length `n'` (`load_row`), read like a dense row, and cleared again
+  (`unload_row`). That costs `2·nnz(row)` plus the dense gather and keeps the sums bitwise
+  equal. A first version found each entry by binary search instead, a call per entry in the
+  hottest loops, and made CSR solves 13× slower than dense (median over the Maros–Mészáros
+  dense set). `entry` stays for single entries of different rows.
+* **Inlined accessors hold no loop.** numba's IR checks reject a loop inlined into a large
+  caller, so the CSR searches and products are compiled functions of their own.
 
-## Progress
+## Gate
 
-1. **Done (this branch):** every read of `A` goes through `data`, dense only. The row and column
-   loops use `row_begin/row_end/row_col/row_val` and `col_*`, single entries use `entry`, the
-   κ column uses `kappa/set_kappa`, and the whole-matrix uses go through `mul`, `mul_t_add` and
-   `max_abs`. `test_data.py` now forbids any other read of `A` in the core: on `main` it
-   finds 27 (20 subscripts and 7 whole-matrix uses).
-2. **Next:** `data.Csr` and the storage dispatch (the `_by_storage` of `metric.py`, moved to
-   `_jit.py` and shared), a CSR workspace, and the CSR-equals-dense gate.
+Skipping a zero term changes no floating-point sum, apart from the sign of a zero result, so the
+two storages must agree exactly, not within a tolerance.
 
-## Not in this step
+* The 296 test-set solves (Maros–Mészáros dense, MPC, free-for-all, at 1e-6 and 1e-9) are run
+  dense and with `sparse=True`. Both must be bitwise equal to `main` in every field but time.
+* `tests/test_sparse.py` covers the `Csr` structure, every kernel against dense (float64 and
+  float32, with an empty row and an empty column), and solves of QP, equality (Phase I), LP,
+  infeasible (certificate) and least squares, plus presolve, update and fork.
+* The compile census allows one specialization per dtype and per storage of `A` and of `H`.
+  `nppro.compile(sparse=True)` also compiles the CSR path, which the default leaves out because
+  it doubles the time.
 
-The face stays dense (`W = [U | X]`): a CSR `A` here only changes how rows are read. The
-sparse face (an LDLᵀ of the free block, refactored now and then, plus a dense Schur complement
-of the updates in between) is step 3, and a CSR `H` in `metric.py` is step 2.
+## Cost and limits of this step
+
+* **No speed-up yet.** The face stays dense (`W = [U | X]`), so a CSR `A` only changes how rows
+  are read. A gather still costs `nF` per row, as dense, because the factor's order sets the
+  sum. A row read that costs only its nonzeros needs the sparse face's own order (step 3).
+* **The dense block stays allocated.** The workspace still carves a dense `m × n'` block for
+  `A` from its shared buffer, and `Csr` is built from it. A caller's sparse matrix (scipy)
+  reaching the solver without a dense copy is the next step; `memory_footprint` counts both.
+
+## Next
+
+1. `A` from a scipy sparse matrix, through `Problem`, scaling and presolve, without a dense
+   copy and without the dense block of the workspace.
+2. A CSR `H` in `metric.py` (a third storage there).
+3. The sparse face: an LDLᵀ of the free block, refactored now and then, and a dense Schur
+   complement of the updates in between. The rank test, the insertion pivots and the projected
+   path work on that Schur complement unchanged.

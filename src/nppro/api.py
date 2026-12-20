@@ -13,7 +13,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nppro._core import driver, engine, kernels, measure, metric, presolve_map, scaling
+from nppro._core import data, driver, engine, kernels, measure, metric, presolve_map, scaling
 from nppro._core.workspace import (
     ATTEMPTS,
     CYCLED,
@@ -164,7 +164,10 @@ class Solver:
         self._w = Workspace.allocate(n, m_red, dt)
         w = self._w
         w.f[:n] = c * D * problem.f
+        assert isinstance(w.A, np.ndarray)  # a new workspace holds A dense
         kernels.scale_into(A, E, D, 1.0, w.A)
+        if self._opts.sparse:  # by compressed rows (bitwise the dense results)
+            self._w = w = w._replace(A=data.csr(w.A))
         self._tol_p = self._opts.internal_primal_tolerance(dt)
         self._tol_d = self._opts.dual_tolerance(dt)
         self._tau = engine.TAU_DEP[dt.__name__]
@@ -261,6 +264,8 @@ class Solver:
         elif self._H is not self._H0:
             arrays.append(self._H)
         extra = sum(a.nbytes for a in arrays)
+        if isinstance(self._w.A, data.Csr):  # beside the workspace's dense block, unused
+            extra += sum(a.nbytes for a in self._w.A if isinstance(a, np.ndarray))
         if self._pm is not None:
             extra += presolve_map.state_nbytes(self._n, self._m, self._w.lbA.size, self._dtype)
             extra += self._lam_x_red.nbytes + self._lam_A_red.nbytes + self._cert_red.nbytes
@@ -378,17 +383,22 @@ class Solver:
 
         The copy has its own workspace, outputs and bounds (a copy of the current data and
         iterate) and a cold factor. It shares what is immutable: the scaled ``H``, the
-        scalings and the presolve map. The scaled ``A`` is copied, not shared, because the
-        Phase I slot writes into its last column (``start.phase1_setup``); sharing it needs
-        that column in a buffer of its own.
+        scalings and the presolve map. The scaled ``A`` is copied (of a sparse one only the
+        values), not shared, because the Phase I slot writes into its last column
+        (``start.phase1_setup``); sharing it needs that column in a buffer of its own.
         """
         new = object.__new__(Solver)
         new.__dict__.update(self.__dict__)
         n, dt = self._n, self._dtype
         w0 = self._w
         w = Workspace.allocate(n, w0.lbA.size, dt)
-        for dst, src in ((w.f, w0.f), (w.A, w0.A), (w.lo, w0.lo), (w.hi, w0.hi), (w.x, w0.x)):
+        for dst, src in ((w.f, w0.f), (w.lo, w0.lo), (w.hi, w0.hi), (w.x, w0.x)):
             np.copyto(dst, src)
+        if isinstance(w0.A, data.Csr):  # shares the structure; own values and scratch
+            w = w._replace(A=w0.A._replace(values=w0.A.values.copy(), row=np.zeros_like(w0.A.row)))
+        else:
+            assert isinstance(w.A, np.ndarray)
+            np.copyto(w.A, w0.A)
         new._w = w
         if isinstance(self._H, metric.Factor):  # shares C, CᵀC and |C|ᵀ|C|, not the scratch
             F = self._H

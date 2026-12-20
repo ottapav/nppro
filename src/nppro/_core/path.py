@@ -57,6 +57,7 @@ import numpy as np
 from nppro._core import data, metric
 from nppro._core import kernels as k
 from nppro._core._jit import jit
+from nppro._core.data import Matrix
 from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.rules import breakpoint_of, made_progress, objective
@@ -208,7 +209,7 @@ def _materialize(
 
 @jit
 def _border(
-    A: FloatArray, tau: float, j: int | np.integer, q: int | np.integer, nF: int,
+    A: Matrix, tau: float, j: int | np.integer, q: int | np.integer, nF: int,
     perm: IntArray, st: FloatArray, pa: FloatArray, z: FloatArray, G: FloatArray,
     prow: IntArray,
 ) -> bool:  # fmt: skip
@@ -246,7 +247,7 @@ def _border(
 
 @jit
 def _columns(
-    H: Metric, A: FloatArray, rho: float, q: int | np.integer, nF: int,
+    H: Metric, A: Matrix, rho: float, q: int | np.integer, nF: int,
     perm: IntArray, st: FloatArray, pa: FloatArray, N: FloatArray, Z: FloatArray,
     thr: FloatArray, prow: IntArray,
 ) -> None:  # fmt: skip
@@ -276,7 +277,7 @@ def _columns(
 
 @jit
 def _freeze(
-    H: Metric, A: FloatArray, tau: float, r: int | np.integer, kk: int | np.integer,
+    H: Metric, A: Matrix, tau: float, r: int | np.integer, kk: int | np.integer,
     nz: int | np.integer, nF: int, perm: IntArray, st: FloatArray, d: FloatArray,
     hd: FloatArray, dy: FloatArray, thr: FloatArray, col: FloatArray, pv: FloatArray,
     G: FloatArray, N: FloatArray, Z: FloatArray, prow: IntArray,
@@ -323,7 +324,7 @@ def _freeze(
 
 @jit
 def _project(
-    A: FloatArray, kk: int | np.integer, nF: int, perm: IntArray, st: FloatArray,
+    A: Matrix, kk: int | np.integer, nF: int, perm: IntArray, st: FloatArray,
     d: FloatArray, pa: FloatArray, dmu: FloatArray, G: FloatArray, prow: IntArray,
 ) -> None:  # fmt: skip
     """Restore ``Ā d = 0``: ``Δμ = −(ĀĀᵀ)⁻¹Ā d`` from the exact residual, ``d += ĀᵀΔμ``."""
@@ -484,7 +485,7 @@ def _segment(
 # --------------------------------------------------------------------------- the search
 @jit
 def _lazy(
-    H: Metric, A: FloatArray, rho: float, n1: int, nF: int, k0: int, perm: IntArray,
+    H: Metric, A: Matrix, rho: float, n1: int, nF: int, k0: int, perm: IntArray,
     pos: IntArray, x: FloatArray, g: FloatArray, lb: FloatArray, ub: FloatArray, d: FloatArray,
     hd: FloatArray, gs: FloatArray, st: FloatArray, log: FloatArray, dy: FloatArray,
     thr: FloatArray, y: FloatArray, lbA: FloatArray, ubA: FloatArray, col: FloatArray,

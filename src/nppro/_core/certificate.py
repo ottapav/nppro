@@ -144,8 +144,10 @@ def fill_ray(w: Workspace) -> bool:
         w.cert[w.perm[r]] = w.d[r] / dmax
     for j in range(w.A.shape[0]):
         s = 0.0
+        data.load_row(w.A, j)
         for r in range(nF):
-            s += data.entry(w.A, j, w.perm[r]) * w.cert[w.perm[r]]
+            s += data.loaded(w.A, j, w.perm[r]) * w.cert[w.perm[r]]
+        data.unload_row(w.A, j)
         w.cert[n1 + j] = s
     return True
 

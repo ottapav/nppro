@@ -6,7 +6,8 @@ A Python ``int`` or ``bool`` constant passed as an argument is typed as a litera
 value its own type), a read-only array differs from a writeable one, and an omitted
 default argument differs from a passed one: each slip silently doubles the compile time
 of the function and of everything it calls. A function that takes the metric has one copy
-for a dense ``H`` and one for a least-squares ``metric.Factor``: two storages, by design.
+for a dense ``H`` and one for a least-squares ``metric.Factor``, and one that takes ``A`` one
+for a dense ``A`` and one for a ``data.Csr``: two storages each, by design.
 The run needs an empty cache (a function
 loaded from the cache does not list the signatures of its callees), so it happens in a
 subprocess with its own ``NUMBA_CACHE_DIR``; it takes about two minutes.
@@ -49,7 +50,7 @@ SCRIPT = textwrap.dedent(
                     out[mi.name + "." + name] = [[str(a) for a in s] for s in f.signatures]
         return out
 
-    nppro.compile((np.float64, np.float32))
+    nppro.compile((np.float64, np.float32), sparse=True)
     after_compile = census()
     for dt in (np.float64, np.float32):
         for seed in range(3):
@@ -73,6 +74,16 @@ SCRIPT = textwrap.dedent(
                 s = Solver(p, Options(scaling=False))
                 s.solve()
                 s.update(ub=0.5).solve()
+                Solver(p, Options(sparse=True)).solve()
+            for p, _ in (  # A by compressed rows
+                random_qp(12, 8, seed=seed, dtype=dt, equality_fraction=0.3),
+                random_lp(12, 8, seed=seed, dtype=dt),
+            ):
+                Solver(p, Options(sparse=True)).solve()
+                s = Solver(presolve(p), Options(sparse=True, scaling=False))
+                s.solve()
+                s.update(f=p.f * 0.5).solve()
+            Solver(random_infeasible(10, 6, seed=seed, dtype=dt)[0], Options(sparse=True)).solve()
     after_solves = census()
     json.dump({"compile": after_compile, "solves": after_solves}, sys.stdout)
     """
@@ -92,9 +103,13 @@ def census(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, list
     return census
 
 
-def _kind(signature: list[str]) -> tuple[bool, bool]:
-    """(float32, least-squares metric) of one specialization."""
-    return any("float32" in a for a in signature), any("Factor" in a for a in signature)
+def _kind(signature: list[str]) -> tuple[bool, bool, bool]:
+    """(float32, least-squares metric, compressed-row A) of one specialization."""
+    return (
+        any("float32" in a for a in signature),
+        any("Factor" in a for a in signature),
+        any("Csr" in a for a in signature),
+    )
 
 
 def test_one_specialization_per_dtype(census: dict[str, dict[str, list[list[str]]]]) -> None:
