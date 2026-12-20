@@ -27,6 +27,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   stays for the stopping floors), `face.RESTORE_FLOOR` as its measured exception, and the
   refinement factors and the low-rank switch of `solve_ls` as named constants in `api.py`.
   `metric.py` chooses the storage without generated code (`exec`).
+- Every read of `A` by the compiled core goes through `_core/data.py` (results bitwise
+  unchanged): loops over a row's or a column's entries, single entries, Phase I's κ column and
+  the whole-matrix products. A test forbids any other read, so a sparse storage of `A`
+  replaces one module (MASTER_PLAN E3, `docs/decisions/E3-data-access.md`).
 
 ### Added
 - `benchmarks/compare.py`: the Maros–Mészáros problems at 1e-9 with nppro and 15 other solvers

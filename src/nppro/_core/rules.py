@@ -19,7 +19,7 @@ import numpy as np
 
 from nppro._core import data, metric
 from nppro._core._jit import TRACE, jit, jit_inline, plain_int
-from nppro._core.kernels import ROUNDING, gemv, machine_eps, rounding_gamma
+from nppro._core.kernels import ROUNDING, machine_eps, rounding_gamma
 from nppro._core.metric import Metric
 from nppro._core.workspace import (
     DEP_BLOCKED,
@@ -70,8 +70,8 @@ def reduced_gradient(A: FloatArray, w: Workspace) -> None:
         lq = w.lam[q]
         if lq != 0.0:
             row = w.rows[q]
-            for i in range(n):
-                w.tmp[i] += A[row, i] * lq
+            for p in range(data.row_begin(A, row), data.row_end(A, row, n)):
+                w.tmp[data.row_col(A, row, p)] += data.row_val(A, row, p) * lq
     for k in range(w.mu.shape[0]):
         w.mu[k] = 0.0
     for i in range(n):
@@ -309,15 +309,16 @@ def move_to(H: Metric, w: Workspace, rho: float, k: int, value: float) -> None:
     if k < nh:
         metric.column_axpy(H, k, delta, w.g)
         w.g[k] += delta * rho
-    for j in range(w.A.shape[0]):
+    for p in range(data.col_begin(w.A, k), data.col_end(w.A, k)):
+        j = data.col_row(w.A, k, p)
         if w.rpos[j] < 0:
-            w.y[j] += delta * w.A[j, k]
+            w.y[j] += delta * data.col_val(w.A, k, p)
 
 
 @jit
 def row_activity(w: Workspace) -> None:
     """Recompute ``y = A x`` exactly for every affine row."""
-    gemv(w.A, w.x, w.x.shape[0], w.y)
+    data.mul(w.A, w.x, w.x.shape[0], w.y)
 
 
 @jit

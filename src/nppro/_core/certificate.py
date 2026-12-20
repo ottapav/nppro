@@ -19,7 +19,7 @@ the workspace; none of them searches. All tolerances are relative.
 
 from __future__ import annotations
 
-from nppro._core import data, kernels, metric, wset
+from nppro._core import data, metric, wset
 from nppro._core._jit import jit
 from nppro._core.metric import Metric
 from nppro._core.workspace import NF, Workspace
@@ -62,10 +62,10 @@ def evaluate(w: Workspace) -> tuple[float, float, float, float]:
     for i in range(n):
         s = w.cert[i]
         sa = abs(s)
-        for j in range(m):
-            yj = w.cert[n1 + j]
+        for p in range(data.col_begin(w.A, i), data.col_end(w.A, i)):
+            yj = w.cert[n1 + data.col_row(w.A, i, p)]
             if yj != 0.0:
-                t = w.A[j, i] * yj
+                t = data.col_val(w.A, i, p) * yj
                 s += t
                 sa += abs(t)
         if abs(s) > res:
@@ -145,7 +145,7 @@ def fill_ray(w: Workspace) -> bool:
     for j in range(w.A.shape[0]):
         s = 0.0
         for r in range(nF):
-            s += w.A[j, w.perm[r]] * w.cert[w.perm[r]]
+            s += data.entry(w.A, j, w.perm[r]) * w.cert[w.perm[r]]
         w.cert[n1 + j] = s
     return True
 
@@ -156,7 +156,7 @@ def set_ray(w: Workspace, v: FloatArray) -> None:
     n1 = w.W.shape[0]
     for i in range(n1):
         w.cert[i] = v[i]
-    kernels.gemv(w.A, v, n1 - 1, w.cert[n1:])
+    data.mul(w.A, v, n1 - 1, w.cert[n1:])
 
 
 @jit
@@ -250,8 +250,9 @@ def force_row(w: Workspace, j: int, upper: bool) -> None:
     sign = 1.0 if upper else -1.0
     w.cert[n1 + j] += sign
     wset.set_code(w, n1 + j, wset.TO_FIXED)  # pinned at the bound the range touches
-    for i in range(n):
-        a = w.A[j, i]
+    for p in range(data.row_begin(w.A, j), data.row_end(w.A, j, n)):
+        i = data.row_col(w.A, j, p)
+        a = data.row_val(w.A, j, p)
         if a == 0.0:
             continue
         w.cert[i] -= sign * a

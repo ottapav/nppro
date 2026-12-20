@@ -203,7 +203,7 @@ def _block_y(
     for r in range(nF):
         pr = perm[r]
         for c in range(b):
-            zb[r, c] = A[rows[K0 + c], pr]
+            zb[r, c] = data.entry(A, rows[K0 + c], pr)
     if hm:
         for i in range(nF):
             zi = zb[i]
@@ -877,12 +877,12 @@ def free_var(H: Metric, A: FloatArray, w: Workspace, i: int, rho: float) -> int:
             W[r, nF] = u[r] / W[r, r]
         W[nF, nF] = g
         for q in range(kk):
-            xq = (A[w.rows[q], i] - t[q]) / g
+            xq = (data.entry(A, w.rows[q], i) - t[q]) / g
             W[nF, c0 + q] = xq
             t[q] = xq
     else:
         for q in range(kk):
-            xq = A[w.rows[q], i]
+            xq = data.entry(A, w.rows[q], i)
             W[nF, c0 + q] = xq
             t[q] = xq
     w.perm[nF] = i
