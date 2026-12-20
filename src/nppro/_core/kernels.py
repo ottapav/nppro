@@ -28,8 +28,16 @@ from nppro._typing import FloatArray
 
 IntArray = NDArray[np.int32]
 
-_EPS64 = 2.220446049250313e-16
-_EPS32 = 1.1920929e-07
+_EPS64 = float(np.finfo(np.float64).eps)
+_EPS32 = float(np.finfo(np.float32).eps)
+
+# Two models of rounding. A tolerance that must not be missed (the stopping floors) uses the
+# worst case of a sum of k terms, rounding_gamma(k) = k·eps/(1 − k·eps). A test that tells a
+# computed value from zero (a residual, a violation, a pivot, the noise of a product) uses
+# ROUNDING·eps times the size of the terms: the error such values show, well below γ_k for long
+# sums. A larger floor there would hide real changes of the value; a smaller one would act on
+# rounding.
+ROUNDING: float = 16.0
 
 
 @jit
@@ -76,25 +84,25 @@ def kappa(M: FloatArray, n: int) -> float:
 
 @jit
 def dependent_tol2_from_kappa(kappa: float, tau: float, eps: float) -> float:
-    """``max(tau², 16·eps·κ²)``: squared relative pivot below which a row counts as dependent.
+    """``max(tau², ROUNDING·eps·κ²)``: squared relative pivot below which a row counts as dependent.
 
     The pivot of a new row is ``ρ² = ‖z‖² − ‖t‖²``, its Schur complement on the face
     (``d`` of the new row of ``R_S``); ``κ`` estimates ``cond(R_S)``. The rounding error of
     ``ρ²/‖z‖²`` is ``O(eps·κ)``; the floor ``eps·κ²`` is deliberately larger, so the rows
     kept in the factor stay well conditioned.
-    Measured (M8): ``16·eps·κ`` solves QBRANDY and QGROW15, whose rows with a relative
+    Measured (M8): ``ROUNDING·eps·κ`` solves QBRANDY and QGROW15, whose rows with a relative
     residual near 1e-4 are otherwise declared dependent and leave their bounds, but loses
     QPCBLEND and QADLITTL to stalling on the worse conditioned factor. Rows declared
     dependent are checked against the direction instead (``face.prove``).
     """
     t2 = tau * tau
-    floor = 16.0 * eps * kappa * kappa
+    floor = ROUNDING * eps * kappa * kappa
     return floor if floor > t2 else t2
 
 
 @jit
 def evidenced_tol2(kappa: float, eps: float) -> float:
-    """``16·eps·κ``: squared relative pivot for a ``DEPENDENT`` row that blocked a step.
+    """``ROUNDING·eps·κ``: squared relative pivot for a ``DEPENDENT`` row that blocked a step.
 
     Such a row travelled ``tol`` beyond its bound along a direction of the face
     (``rules.activate``): either it is not in the span of the factor rows, or the
@@ -104,7 +112,7 @@ def evidenced_tol2(kappa: float, eps: float) -> float:
     below it cannot be told from 0 (``DEP_MEASURED``, ``face._add_rows``); the direction then
     decides (``face.prove``).
     """
-    return 16.0 * eps * kappa
+    return ROUNDING * eps * kappa
 
 
 @jit

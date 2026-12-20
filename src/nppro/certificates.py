@@ -123,7 +123,9 @@ def _ray(
     ubA: FloatArray,
 ) -> CertificateResiduals:
     s = max(1.0, float(np.max(np.abs(problem.f), initial=0.0)))
-    d = d / max(float(np.max(np.abs(d), initial=0.0)), 1e-300)
+    dmax = float(np.max(np.abs(d), initial=0.0))
+    if dmax > 0.0:
+        d = d / dmax
     hd = (
         0.0
         if problem.H is None

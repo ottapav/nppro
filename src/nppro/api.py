@@ -58,8 +58,16 @@ class NodeState(NamedTuple):
 PD_MARGIN = 0.01
 # Solves of fewer than n + m = 40 unknowns are not interruptible by Ctrl-C (they take microseconds).
 INTERRUPTIBLE_MIN_SIZE = 40
-# re-solves with tighter tolerances when the unscaled residuals miss (Solver._refine)
+# Re-solves with tighter tolerances when the unscaled residuals miss (Solver._refine): at most
+# REFINE_TRIES, each with the dual tolerances divided by REFINE_MARGIN times the miss but at
+# least by REFINE_CUT, and only while each attempt divides the miss by REFINE_GAIN or more.
 REFINE_TRIES = 2
+REFINE_MARGIN = 4.0
+REFINE_CUT = 10.0
+REFINE_GAIN = 2.0
+# A least-squares C with at most n / LOW_RANK rows is read directly (mc per read, no n × n
+# array); with more rows, forming CᵀC once is faster (measured on random fits, PR #31).
+LOW_RANK = 4
 
 # Status code of Solver only (the engine never returns it): an optimal solve whose unscaled
 # residuals still miss the tolerances after the refinement (Solver._refine).
@@ -622,11 +630,11 @@ class Solver:
         The engine stops on the residuals of the scaled problem. Their unscaled values
         (``measure.write_outputs``) are compared with the tolerances of :class:`Options`; if
         the stationarity or the duality gap misses, the solve is repeated from the current
-        point and working set with the dual tolerances divided by four times the miss (at
-        least ten), at most ``REFINE_TRIES`` times, and only while each attempt at least
-        halves the miss (it cannot go below the rounding floor of the problem). A
-        refinement that does not end optimal is undone by one more solve with the original
-        tolerances.
+        point and working set with the dual tolerances divided by ``REFINE_MARGIN`` times the
+        miss (at least by ``REFINE_CUT``), at most ``REFINE_TRIES`` times, and only while each
+        attempt divides the miss by ``REFINE_GAIN`` (it cannot go below the rounding floor of
+        the problem). A refinement that does not end optimal is undone by one more solve with
+        the original tolerances.
 
         Returns ``engine.OPTIMAL`` if the unscaled residuals meet the tolerances, else
         ``SUBOPTIMAL`` (the point is optimal for the working precision but the
@@ -644,11 +652,11 @@ class Solver:
             ratio = max(dual_ratio, gap_ratio)
             if ratio <= 1.0:
                 return engine.OPTIMAL
-            if attempt == REFINE_TRIES or ratio > 0.5 * miss:
+            if attempt == REFINE_TRIES or ratio > miss / REFINE_GAIN:
                 break  # out of attempts, or the last one did not help: the rounding floor
             miss = ratio
             # the scaled thresholds that would meet the unscaled ones, with a margin
-            factor = min(0.1, 0.25 / ratio)
+            factor = min(1.0 / REFINE_CUT, 1.0 / (REFINE_MARGIN * ratio))
             params = params._replace(
                 tol_dual=params.tol_dual * factor, tol_rel=params.tol_rel * factor
             )
@@ -784,7 +792,7 @@ def _factor_metric(
         Rd = np.linalg.qr(np.column_stack([Cs, ds]).astype(np.float64), mode="r")
         Cs, ds, mc = Rd[:n, :n].astype(dt), Rd[:n, n].astype(dt), n
     absC = np.abs(Cs)
-    low = 4 * mc <= n  # low rank: read C (mc per read), form no n × n array
+    low = LOW_RANK * mc <= n
     none = np.zeros((0, 0), dtype=dt)
     return metric.Factor(
         H=none if low else np.ascontiguousarray(Cs.T @ Cs),

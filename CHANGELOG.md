@@ -22,6 +22,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   bitwise unchanged); `ldl_inplace` and `definiteness` moved there from `_core/kernels.py`. A
   test keeps the core from reading `H` directly, so that another storage of the quadratic term
   (a factor `C` with `H = CᵀC`) replaces one module.
+- Constants named and their rounding model made explicit (results bitwise unchanged): one
+  `kernels.ROUNDING` for every test that tells a computed value from zero (the γₖ worst case
+  stays for the stopping floors), `face.RESTORE_FLOOR` as its measured exception, and the
+  refinement factors and the low-rank switch of `solve_ls` as named constants in `api.py`.
+  `metric.py` chooses the storage without generated code (`exec`).
 
 ### Added
 - `benchmarks/compare.py`: the Maros–Mészáros problems at 1e-9 with nppro and 15 other solvers
