@@ -34,8 +34,9 @@ from nppro._typing import DType, FloatArray
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem
 from nppro.presolve import presolve as _presolve
-from nppro.problem import Problem
+from nppro.problem import Matrix, MatrixLike, Problem, to_dense
 from nppro.result import Result, Status
+from nppro.sparse import CsrMatrix
 
 __all__ = ["NodeState", "Solver", "solve_lp", "solve_qp"]
 
@@ -134,14 +135,18 @@ class Solver:
         self._n, self._m, self._dtype = n, m, dt
         self._H0 = np.zeros((0, 0), dtype=dt)  # writeable: one array type for every H (one compile)
         self._pm: presolve_map.PresolveMap | None = None
+        A: Matrix
         if isinstance(problem, PresolvedProblem):
             self._pm = problem.map
             A, m_red = problem.A_reduced, problem.m_reduced
         else:
             A, m_red = problem.A, m
+        # the solver stores H and A as the problem does: a sparse one by rows (data.Csr)
+        Hs = None if problem.H is None else _storage(problem.H, kappa=False)
+        As = _storage(A, kappa=True)
         # scaling (ROADMAP M7): the workspace holds H̃ = c·DHD, f̃ = c·Df, Ã = EAD
         if self._opts.scaling:
-            D, E, c = scaling.compute(problem.H, A, getattr(problem, "qp_f", problem.f))
+            D, E, c = scaling.compute(Hs, As, getattr(problem, "qp_f", problem.f))
         else:
             D, E, c = np.ones(n), np.ones(m_red), 1.0
         self._D: FloatArray = D.astype(dt)
@@ -156,17 +161,23 @@ class Solver:
             self._H: metric.Metric = self._H0
         elif C is not None:
             d: FloatArray = problem.d  # type: ignore[union-attr,assignment]
-            self._H = _factor_metric(C, d, D, c, dt)
+            self._H = _factor_metric(to_dense(C, "C"), d, D, c, dt)  # the factor reads C dense
             self._ls = (C, d, problem.f)
-        else:
+        elif isinstance(Hs, data.Csr):
+            _scale_rows(Hs, D, D, c)
+            self._H = Hs
+        elif Hs is not None:
             self._H = np.empty((n, n), dtype=dt)
-            kernels.scale_into(problem.H, D, D, c, self._H)
-        self._w = Workspace.allocate(n, m_red, dt)
+            kernels.scale_into(Hs, D, D, c, self._H)
+        sparse_a = isinstance(As, data.Csr)
+        self._w = Workspace.allocate(n, m_red, dt, dense_a=not sparse_a)
         w = self._w
         w.f[:n] = c * D * problem.f
-        kernels.scale_into(A, E, D, 1.0, w.A_dense)
-        if self._opts.sparse:  # by compressed rows (bitwise the dense results)
-            self._w = w = w._replace(A=data.csr(w.A_dense))
+        if isinstance(As, data.Csr):
+            _scale_rows(As, E, D, 1.0)
+            self._w = w = w._replace(A=As)
+        else:
+            kernels.scale_into(As, E, D, 1.0, w.A_dense)
         self._tol_p = self._opts.internal_primal_tolerance(dt)
         self._tol_d = self._opts.dual_tolerance(dt)
         self._tau = engine.TAU_DEP[dt.__name__]
@@ -258,13 +269,12 @@ class Solver:
         """
         arrays = [self._D, self._E, self._x_out, self._ws_out, self._cert_out,
                   self._lam_x_out, self._lam_A_out]  # fmt: skip
-        if isinstance(self._H, metric.Factor):
-            arrays.extend(a for a in self._H if isinstance(a, np.ndarray))
-        elif self._H is not self._H0:
+        if isinstance(self._H, np.ndarray) and self._H is not self._H0:
             arrays.append(self._H)
         extra = sum(a.nbytes for a in arrays)
-        if isinstance(self._w.A, data.Csr):  # beside the workspace's dense block, unused
-            extra += sum(a.nbytes for a in self._w.A if isinstance(a, np.ndarray))
+        for S in (self._H, self._w.A):  # the factor of least squares, the matrices by rows
+            if isinstance(S, (metric.Factor, data.Csr)):
+                extra += sum(a.nbytes for a in S if isinstance(a, np.ndarray))
         if self._pm is not None:
             extra += presolve_map.state_nbytes(self._n, self._m, self._w.lbA.size, self._dtype)
             extra += self._lam_x_red.nbytes + self._lam_A_red.nbytes + self._cert_red.nbytes
@@ -390,7 +400,7 @@ class Solver:
         new.__dict__.update(self.__dict__)
         n, dt = self._n, self._dtype
         w0 = self._w
-        w = Workspace.allocate(n, w0.lbA.size, dt)
+        w = Workspace.allocate(n, w0.lbA.size, dt, dense_a=not isinstance(w0.A, data.Csr))
         for dst, src in ((w.f, w0.f), (w.lo, w0.lo), (w.hi, w0.hi), (w.x, w0.x)):
             np.copyto(dst, src)
         if isinstance(w0.A, data.Csr):  # shares the structure; own values and scratch
@@ -404,6 +414,8 @@ class Solver:
                 r=np.zeros_like(F.r), u=np.zeros_like(F.u), z=np.zeros_like(F.z),
                 s=np.zeros_like(F.s),
             )  # fmt: skip
+        elif isinstance(self._H, data.Csr):  # shares the entries, not the scratch row
+            new._H = self._H._replace(row=np.zeros_like(self._H.row))
         new._x_out = np.zeros(n, dtype=dt)
         new._ws_out = np.zeros(n + self._m, dtype=np.int8)
         new._cert_out = np.zeros(n + self._m, dtype=dt)
@@ -573,7 +585,7 @@ class Solver:
         if isinstance(self._H, metric.Factor):
             scale = float(np.max(self._H.cn))  # max|CᵀC| is on the diagonal
         else:
-            scale = kernels.max_abs(self._H)
+            scale = data.max_abs(self._H)
         first, rho = (r * scale for r in self._opts.proximal_weights(self._dtype))
         rho = max(first, rho)
         kind = metric.definiteness(self._H, w.perm, -PD_MARGIN * rho, rho, w.W)
@@ -781,6 +793,24 @@ class Solver:
             presolve_map.postsolve_dual(pm, ms, z, y, out_z, out_y)
 
 
+def _storage(M: Matrix, kappa: bool) -> FloatArray | data.Csr:
+    """Return the solver's storage of a problem matrix: ``data.Csr`` if sparse, else the array.
+
+    ``kappa``: the ``A`` of the workspace, with a slot for Phase I's ``κ`` in every row.
+    """
+    if not isinstance(M, CsrMatrix):
+        return M
+    return data.from_rows(M.indptr, M.indices, M.data, M.shape[1], kappa)
+
+
+def _scale_rows(S: data.Csr, left: FloatArray, right: FloatArray, c: float) -> None:
+    """Scale ``S`` in place as ``kernels.scale_into``: ``(c·left_i·s_ij)·right_j`` (κ unscaled)."""
+    rows = np.repeat(np.arange(S.shape[0]), np.diff(S.indptr))
+    r = np.append(right.astype(np.float64), 1.0)  # κ's column (its slots are zero here)
+    li = c * left.astype(np.float64)[rows]
+    S.values[:] = (li * S.values.astype(np.float64)) * r[np.minimum(S.indices, r.size - 1)]
+
+
 def _factor_metric(
     C: FloatArray, d: FloatArray, D: FloatArray, c: float, dt: DType
 ) -> metric.Factor:
@@ -825,9 +855,9 @@ def _readonly[T: np.ndarray](a: T) -> T:
 
 
 def solve_qp(
-    H: ArrayLike,
+    H: MatrixLike,
     f: ArrayLike,
-    A: ArrayLike | None = None,
+    A: MatrixLike | None = None,
     lb: ArrayLike | None = None,
     ub: ArrayLike | None = None,
     lbA: ArrayLike | None = None,
@@ -887,9 +917,9 @@ def solve_qp(
 
 
 def solve_ls(
-    C: ArrayLike,
+    C: MatrixLike,
     d: ArrayLike,
-    A: ArrayLike | None = None,
+    A: MatrixLike | None = None,
     lb: ArrayLike | None = None,
     ub: ArrayLike | None = None,
     lbA: ArrayLike | None = None,
@@ -935,7 +965,7 @@ def solve_ls(
 
 def solve_lp(
     f: ArrayLike,
-    A: ArrayLike | None = None,
+    A: MatrixLike | None = None,
     lb: ArrayLike | None = None,
     ub: ArrayLike | None = None,
     lbA: ArrayLike | None = None,

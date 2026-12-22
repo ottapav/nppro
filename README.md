@@ -32,7 +32,8 @@ It is written for the setting where active-set methods excel: small and medium d
 solved many times with changing data, as in model predictive control (MPC). Each solve
 returns an exact vertex-type solution with its multipliers, or a certified reason why there is none.
 
-**Status:** alpha (0.2.0). Dense data; sparse input is accepted but converted to dense.
+**Status:** alpha (0.2.0). Dense and sparse data (scipy sparse `H`, `A`, `C` are stored by
+compressed rows; the face factor is still dense, so sparse problems are not faster yet).
 
 ## Contents
 
@@ -337,6 +338,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
   presolve.py        Presolve as a separate, explicit step
   problem.py         Problem data for NPPro
   result.py          Solver result and status
+  sparse.py          Sparse matrices: CsrMatrix, the form in which a Problem keeps them
   _typing.py         Shared type aliases
   convex/            nppro.convex – convex QP and LP: the solver as users know it
   _core/             Compiled solver core (internal; not part of the public API)

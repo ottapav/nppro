@@ -31,7 +31,7 @@ def test_problem_holds_the_factor_and_its_qp_form() -> None:
     assert p.objective(x) == pytest.approx(0.5 * np.sum((C @ x - d) ** 2) + f @ x)
     assert not p.is_lp
     assert "least squares, mc=3" in repr(p)
-    assert p.C is not None and not p.C.flags.writeable
+    assert isinstance(p.C, np.ndarray) and not p.C.flags.writeable
 
 
 def test_problem_rejects_inconsistent_factors() -> None:

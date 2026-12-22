@@ -50,8 +50,10 @@ from typing import NamedTuple
 
 import numpy as np
 
+from nppro._core import data
 from nppro._core import kernels as k
 from nppro._core._jit import by_storage, jit, jit_inline
+from nppro._core.data import Csr
 from nppro._core.kernels import IntArray
 from nppro._typing import FloatArray
 
@@ -81,7 +83,7 @@ class Factor(NamedTuple):
     low: bool
 
 
-Metric = FloatArray | Factor
+Metric = FloatArray | Factor | Csr
 
 
 # --------------------------------------------------------------------------- dense H
@@ -194,7 +196,6 @@ def _ldl_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray
     triangle in one pass, so the trailing rows are read once per block instead of once per
     pivot. No square roots: the pivot is ``d_i`` itself.
     """
-    eps = k.machine_eps(W)
     for i in range(nF):
         pi = perm[i]
         for j in range(i, nF):
@@ -202,6 +203,17 @@ def _ldl_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray
         W[i, i] += rho
         for j in range(i):
             W[i, j] = 0.0
+    return _eliminate(H, perm, nF, rho, W)
+
+
+@jit
+def _eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+    """Factor ``W[:nF,:nF]``, filled with the upper triangle of ``H[F,F] + rho I``, in place.
+
+    The elimination of :func:`_ldl_dense` (any storage of ``H`` that fills ``W``: the
+    pivot test reads the diagonal of ``H``).
+    """
+    eps = k.machine_eps(W)
     b = CHOL_BLOCK
     i0 = 0
     while i0 < nF:
@@ -214,7 +226,7 @@ def _ldl_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray
                 rowq = W[q, i:nF]
                 for j in range(rowi.shape[0]):
                     rowi[j] -= a * rowq[j]
-            d0 = H[perm[i], perm[i]] + rho
+            d0 = entry(H, perm[i], perm[i]) + rho
             piv = W[i, i]
             if not (d0 > 0.0 and piv > eps * d0):
                 return i + 1
@@ -566,43 +578,181 @@ def _definiteness_factor(
 
 
 # --------------------------------------------------------------------------- the interface
-@by_storage(_rows_dense, _rows_factor)
+# ------------------------------------------------------------------- H by compressed rows
+# A data.Csr without the κ slot (n × n). Every read keeps the order of the dense one: rows by
+# their stored entries in column order, gathers (factor order) through the scratch row, a
+# column by the column index. The searches and products are data's compiled CSR functions.
+
+
+@jit_inline
+def _rows_csr(H: Csr) -> int:
+    return int(H.shape[0])
+
+
+@jit_inline
+def _extra_terms_csr(H: Csr) -> int:
+    return np.int64(0)  # type: ignore[return-value]  # a plain 0 types as a literal (own copy)
+
+
+@jit_inline
+def _entry_csr(H: Csr, i: int | np.integer, j: int | np.integer) -> float:
+    return data.csr_entry(H, np.int64(i), np.int64(j))
+
+
+@jit_inline
+def _gradient_term_csr(H: Csr, x: FloatArray, out: FloatArray) -> None:
+    data.csr_mul(H, x, np.int64(H.shape[0]), out)
+
+
+@jit_inline
+def _offset_norm_csr(H: Csr) -> float:
+    return 0.0
+
+
+@jit_inline
+def _refines_by_step_csr(H: Csr) -> bool:
+    return False
+
+
+@jit_inline
+def _mul_add_csr(H: Csr, x: FloatArray, out: FloatArray) -> None:
+    data.csr_mul_t_add(H, x, np.int64(H.shape[0]), out)
+
+
+@jit_inline
+def _row_dot_csr(H: Csr, i: int | np.integer, x: FloatArray, s0: float) -> float:
+    s = s0
+    for p in range(H.indptr[i], H.indptr[i + 1]):
+        s += H.values[p] * x[H.indices[p]]
+    return s
+
+
+@jit_inline
+def _row_gather_dot_csr(
+    H: Csr, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
+) -> float:
+    data.csr_load(H, np.int64(i))
+    s = s0
+    for t in range(count):
+        s += H.row[perm[t]] * v[t]
+    data.csr_unload(H, np.int64(i))
+    return s
+
+
+@jit_inline
+def _row_abs_dot_csr(H: Csr, i: int | np.integer, x: FloatArray, s0: float) -> float:
+    s = s0
+    for p in range(H.indptr[i], H.indptr[i + 1]):
+        s += abs(H.values[p] * x[H.indices[p]])
+    return s
+
+
+@jit_inline
+def _row_norm1_csr(H: Csr, i: int | np.integer, s0: float) -> float:
+    s = s0
+    for p in range(H.indptr[i], H.indptr[i + 1]):
+        s += abs(H.values[p])
+    return s
+
+
+@jit_inline
+def _column_axpy_csr(H: Csr, j: int | np.integer, alpha: float, y: FloatArray) -> None:
+    for p in range(H.cptr[j], H.cptr[j + 1]):
+        y[H.crow[p]] += alpha * H.values[H.cpos[p]]
+
+
+@jit_inline
+def _prepare_dot_csr(H: Csr, x: FloatArray) -> None:
+    return None
+
+
+@jit_inline
+def _prepare_gather_csr(H: Csr, perm: IntArray, v: FloatArray, count: int) -> None:
+    return None
+
+
+@jit_inline
+def _join_pivot_csr(
+    H: Csr, i: int | np.integer, perm: IntArray, nF: int, W: FloatArray,
+    u: FloatArray, rho: float, g: float,
+) -> float:  # fmt: skip
+    return g
+
+
+@jit
+def _ldl_csr(H: Csr, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+    """:func:`_ldl_dense` of a CSR ``H``: each row of the block is loaded once."""
+    for i in range(nF):
+        pi = np.int64(perm[i])
+        data.csr_load(H, pi)
+        for j in range(i, nF):
+            W[i, j] = H.row[perm[j]]
+        data.csr_unload(H, pi)
+        W[i, i] += rho
+        for j in range(i):
+            W[i, j] = 0.0
+    return _eliminate(H, perm, nF, rho, W)
+
+
+@jit
+def _definiteness_csr(
+    H: Csr, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
+) -> int:
+    n = H.shape[0]
+    for i in range(n):
+        perm[i] = i
+    if _ldl_csr(H, perm, n, shift_strict, W) == 0:
+        return 0
+    if _ldl_csr(H, perm, n, shift, W) == 0:
+        return 1
+    return 2
+
+
+@by_storage(_rows_dense, (Factor, _rows_factor), (Csr, _rows_csr))
 def rows(H: Metric) -> int:
     """Return the number of rows of the metric (``0``: the identity metric, no ``H``)."""
+    if isinstance(H, Csr):
+        return _rows_csr(H)
     if isinstance(H, Factor):
         return _rows_factor(H)
     return _rows_dense(H)
 
 
-@by_storage(_extra_terms_dense, _extra_terms_factor)
+@by_storage(_extra_terms_dense, (Factor, _extra_terms_factor), (Csr, _extra_terms_csr))
 def extra_terms(H: Metric) -> int:
     """Terms per component of the gradient's product beyond those of ``H x`` (rounding)."""
+    if isinstance(H, Csr):
+        return _extra_terms_csr(H)
     if isinstance(H, Factor):
         return _extra_terms_factor(H)
     return _extra_terms_dense(H)
 
 
-@by_storage(_entry_dense, _entry_factor)
+@by_storage(_entry_dense, (Factor, _entry_factor), (Csr, _entry_csr))
 def entry(H: Metric, i: int | np.integer, j: int | np.integer) -> float:
     """``H[i, j]`` (``i, j < rows(H)``), in the dtype of ``H``."""
+    if isinstance(H, Csr):
+        return _entry_csr(H, i, j)
     if isinstance(H, Factor):
         return _entry_factor(H, i, j)
     return _entry_dense(H, i, j)
 
 
-@by_storage(_gradient_term_dense, _gradient_term_factor)
+@by_storage(_gradient_term_dense, (Factor, _gradient_term_factor), (Csr, _gradient_term_csr))
 def gradient_term(H: Metric, x: FloatArray, out: FloatArray) -> None:
     """``out[i]`` for ``i < nh``: ``(H x)_i`` (``kernels.gemv``), or ``(Cᵀ(Cx − d))_i``.
 
     The gradient is this plus ``ρx + fk``; for least squares ``fk`` holds only the linear
     term outside the fit, and ``−Cᵀd`` is never formed.
     """
+    if isinstance(H, Csr):
+        return _gradient_term_csr(H, x, out)
     if isinstance(H, Factor):
         return _gradient_term_factor(H, x, out)
     return _gradient_term_dense(H, x, out)
 
 
-@by_storage(_refines_by_step_dense, _refines_by_step_factor)
+@by_storage(_refines_by_step_dense, (Factor, _refines_by_step_factor), (Csr, _refines_by_step_csr))
 def refines_by_step(H: Metric) -> bool:
     """Whether the engine refines the optimum by its Newton steps (a factor) or stops at ``φ``.
 
@@ -611,104 +761,126 @@ def refines_by_step(H: Metric) -> bool:
     while the Newton step from ``Cᵀ(Cx − d)`` still corrects ``e`` (a corrected seminormal
     step). The engine takes such steps at the optimum while they at least halve.
     """
+    if isinstance(H, Csr):
+        return _refines_by_step_csr(H)
     if isinstance(H, Factor):
         return _refines_by_step_factor(H)
     return _refines_by_step_dense(H)
 
 
-@by_storage(_offset_norm_dense, _offset_norm_factor)
+@by_storage(_offset_norm_dense, (Factor, _offset_norm_factor), (Csr, _offset_norm_csr))
 def offset_norm(H: Metric) -> float:
     """``‖|C|ᵀ|d|‖∞``, the part of the gradient term's rounding bound not scaled by ``x``.
 
     ``0`` for a dense ``H``.
     """
+    if isinstance(H, Csr):
+        return _offset_norm_csr(H)
     if isinstance(H, Factor):
         return _offset_norm_factor(H)
     return _offset_norm_dense(H)
 
 
-@by_storage(_mul_add_dense, _mul_add_factor)
+@by_storage(_mul_add_dense, (Factor, _mul_add_factor), (Csr, _mul_add_csr))
 def mul_add(H: Metric, x: FloatArray, out: FloatArray) -> None:
     """``out += H x``, as ``out[i] += Σ_j H[j, i] x[j]`` with the terms ``x[j] = 0`` skipped.
 
     ``kernels.gemv_t_add``: row by row of the symmetric ``H``, ``j`` ascending.
     """
+    if isinstance(H, Csr):
+        return _mul_add_csr(H, x, out)
     if isinstance(H, Factor):
         return _mul_add_factor(H, x, out)
     return _mul_add_dense(H, x, out)
 
 
-@by_storage(_prepare_dot_dense, _prepare_dot_factor)
+@by_storage(_prepare_dot_dense, (Factor, _prepare_dot_factor), (Csr, _prepare_dot_csr))
 def prepare_dot(H: Metric, x: FloatArray) -> None:
     """Prepare :func:`row_dot` against ``x`` (a low-rank factor forms ``u = C x``)."""
+    if isinstance(H, Csr):
+        return _prepare_dot_csr(H, x)
     if isinstance(H, Factor):
         return _prepare_dot_factor(H, x)
     return _prepare_dot_dense(H, x)
 
 
-@by_storage(_prepare_gather_dense, _prepare_gather_factor)
+@by_storage(_prepare_gather_dense, (Factor, _prepare_gather_factor), (Csr, _prepare_gather_csr))
 def prepare_gather(H: Metric, perm: IntArray, v: FloatArray, count: int) -> None:
     """Prepare :func:`row_gather_dot` against ``v`` on ``perm[:count]``."""
+    if isinstance(H, Csr):
+        return _prepare_gather_csr(H, perm, v, count)
     if isinstance(H, Factor):
         return _prepare_gather_factor(H, perm, v, count)
     return _prepare_gather_dense(H, perm, v, count)
 
 
-@by_storage(_prepare_dot_dense, _prepare_abs_factor)
+@by_storage(_prepare_dot_dense, (Factor, _prepare_abs_factor), (Csr, _prepare_dot_csr))
 def prepare_abs(H: Metric, x: FloatArray) -> None:
     """Prepare :func:`row_abs_dot` against ``x`` (a low-rank factor forms ``u = |C||x|``)."""
+    if isinstance(H, Csr):
+        return _prepare_dot_csr(H, x)
     if isinstance(H, Factor):
         return _prepare_abs_factor(H, x)
     return _prepare_dot_dense(H, x)
 
 
-@by_storage(_row_dot_dense, _row_dot_factor)
+@by_storage(_row_dot_dense, (Factor, _row_dot_factor), (Csr, _row_dot_csr))
 def row_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> float:
     """``s0 + Σ_{j<nh} H[i, j] x[j]``, ``j`` ascending (after ``prepare_dot(H, x)``)."""
+    if isinstance(H, Csr):
+        return _row_dot_csr(H, i, x, s0)
     if isinstance(H, Factor):
         return _row_dot_factor(H, i, x, s0)
     return _row_dot_dense(H, i, x, s0)
 
 
-@by_storage(_row_gather_dot_dense, _row_gather_dot_factor)
+@by_storage(_row_gather_dot_dense, (Factor, _row_gather_dot_factor), (Csr, _row_gather_dot_csr))
 def row_gather_dot(
     H: Metric, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
 ) -> float:
     """``s0 + Σ_{t<count} H[i, perm[t]] v[t]``, ``t`` ascending (after ``prepare_gather``)."""
+    if isinstance(H, Csr):
+        return _row_gather_dot_csr(H, i, perm, v, count, s0)
     if isinstance(H, Factor):
         return _row_gather_dot_factor(H, i, perm, v, count, s0)
     return _row_gather_dot_dense(H, i, perm, v, count, s0)
 
 
-@by_storage(_row_abs_dot_dense, _row_abs_dot_factor)
+@by_storage(_row_abs_dot_dense, (Factor, _row_abs_dot_factor), (Csr, _row_abs_dot_csr))
 def row_abs_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> float:
     """``s0 + Σ_{j<nh} |H[i, j] x[j]|``, ``j`` ascending (after ``prepare_abs(H, x)``).
 
     The rounding bound of component ``i`` of the gradient term; for a factor
     ``(|C|ᵀ(|C||x| + |d|))_i``.
     """
+    if isinstance(H, Csr):
+        return _row_abs_dot_csr(H, i, x, s0)
     if isinstance(H, Factor):
         return _row_abs_dot_factor(H, i, x, s0)
     return _row_abs_dot_dense(H, i, x, s0)
 
 
-@by_storage(_row_norm1_dense, _row_norm1_factor)
+@by_storage(_row_norm1_dense, (Factor, _row_norm1_factor), (Csr, _row_norm1_csr))
 def row_norm1(H: Metric, i: int | np.integer, s0: float) -> float:
     """``s0 + Σ_{j<nh} |H[i, j]|``, ``j`` ascending (a rounding bound; ``|C|ᵀ|C|``)."""
+    if isinstance(H, Csr):
+        return _row_norm1_csr(H, i, s0)
     if isinstance(H, Factor):
         return _row_norm1_factor(H, i, s0)
     return _row_norm1_dense(H, i, s0)
 
 
-@by_storage(_column_axpy_dense, _column_axpy_factor)
+@by_storage(_column_axpy_dense, (Factor, _column_axpy_factor), (Csr, _column_axpy_csr))
 def column_axpy(H: Metric, j: int | np.integer, alpha: float, y: FloatArray) -> None:
     """``y[i] += alpha·H[i, j]`` for ``i < nh``."""
+    if isinstance(H, Csr):
+        return _column_axpy_csr(H, j, alpha, y)
     if isinstance(H, Factor):
         return _column_axpy_factor(H, j, alpha, y)
     return _column_axpy_dense(H, j, alpha, y)
 
 
-@by_storage(_ldl_dense, _ldl_factor)
+@by_storage(_ldl_dense, (Factor, _ldl_factor), (Csr, _ldl_csr))
 def ldl_inplace(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
     """Write the dyadic factor ``U, D`` of ``H[F,F] + rho I`` into ``W[:nF,:nF]``.
 
@@ -717,12 +889,14 @@ def ldl_inplace(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -
     entry (not positive definite to working precision). Dense: blocked right-looking
     ``LDLᵀ``; factor: the dyadic QR of ``[C[:, F]; √ρ I]``.
     """
+    if isinstance(H, Csr):
+        return _ldl_csr(H, perm, nF, rho, W)
     if isinstance(H, Factor):
         return _ldl_factor(H, perm, nF, rho, W)
     return _ldl_dense(H, perm, nF, rho, W)
 
 
-@by_storage(_join_pivot_dense, _join_pivot_factor)
+@by_storage(_join_pivot_dense, (Factor, _join_pivot_factor), (Csr, _join_pivot_csr))
 def join_pivot(
     H: Metric, i: int | np.integer, perm: IntArray, nF: int, W: FloatArray,
     u: FloatArray, rho: float, g: float,
@@ -732,12 +906,14 @@ def join_pivot(
     ``u = U⁻ᵀ H[F, i]`` and ``g = H[i, i] + ρ − Σ u_t²/d_t`` are the caller's. Dense: ``g``;
     factor: the same Schur complement as a sum of squares (:func:`_join_pivot_factor`).
     """
+    if isinstance(H, Csr):
+        return _join_pivot_csr(H, i, perm, nF, W, u, rho, g)
     if isinstance(H, Factor):
         return _join_pivot_factor(H, i, perm, nF, W, u, rho, g)
     return _join_pivot_dense(H, i, perm, nF, W, u, rho, g)
 
 
-@by_storage(_definiteness_dense, _definiteness_factor)
+@by_storage(_definiteness_dense, (Factor, _definiteness_factor), (Csr, _definiteness_csr))
 def definiteness(
     H: Metric, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
 ) -> int:
@@ -746,6 +922,8 @@ def definiteness(
     Returns ``0`` if ``H + shift_strict·I`` factors, else ``1`` if ``H + shift·I`` factors,
     else ``2``. A factor is classified by the QR of ``C`` (:func:`_definiteness_factor`).
     """
+    if isinstance(H, Csr):
+        return _definiteness_csr(H, perm, shift_strict, shift, W)
     if isinstance(H, Factor):
         return _definiteness_factor(H, perm, shift_strict, shift, W)
     return _definiteness_dense(H, perm, shift_strict, shift, W)

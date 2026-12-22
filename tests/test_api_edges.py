@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 
 import nppro
 from nppro import Problem, Solver, SparseInputWarning, Status
@@ -73,6 +74,14 @@ def test_an_unmanageable_sparse_matrix_is_refused_before_it_is_allocated() -> No
     with pytest.raises(ValueError, match="not supported yet"):
         Problem(None, np.ones(side), A=cast(Any, fake))
     assert not fake.converted
+
+
+def test_a_huge_scipy_matrix_is_kept_sparse_until_something_needs_it_dense() -> None:
+    side = int(SPARSE_MAX_ELEMENTS**0.5) + 10
+    p = Problem(None, np.ones(side), A=sp.csr_array((side, side)), ubA=np.ones(side))
+    assert isinstance(p.A, nppro.CsrMatrix) and p.A.nnz == 0
+    with pytest.raises(ValueError, match="presolve"):
+        nppro.presolve(p)
 
 
 @pytest.mark.skipif(os.environ.get("NUMBA_DISABLE_JIT") == "1", reason="not compiled")

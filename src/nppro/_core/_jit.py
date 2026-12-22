@@ -123,33 +123,40 @@ def _bare(fn: Callable[..., Any]) -> Callable[..., Any]:
     return out
 
 
-def by_storage(dense: Callable[..., Any], other: Callable[..., Any]) -> Callable[[F], F]:
-    """Make the decorated function run ``dense`` on an array and ``other`` on anything else.
+def by_storage(
+    dense: Callable[..., Any], *others: tuple[type, Callable[..., Any]]
+) -> Callable[[F], F]:
+    """Make the decorated function run ``dense`` on an array, ``impl`` on an instance of ``cls``.
 
-    Used where one matrix has two storages: ``H`` (``metric.py``: an array or a least-squares
-    ``Factor``) and ``A`` (``data.py``: an array or ``Csr``). The decorated function is the
-    plain-Python choice: its body calls ``other`` if its first argument is of the other
-    storage, else ``dense``, with its own parameters. In compiled code a numba ``overload``
-    makes the choice when the caller is typed and returns the chosen function itself as the
+    ``others`` are ``(cls, impl)`` pairs, one per other storage of the matrix: ``H``
+    (``metric.py``: an array, a least-squares ``Factor`` or a ``data.Csr``) and ``A``
+    (``data.py``: an array or a ``data.Csr``). The decorated function is the plain-Python
+    choice: its body tests its first argument with ``isinstance`` and calls the matching
+    implementation with its own parameters. In compiled code a numba ``overload`` makes the
+    choice when the caller is typed and returns the chosen function itself as the
     implementation, which numba inlines once: a compiled path holds one branch only, with no
     call in between (a wrapper that calls an inlined function is inlined twice, which numba's
-    IR checks reject in large callers). All three take the same parameter names, and the body
-    must name both implementations; both are checked here.
+    IR checks reject in large callers). All take the same parameter names, and the body must
+    name every implementation; both are checked here.
     """
 
     def decorate(fn: F) -> F:
         names = list(inspect.signature(fn).parameters)
-        for impl in (dense, other):
+        for impl in (dense, *(impl for _, impl in others)):
             py = getattr(impl, "py_func", impl)
             got = list(inspect.signature(py).parameters)
             if got != names:
                 raise TypeError(f"{fn.__name__}: {py.__name__} takes {got}, not {names}")
             if py.__name__ not in fn.__code__.co_names:
                 raise TypeError(f"{fn.__name__}: its body does not call {py.__name__}")
-        d_py, o_py = _bare(dense), _bare(other)
+        d_py = _bare(dense)
+        by_class = {cls: _bare(impl) for cls, impl in others}
 
-        def typed(*args: Any) -> Callable[..., Any]:
-            return d_py if isinstance(args[0], types.Array) else o_py
+        def typed(*args: Any) -> Callable[..., Any] | None:
+            if isinstance(args[0], types.Array):
+                return d_py
+            cls = getattr(args[0], "instance_class", None)
+            return None if cls is None else by_class.get(cls)
 
         typed.__signature__ = inspect.signature(d_py)  # type: ignore[attr-defined]
         overload(fn, inline="always")(typed)

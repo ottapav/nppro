@@ -6,12 +6,16 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Added
-- `Options(sparse=True)` keeps `A` inside the solver by compressed rows (`_core/data.Csr`).
-  The results are bitwise those of the dense storage, which the 296 test-set solves and
-  `tests/test_sparse.py` check. The face factor stays dense, so this is the first step of the
-  sparse path, not yet a speed-up: on the dense test sets a solve takes 0.9× to 1.1× the dense
-  time (median per set), at most 1.9× (`docs/decisions/E3-data-access.md`).
-  `nppro.compile(sparse=True)` also compiles that path.
+- Sparse data: `H`, `A` and `C` given as scipy sparse matrices (anything with `tocsr()`) or as
+  the new `nppro.CsrMatrix` are kept sparse by `Problem` (a read-only canonical `CsrMatrix`;
+  scipy stays optional) and stored by the solver by compressed rows: `A` as `_core/data.Csr`
+  with no dense block in the workspace, `H` as a third storage of the metric. Scaling, the KKT
+  and certificate measures and `PresolvedProblem.save`/`load` read them sparse; presolve, the
+  least-squares factor and branch-and-bound make a dense copy. The results are bitwise those of
+  dense input (296 test-set solves, `tests/test_sparse.py`). The face factor stays dense, so
+  this is not yet a speed-up: on the dense test sets a solve with `A` by rows takes 0.9× to
+  1.1× the dense time (median per set), at most 1.9× (`docs/decisions/E3-data-access.md`); a
+  mostly dense `H` given sparse costs about 1.8×. `nppro.compile(sparse=True)` also compiles those paths.
 - Least squares with the factor kept: `solve_ls(C, d, …)` and `Problem(None, f, …, C=…, d=…)`
   for `½‖Cx − d‖² + fᵀx`. The solver computes the gradient as `Cᵀ(Cx − d)`, factors the face
   by a row-by-row dyadic QR of `C`, and refines the optimum by corrected seminormal steps: the
@@ -24,6 +28,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   2.5× faster than the same data as a QP.
 
 ### Changed
+- A sparse `H`, `A` or `C` is no longer converted to a dense array: `Problem.H`, `.A` and `.C`
+  are then a `CsrMatrix` (code that indexes them as arrays can use `.toarray()`), and
+  `SparseInputWarning` is raised only where a copy is still made dense (presolve, least-squares
+  factor, branch-and-bound) or for an object with `toarray()` but no `tocsr()`.
 - Every read of `H` by the compiled core goes through the new module `_core/metric.py` (results
   bitwise unchanged); `ldl_inplace` and `definiteness` moved there from `_core/kernels.py`. A
   test keeps the core from reading `H` directly, so that another storage of the quadratic term

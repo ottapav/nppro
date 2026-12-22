@@ -52,10 +52,6 @@ class Options:
     scaling : bool
         Equilibrate the problem (Ruiz scaling by powers of two, exact) before solving. The
         result is always in the units of the problem.
-    sparse : bool
-        Keep ``A`` inside the solver by compressed rows (its nonzeros only). The results are
-        bitwise those of the dense storage; reading a row costs its nonzeros instead of ``n``.
-        The face factor stays dense (MASTER_PLAN E3).
     gamma_x, gamma_y : float
         Proportionality parameters Γx, Γy of the proportioning test of the paper. Smaller values
         release constraints from the working set more eagerly.
@@ -88,7 +84,6 @@ class Options:
     tol_rel: float | None = None
     prox_rho: float | None = None
     scaling: bool = True
-    sparse: bool = False
     gamma_x: float = 1.0
     gamma_y: float = 1.0
     time_limit: float | None = None

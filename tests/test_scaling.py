@@ -7,6 +7,7 @@ import pytest
 
 from nppro import Options, Problem, Solver, Status, certificate_residuals, kkt_residuals
 from nppro._core import scaling
+from nppro.sparse import CsrMatrix
 from nppro.testing import (
     random_infeasible,
     random_lp,
@@ -23,6 +24,7 @@ def badly_scaled(problem: Problem, seed: int) -> Problem:
     d = 10.0 ** rng.uniform(-3, 3, n)  # x = d·x'
     e = 10.0 ** rng.uniform(-3, 3, m)
     cost = 10.0 ** rng.uniform(-3, 3)
+    assert isinstance(problem.A, np.ndarray) and not isinstance(problem.H, CsrMatrix)
     H = None if problem.H is None else cost * d[:, None] * problem.H * d[None, :]
     return Problem(
         H, cost * d * problem.f, e[:, None] * problem.A * d[None, :],
@@ -32,6 +34,7 @@ def badly_scaled(problem: Problem, seed: int) -> Problem:
 
 def test_scaling_factors_are_powers_of_two_and_equilibrate() -> None:
     problem = badly_scaled(random_qp(20, 12, seed=1)[0], seed=1)
+    assert isinstance(problem.A, np.ndarray) and not isinstance(problem.H, CsrMatrix)
     D, E, c = scaling.compute(problem.H, problem.A, problem.f)
     for v in (D, E, np.array([c])):
         assert np.all(np.log2(v) == np.round(np.log2(v)))
@@ -121,7 +124,7 @@ def test_update_and_warm_start_work_in_the_units_of_the_problem() -> None:
 
 def test_the_solver_keeps_its_own_copy_of_h() -> None:
     problem, _ = random_qp(6, 3, seed=0)
-    assert problem.H is not None
+    assert isinstance(problem.H, np.ndarray)
     H = problem.H.copy()
     solver = Solver(Problem(H, problem.f, problem.A, problem.lb, problem.ub, problem.lbA,
                             problem.ubA))  # fmt: skip

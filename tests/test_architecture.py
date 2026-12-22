@@ -18,7 +18,10 @@ import nppro
 SRC = Path(nppro.__file__).parent
 
 # modules of today's package that are shared types of the core layer (to move into it later)
-SHARED_TYPES = {"nppro.problem", "nppro.result", "nppro.kkt", "nppro.certificates", "nppro._typing"}
+SHARED_TYPES = {
+    "nppro.problem", "nppro.result", "nppro.kkt", "nppro.certificates", "nppro.sparse",
+    "nppro._typing",
+}  # fmt: skip
 
 # R2, legacy: modules above the core that import its private modules (`nppro._core.*`).
 # The contract of nppro.core replaces these imports; the set must shrink, never grow.
