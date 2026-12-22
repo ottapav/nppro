@@ -214,12 +214,13 @@ def test_measures_save_and_load_read_sparse_matrices(tmp_path: object) -> None:
         p = _problem(kind, 5)
         q = sparse_copy(p)
         r = Solver(q).solve()
+        # the measures use numpy (dense: BLAS, its own order of summation): equal to rounding
         u = astuple(kkt_residuals(q, r.x, r.lam_x, r.lam_A))
-        np.testing.assert_allclose(u, astuple(kkt_residuals(p, r.x, r.lam_x, r.lam_A)),
-                                   rtol=1e-12, atol=1e-15)  # fmt: skip
+        v = astuple(kkt_residuals(p, r.x, r.lam_x, r.lam_A))
+        np.testing.assert_allclose(u, v, rtol=1e-12, atol=1e-12)
         a, b = astuple(certificate_residuals(q, r)), astuple(certificate_residuals(p, r))
         assert a[0] == b[0]
-        np.testing.assert_allclose(a[1:], b[1:], rtol=1e-12, atol=1e-15)
+        np.testing.assert_allclose(a[1:], b[1:], rtol=1e-12, atol=1e-12)
         assert q.objective(r.x) == pytest.approx(p.objective(r.x), rel=1e-13)
     pre = presolve(sparse_copy(_problem("qp", 6)))
     path = f"{tmp_path}/pre.npz"
