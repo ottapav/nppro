@@ -339,7 +339,7 @@ benchmark's own measures, and the table is rewritten when the solved sets change
 
 <!-- layout:start -->
 ```
-src/nppro/           NPPro – Newton Projection with Proportioning for convex QP and LP
+src/nppro/           NPPro – Newton Projection with Proportioning for convex QP, LP and least squares
   api.py             Public entry points: Solver, solve_qp, solve_ls and solve_lp
   certificates.py    Independent check of the certificates a Result carries
   _compile.py        Compile the solver ahead of the first solve (nppro.compile)

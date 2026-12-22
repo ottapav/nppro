@@ -59,6 +59,6 @@ def test_fields_and_statuses() -> None:
     certificate primal_residual dual_residual duality_gap solve_time message"""
     assert [f.name for f in dataclasses.fields(nppro.Result)] == result.split()
     status = (
-        "OPTIMAL SUBOPTIMAL INFEASIBLE UNBOUNDED MAX_ITER TIME_LIMIT INTERRUPTED NUMERICAL_ERROR"
+        "OPTIMAL SUBOPTIMAL INFEASIBLE UNBOUNDED MAX_ITER TIME_LIMIT NUMERICAL_ERROR INTERRUPTED"
     )
     assert [s.name for s in nppro.Status] == status.split()
