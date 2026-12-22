@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed
+- Faster, same results bit for bit: rebuilding the factor takes its rows four at a time (dense
+  problems: 1.35–1.5× faster rebuilds, sparse ones a few percent), and the scaling loop compares
+  instead of calling `max` (about 1.7× faster, noticeable in one-shot solves of small problems).
+
 ## [1.0.0] - 2026-12-22
 
 The public interface is now stable and follows semantic versioning (`docs/user-guide.md`,
