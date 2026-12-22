@@ -198,8 +198,8 @@ def _block_y(
 ) -> None:  # fmt: skip
     """``Y = U⁻ᵀĀᵀ`` for the block's ``b`` rows ``rows[K0:K0+b]``, in ``zb`` (by position).
 
-    One forward substitution for all columns: ``U`` is read once per block. In the identity
-    metric (``hm`` false) ``Y = Āᵀ``.
+    One forward substitution for all columns: ``U`` is read once per block, four of its rows
+    at a time. In the identity metric (``hm`` false) ``Y = Āᵀ``.
     """
     for c in range(b):
         j = rows[K0 + c]
@@ -207,16 +207,31 @@ def _block_y(
         for r in range(nF):
             zb[r, c] = data.loaded(A, j, perm[r])
         data.unload_row(A, j)
-    if hm:
-        for i in range(nF):
+    if not hm:
+        return
+    for i0 in range(0, nF, 4):
+        i1 = min(i0 + 4, nF)
+        for i in range(i0, i1):  # the four rows among themselves
             zi = zb[i]
-            rowi = W[i]
-            for r in range(i + 1, nF):
-                rir = rowi[r]
+            for r in range(i + 1, i1):
+                rir = W[i, r]
                 if rir != 0.0:
                     zr = zb[r]
                     for c in range(b):
                         zr[c] -= rir * zi[c]
+        for r in range(i1, nF):  # their terms in the rows below (empty if fewer than four)
+            a0 = W[i0, r]
+            a1 = W[i0 + 1, r]
+            a2 = W[i0 + 2, r]
+            a3 = W[i0 + 3, r]
+            if a0 != 0.0 or a1 != 0.0 or a2 != 0.0 or a3 != 0.0:
+                zr = zb[r, :b]
+                z0 = zb[i0, :b]
+                z1 = zb[i0 + 1, :b]
+                z2 = zb[i0 + 2, :b]
+                z3 = zb[i0 + 3, :b]
+                for c in range(zr.shape[0]):  # the four terms in order, zr read once
+                    zr[c] = (((zr[c] - a0 * z0[c]) - a1 * z1[c]) - a2 * z2[c]) - a3 * z3[c]
 
 
 @jit
@@ -228,7 +243,21 @@ def _block_s(
     for q in range(K0):
         for c in range(b):
             tb[q, c] = 0.0
-    for r in range(nF):
+    for r in range(0, nF - 3, 4):  # four rows of X at a time
+        for q in range(K0):
+            a0 = W[r, n1 + q]
+            a1 = W[r + 1, n1 + q]
+            a2 = W[r + 2, n1 + q]
+            a3 = W[r + 3, n1 + q]
+            if a0 != 0.0 or a1 != 0.0 or a2 != 0.0 or a3 != 0.0:
+                tq = tb[q, :b]
+                z0 = zb[r, :b]
+                z1 = zb[r + 1, :b]
+                z2 = zb[r + 2, :b]
+                z3 = zb[r + 3, :b]
+                for c in range(tq.shape[0]):  # the four terms in order, tq read once
+                    tq[c] = (((tq[c] + a0 * z0[c]) + a1 * z1[c]) + a2 * z2[c]) + a3 * z3[c]
+    for r in range(nF - nF % 4, nF):
         zr = zb[r]
         for q in range(K0):
             x = W[r, n1 + q]
@@ -262,8 +291,10 @@ def _block_schur(
         for c in range(b):
             zc = zb[r, c] * dinv
             if zc != 0.0:
-                for c2 in range(c, b):
-                    sb[c, c2] += zc * zb[r, c2]
+                upper = sb[c, c:b]
+                z = zb[r, c:b]
+                for c2 in range(upper.shape[0]):
+                    upper[c2] += zc * z[c2]
     for c in range(b):
         znorm2[c] = sb[c, c]
     for q in range(K0):
