@@ -28,7 +28,7 @@ import numpy as np
 from nppro._core import presolve_map
 from nppro._core.presolve_map import EMPTY, KEPT, SINGLE, MapState, PresolveMap
 from nppro._typing import DType, FloatArray
-from nppro.problem import Matrix, Problem, to_dense
+from nppro.problem import Matrix, Problem, qp_linear_term, to_dense
 from nppro.result import Status
 from nppro.sparse import CsrMatrix
 
@@ -82,7 +82,7 @@ class PresolveOptions:
         if self.parallel_tol is not None and not self.parallel_tol > 0.0:
             raise ValueError(f"parallel_tol must be positive, got {self.parallel_tol!r}")
 
-    def direction_tolerance(self, dtype: DType) -> float:
+    def _direction_tolerance(self, dtype: DType) -> float:
         """Return the effective ``parallel_tol`` for ``dtype``."""
         if self.parallel_tol is not None:
             return self.parallel_tol
@@ -135,16 +135,19 @@ class PresolvedProblem:
     """
 
     __slots__ = (
-        "A_reduced", "H", "_reduced", "dtype", "f", "lb", "lbA", "map", "stats", "ub", "ubA",
+        "A_reduced", "C", "H", "_reduced", "d", "dtype", "f", "lb", "lbA", "map", "stats", "ub",
+        "ubA",
     )  # fmt: skip
 
     H: Matrix | None
+    C: Matrix | None
+    d: FloatArray | None
     f: FloatArray
     lb: FloatArray
     ub: FloatArray
     lbA: FloatArray
     ubA: FloatArray
-    A_reduced: FloatArray
+    A_reduced: Matrix
     map: PresolveMap
     stats: PresolveStats
     dtype: DType
@@ -157,16 +160,20 @@ class PresolvedProblem:
         ub: FloatArray,
         lbA: FloatArray,
         ubA: FloatArray,
-        A_reduced: FloatArray,
+        A_reduced: Matrix,
         pmap: PresolveMap,
         stats: PresolveStats,
+        *,
+        C: Matrix | None = None,
+        d: FloatArray | None = None,
     ) -> None:
         self.dtype = f.dtype.type
         self.H, self.f, self.lb, self.ub = H, f, lb, ub
+        self.C, self.d = C, d
         self.lbA, self.ubA, self.A_reduced = lbA, ubA, A_reduced
         self.map, self.stats = pmap, stats
         self._reduced: Problem | None = None
-        for a in (H, f, lb, ub, lbA, ubA, A_reduced, *pmap):
+        for a in (H, C, d, f, lb, ub, lbA, ubA, A_reduced, *pmap):
             if isinstance(a, np.ndarray):  # a CsrMatrix is read-only already
                 a.flags.writeable = False
 
@@ -192,11 +199,25 @@ class PresolvedProblem:
         return self.H is None
 
     @property
+    def qp_f(self) -> FloatArray:
+        """The linear term of the problem as a QP (:attr:`Problem.qp_f`)."""
+        return qp_linear_term(self.f, self.C, self.d)
+
+    @property
     def nbytes(self) -> int:
         """Bytes held by the arrays of this object."""
-        H = self.H
-        parts = (H.indptr, H.indices, H.data) if isinstance(H, CsrMatrix) else (H,)
-        arrays = (*parts, self.f, self.lb, self.ub, self.lbA, self.ubA, self.A_reduced, *self.map)
+        arrays: list[np.ndarray[Any, Any] | None] = [
+            self.d,
+            self.f,
+            self.lb,
+            self.ub,
+            self.lbA,
+            self.ubA,
+            *self.map,
+        ]
+        for M in (self.H, self.C, self.A_reduced):
+            if M is not None:
+                arrays += [M.indptr, M.indices, M.data] if isinstance(M, CsrMatrix) else [M]
         return sum(int(a.nbytes) for a in arrays if a is not None)
 
     @property
@@ -221,8 +242,9 @@ class PresolvedProblem:
             if outcome != presolve_map.OK:
                 raise ValueError("the presolved problem is infeasible; it has no reduced problem")
             self._reduced = Problem(
-                self.H, self.f, self.A_reduced, lb, ub, lbA, ubA, dtype=self.dtype
-            )
+                self.H if self.C is None else None, self.f, self.A_reduced, lb, ub, lbA, ubA,
+                C=self.C, d=self.d, dtype=self.dtype,
+            )  # fmt: skip
         return self._reduced
 
     def __repr__(self) -> str:
@@ -240,17 +262,15 @@ class PresolvedProblem:
         arrays: dict[str, Any] = {
             "format": np.array(_FORMAT),
             "f": self.f, "lb": self.lb, "ub": self.ub, "lbA": self.lbA, "ubA": self.ubA,
-            "A_reduced": self.A_reduced,
             "kind": self.map.kind, "target": self.map.target, "scale": self.map.scale,
             "stats": np.array(
                 [self.stats.rows, self.stats.empty, self.stats.singleton, self.stats.merged]
             ),
         }  # fmt: skip
-        if isinstance(self.H, CsrMatrix):  # by its rows
-            H = self.H
-            arrays.update(H_indptr=H.indptr, H_indices=H.indices, H_data=H.data)
-        elif self.H is not None:
-            arrays["H"] = self.H
+        for name, M in (("H", self.H), ("C", self.C), ("A_reduced", self.A_reduced)):
+            _pack(arrays, name, M)
+        if self.d is not None:
+            arrays["d"] = self.d
         with Path(path).open("wb") as fh:
             np.savez_compressed(fh, **arrays)
 
@@ -268,16 +288,16 @@ class PresolvedProblem:
                 raise ValueError(f"{path!s} is not a presolved problem of format {_FORMAT}")
             arrays = {k: np.array(data[k]) for k in data.files}
         rows, empty, singleton, merged = (int(v) for v in arrays["stats"])
-        reduced_rows = int(arrays["A_reduced"].shape[0])
-        H: Matrix | None = arrays.get("H")
-        if "H_data" in arrays:
-            n = arrays["f"].size
-            H = CsrMatrix(arrays["H_indptr"], arrays["H_indices"], arrays["H_data"], (n, n))
+        n = arrays["f"].size
+        A_reduced = _unpack(arrays, "A_reduced", n)
+        assert A_reduced is not None
+        reduced_rows = int(A_reduced.shape[0])
         return cls(
-            H, arrays["f"], arrays["lb"], arrays["ub"], arrays["lbA"], arrays["ubA"],
-            arrays["A_reduced"],
+            _unpack(arrays, "H", n), arrays["f"], arrays["lb"], arrays["ub"], arrays["lbA"],
+            arrays["ubA"], A_reduced,
             PresolveMap(arrays["kind"], arrays["target"], arrays["scale"]),
             PresolveStats(rows, empty, singleton, merged, reduced_rows),
+            C=_unpack(arrays, "C", n), d=arrays.get("d"),
         )  # fmt: skip
 
     # ------------------------------------------------------------------ internals
@@ -355,17 +375,37 @@ def presolve(problem: Problem, options: PresolveOptions | None = None) -> Presol
         merged=int(kept.size - rows.shape[0]),
         reduced_rows=int(rows.shape[0]),
     )
+    reduced: FloatArray = np.ascontiguousarray(rows, dtype=dt)
     return PresolvedProblem(
         None if problem.H is None else problem.H.copy(),
-        problem.qp_f.copy(), problem.lb.copy(), problem.ub.copy(),
+        problem.f.copy(), problem.lb.copy(), problem.ub.copy(),
         problem.lbA.copy(), problem.ubA.copy(),
-        np.ascontiguousarray(rows, dtype=dt),
+        CsrMatrix.from_dense(reduced, dt) if isinstance(problem.A, CsrMatrix) else reduced,
         PresolveMap(kind, target, scale.astype(dt)),
         stats,
+        C=None if problem.C is None else problem.C.copy(),
+        d=None if problem.d is None else problem.d.copy(),
     )  # fmt: skip
 
 
 # ---------------------------------------------------------------------- internals
+def _pack(arrays: dict[str, Any], name: str, M: Matrix | None) -> None:
+    """Add ``M`` to the arrays of a saved file: itself, or the three arrays of its rows."""
+    if isinstance(M, CsrMatrix):
+        arrays |= {f"{name}_indptr": M.indptr, f"{name}_indices": M.indices, f"{name}_data": M.data}
+    elif M is not None:
+        arrays[name] = M
+
+
+def _unpack(arrays: dict[str, Any], name: str, n: int) -> Matrix | None:
+    """Return the matrix :func:`_pack` added under ``name`` (``n`` columns), or ``None``."""
+    if f"{name}_data" not in arrays:
+        return arrays.get(name)
+    indptr = arrays[f"{name}_indptr"]
+    shape = (indptr.size - 1, n)
+    return CsrMatrix(indptr, arrays[f"{name}_indices"], arrays[f"{name}_data"], shape)
+
+
 def _group_rows(
     rows: FloatArray, opts: PresolveOptions, dtype: DType
 ) -> tuple[FloatArray, FloatArray, np.ndarray[Any, np.dtype[np.int32]]]:
@@ -392,7 +432,7 @@ def _group_rows(
     scales = sign * norms
 
     if opts.parallel_rows:
-        group = _parallel_groups(direction, opts.direction_tolerance(dtype))
+        group = _parallel_groups(direction, opts._direction_tolerance(dtype))
     firsts = np.unique(group)  # one representative per group (the lowest row index)
     remap = np.empty(count, dtype=np.int32)
     remap[firsts] = np.arange(firsts.size, dtype=np.int32)

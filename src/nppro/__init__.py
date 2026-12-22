@@ -1,4 +1,4 @@
-"""NPPro – Newton Projection with Proportioning for convex QP and LP.
+"""NPPro – Newton Projection with Proportioning for convex QP, LP and least squares.
 
 Solves ``min ½xᵀHx + fᵀx  s.t.  lb ≤ x ≤ ub,  lbA ≤ Ax ≤ ubA``
 following P. Otta, O. Šantin and V. Havlena, *NPPro: a Newton projection with
@@ -39,4 +39,4 @@ __all__ = [
     "solve_ls",
     "solve_qp",
 ]
-__version__ = "0.2.0"
+__version__ = "1.0.0"

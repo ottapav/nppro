@@ -184,11 +184,11 @@ def test_prox_rho_must_be_positive() -> None:
 
 # --------------------------------------------------------------- the two-stage weight
 def test_default_weights_start_small_and_retry_with_the_safe_one() -> None:
-    first, retry = Options().proximal_weights(np.float64)
+    first, retry = Options()._proximal_weights(np.float64)
     assert first < retry and retry == 1e-4
-    first32, retry32 = Options().proximal_weights(np.float32)
+    first32, retry32 = Options()._proximal_weights(np.float32)
     assert first32 < retry32
-    assert Options(prox_rho=3e-5).proximal_weights(np.float64) == (3e-5, 3e-5)
+    assert Options(prox_rho=3e-5)._proximal_weights(np.float64) == (3e-5, 3e-5)
 
 
 def test_passes_along_a_weakly_curved_direction_are_extrapolated() -> None:

@@ -38,7 +38,7 @@ from nppro.problem import Matrix, MatrixLike, Problem, to_dense
 from nppro.result import Result, Status
 from nppro.sparse import CsrMatrix
 
-__all__ = ["NodeState", "Solver", "solve_lp", "solve_qp"]
+__all__ = ["NodeState", "Solver", "solve_lp", "solve_ls", "solve_qp"]
 
 
 class NodeState(NamedTuple):
@@ -146,7 +146,7 @@ class Solver:
         As = _storage(A, kappa=True)
         # scaling (ROADMAP M7): the workspace holds H̃ = c·DHD, f̃ = c·Df, Ã = EAD
         if self._opts.scaling:
-            D, E, c = scaling.compute(Hs, As, getattr(problem, "qp_f", problem.f))
+            D, E, c = scaling.compute(Hs, As, problem.qp_f)
         else:
             D, E, c = np.ones(n), np.ones(m_red), 1.0
         self._D: FloatArray = D.astype(dt)
@@ -154,15 +154,14 @@ class Solver:
         self._c = float(c)
         # H is copied (scaled), so the solver does not depend on the caller's array
         # (D, E and c are powers of two: the scaled entries are exact)
-        C = getattr(problem, "C", None)  # least squares, H = CᵀC (not after presolve)
-        # for least squares: (C, d, f) to report ½‖Cx − d‖² + fᵀx
-        self._ls: tuple[FloatArray, FloatArray, FloatArray] | None = None
+        C = problem.C  # least squares, H = CᵀC
+        self._ls: tuple[Matrix, FloatArray] | None = None  # (C, d) to report the objective
         if problem.H is None:
             self._H: metric.Metric = self._H0
         elif C is not None:
-            d: FloatArray = problem.d  # type: ignore[union-attr,assignment]
+            d: FloatArray = problem.d  # type: ignore[assignment]
             self._H = _factor_metric(to_dense(C, "C"), d, D, c, dt)  # the factor reads C dense
-            self._ls = (C, d, problem.f)
+            self._ls = (C, d)
         elif isinstance(Hs, data.Csr):
             _scale_rows(Hs, D, D, c)
             self._H = Hs
@@ -178,8 +177,8 @@ class Solver:
             self._w = w = w._replace(A=As)
         else:
             kernels.scale_into(As, E, D, 1.0, w.A_dense)
-        self._tol_p = self._opts.internal_primal_tolerance(dt)
-        self._tol_d = self._opts.dual_tolerance(dt)
+        self._tol_p = self._opts._internal_primal_tolerance(dt)
+        self._tol_d = self._opts._dual_tolerance(dt)
         self._tau = engine.TAU_DEP[dt.__name__]
         self._rho = 0.0
         self._rho_retry = 0.0
@@ -209,18 +208,18 @@ class Solver:
             self._remap()
         if problem.H is not None:
             self._rho, self._rho_retry = self._proximal_weights()
-        self._max_iter = self._opts.iteration_limit(n, m_red, proximal=self._rho > 0.0)
+        self._max_iter = self._opts._iteration_limit(n, m_red, proximal=self._rho > 0.0)
         o = self._opts
         # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
         # in the units of the problem, so the absolute tolerance is converted with the
         # largest of these factors (Solver._refine checks the unscaled residuals)
         to_scaled = min(1.0, float(self._c * np.min(self._D))) if n else 1.0
-        self._tol_user = (self._tol_d, o.relative_tolerance(dt))
+        self._tol_user = (self._tol_d, o._relative_tolerance(dt))
         self._params = Params(
             tau_dep=self._tau,
             tol_primal=self._tol_p,
             tol_dual=self._tol_d * to_scaled,
-            tol_rel=o.relative_tolerance(dt),
+            tol_rel=o._relative_tolerance(dt),
             gamma_x=float(o.gamma_x),
             gamma_y=float(o.gamma_y),
             refactor_every=2**62 if o.refactor_every is None else int(o.refactor_every),
@@ -572,7 +571,7 @@ class Solver:
     def _proximal_weights(self) -> tuple[float, float]:
         """Return ``(0, 0)`` if ``H ⪰ ρ/100·I`` (solved directly), else ``(ρ, ρ_retry)``.
 
-        The weights are ``Options.proximal_weights`` times ``max|H|``. Two Cholesky attempts
+        The weights are ``Options._proximal_weights`` times ``max|H|``. Two Cholesky attempts
         on the workspace, both with the larger (retry) weight ρ (ROADMAP D12): ``H − ρ/100·I``
         decides whether the problem is positive definite with a condition number the
         direct solve handles (no proximal term, a single pass); ``H + ρI`` whether it
@@ -586,7 +585,7 @@ class Solver:
             scale = float(np.max(self._H.cn))  # max|CᵀC| is on the diagonal
         else:
             scale = data.max_abs(self._H)
-        first, rho = (r * scale for r in self._opts.proximal_weights(self._dtype))
+        first, rho = (r * scale for r in self._opts._proximal_weights(self._dtype))
         rho = max(first, rho)
         kind = metric.definiteness(self._H, w.perm, -PD_MARGIN * rho, rho, w.W)
         strict, convex = kind == 0, kind <= 1
@@ -637,8 +636,10 @@ class Solver:
         self._residuals = (primal, dual, gap)
         self._obj = obj
         if self._ls is not None:  # the engine's objective omits the terms of d: use the data
-            C, d, f = (a.astype(np.float64) for a in self._ls)
+            C, d = self._ls[0].astype(np.float64), self._ls[1].astype(np.float64)
             x = self._x_out.astype(np.float64)
+            # the current f (update may have changed it), unscaled exactly: powers of two
+            f = w.f[: self._n].astype(np.float64) / (self._c * self._D.astype(np.float64))
             res = C @ x - d
             self._obj = 0.5 * float(res @ res) + float(f @ x)
         self._has_cert = has_cert
@@ -927,6 +928,7 @@ def solve_ls(
     *,
     x0: ArrayLike | None = None,
     options: Options | None = None,
+    presolve: bool = False,
     dtype: DType = np.float64,
 ) -> Result:
     """Solve the least-squares problem ``min ½‖Cx − d‖²  s.t.  lb ≤ x ≤ ub,  lbA ≤ A x ≤ ubA``.
@@ -940,7 +942,7 @@ def solve_ls(
     ----------
     C, d
         The fit: ``C`` of shape ``(mc, n)``, ``d`` of shape ``(mc,)``.
-    A, lbA, ubA, lb, ub, x0, options, dtype
+    A, lbA, ubA, lb, ub, x0, options, presolve, dtype
         As in :func:`solve_qp`.
 
     Returns
@@ -955,12 +957,12 @@ def solve_ls(
     >>> r.status.name, np.round(r.x, 6).tolist()
     ('OPTIMAL', [0.666667, 1.666667])
     """
-    C_arr = np.asarray(C)
-    if C_arr.ndim != 2:
-        raise ValueError(f"C must be a 2-D array, got shape {C_arr.shape}")
-    f = np.zeros(C_arr.shape[1])
-    problem = Problem(None, f, A, lb, ub, lbA, ubA, C=C, d=d, dtype=dtype)
-    return Solver(problem, options).solve(x0).copy()
+    # a sparse C is not an array: ask for its own shape
+    shape: tuple[int, ...] = C.shape if hasattr(C, "shape") else np.asarray(C).shape
+    if len(shape) != 2:
+        raise ValueError(f"C must be a 2-D matrix, got shape {shape}")
+    problem = Problem(None, np.zeros(shape[1]), A, lb, ub, lbA, ubA, C=C, d=d, dtype=dtype)
+    return Solver(_presolve(problem) if presolve else problem, options).solve(x0).copy()
 
 
 def solve_lp(

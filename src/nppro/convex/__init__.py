@@ -10,13 +10,15 @@ Layering (MASTER_PLAN R1): ``convex`` imports from ``core`` and below, never fro
 """
 
 from nppro._compile import compile
-from nppro.api import NodeState, Solver, solve_lp, solve_qp
+from nppro.api import NodeState, Solver, solve_lp, solve_ls, solve_qp
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem, PresolveOptions, PresolveStats, presolve
-from nppro.problem import Problem
+from nppro.problem import Problem, SparseInputWarning
 from nppro.result import Result, Status
+from nppro.sparse import CsrMatrix
 
 __all__ = [
+    "CsrMatrix",
     "NodeState",
     "Options",
     "PresolveOptions",
@@ -25,9 +27,11 @@ __all__ = [
     "Problem",
     "Result",
     "Solver",
+    "SparseInputWarning",
     "Status",
     "compile",
     "presolve",
     "solve_lp",
+    "solve_ls",
     "solve_qp",
 ]

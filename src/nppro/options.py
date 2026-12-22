@@ -111,35 +111,35 @@ class Options:
             if not (isinstance(value, (int, float)) and 0.0 < value < float("inf")):
                 raise ValueError(f"{name} must be a positive finite number, got {value!r}")
 
-    def primal_tolerance(self, dtype: DType) -> float:
+    def _primal_tolerance(self, dtype: DType) -> float:
         """Return ``tol_primal`` or the default for ``dtype``."""
         if self.tol_primal is not None:
             return float(self.tol_primal)
         return _DEFAULT_TOL[dtype.__name__]
 
-    def internal_primal_tolerance(self, dtype: DType) -> float:
+    def _internal_primal_tolerance(self, dtype: DType) -> float:
         """Return the primal tolerance of the solver's decisions: at most the default."""
-        return min(self.primal_tolerance(dtype), _DEFAULT_TOL[dtype.__name__])
+        return min(self._primal_tolerance(dtype), _DEFAULT_TOL[dtype.__name__])
 
-    def dual_tolerance(self, dtype: DType) -> float:
+    def _dual_tolerance(self, dtype: DType) -> float:
         """Return ``tol_dual`` or the default for ``dtype``."""
         if self.tol_dual is not None:
             return float(self.tol_dual)
         return _DEFAULT_TOL[dtype.__name__]
 
-    def relative_tolerance(self, dtype: DType) -> float:
+    def _relative_tolerance(self, dtype: DType) -> float:
         """Return ``tol_rel``, or the dual tolerance for ``dtype`` if it is ``None``."""
         if self.tol_rel is not None:
             return float(self.tol_rel)
-        return self.dual_tolerance(dtype)
+        return self._dual_tolerance(dtype)
 
-    def proximal_weights(self, dtype: DType) -> tuple[float, float]:
+    def _proximal_weights(self, dtype: DType) -> tuple[float, float]:
         """Return the relative proximal weights ``(first attempt, retry)`` for ``dtype``."""
         if self.prox_rho is not None:
             return float(self.prox_rho), float(self.prox_rho)
         return _DEFAULT_PROX[dtype.__name__]
 
-    def iteration_limit(self, n: int, m: int, proximal: bool = False) -> int:
+    def _iteration_limit(self, n: int, m: int, proximal: bool = False) -> int:
         """Return ``max_iter`` or the size-based default (four times larger if ``proximal``)."""
         if self.max_iter is not None:
             return self.max_iter

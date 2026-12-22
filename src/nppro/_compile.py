@@ -61,7 +61,15 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
             Problem(None, f, A=A, lbA=[0.5, 0.0], lb=lb, ub=ub, C=C[:1], d=d[:1], dtype=dt),
         ]
         for sp in (False, True) if sparse else (False,):
-            for p in [sparse_copy(q) for q in problems] if sp else problems:
+            batch = problems
+            if sp:  # both sparse, and a sparse H next to a dense A
+                batch = [sparse_copy(q) for q in problems]
+                batch += [
+                    Problem(s.H, q.f, q.A, q.lb, q.ub, q.lbA, q.ubA, dtype=dt)
+                    for q, s in zip(problems, batch, strict=True)
+                    if q.H is not None and q.C is None
+                ]
+            for p in batch:
                 Solver(p).solve()
                 Solver(p, Options(scaling=False)).solve()
                 Solver(presolve(p)).solve()

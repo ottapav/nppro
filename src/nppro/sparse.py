@@ -31,8 +31,8 @@ class CsrMatrix:
     Row ``i`` holds ``data[indptr[i]:indptr[i + 1]]`` at the columns
     ``indices[indptr[i]:indptr[i + 1]]``, which ascend. Explicit zeros are not stored.
 
-    Supports what nppro needs of a matrix: ``M @ x`` and ``M.T @ y`` for vectors,
-    ``abs(M)``, :meth:`astype`, :meth:`toarray` and :meth:`copy`. Convert it with
+    Supports what nppro needs of a matrix: ``M @ x`` for a vector, ``M.T``, ``abs(M)``,
+    :meth:`astype`, :meth:`toarray` and :meth:`copy`. Convert it with
     ``scipy.sparse.csr_array((M.data, M.indices, M.indptr), shape=M.shape)``.
     """
 
@@ -98,18 +98,18 @@ class CsrMatrix:
         return int(self.data.size)
 
     @property
-    def T(self) -> _Transposed:  # noqa: N802 (the transpose, as numpy's)
-        """The transpose, for products ``M.T @ y``."""
-        return _Transposed(self)
+    def T(self) -> CsrMatrix:  # noqa: N802 (as numpy's)
+        """The transpose (:meth:`transpose`)."""
+        return self.transpose()
 
-    def row_indices(self) -> Int64Array:
+    def _row_indices(self) -> Int64Array:
         """Row of every stored entry."""
         return np.repeat(np.arange(self.shape[0], dtype=np.int64), np.diff(self.indptr))
 
     def toarray(self) -> FloatArray:
         """Return a dense copy."""
         out = np.zeros(self.shape, dtype=self.dtype)
-        out[self.row_indices(), self.indices] = self.data
+        out[self._row_indices(), self.indices] = self.data
         return out
 
     def astype(self, dtype: DType) -> CsrMatrix:
@@ -123,7 +123,7 @@ class CsrMatrix:
     def transpose(self) -> CsrMatrix:
         """Return the transpose as a :class:`CsrMatrix`."""
         return CsrMatrix.from_coo(
-            self.indices, self.row_indices(), self.data, self.shape[::-1], self.dtype.type
+            self.indices, self._row_indices(), self.data, self.shape[::-1], self.dtype.type
         )
 
     def __abs__(self) -> CsrMatrix:
@@ -136,7 +136,7 @@ class CsrMatrix:
             raise ValueError(f"cannot multiply {self.shape} by {x.shape}")
         terms = self.data * x[self.indices]
         out = np.zeros(self.shape[0], dtype=terms.dtype)
-        np.add.at(out, self.row_indices(), terms)
+        np.add.at(out, self._row_indices(), terms)
         return out
 
     def __eq__(self, other: object) -> bool:
@@ -152,30 +152,6 @@ class CsrMatrix:
 
     def __repr__(self) -> str:
         return f"CsrMatrix(shape={self.shape}, nnz={self.nnz}, dtype={self.dtype})"
-
-
-class _Transposed:
-    """``M.T`` of a :class:`CsrMatrix`, for products ``M.T @ y``."""
-
-    __slots__ = ("M",)
-
-    def __init__(self, M: CsrMatrix) -> None:
-        self.M = M
-
-    @property
-    def shape(self) -> tuple[int, int]:
-        return self.M.shape[::-1]
-
-    def __matmul__(self, y: NDArray[Any]) -> NDArray[Any]:
-        """``Mᵀ y``: column sums of ``M`` weighted by ``y``, rows in order."""
-        M = self.M
-        y = np.asarray(y)
-        if y.shape != (M.shape[0],):
-            raise ValueError(f"cannot multiply {self.shape} by {y.shape}")
-        terms = M.data * y[M.row_indices()]
-        out = np.zeros(M.shape[1], dtype=terms.dtype)
-        np.add.at(out, M.indices, terms)
-        return out
 
 
 def is_sparse(value: Any) -> bool:
