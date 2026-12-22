@@ -8,7 +8,8 @@ import pytest
 import nppro
 from nppro import Options, PresolvedProblem, Problem, Solver, Status, presolve, solve_ls, solve_qp
 from nppro._core import metric
-from nppro.api import _factor_metric
+from nppro.api import _compressed_target, _factor_metric
+from nppro.testing import sparse_copy
 
 
 def conditioned(mc: int, n: int, kappa: float, seed: int) -> tuple[np.ndarray, np.random.Generator]:
@@ -288,3 +289,67 @@ def test_presolved_least_squares_keeps_the_factor(tmp_path: object) -> None:
     np.testing.assert_array_equal(Solver(back).solve().x, Solver(pre).solve().x)
     r = solve_ls(C, d, A=[[1.0, 1.0, 1.0]], ubA=1.0, presolve=True)
     assert r.ok and r.objective == pytest.approx(2.0 / 3.0)  # x = d − 2/3
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("mc", [2, 5, 20])  # low-rank, wide, tall (compressed to a triangle)
+@pytest.mark.parametrize("form", ["dense", "sparse", "presolved"])
+def test_update_d_agrees_with_a_new_solver(dtype: type, mc: int, form: str) -> None:
+    rng = np.random.default_rng(5)
+    C = rng.standard_normal((mc, 8))
+    A = rng.standard_normal((3, 8))
+    d0, d1 = rng.standard_normal(mc), 3.0 * rng.standard_normal(mc)
+
+    def solver(d: np.ndarray) -> Solver:
+        p = Problem(None, np.zeros(8), A=A, ubA=0.5, lb=-1.0, ub=1.0, C=C, d=d, dtype=dtype)
+        if form == "sparse":
+            p = sparse_copy(p)
+        return Solver(presolve(p) if form == "presolved" else p)
+
+    warm = solver(d0)
+    warm.solve()
+    r = warm.update(d=d1).solve().copy()
+    ref = solver(d1).solve().copy()
+    assert r.status is Status.OPTIMAL and ref.status is Status.OPTIMAL
+    tol = 1e-8 if dtype is np.float64 else 1e-3
+    assert r.objective == pytest.approx(ref.objective, rel=tol)
+    np.testing.assert_allclose(C @ r.x, C @ ref.x, atol=tol)
+    if mc >= 8:  # a unique solution
+        np.testing.assert_allclose(r.x, ref.x, atol=tol)
+
+
+@pytest.mark.parametrize("case", ["1e1", "1e4", "1e6", "1e10", "zero column", "equal columns"])
+def test_the_compressed_target_is_that_of_the_qr(case: str) -> None:
+    rng = np.random.default_rng(7)
+    m, n = 30, 6
+    if case.startswith("1e"):
+        U = np.linalg.qr(rng.standard_normal((m, n)))[0]
+        V = np.linalg.qr(rng.standard_normal((n, n)))[0]
+        C = U * np.logspace(0, -np.log10(float(case)), n) @ V.T
+    else:
+        C = rng.standard_normal((m, n))
+        C[:, 3] = 0.0 if case == "zero column" else C[:, 1]
+    d = rng.standard_normal(m)
+    ref = np.linalg.qr(np.column_stack([C, d]), mode="r")
+    R = np.ascontiguousarray(ref[:n, :n])
+    z = _compressed_target(R, C, d, np.ones(n), 1.0)
+    np.testing.assert_allclose(z, ref[:n, n], atol=1e-8)
+
+
+def test_update_d_of_a_fork_leaves_the_original() -> None:
+    C, d = np.vstack([np.eye(3), np.eye(3)]), np.arange(6.0)
+    s = Solver(Problem(None, np.zeros(3), C=C, d=d))
+    x = s.solve().x.copy()
+    other = s.fork().update(d=2.0 * d)
+    np.testing.assert_allclose(other.solve().x, 2.0 * x, atol=1e-12)
+    np.testing.assert_allclose(s.solve().x, x, atol=1e-12)
+
+
+def test_update_d_rejects_bad_input_before_changing_anything() -> None:
+    s = Solver(Problem(None, np.zeros(2), C=np.eye(2), d=[1.0, 2.0]))
+    for bad in ([1.0], [1.0, np.nan]):
+        with pytest.raises(ValueError, match="d must"):
+            s.update(f=[5.0, 5.0], d=bad)
+    np.testing.assert_allclose(s.solve().x, [1.0, 2.0])
+    with pytest.raises(ValueError, match="least-squares"):
+        Solver(Problem(np.eye(2), np.zeros(2))).update(d=[0.0, 0.0])

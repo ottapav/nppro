@@ -85,7 +85,8 @@ r = solver.update(f=new_f, lbA=new_lbA).solve()      # new data, warm start from
 r = solver.solve(x0)                                  # explicit start (clipped into the box)
 ```
 
-`update` changes `f`, `lb`, `ub`, `lbA`, `ubA` (not `H` or `A`, which fix the workspace). A solve
+`update` changes `f`, `lb`, `ub`, `lbA`, `ubA` and, for least squares, the target `d`
+(not `H`, `C` or `A`, which fix the workspace). A solve
 starts from the previous solution and working set; an infeasible start triggers Phase I. Nothing
 is allocated after construction (checked by the test suite).
 

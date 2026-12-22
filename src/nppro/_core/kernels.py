@@ -149,6 +149,28 @@ def trsv_unit_t(M: FloatArray, n: int, b: FloatArray) -> None:
 
 
 @jit
+def trsv_triu(M: FloatArray, b: FloatArray) -> None:
+    """Solve ``R x = b`` in place, ``R`` the upper triangle of ``M`` with its diagonal."""
+    n = b.shape[0]
+    for i in range(n - 1, -1, -1):
+        s = float(b[i])
+        for j in range(i + 1, n):
+            s -= M[i, j] * b[j]
+        b[i] = s / M[i, i]
+
+
+@jit
+def trsv_triu_t(M: FloatArray, b: FloatArray) -> None:
+    """Solve ``Rᵀ x = b`` in place, ``R`` as in :func:`trsv_triu` (row axpy form)."""
+    n = b.shape[0]
+    for i in range(n):
+        bi = b[i] / M[i, i]
+        b[i] = bi
+        for j in range(i + 1, n):
+            b[j] -= M[i, j] * bi
+
+
+@jit
 def div_diag(M: FloatArray, n: int, b: FloatArray) -> None:
     """``b ← D⁻¹ b`` with ``D`` the diagonal of ``M[:n,:n]``."""
     for i in range(n):

@@ -40,7 +40,7 @@ def test_signatures() -> None:
         nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot),
         nppro.Solver: ("problem options", set()),
         nppro.Solver.solve: ("x0", set()),
-        nppro.Solver.update: ("", {"f", "lb", "ub", "lbA", "ubA"}),
+        nppro.Solver.update: ("", {"f", "lb", "ub", "lbA", "ubA", "d"}),
         nppro.presolve: ("problem options", set()),
         nppro.kkt_residuals: ("problem x lam_x lam_A", set()),
         nppro.certificate_residuals: ("problem result", set()),

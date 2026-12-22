@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- `Solver.update(d=...)`: a new target for a least-squares problem, with a warm start. For a
+  `C` with more rows than columns the compressed target comes from the triangle and `C`
+  (corrected seminormal equations, no `Q`); a near rank-deficient `C` is factored again.
+
 ## [1.0.0] - 2026-12-22
 
 The public interface is now stable and follows semantic versioning (`docs/user-guide.md`,
