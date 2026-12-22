@@ -39,7 +39,7 @@ from numpy.typing import NDArray
 
 from nppro._core import data, metric
 from nppro._core import kernels as k
-from nppro._core._jit import FALSE, TRUE, jit, plain_int
+from nppro._core._jit import FALSE, TRUE, jit, jit_inline, plain_int
 from nppro._core.data import Matrix
 from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
@@ -191,6 +191,14 @@ NO_COLS = plain_int(0)  # empty column range of dyadic_delete (int64: see profil
 
 
 # --------------------------------------------------------------------------- internal operations
+@jit_inline
+def _zero(z: FloatArray, b: int) -> bool:
+    for c in range(b):
+        if z[c] != 0.0:
+            return False
+    return True
+
+
 @jit
 def _block_y(
     A: Matrix, W: FloatArray, zb: FloatArray, perm: IntArray, rows: IntArray, K0: int,
@@ -210,6 +218,8 @@ def _block_y(
     if hm:
         for i in range(nF):
             zi = zb[i]
+            if _zero(zi, b):  # sparse rows of A: nothing to substitute from position i
+                continue
             rowi = W[i]
             for r in range(i + 1, nF):
                 rir = rowi[r]
@@ -230,6 +240,8 @@ def _block_s(
             tb[q, c] = 0.0
     for r in range(nF):
         zr = zb[r]
+        if _zero(zr, b):  # no row of the block reaches this variable: no need to read X
+            continue
         for q in range(K0):
             x = W[r, n1 + q]
             if x != 0.0:

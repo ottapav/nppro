@@ -223,6 +223,8 @@ def _eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) ->
             rowi = W[i, i:nF]
             for q in range(i0, i):  # updates from the earlier pivot rows of this block
                 a = W[q, i] * W[q, q]
+                if a == 0.0:
+                    continue
                 rowq = W[q, i:nF]
                 for j in range(rowi.shape[0]):
                     rowi[j] -= a * rowq[j]
@@ -247,6 +249,9 @@ def _eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) ->
                 a5 = W[i0 + 5, kk] * W[i0 + 5, i0 + 5]
                 a6 = W[i0 + 6, kk] * W[i0 + 6, i0 + 6]
                 a7 = W[i0 + 7, kk] * W[i0 + 7, i0 + 7]
+                if (a0 == 0.0 and a1 == 0.0 and a2 == 0.0 and a3 == 0.0
+                        and a4 == 0.0 and a5 == 0.0 and a6 == 0.0 and a7 == 0.0):  # fmt: skip
+                    continue  # a sparse H: nothing of this block reaches row kk
                 r0 = W[i0, kk:nF]
                 r1 = W[i0 + 1, kk:nF]
                 r2 = W[i0 + 2, kk:nF]
@@ -263,6 +268,8 @@ def _eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) ->
             else:
                 for q in range(i0, i1):
                     a = W[q, kk] * W[q, q]
+                    if a == 0.0:
+                        continue
                     rowq = W[q, kk:nF]
                     for j in range(rowk.shape[0]):
                         rowk[j] -= a * rowq[j]
