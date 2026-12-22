@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import nppro
-from nppro import Options, Problem, Solver, Status, solve_ls, solve_qp
+from nppro import Options, PresolvedProblem, Problem, Solver, Status, presolve, solve_ls, solve_qp
 from nppro._core import metric
 from nppro.api import _factor_metric
 
@@ -253,3 +253,38 @@ def test_a_low_rank_fit_agrees_with_the_qp_form(seed: int) -> None:
     fit = 0.5 * np.sum((C @ r.x - d) ** 2)
     assert fit == pytest.approx(0.5 * np.sum((C @ q.x - d) ** 2), abs=1e-9)
     assert r.dual_residual <= 1e-9 and r.primal_residual <= 1e-9
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("reduce", [False, True])
+def test_update_f_and_presolve(dtype: type, reduce: bool) -> None:
+    rng = np.random.default_rng(11)
+    C, d = rng.standard_normal((9, 5)), 3.0 * rng.standard_normal(9)
+    A = np.array([[1.0, 1.0, 1.0, 1.0, 1.0], [2.0, 2.0, 2.0, 2.0, 2.0]])  # parallel rows
+    f = rng.standard_normal(5)
+
+    def problem(f: np.ndarray) -> Problem:
+        return Problem(None, f, A=A, ubA=[0.5, 2.0], lb=-2.0, ub=2.0, C=C, d=d, dtype=dtype)
+
+    p = problem(f)
+    solver = Solver(presolve(p) if reduce else p)
+    atol = 1e-8 if dtype is np.float64 else 1e-3
+    for g in (f, 2.0 * f + 1.0):
+        r = solver.update(f=g).solve().copy()
+        ref = Solver(problem(g)).solve().copy()
+        np.testing.assert_allclose(r.x, ref.x, atol=atol)
+        assert r.objective == pytest.approx(problem(g).objective(r.x), rel=atol)
+        assert solver.fork().solve().objective == pytest.approx(r.objective, rel=atol)
+
+
+def test_presolved_least_squares_keeps_the_factor(tmp_path: object) -> None:
+    C, d = np.eye(3), np.arange(3.0)
+    pre = presolve(Problem(None, np.zeros(3), A=[[1.0, 1.0, 1.0]], ubA=1.0, C=C, d=d))
+    assert pre.C is not None and pre.d is not None
+    path = f"{tmp_path}/pre.npz"
+    pre.save(path)
+    back = PresolvedProblem.load(path)
+    assert back.C is not None and back.reduced.C is not None
+    np.testing.assert_array_equal(Solver(back).solve().x, Solver(pre).solve().x)
+    r = solve_ls(C, d, A=[[1.0, 1.0, 1.0]], ubA=1.0, presolve=True)
+    assert r.ok and r.objective == pytest.approx(2.0 / 3.0)  # x = d − 2/3

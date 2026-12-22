@@ -53,15 +53,15 @@ def test_result_repr() -> None:
 
 def test_tolerance_defaults_depend_on_dtype() -> None:
     opts = Options()
-    assert opts.primal_tolerance(np.float64) == 1e-9
-    assert opts.dual_tolerance(np.float32) == 1e-4
-    assert Options(tol_dual=1e-6).dual_tolerance(np.float32) == 1e-6
+    assert opts._primal_tolerance(np.float64) == 1e-9
+    assert opts._dual_tolerance(np.float32) == 1e-4
+    assert Options(tol_dual=1e-6)._dual_tolerance(np.float32) == 1e-6
 
 
 def test_iteration_limit_default_and_explicit() -> None:
-    assert Options().iteration_limit(10, 5) == 250
-    assert Options().iteration_limit(10, 5, proximal=True) == 1000
-    assert Options(max_iter=7).iteration_limit(10, 5) == 7
+    assert Options()._iteration_limit(10, 5) == 250
+    assert Options()._iteration_limit(10, 5, proximal=True) == 1000
+    assert Options(max_iter=7)._iteration_limit(10, 5) == 7
 
 
 def test_time_limit_is_validated_and_stops_the_solve() -> None:

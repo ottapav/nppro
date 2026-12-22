@@ -32,8 +32,10 @@ It is written for the setting where active-set methods excel: small and medium d
 solved many times with changing data, as in model predictive control (MPC). Each solve
 returns an exact vertex-type solution with its multipliers, or a certified reason why there is none.
 
-**Status:** alpha (0.2.0). Dense and sparse data (scipy sparse `H`, `A`, `C` are stored by
-compressed rows; the face factor is still dense, so sparse problems are not faster yet).
+**Status:** 1.0, with a [stable public interface](docs/user-guide.md#public-api). Data may be dense
+or sparse: scipy sparse `H`, `A` and `C` are stored by compressed rows. The factorization is
+dense, so this saves memory for the data, not time, and the size limit stays that of a dense
+solver.
 
 ## Contents
 
@@ -77,6 +79,15 @@ solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0]
 `½‖Cx − d‖²` with the factor kept, to about `κ(C)·ε` where the QP form `H = CᵀC` loses
 `κ(C)²` ([decision record](docs/decisions/M13-least-squares.md)). The [user guide](docs/user-guide.md) covers
 the options, statuses, warm start, memory, float32, time limits, threads and presolve.
+
+Sparse matrices go in as they are, and the result is that of the same data given dense:
+
+```python
+import scipy.sparse as sp
+
+H, A = sp.eye_array(2), sp.csr_array([[1.0, 1.0]])
+solve_qp(H, [-2.0, -2.0], A=A, ubA=1.0).x  # [0.5, 0.5]
+```
 
 ## The method
 

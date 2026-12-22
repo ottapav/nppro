@@ -1,22 +1,34 @@
 # Changelog
 
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/);
-versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor version may change the API).
+versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor version could change the API).
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-22
+
+The public interface is now stable and follows semantic versioning (`docs/user-guide.md`,
+"Public API").
+
+### Highlights
+- **Dense and sparse problems.** `H`, `A` and `C` may be scipy sparse matrices or
+  `nppro.CsrMatrix`; they are stored by rows and give the results of the same data dense. The
+  factorization is dense: sparsity saves memory for the data, not time.
+- **Least squares** with the factor kept (`solve_ls`), accurate to `κ(C)` instead of `κ(C)²`.
 
 ### Added
 - Sparse data: `H`, `A` and `C` given as scipy sparse matrices (anything with `tocsr()`) or as
   the new `nppro.CsrMatrix` are kept sparse by `Problem` (a read-only canonical `CsrMatrix`;
   scipy stays optional) and stored by the solver by compressed rows: `A` as `_core/data.Csr`
   with no dense block in the workspace, `H` as a third storage of the metric. Scaling, the KKT
-  and certificate measures and `PresolvedProblem.save`/`load` read them sparse; presolve, the
-  least-squares factor and branch-and-bound make a dense copy. The results are bitwise those of
+  and certificate measures and `PresolvedProblem.save`/`load` read them sparse; presolve and
+  the least-squares factor read a dense copy while they work, and the reduced rows of a sparse
+  `A` are sparse again. The results are bitwise those of
   dense input (296 test-set solves, `tests/test_sparse.py`). The face factor stays dense, so
   this is not yet a speed-up: on the dense test sets a solve with `A` by rows takes 0.9× to
   1.1× the dense time (median per set), at most 1.9× (`docs/decisions/E3-data-access.md`); a
   mostly dense `H` given sparse costs about 1.8×. `nppro.compile(sparse=True)` also compiles those paths.
-- Least squares with the factor kept: `solve_ls(C, d, …)` and `Problem(None, f, …, C=…, d=…)`
+- Least squares with the factor kept: `solve_ls(C, d, …)` (with `presolve=True` if wanted) and `Problem(None, f, …, C=…, d=…)`
   for `½‖Cx − d‖² + fᵀx`. The solver computes the gradient as `Cᵀ(Cx − d)`, factors the face
   by a row-by-row dyadic QR of `C`, and refines the optimum by corrected seminormal steps: the
   solution is accurate to about `κ(C)·ε` up to `κ(C) ≈ 10⁸`, where the same problem given as
@@ -26,12 +38,20 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   (R-only QR, no `Q`), a low-rank fit (`4·mc ≤ n`) is read through `C` without an `n × n`
   array, and `nppro.compile()` compiles the least-squares path. Low-rank fits solve up to
   2.5× faster than the same data as a QP.
+- `benchmarks/compare.py`: the Maros–Mészáros problems at 1e-9 with nppro and 15 other solvers
+  (Clarabel, CVXOPT, DAQP, ECOS, HiGHS, jaxopt OSQP, KVXOPT, OSQP, PIQP, ProxQP, QPALM, qpax,
+  quadprog, SCS, SIP) on one machine, each judged by the benchmark's measures. On every merge to
+  `main` the Benchmarks workflow runs it and redraws its performance profile (shown in the
+  README) and the time plot (`benchmarks/plot.py`).
 
 ### Changed
 - A sparse `H`, `A` or `C` is no longer converted to a dense array: `Problem.H`, `.A` and `.C`
   are then a `CsrMatrix` (code that indexes them as arrays can use `.toarray()`), and
   `SparseInputWarning` is raised only where a copy is still made dense (presolve, least-squares
-  factor, branch-and-bound) or for an object with `toarray()` but no `tocsr()`.
+  factor) or for an object with `toarray()` but no `tocsr()`.
+- The helper methods of `Options` and `PresolveOptions` (`primal_tolerance`, `dual_tolerance`,
+  `relative_tolerance`, `internal_primal_tolerance`, `proximal_weights`, `iteration_limit`,
+  `direction_tolerance`) are private now. The fields are unchanged.
 - Every read of `H` by the compiled core goes through the new module `_core/metric.py` (results
   bitwise unchanged); `ldl_inplace` and `definiteness` moved there from `_core/kernels.py`. A
   test keeps the core from reading `H` directly, so that another storage of the quadratic term
@@ -45,13 +65,6 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   unchanged): loops over a row's or a column's entries, single entries, Phase I's κ column and
   the whole-matrix products. A test forbids any other read, so a sparse storage of `A`
   replaces one module (MASTER_PLAN E3, `docs/decisions/E3-data-access.md`).
-
-### Added
-- `benchmarks/compare.py`: the Maros–Mészáros problems at 1e-9 with nppro and 15 other solvers
-  (Clarabel, CVXOPT, DAQP, ECOS, HiGHS, jaxopt OSQP, KVXOPT, OSQP, PIQP, ProxQP, QPALM, qpax,
-  quadprog, SCS, SIP) on one machine, each judged by the benchmark's measures. On every merge to
-  `main` the Benchmarks workflow runs it and redraws its performance profile (shown in the
-  README) and the time plot (`benchmarks/plot.py`).
 
 ### Fixed
 - A free residual above the threshold is accepted as rounding only below a componentwise

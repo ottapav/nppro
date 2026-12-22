@@ -143,10 +143,10 @@ def test_the_memory_footprint_formula_matches_the_arrays() -> None:
 def test_options_validate_tol_rel_and_cap_the_internal_primal_tolerance() -> None:
     with pytest.raises(ValueError, match="tol_rel"):
         Options(tol_rel=-1.0)
-    assert Options(tol_rel=0.0).relative_tolerance(np.float64) == 0.0
-    assert Options(tol_dual=1e-7).relative_tolerance(np.float64) == 1e-7
-    assert Options(tol_primal=1e-3).internal_primal_tolerance(np.float64) == 1e-9
-    assert Options(tol_primal=1e-12).internal_primal_tolerance(np.float64) == 1e-12
+    assert Options(tol_rel=0.0)._relative_tolerance(np.float64) == 0.0
+    assert Options(tol_dual=1e-7)._relative_tolerance(np.float64) == 1e-7
+    assert Options(tol_primal=1e-3)._internal_primal_tolerance(np.float64) == 1e-9
+    assert Options(tol_primal=1e-12)._internal_primal_tolerance(np.float64) == 1e-12
 
 
 def test_scaling_limits_are_powers_of_two() -> None:

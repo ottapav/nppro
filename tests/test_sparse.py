@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
+import nppro
 from nppro import (
     CsrMatrix,
     PresolvedProblem,
@@ -180,7 +181,43 @@ def test_presolve_fork_and_update_agree_bitwise() -> None:
     d2.solve()
     s2.solve()
     _same(d2.fork().solve(), s2.fork().solve())
-    assert isinstance(s2.fork()._w.A, data.Csr) and isinstance(s2.fork()._H, data.Csr)
+    assert isinstance(s2.fork()._H, data.Csr)
+    assert isinstance(s2.fork()._w.A, data.Csr)
+
+
+def test_presolve_keeps_a_sparse(tmp_path: object) -> None:
+    p = _problem("qp", 7)
+    q = sparse_copy(p)
+    dense, sparse = presolve(p), presolve(q)
+    assert isinstance(sparse.A_reduced, CsrMatrix) and isinstance(dense.A_reduced, np.ndarray)
+    np.testing.assert_array_equal(sparse.A_reduced.toarray(), dense.A_reduced)
+    assert isinstance(Solver(sparse)._w.A, data.Csr)
+    _same(Solver(dense).solve(), Solver(sparse).solve())
+    assert isinstance(sparse.reduced.A, CsrMatrix)
+    path = f"{tmp_path}/pre.npz"
+    sparse.save(path)
+    back = PresolvedProblem.load(path)
+    assert back.A_reduced == sparse.A_reduced
+    _same(Solver(sparse).solve(), Solver(back).solve())
+    # every row reduced away: a sparse matrix without rows
+    empty = presolve(Problem(np.eye(3), np.ones(3), A=sp.csr_array((2, 3))))
+    assert isinstance(empty.A_reduced, CsrMatrix) and empty.m_reduced == 0
+    assert Solver(empty).solve().ok
+
+
+@pytest.mark.parametrize("make", [sp.csr_array, sp.csc_matrix, sp.coo_array, CsrMatrix.from_dense])
+def test_solve_ls_takes_a_sparse_c(make: Any) -> None:
+    p = _problem("least_squares", 8)
+    assert isinstance(p.C, np.ndarray) and p.d is not None
+    dense = nppro.solve_ls(p.C, p.d, p.A, p.lb, p.ub, p.lbA, p.ubA)
+    _same(dense, nppro.solve_ls(make(p.C), p.d, p.A, p.lb, p.ub, p.lbA, p.ubA))
+
+
+def test_transpose() -> None:
+    A = _sparse(6, 8, seed=9)
+    S = CsrMatrix.from_dense(A)
+    assert S.transpose() == S.T and S.T.T == S
+    np.testing.assert_array_equal(S.T.toarray(), A.T)
 
 
 def test_sparse_input_takes_less_memory() -> None:

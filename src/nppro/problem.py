@@ -48,8 +48,8 @@ class Problem:
         A sparse ``H``, ``A`` or ``C`` (a scipy sparse matrix or a :class:`~nppro.CsrMatrix`)
         is kept sparse, as a :class:`~nppro.CsrMatrix`, and the solver stores it by
         compressed rows; arrays are kept dense. The results are the same either way. A
-        least-squares ``C`` is read dense by the solver for now, and presolve makes a dense
-        copy of ``A`` (with a :class:`SparseInputWarning` when it is large).
+        least-squares ``C`` is read dense by the solver, and :func:`~nppro.presolve` reads
+        ``A`` dense while it works (with a :class:`SparseInputWarning` when it is large).
     lb, ub : array_like of shape (n,) or scalar, optional
         Box bounds on ``x``. Default: no bounds (``-inf`` / ``+inf``).
     lbA, ubA : array_like of shape (m,) or scalar, optional
@@ -136,7 +136,7 @@ class Problem:
                 raise ValueError(f"d must have shape ({mc},), got {d_arr.shape}")
             _require_finite(d_arr, "d")
             if isinstance(C_arr, CsrMatrix) and C_arr.nnz:
-                Cd = C_arr.toarray()  # CᵀC as for a dense C (the solver's factor is dense)
+                Cd = to_dense(C_arr, "C")  # CᵀC as for a dense C (the solver's factor is dense)
                 H_arr = CsrMatrix.from_dense(Cd.T @ Cd, dtype)
             elif isinstance(C_arr, np.ndarray) and np.any(C_arr):
                 H_arr = C_arr.T @ C_arr
@@ -191,14 +191,7 @@ class Problem:
     @property
     def qp_f(self) -> FloatArray:
         """The linear term of the problem as a QP: ``f``, or ``f − Cᵀd`` for least squares."""
-        if self.C is None or self.d is None:
-            return self.f
-        if isinstance(self.C, CsrMatrix):
-            ctd = self.C.astype(np.float64).T @ self.d.astype(np.float64)
-        else:
-            ctd = self.C.T.astype(np.float64) @ self.d
-        out: FloatArray = (self.f.astype(np.float64) - ctd).astype(self.dtype)
-        return out
+        return qp_linear_term(self.f, self.C, self.d)
 
     # ------------------------------------------------------------------ helpers
     def objective(self, x: ArrayLike) -> float:
@@ -220,6 +213,15 @@ class Problem:
 
 
 # ---------------------------------------------------------------------- internals
+def qp_linear_term(f: FloatArray, C: Matrix | None, d: FloatArray | None) -> FloatArray:
+    """``f``, or ``f − Cᵀd`` for the least-squares term ``½‖Cx − d‖²``."""
+    if C is None or d is None:
+        return f
+    ctd = C.astype(np.float64).T @ d.astype(np.float64)
+    out: FloatArray = (f.astype(np.float64) - ctd).astype(f.dtype)
+    return out
+
+
 class SparseInputWarning(UserWarning):
     """A large sparse matrix was converted to a dense array (presolve, or no ``tocsr()``)."""
 
@@ -280,7 +282,7 @@ def _symmetric(H: Matrix) -> Matrix:
     """``H``, or its symmetric part if it is asymmetric at the rounding level; raise beyond."""
     if isinstance(H, CsrMatrix):
         Ht = H.transpose()
-        rows = np.concatenate([H.row_indices(), Ht.row_indices()])
+        rows = np.concatenate([H._row_indices(), Ht._row_indices()])
         cols = np.concatenate([H.indices, Ht.indices])
         diff = CsrMatrix.from_coo(
             rows, cols, np.concatenate([H.data, -Ht.data]), H.shape, H.dtype.type

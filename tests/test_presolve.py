@@ -60,6 +60,11 @@ def dummy(problem: Problem) -> PlantedSolution:
 
 
 # --------------------------------------------------------------------- structure
+def _dense(pre: nppro.PresolvedProblem) -> np.ndarray:
+    assert isinstance(pre.A_reduced, np.ndarray)  # dense input, dense reduced rows
+    return pre.A_reduced
+
+
 def test_rows_are_classified_and_normalized() -> None:
     A = [[0, 0, 0], [0, 2, 0], [1, 2, 0], [-2, -4, 0], [3, 6, 0], [0, 1, 1]]
     pre = presolve(Problem(np.eye(3), np.ones(3), A=A))
@@ -69,11 +74,11 @@ def test_rows_are_classified_and_normalized() -> None:
     assert pre.map.target[5] != pre.map.target[2]
     s = pre.stats
     assert (s.rows, s.empty, s.singleton, s.merged, s.reduced_rows) == (6, 1, 1, 2, 2)
-    np.testing.assert_allclose(np.linalg.norm(pre.A_reduced, axis=1), 1.0)
+    np.testing.assert_allclose(np.linalg.norm(_dense(pre), axis=1), 1.0)
     a = np.asarray(A, float)
     for j in (2, 3, 4, 5):
         np.testing.assert_allclose(
-            pre.map.scale[j] * pre.A_reduced[pre.map.target[j]], a[j], atol=1e-14
+            pre.map.scale[j] * _dense(pre)[pre.map.target[j]], a[j], atol=1e-14
         )
     assert pre.map.scale[3] < 0 < pre.map.scale[2]
     assert "m=6 -> 2" in repr(pre)
@@ -93,10 +98,10 @@ def test_switches_turn_reductions_off() -> None:
     assert presolve(p, PresolveOptions(parallel_rows=False)).m_reduced == 2
     raw = presolve(p, PresolveOptions(normalize_rows=False, empty_rows=False))
     assert raw.map.kind[0] == KEPT
-    np.testing.assert_array_equal(raw.A_reduced[raw.map.target[3]], [1.0, 2.0])
+    np.testing.assert_array_equal(_dense(raw)[raw.map.target[3]], [1.0, 2.0])
     assert raw.map.scale[3] == pytest.approx(2.0)
     np.testing.assert_allclose(
-        presolve(p, PresolveOptions(parallel_rows=False)).A_reduced[1],
+        _dense(presolve(p, PresolveOptions(parallel_rows=False)))[1],
         [1 / np.sqrt(5), 2 / np.sqrt(5)],
     )
 
@@ -104,10 +109,10 @@ def test_switches_turn_reductions_off() -> None:
 def test_options_validation_and_default_tolerance() -> None:
     with pytest.raises(ValueError, match="parallel_tol"):
         PresolveOptions(parallel_tol=0.0)
-    assert PresolveOptions().direction_tolerance(
+    assert PresolveOptions()._direction_tolerance(
         np.float32
-    ) > PresolveOptions().direction_tolerance(np.float64)
-    assert PresolveOptions(parallel_tol=1e-3).direction_tolerance(np.float64) == 1e-3
+    ) > PresolveOptions()._direction_tolerance(np.float64)
+    assert PresolveOptions(parallel_tol=1e-3)._direction_tolerance(np.float64) == 1e-3
 
 
 def test_nearly_parallel_rows_are_not_merged() -> None:

@@ -15,7 +15,7 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 |---|---|
 | `solve_qp(H, f, A=…, lb=…, ub=…, lbA=…, ubA=…, options=…, presolve=…)` | one-shot QP |
 | `solve_lp(f, …)` | one-shot LP |
-| `solve_ls(C, d, …)` | one-shot least squares `½‖Cx − d‖²`, accurate to `κ(C)` (not `κ(C)²`) |
+| `solve_ls(C, d, …, presolve=…)` | one-shot least squares `½‖Cx − d‖²`, accurate to `κ(C)` (not `κ(C)²`) |
 | `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` instead of `H` for `½‖Cx − d‖² + fᵀx` |
 | `Solver(problem, options)` | static workspace for repeated solves |
 | `presolve(problem)` | structure of `A` analysed once (`Solver(presolved)`) |
@@ -140,15 +140,17 @@ read-only `CsrMatrix` (column indices sorted, duplicates summed, explicit zeros 
 solver stores the matrix by compressed rows. Arrays stay dense. scipy is not a dependency:
 nppro reads the arrays of the matrix.
 
-The results are bitwise those of the same problem given dense. What is sparse so far is the
-storage of the data and how it is read; the face factor is still dense, so a sparse problem is
-not solved faster yet, and memory still grows with `n²` (MASTER_PLAN E3). Give a mostly dense
-matrix as an array: stored by rows it solves up to about twice as slowly. Three places read a
-sparse matrix dense, with a `SparseInputWarning` above 4 million elements and a `ValueError`
-above 400 million (3.2 GB as float64): `presolve` (for `A`), the least-squares factor (for `C`),
-and the discrete branch-and-bound.
+The results are bitwise those of the same problem given dense. Sparsity is used for the storage
+of the data and how it is read; the face factor is dense, so a sparse problem is not solved
+faster, and memory still grows with `n²`. Give a mostly dense matrix as an array: stored by rows
+it solves up to about twice as slowly. A large, very sparse problem (tens of thousands of
+variables) is better served by a sparse interior-point or first-order solver.
 
-`CsrMatrix` supports `M @ x`, `M.T @ y`, `abs(M)`, `astype`, `toarray` and `copy`; convert it
+`presolve` and the least-squares factor read a sparse matrix dense while they work, with a
+`SparseInputWarning` above 4 million elements and a `ValueError` above 400 million (3.2 GB as
+float64). The reduced rows of a presolved problem are sparse again if `A` was.
+
+`CsrMatrix` supports `M @ x`, `M.T`, `abs(M)`, `astype`, `toarray` and `copy`; convert it
 back with `scipy.sparse.csr_array((M.data, M.indices, M.indptr), shape=M.shape)`.
 
 ## Empty problems
@@ -158,7 +160,17 @@ back with `scipy.sparse.csr_array((M.data, M.indices, M.indptr), shape=M.shape)`
 
 ## Public API
 
-Everything exported by `nppro` is public and follows semantic versioning from 1.0.
-`nppro.testing` (random planted QP/LP/infeasible problem generators used by the test suite) is
-public too, for testing code that calls a solver. `nppro._core` and every module with a leading
-underscore are private.
+The public interface is what `nppro` exports (`nppro.__all__`) and `nppro.testing` (random
+planted QP, LP and infeasible problems, for testing code that calls a solver). It follows
+[semantic versioning](https://semver.org/): code written for 1.0 keeps working with later 1.x
+releases, which may add arguments, attributes and names.
+
+Not covered, and free to change in any release:
+
+* `nppro.core`, `nppro.discrete` and every module with a leading underscore;
+* the node operations of `Solver` (`set_bounds`, `snapshot`, `restore`, `fork`,
+  `reserve_checkpoints`, `checkpoint`, `rollback`) and `NodeState`: **provisional**, they serve
+  the branch-and-bound layer under development;
+* the constructor of `PresolvedProblem` and its `map` (build one with `presolve` or `load`);
+* the path of a solve: iteration and update counts, `Result.stats`, message texts, run times
+  and the last bits of the numbers, which change when the algorithm improves.
