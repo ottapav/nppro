@@ -35,9 +35,12 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
         Floating-point types to compile for. A path compiled for one type is not
         reused by the other.
     sparse : bool
-        Also compile the path of ``Options(sparse=True)`` (``A`` by compressed rows), which
-        is compiled separately and doubles the time.
+        Also compile the paths of sparse matrices (``H``, ``A`` given sparse: the solver
+        stores them by compressed rows, also next to a dense one), which are compiled
+        separately and double the time.
     """
+    from nppro.testing import sparse_copy  # here: nppro.testing imports the package
+
     t0 = time.perf_counter()
     for dt in dtypes:
         H = np.diag([2.0, 1.0, 1.0])
@@ -58,11 +61,11 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
             Problem(None, f, A=A, lbA=[0.5, 0.0], lb=lb, ub=ub, C=C[:1], d=d[:1], dtype=dt),
         ]
         for sp in (False, True) if sparse else (False,):
-            for p in problems:
-                Solver(p, Options(sparse=sp)).solve()
-                Solver(p, Options(scaling=False, sparse=sp)).solve()
-                Solver(presolve(p), Options(sparse=sp)).solve()
-            s = Solver(problems[0], Options(sparse=sp))
+            for p in [sparse_copy(q) for q in problems] if sp else problems:
+                Solver(p).solve()
+                Solver(p, Options(scaling=False)).solve()
+                Solver(presolve(p)).solve()
+            s = Solver(sparse_copy(problems[0]) if sp else problems[0])
             s.solve()
             s.update(lb=[0.25, 0.0, 0.0]).solve()
     return time.perf_counter() - t0

@@ -15,9 +15,11 @@ from nppro.options import Options
 from nppro.presolve import PresolvedProblem, PresolveOptions, PresolveStats, presolve
 from nppro.problem import Problem, SparseInputWarning
 from nppro.result import Result, Status
+from nppro.sparse import CsrMatrix
 
 __all__ = [
     "CertificateResiduals",
+    "CsrMatrix",
     "KKTResiduals",
     "NodeState",
     "Options",

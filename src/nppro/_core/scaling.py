@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import data, metric
+from nppro._core import data
 from nppro._core._jit import jit
 from nppro._typing import FloatArray
 
@@ -49,15 +49,16 @@ def _pow2(v: float, lo: float, hi: float) -> float:
 
 
 @jit
-def _compute(H: FloatArray, A: FloatArray, f: FloatArray, D: FloatArray, E: FloatArray) -> float:
+def _compute(H: data.Matrix, A: data.Matrix, f: FloatArray, D: FloatArray, E: FloatArray) -> float:
     """Ruiz iterations on ``[H Aᵀ; A 0]`` (``H`` empty for an LP) into ``D``, ``E``; return ``c``.
 
     The scaled matrix is never formed: its entries are ``|H_ik| D_i D_k`` and
-    ``|A_jk| E_j D_k``, recomputed in every iteration.
+    ``|A_jk| E_j D_k``, recomputed in every iteration. ``H`` and ``A`` are read by rows
+    (``data``: dense or compressed); ``H`` is symmetric, so its column maxima are row maxima.
     """
     n = D.shape[0]
     m = E.shape[0]
-    nh = metric.rows(H)
+    nh = H.shape[0]
     col = np.zeros(n)
     row = np.zeros(m)
     for i in range(n):
@@ -70,8 +71,9 @@ def _compute(H: FloatArray, A: FloatArray, f: FloatArray, D: FloatArray, E: Floa
         for j in range(m):
             row[j] = 0.0
         for i in range(nh):
-            for k in range(nh):
-                col[k] = max(col[k], abs(metric.entry(H, i, k)) * D[i] * D[k])
+            for p in range(data.row_begin(H, i), data.row_end(H, i, nh)):
+                k = data.row_col(H, i, p)
+                col[k] = max(col[k], abs(data.row_val(H, i, p)) * D[i] * D[k])
         for j in range(m):
             for p in range(data.row_begin(A, j), data.row_end(A, j, n)):
                 k = data.row_col(A, j, p)
@@ -106,8 +108,9 @@ def _compute(H: FloatArray, A: FloatArray, f: FloatArray, D: FloatArray, E: Floa
         mean = 0.0
         for k in range(nh):
             c = 0.0
-            for i in range(nh):
-                c = max(c, abs(metric.entry(H, i, k)) * D[i] * D[k])
+            for p in range(data.row_begin(H, k), data.row_end(H, k, nh)):  # column k = row k
+                i = data.row_col(H, k, p)
+                c = max(c, abs(data.row_val(H, k, p)) * D[i] * D[k])
             mean += c
         size = max(size, mean / nh)
     if size == 0.0:
@@ -116,20 +119,22 @@ def _compute(H: FloatArray, A: FloatArray, f: FloatArray, D: FloatArray, E: Floa
 
 
 def compute(
-    H: FloatArray | None, A: FloatArray, f: FloatArray
+    H: data.Matrix | None, A: data.Matrix, f: FloatArray
 ) -> tuple[FloatArray, FloatArray, float]:
     """Return ``(D, E, c)`` for the data ``H`` (``None`` for an LP), ``A`` and ``f``.
 
     Ruiz iterations on ``[H Aᵀ; A 0]``: each one divides every row and column by
     the square root of its infinity norm. Empty rows and columns keep the factor 1.
+    ``H`` and ``A`` are arrays or ``data.Csr`` (the solver's storage).
     """
     D = np.ones(f.shape[0])
     E = np.ones(A.shape[0])
     # one array type for every call (the data of a Problem are read-only views), so that
-    # numba compiles _compute once per dtype
-    h = np.zeros((0, 0), dtype=A.dtype) if H is None else H
-    h, A, f = (_readonly(a) for a in (h, A, f))
-    c = _compute(h, A, f, D, E)
+    # numba compiles _compute once per dtype and storage
+    dt = f.dtype
+    h = np.zeros((0, 0), dtype=dt) if H is None else H
+    h, A = (_readonly(a) if isinstance(a, np.ndarray) else a for a in (h, A))
+    c = _compute(h, A, _readonly(f), D, E)
     return D, E, float(c)
 
 

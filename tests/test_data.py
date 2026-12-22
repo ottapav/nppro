@@ -92,7 +92,9 @@ def test_the_core_reads_the_metric_only_through_its_layer() -> None:
     found = {
         p.name: reads
         for p in sorted(CORE.glob("*.py"))
-        if p.name != "metric.py" and (reads := _metric_reads(p))
+        # scaling.py equilibrates the plain matrices H and A (never a metric.Factor) and
+        # reads both by rows through ``data``
+        if p.name not in {"metric.py", "scaling.py"} and (reads := _metric_reads(p))
     }
     assert not found, found
 

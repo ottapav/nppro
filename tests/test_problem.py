@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 
-from nppro import Problem
+from nppro import CsrMatrix, Problem
 
 
 def test_shapes_and_defaults() -> None:
@@ -37,11 +37,11 @@ def test_single_row_a_is_promoted() -> None:
     assert p.A.shape == (1, 2)
 
 
-def test_sparse_a_is_densified() -> None:
+def test_sparse_a_stays_sparse() -> None:
     A = sparse.csr_array(np.array([[1.0, 0.0], [0.0, 2.0]]))
     p = Problem(None, [0.0, 0.0], A=A)
-    assert isinstance(p.A, np.ndarray)
-    assert p.A[1, 1] == 2.0
+    assert isinstance(p.A, CsrMatrix)
+    np.testing.assert_array_equal(p.A.toarray(), A.toarray())
 
 
 def test_arrays_are_read_only_copies() -> None:
@@ -92,6 +92,7 @@ def test_rounding_level_asymmetry_uses_the_symmetric_part() -> None:
     p = Problem(H, [0.0, 0.0])
     assert p.H is not None
     np.testing.assert_array_equal(p.H, p.H.T)
+    assert isinstance(p.H, np.ndarray)
     assert p.H[0, 1] == pytest.approx(1.0 + 5e-9)
     assert Problem(np.eye(2), [0.0, 0.0]).H is not None  # a symmetric H is stored as given
 

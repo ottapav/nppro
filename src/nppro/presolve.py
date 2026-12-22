@@ -28,8 +28,9 @@ import numpy as np
 from nppro._core import presolve_map
 from nppro._core.presolve_map import EMPTY, KEPT, SINGLE, MapState, PresolveMap
 from nppro._typing import DType, FloatArray
-from nppro.problem import Problem
+from nppro.problem import Matrix, Problem, to_dense
 from nppro.result import Status
+from nppro.sparse import CsrMatrix
 
 if TYPE_CHECKING:
     from os import PathLike
@@ -137,7 +138,7 @@ class PresolvedProblem:
         "A_reduced", "H", "_reduced", "dtype", "f", "lb", "lbA", "map", "stats", "ub", "ubA",
     )  # fmt: skip
 
-    H: FloatArray | None
+    H: Matrix | None
     f: FloatArray
     lb: FloatArray
     ub: FloatArray
@@ -150,7 +151,7 @@ class PresolvedProblem:
 
     def __init__(
         self,
-        H: FloatArray | None,
+        H: Matrix | None,
         f: FloatArray,
         lb: FloatArray,
         ub: FloatArray,
@@ -166,7 +167,7 @@ class PresolvedProblem:
         self.map, self.stats = pmap, stats
         self._reduced: Problem | None = None
         for a in (H, f, lb, ub, lbA, ubA, A_reduced, *pmap):
-            if a is not None:
+            if isinstance(a, np.ndarray):  # a CsrMatrix is read-only already
                 a.flags.writeable = False
 
     # ------------------------------------------------------------------ properties
@@ -193,7 +194,9 @@ class PresolvedProblem:
     @property
     def nbytes(self) -> int:
         """Bytes held by the arrays of this object."""
-        arrays = (self.H, self.f, self.lb, self.ub, self.lbA, self.ubA, self.A_reduced, *self.map)
+        H = self.H
+        parts = (H.indptr, H.indices, H.data) if isinstance(H, CsrMatrix) else (H,)
+        arrays = (*parts, self.f, self.lb, self.ub, self.lbA, self.ubA, self.A_reduced, *self.map)
         return sum(int(a.nbytes) for a in arrays if a is not None)
 
     @property
@@ -243,7 +246,10 @@ class PresolvedProblem:
                 [self.stats.rows, self.stats.empty, self.stats.singleton, self.stats.merged]
             ),
         }  # fmt: skip
-        if self.H is not None:
+        if isinstance(self.H, CsrMatrix):  # by its rows
+            H = self.H
+            arrays.update(H_indptr=H.indptr, H_indices=H.indices, H_data=H.data)
+        elif self.H is not None:
             arrays["H"] = self.H
         with Path(path).open("wb") as fh:
             np.savez_compressed(fh, **arrays)
@@ -263,8 +269,12 @@ class PresolvedProblem:
             arrays = {k: np.array(data[k]) for k in data.files}
         rows, empty, singleton, merged = (int(v) for v in arrays["stats"])
         reduced_rows = int(arrays["A_reduced"].shape[0])
+        H: Matrix | None = arrays.get("H")
+        if "H_data" in arrays:
+            n = arrays["f"].size
+            H = CsrMatrix(arrays["H_indptr"], arrays["H_indices"], arrays["H_data"], (n, n))
         return cls(
-            arrays.get("H"), arrays["f"], arrays["lb"], arrays["ub"], arrays["lbA"], arrays["ubA"],
+            H, arrays["f"], arrays["lb"], arrays["ub"], arrays["lbA"], arrays["ubA"],
             arrays["A_reduced"],
             PresolveMap(arrays["kind"], arrays["target"], arrays["scale"]),
             PresolveStats(rows, empty, singleton, merged, reduced_rows),
@@ -316,7 +326,7 @@ def presolve(problem: Problem, options: PresolveOptions | None = None) -> Presol
     """
     opts = options or PresolveOptions()
     m, dt = problem.m, problem.dtype
-    A = np.asarray(problem.A, dtype=np.float64)
+    A = to_dense(problem.A, "A").astype(np.float64)  # rows are compared as a whole
 
     kind = np.full(m, KEPT, dtype=np.int8)
     target = np.zeros(m, dtype=np.int32)

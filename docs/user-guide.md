@@ -68,9 +68,7 @@ describe the path; no decision of the solver reads them.
 
 `tol_primal`, `tol_dual`, `tol_rel` (default `1e-9` for float64, `1e-4` for float32;
 `tol_rel` defaults to `tol_dual`), `max_iter`, `time_limit`, `scaling` (Ruiz scaling by powers of
-two, exact; default on), `sparse` (keep `A` by compressed rows inside the solver: bitwise the
-dense results; the face factor stays dense, so this is a step towards sparse problems, not yet a
-speed-up), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
+two, exact; default on), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
 `gamma_x`, `gamma_y` (proportioning parameters of the paper), `verbose`. All are validated in
 `Options`.
 
@@ -136,10 +134,22 @@ reported in the original variables and rows.
 
 ## Sparse data
 
-The solver stores `H` and `A` densely. `scipy.sparse` (anything with `toarray()`) is accepted and
-**converted**: silently up to 4 million elements, with a `SparseInputWarning` above that, and
-`ValueError` above 400 million elements (3.2 GB as float64). Sparse storage is planned
-(ROADMAP M11).
+A matrix is stored as it is given. `H`, `A` and the least-squares `C` given as scipy sparse
+matrices (anything with `tocsr()`), or as `nppro.CsrMatrix`, are kept sparse: `Problem` holds a
+read-only `CsrMatrix` (column indices sorted, duplicates summed, explicit zeros dropped), and the
+solver stores the matrix by compressed rows. Arrays stay dense. scipy is not a dependency:
+nppro reads the arrays of the matrix.
+
+The results are bitwise those of the same problem given dense. What is sparse so far is the
+storage of the data and how it is read; the face factor is still dense, so a sparse problem is
+not solved faster yet, and memory still grows with `n²` (MASTER_PLAN E3). Give a mostly dense
+matrix as an array: stored by rows it solves up to about twice as slowly. Three places read a
+sparse matrix dense, with a `SparseInputWarning` above 4 million elements and a `ValueError`
+above 400 million (3.2 GB as float64): `presolve` (for `A`), the least-squares factor (for `C`),
+and the discrete branch-and-bound.
+
+`CsrMatrix` supports `M @ x`, `M.T @ y`, `abs(M)`, `astype`, `toarray` and `copy`; convert it
+back with `scipy.sparse.csr_array((M.data, M.indices, M.indptr), shape=M.shape)`.
 
 ## Empty problems
 

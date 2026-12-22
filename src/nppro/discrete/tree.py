@@ -29,6 +29,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from nppro import NodeState, Options, Problem, Result, Solver, Status
+from nppro.problem import to_dense
 
 __all__ = ["NodeLog", "TreeResult", "TreeRules", "branch_and_bound"]
 
@@ -149,8 +150,8 @@ def _permuted(problem: Problem, integer: NDArray[np.intp]) -> tuple[Problem, NDA
     mask = np.zeros(n, dtype=bool)
     mask[integer] = True
     perm = np.concatenate([np.flatnonzero(~mask), np.flatnonzero(mask)]).astype(np.intp)
-    H = None if problem.H is None else problem.H[np.ix_(perm, perm)]
-    A = None if problem.m == 0 else problem.A[:, perm]
+    H = None if problem.H is None else to_dense(problem.H, "H")[np.ix_(perm, perm)]
+    A = None if problem.m == 0 else to_dense(problem.A, "A")[:, perm]
     permuted = Problem(
         H, problem.f[perm], A, problem.lb[perm], problem.ub[perm], problem.lbA, problem.ubA,
         dtype=problem.dtype,
@@ -166,7 +167,7 @@ def _regularized(problem: Problem, integer: NDArray[np.intp], eps: float) -> Pro
     lowers the objective (``x² ≤ x`` on ``[0, 1]``), so the bounds stay valid.
     """
     binary = integer[(problem.lb[integer] == 0.0) & (problem.ub[integer] == 1.0)]
-    H = np.zeros((problem.n, problem.n)) if problem.H is None else np.array(problem.H)
+    H = np.zeros((problem.n, problem.n)) if problem.H is None else to_dense(problem.H, "H").copy()
     f = np.array(problem.f)
     H[binary, binary] += eps
     f[binary] -= 0.5 * eps
@@ -207,7 +208,8 @@ def _prepare(
         problem, perm = _permuted(problem, ints)
         ints = np.arange(problem.n - ints.size, problem.n, dtype=np.intp)  # last, in order
     curvature = _child_bounds(
-        None if problem.H is None else np.asarray(problem.H, dtype=np.float64), rules.child_bound
+        None if problem.H is None else to_dense(problem.H, "H").astype(np.float64),
+        rules.child_bound,
     )
     return problem, ints, perm, curvature
 

@@ -17,6 +17,10 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from nppro._typing import DType, FloatArray
+from nppro.sparse import CsrMatrix, SupportsToCsr, as_csr, is_sparse
+
+Matrix = FloatArray | CsrMatrix  # a matrix of a problem: dense, or sparse by rows
+MatrixLike = ArrayLike | CsrMatrix | SupportsToCsr  # what a matrix may be given as
 
 __all__ = ["Problem", "SparseInputWarning"]
 
@@ -28,9 +32,9 @@ class Problem:
 
     Parameters
     ----------
-    H : array_like of shape (n, n) or None
+    H : array_like or sparse matrix of shape (n, n), or None
         Symmetric Hessian. ``None`` (or an all-zero matrix) defines an LP.
-    C, d : array_like of shapes (mc, n) and (mc,), optional (keywords)
+    C, d : array_like (``C`` also sparse) of shapes (mc, n) and (mc,), optional (keywords)
         Least squares: the objective is ``½‖Cx − d‖² + fᵀx`` (``d`` defaults to zero). Give
         ``H`` or ``C``, not both. The solver keeps the factor: it computes the gradient as
         ``Cᵀ(Cx − d) + f`` and factors ``C`` by QR, so its accuracy depends on ``κ(C)``
@@ -38,9 +42,14 @@ class Problem:
         term ``f − Cᵀd`` of the same problem as a QP (presolve, certificates).
     f : array_like of shape (n,)
         Linear cost term.
-    A : array_like of shape (m, n), optional
-        Constraint matrix. Objects with a ``toarray()`` method (e.g. scipy
-        sparse matrices) are converted to dense arrays.
+    A : array_like or sparse matrix of shape (m, n), optional
+        Constraint matrix.
+
+        A sparse ``H``, ``A`` or ``C`` (a scipy sparse matrix or a :class:`~nppro.CsrMatrix`)
+        is kept sparse, as a :class:`~nppro.CsrMatrix`, and the solver stores it by
+        compressed rows; arrays are kept dense. The results are the same either way. A
+        least-squares ``C`` is read dense by the solver for now, and presolve makes a dense
+        copy of ``A`` (with a :class:`SparseInputWarning` when it is large).
     lb, ub : array_like of shape (n,) or scalar, optional
         Box bounds on ``x``. Default: no bounds (``-inf`` / ``+inf``).
     lbA, ubA : array_like of shape (m,) or scalar, optional
@@ -76,11 +85,11 @@ class Problem:
 
     __slots__ = ("A", "C", "H", "d", "dtype", "f", "lb", "lbA", "ub", "ubA")
 
-    H: FloatArray | None
-    C: FloatArray | None
+    H: Matrix | None
+    C: Matrix | None
     d: FloatArray | None
     f: FloatArray
-    A: FloatArray
+    A: Matrix
     lb: FloatArray
     ub: FloatArray
     lbA: FloatArray
@@ -89,15 +98,15 @@ class Problem:
 
     def __init__(
         self,
-        H: ArrayLike | None,
+        H: MatrixLike | None,
         f: ArrayLike,
-        A: ArrayLike | None = None,
+        A: MatrixLike | None = None,
         lb: ArrayLike | None = None,
         ub: ArrayLike | None = None,
         lbA: ArrayLike | None = None,
         ubA: ArrayLike | None = None,
         *,
-        C: ArrayLike | None = None,
+        C: MatrixLike | None = None,
         d: ArrayLike | None = None,
         dtype: DType = np.float64,
     ) -> None:
@@ -110,50 +119,46 @@ class Problem:
         _require_finite(f_arr, "f")
         n = f_arr.size
 
-        H_arr: FloatArray | None = None
-        C_arr: FloatArray | None = None
+        H_arr: Matrix | None = None
+        C_arr: Matrix | None = None
         d_arr: FloatArray | None = None
         if H is not None and C is not None:
             raise ValueError("give H or C (H = CᵀC), not both")
         if d is not None and C is None:
             raise ValueError("d is the target of the least-squares term ½‖Cx − d‖²: give C")
         if C is not None:
-            C_arr = _as_array(C, "C", dtype)
+            C_arr = _as_matrix(C, "C", dtype)
             if C_arr.ndim != 2 or C_arr.shape[1] != n:
                 raise ValueError(f"C must have shape (mc, {n}), got {C_arr.shape}")
-            _require_finite(C_arr, "C")
             mc = C_arr.shape[0]
             d_arr = np.zeros(mc, dtype=dtype) if d is None else _as_array(d, "d", dtype)
             if d_arr.shape != (mc,):
                 raise ValueError(f"d must have shape ({mc},), got {d_arr.shape}")
             _require_finite(d_arr, "d")
-            if np.any(C_arr):
+            if isinstance(C_arr, CsrMatrix) and C_arr.nnz:
+                Cd = C_arr.toarray()  # CᵀC as for a dense C (the solver's factor is dense)
+                H_arr = CsrMatrix.from_dense(Cd.T @ Cd, dtype)
+            elif isinstance(C_arr, np.ndarray) and np.any(C_arr):
                 H_arr = C_arr.T @ C_arr
             else:
                 C_arr = d_arr = None  # an all-zero factor is an LP (the constant ½‖d‖² aside)
         elif H is not None:
-            H_arr = _as_array(H, "H", dtype)
+            H_arr = _as_matrix(H, "H", dtype)
             if H_arr.shape != (n, n):
                 raise ValueError(f"H must have shape ({n}, {n}), got {H_arr.shape}")
-            _require_finite(H_arr, "H")
-            scale = max(1.0, float(np.max(np.abs(H_arr), initial=0.0)))
-            asym = float(np.max(np.abs(H_arr - H_arr.T), initial=0.0))
-            if asym > _SYMMETRY_RTOL * scale:
-                raise ValueError("H must be symmetric")
-            if asym > 0.0:
-                H_arr = (H_arr + H_arr.T) / 2  # rounding-level asymmetry: use the symmetric part
-            if not np.any(H_arr):
+            H_arr = _symmetric(H_arr)
+            if not _any(H_arr):
                 H_arr = None  # an all-zero Hessian is an LP
 
+        A_arr: Matrix
         if A is None:
             A_arr = np.zeros((0, n), dtype=dtype)
         else:
-            A_arr = _as_array(A, "A", dtype)
-            if A_arr.ndim == 1 and A_arr.size == n:
+            A_arr = _as_matrix(A, "A", dtype)
+            if isinstance(A_arr, np.ndarray) and A_arr.ndim == 1 and A_arr.size == n:
                 A_arr = A_arr.reshape(1, n)
             if A_arr.ndim != 2 or A_arr.shape[1] != n:
                 raise ValueError(f"A must have shape (m, {n}), got {A_arr.shape}")
-            _require_finite(A_arr, "A")
         m = A_arr.shape[0]
 
         self.dtype = dtype
@@ -188,9 +193,11 @@ class Problem:
         """The linear term of the problem as a QP: ``f``, or ``f − Cᵀd`` for least squares."""
         if self.C is None or self.d is None:
             return self.f
-        out: FloatArray = (self.f.astype(np.float64) - self.C.T.astype(np.float64) @ self.d).astype(
-            self.dtype
-        )
+        if isinstance(self.C, CsrMatrix):
+            ctd = self.C.astype(np.float64).T @ self.d.astype(np.float64)
+        else:
+            ctd = self.C.T.astype(np.float64) @ self.d
+        out: FloatArray = (self.f.astype(np.float64) - ctd).astype(self.dtype)
         return out
 
     # ------------------------------------------------------------------ helpers
@@ -199,10 +206,10 @@ class Problem:
         x_arr: FloatArray = np.asarray(x, dtype=self.dtype)
         val = float(np.dot(self.f, x_arr))
         if self.C is not None and self.d is not None:
-            res = np.dot(self.C, x_arr) - self.d
+            res = self.C @ x_arr - self.d
             val += 0.5 * float(np.dot(res, res))
         elif self.H is not None:
-            val += 0.5 * float(np.dot(x_arr, np.dot(self.H, x_arr)))
+            val += 0.5 * float(np.dot(x_arr, self.H @ x_arr))
         return val
 
     def __repr__(self) -> str:
@@ -214,7 +221,7 @@ class Problem:
 
 # ---------------------------------------------------------------------- internals
 class SparseInputWarning(UserWarning):
-    """A sparse matrix was converted to a dense array (the solver has no sparse storage yet)."""
+    """A large sparse matrix was converted to a dense array (presolve, or no ``tocsr()``)."""
 
 
 # Dense copies above this many elements warn (32 MB of float64); above the maximum they are
@@ -223,7 +230,17 @@ SPARSE_WARN_ELEMENTS = 4_000_000
 SPARSE_MAX_ELEMENTS = 400_000_000
 
 
-def _densify(value: Any, name: str, dtype: DType) -> Any:
+def to_dense(M: Matrix, name: str) -> FloatArray:
+    """Return ``M`` as an array: a :class:`CsrMatrix` densified (warning when large)."""
+    if isinstance(M, CsrMatrix):
+        out: FloatArray = _densify(
+            M, name, M.dtype.type, " (presolve and least squares read it dense)"
+        )
+        return out
+    return M
+
+
+def _densify(value: Any, name: str, dtype: DType, why: str = "") -> Any:
     """Convert a scipy.sparse-like matrix to a dense array, warning or refusing if it is large."""
     shape = tuple(value.shape)
     elements = int(np.prod(shape, dtype=np.float64))
@@ -231,17 +248,63 @@ def _densify(value: Any, name: str, dtype: DType) -> Any:
     if elements > SPARSE_MAX_ELEMENTS:
         raise ValueError(
             f"{name} is a sparse {shape[0]}x{shape[1]} matrix; as a dense array it needs "
-            f"{gigabytes:.1f} GB. The solver stores matrices densely (sparse storage is "
-            "planned, ROADMAP M11), so a problem of this size is not supported yet"
+            f"{gigabytes:.1f} GB, which is not supported yet{why}"
         )
     if elements > SPARSE_WARN_ELEMENTS:
         warnings.warn(
             f"{name} is a sparse {shape[0]}x{shape[1]} matrix and is converted to a dense array "
-            f"({gigabytes:.2f} GB): the solver has no sparse storage yet (ROADMAP M11)",
+            f"({gigabytes:.2f} GB){why}",
             SparseInputWarning,
             stacklevel=4,
         )
     return value.toarray()
+
+
+def _as_matrix(value: Any, name: str, dtype: DType) -> Matrix:
+    """Return a sparse matrix as a canonical :class:`CsrMatrix`, anything else as an array."""
+    if is_sparse(value):
+        try:
+            M = as_csr(value, dtype)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name} could not be converted to a float matrix: {exc}") from exc
+        if np.isnan(M.data).any():
+            raise ValueError(f"{name} contains NaN")
+        _require_finite(M.data, name)
+        return M
+    arr = _as_array(value, name, dtype)
+    _require_finite(arr, name)
+    return arr
+
+
+def _symmetric(H: Matrix) -> Matrix:
+    """``H``, or its symmetric part if it is asymmetric at the rounding level; raise beyond."""
+    if isinstance(H, CsrMatrix):
+        Ht = H.transpose()
+        rows = np.concatenate([H.row_indices(), Ht.row_indices()])
+        cols = np.concatenate([H.indices, Ht.indices])
+        diff = CsrMatrix.from_coo(
+            rows, cols, np.concatenate([H.data, -Ht.data]), H.shape, H.dtype.type
+        )
+        scale = max(1.0, float(np.max(np.abs(H.data), initial=0.0)))
+        asym = float(np.max(np.abs(diff.data), initial=0.0))
+    else:
+        scale = max(1.0, float(np.max(np.abs(H), initial=0.0)))
+        asym = float(np.max(np.abs(H - H.T), initial=0.0))
+    if asym > _SYMMETRY_RTOL * scale:
+        raise ValueError("H must be symmetric")
+    if asym == 0.0:
+        return H
+    if isinstance(H, CsrMatrix):  # a_ij + a_ji, then halved: the arithmetic of the dense case
+        both = CsrMatrix.from_coo(
+            rows, cols, np.concatenate([H.data, Ht.data]), H.shape, H.dtype.type
+        )
+        return CsrMatrix(both.indptr, both.indices, both.data / 2, H.shape)
+    half: FloatArray = (H + H.T) / 2  # rounding-level asymmetry: use the symmetric part
+    return half
+
+
+def _any(M: Matrix) -> bool:
+    return bool(M.nnz) if isinstance(M, CsrMatrix) else bool(np.any(M))
 
 
 def _as_array(value: Any, name: str, dtype: DType) -> FloatArray:
@@ -279,7 +342,7 @@ def _bound(
     return arr
 
 
-def _freeze[T: np.ndarray | None](arr: T) -> T:
-    if arr is not None:
+def _freeze[T: np.ndarray | CsrMatrix | None](arr: T) -> T:
+    if isinstance(arr, np.ndarray):
         arr.flags.writeable = False
-    return arr
+    return arr  # a CsrMatrix is read-only already

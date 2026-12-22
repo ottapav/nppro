@@ -105,7 +105,7 @@ def kkt_residuals(
     C = getattr(problem, "C", None)  # least squares: H x + f as Cᵀ(Cx − d) + f
     res = None
     if C is not None:
-        C64 = np.asarray(C, dtype=np.float64)
+        C64 = C.astype(np.float64)
         res = C64 @ x_ - np.asarray(problem.d, dtype=np.float64)
         grad += C64.T @ res
     elif problem.H is not None:

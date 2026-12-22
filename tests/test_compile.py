@@ -5,10 +5,9 @@ numba compiles a separate copy of a function for every distinct tuple of argumen
 A Python ``int`` or ``bool`` constant passed as an argument is typed as a literal (each
 value its own type), a read-only array differs from a writeable one, and an omitted
 default argument differs from a passed one: each slip silently doubles the compile time
-of the function and of everything it calls. A function that takes the metric has one copy
-for a dense ``H`` and one for a least-squares ``metric.Factor``, and one that takes ``A`` one
-for a dense ``A`` and one for a ``data.Csr``: two storages each, by design.
-The run needs an empty cache (a function
+of the function and of everything it calls. A function has one copy per storage of the
+matrices it takes, by design: ``H`` dense, a least-squares ``metric.Factor`` or a
+``data.Csr``, and ``A`` dense or a ``data.Csr``. The run needs an empty cache (a function
 loaded from the cache does not list the signatures of its callees), so it happens in a
 subprocess with its own ``NUMBA_CACHE_DIR``; it takes about two minutes.
 """
@@ -38,7 +37,7 @@ SCRIPT = textwrap.dedent(
     import numba, numpy as np
     import nppro, nppro._core as core
     from nppro import Options, Problem, Solver, presolve
-    from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp
+    from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp, sparse_copy
 
     def census():
         out = {}
@@ -74,16 +73,22 @@ SCRIPT = textwrap.dedent(
                 s = Solver(p, Options(scaling=False))
                 s.solve()
                 s.update(ub=0.5).solve()
-                Solver(p, Options(sparse=True)).solve()
-            for p, _ in (  # A by compressed rows
+                Solver(sparse_copy(p)).solve()
+            for p, _ in (  # H and A sparse: stored by compressed rows
                 random_qp(12, 8, seed=seed, dtype=dt, equality_fraction=0.3),
+                random_psd_qp(12, 8, rank=4, seed=seed, dtype=dt),
                 random_lp(12, 8, seed=seed, dtype=dt),
             ):
-                Solver(p, Options(sparse=True)).solve()
-                s = Solver(presolve(p), Options(sparse=True, scaling=False))
+                q = sparse_copy(p)
+                Solver(q).solve()
+                s = Solver(presolve(q), Options(scaling=False))  # dense A, sparse H
                 s.solve()
                 s.update(f=p.f * 0.5).solve()
-            Solver(random_infeasible(10, 6, seed=seed, dtype=dt)[0], Options(sparse=True)).solve()
+            Solver(sparse_copy(random_infeasible(10, 6, seed=seed, dtype=dt)[0])).solve()
+            p = random_qp(12, 8, seed=seed, dtype=dt)[0]  # one matrix sparse, the other dense
+            q = sparse_copy(p)
+            for H, A in ((q.H, p.A), (p.H, q.A)):
+                Solver(Problem(H, p.f, A, p.lb, p.ub, p.lbA, p.ubA, dtype=dt)).solve()
     after_solves = census()
     json.dump({"compile": after_compile, "solves": after_solves}, sys.stdout)
     """
@@ -103,12 +108,15 @@ def census(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, list
     return census
 
 
-def _kind(signature: list[str]) -> tuple[bool, bool, bool]:
-    """(float32, least-squares metric, compressed-row A) of one specialization."""
+def _kind(signature: list[str]) -> tuple[bool, tuple[tuple[bool, bool], ...]]:
+    """(float32, the storages each argument holds) of one specialization.
+
+    An argument holds a least-squares ``metric.Factor`` or a ``data.Csr`` (``H``, or ``A`` in
+    the workspace), or neither: dense. ``H`` and ``A`` are stored independently.
+    """
     return (
         any("float32" in a for a in signature),
-        any("Factor" in a for a in signature),
-        any("Csr" in a for a in signature),
+        tuple(("Factor" in a, "Csr" in a) for a in signature),
     )
 
 

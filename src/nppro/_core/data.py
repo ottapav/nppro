@@ -72,27 +72,49 @@ Matrix = FloatArray | Csr
 Index = int | np.integer
 
 
-def csr(A: FloatArray) -> Csr:
-    """Return ``A`` (``m × n'``, dense) as a :class:`Csr`: its nonzeros plus every ``κ`` slot."""
-    m, n1 = A.shape
-    keep = A != 0.0
-    keep[:, n1 - 1] = True
-    rows, cols = np.nonzero(keep)  # row-major: rows ascending, columns ascending in each
-    indptr = np.zeros(m + 1, dtype=np.int64)
-    np.cumsum(np.bincount(rows, minlength=m), out=indptr[1:])
-    order = np.argsort(cols, kind="stable")  # by column, rows ascending in each
+def from_rows(
+    indptr: Int64Array, indices: Int64Array, values: FloatArray, ncols: int, kappa: bool
+) -> Csr:
+    """Return the :class:`Csr` of the rows ``indptr, indices, values`` (columns ascending).
+
+    ``kappa``: add a zero slot for ``κ`` at the end of every row (column ``ncols``), for the
+    ``A`` of the workspace; ``H`` has none. The arrays are copied.
+    """
+    m = indptr.size - 1
+    counts = np.diff(indptr) + (1 if kappa else 0)
+    ptr = np.zeros(m + 1, dtype=np.int64)
+    np.cumsum(counts, out=ptr[1:])
+    n1 = ncols + (1 if kappa else 0)
+    idx = np.full(ptr[-1], ncols, dtype=np.int64)  # the κ slots keep column ncols
+    val = np.zeros(ptr[-1], dtype=values.dtype)
+    rows = np.repeat(np.arange(m, dtype=np.int64), np.diff(indptr))
+    at = ptr[rows] + (np.arange(indices.size) - indptr[rows])  # each entry's new position
+    idx[at] = indices
+    val[at] = values
+    order = np.argsort(idx, kind="stable")  # by column, rows ascending in each
     cptr = np.zeros(n1 + 1, dtype=np.int64)
-    np.cumsum(np.bincount(cols, minlength=n1), out=cptr[1:])
+    np.cumsum(np.bincount(idx, minlength=n1), out=cptr[1:])
     return Csr(
-        indptr=indptr,
-        indices=cols.astype(np.int64),
-        values=A[rows, cols].copy(),
+        indptr=ptr,
+        indices=idx,
+        values=val,
         cptr=cptr,
-        crow=rows[order].astype(np.int64),
+        crow=np.repeat(np.arange(m, dtype=np.int64), counts)[order],
         cpos=order.astype(np.int64),
-        row=np.zeros(n1, dtype=A.dtype),
+        row=np.zeros(n1, dtype=values.dtype),
         shape=(int(m), int(n1)),
     )
+
+
+def csr(A: FloatArray) -> Csr:
+    """Return the dense ``A`` (``m × n'``, the last column ``κ``) as a :class:`Csr`."""
+    m, n1 = A.shape
+    rows, cols = np.nonzero(A[:, : n1 - 1])
+    indptr = np.zeros(m + 1, dtype=np.int64)
+    np.cumsum(np.bincount(rows, minlength=m), out=indptr[1:])
+    out = from_rows(indptr, cols.astype(np.int64), A[rows, cols], n1 - 1, True)
+    out.values[out.indptr[1:] - 1] = A[:, n1 - 1]
+    return out
 
 
 # ---------------------------------------------------------------- the accessors, dense
@@ -183,7 +205,7 @@ def _mul_t_add_dense(A: FloatArray, y: FloatArray, ncols: int, out: FloatArray) 
 
 
 @jit
-def _csr_row_end(A: Csr, j: Index, ncols: Index) -> int:
+def csr_row_end(A: Csr, j: Index, ncols: Index) -> int:
     """End of row ``j`` among the columns below ``ncols`` (ascending: drop the tail)."""
     begin = A.indptr[j]
     end = A.indptr[j + 1]
@@ -193,7 +215,7 @@ def _csr_row_end(A: Csr, j: Index, ncols: Index) -> int:
 
 
 @jit
-def _csr_entry(A: Csr, j: Index, i: Index) -> float:
+def csr_entry(A: Csr, j: Index, i: Index) -> float:
     """``A[j, i]``: binary search for column ``i`` in row ``j``."""
     lo = A.indptr[j]
     hi = A.indptr[j + 1]
@@ -210,36 +232,36 @@ def _csr_entry(A: Csr, j: Index, i: Index) -> float:
 
 
 @jit
-def _csr_load(A: Csr, j: Index) -> None:
+def csr_load(A: Csr, j: Index) -> None:
     """Write row ``j`` into the scratch ``A.row``."""
     for p in range(A.indptr[j], A.indptr[j + 1]):
         A.row[A.indices[p]] = A.values[p]
 
 
 @jit
-def _csr_unload(A: Csr, j: Index) -> None:
+def csr_unload(A: Csr, j: Index) -> None:
     """Zero the entries of row ``j`` in ``A.row`` again."""
     for p in range(A.indptr[j], A.indptr[j + 1]):
         A.row[A.indices[p]] = 0.0
 
 
 @jit
-def _csr_mul(A: Csr, x: FloatArray, ncols: Index, out: FloatArray) -> None:
+def csr_mul(A: Csr, x: FloatArray, ncols: Index, out: FloatArray) -> None:
     """``out[j] = Σ_{i<ncols} A[j, i] x[i]`` for every row, columns ascending."""
     for j in range(A.shape[0]):
         s = 0.0
-        for p in range(A.indptr[j], _csr_row_end(A, j, ncols)):
+        for p in range(A.indptr[j], csr_row_end(A, j, ncols)):
             s += A.values[p] * x[A.indices[p]]
         out[j] = s
 
 
 @jit
-def _csr_mul_t_add(A: Csr, y: FloatArray, ncols: Index, out: FloatArray) -> None:
+def csr_mul_t_add(A: Csr, y: FloatArray, ncols: Index, out: FloatArray) -> None:
     """``out[i] += Σ_j A[j, i] y[j]`` for ``i < ncols``, rows ascending, ``y[j] = 0`` skipped."""
     for j in range(A.shape[0]):
         yj = y[j]
         if yj != 0.0:
-            for p in range(A.indptr[j], _csr_row_end(A, j, ncols)):
+            for p in range(A.indptr[j], csr_row_end(A, j, ncols)):
                 out[A.indices[p]] += A.values[p] * yj
 
 
@@ -250,7 +272,7 @@ def _row_begin_csr(A: Csr, j: Index) -> int:
 
 @jit_inline
 def _row_end_csr(A: Csr, j: Index, ncols: Index) -> int:
-    return _csr_row_end(A, np.int64(j), np.int64(ncols))
+    return csr_row_end(A, np.int64(j), np.int64(ncols))
 
 
 @jit_inline
@@ -285,12 +307,12 @@ def _col_val_csr(A: Csr, i: Index, p: Index) -> float:
 
 @jit_inline
 def _entry_csr(A: Csr, j: Index, i: Index) -> float:
-    return _csr_entry(A, np.int64(j), np.int64(i))
+    return csr_entry(A, np.int64(j), np.int64(i))
 
 
 @jit_inline
 def _load_row_csr(A: Csr, j: Index) -> None:
-    _csr_load(A, np.int64(j))
+    csr_load(A, np.int64(j))
 
 
 @jit_inline
@@ -300,7 +322,7 @@ def _loaded_csr(A: Csr, j: Index, i: Index) -> float:
 
 @jit_inline
 def _unload_row_csr(A: Csr, j: Index) -> None:
-    _csr_unload(A, np.int64(j))
+    csr_unload(A, np.int64(j))
 
 
 @jit_inline
@@ -315,16 +337,16 @@ def _set_kappa_csr(A: Csr, j: Index, value: float) -> None:
 
 @jit_inline
 def _mul_csr(A: Csr, x: FloatArray, ncols: int, out: FloatArray) -> None:
-    _csr_mul(A, x, np.int64(ncols), out)
+    csr_mul(A, x, np.int64(ncols), out)
 
 
 @jit_inline
 def _mul_t_add_csr(A: Csr, y: FloatArray, ncols: int, out: FloatArray) -> None:
-    _csr_mul_t_add(A, y, np.int64(ncols), out)
+    csr_mul_t_add(A, y, np.int64(ncols), out)
 
 
 # ------------------------------------------------------------------------- the accessors
-@by_storage(_row_begin_dense, _row_begin_csr)
+@by_storage(_row_begin_dense, (Csr, _row_begin_csr))
 def row_begin(A: Matrix, j: Index) -> int:
     """First position of row ``j``."""
     if isinstance(A, Csr):
@@ -332,7 +354,7 @@ def row_begin(A: Matrix, j: Index) -> int:
     return _row_begin_dense(A, j)
 
 
-@by_storage(_row_end_dense, _row_end_csr)
+@by_storage(_row_end_dense, (Csr, _row_end_csr))
 def row_end(A: Matrix, j: Index, ncols: Index) -> int:
     """End of row ``j`` among the columns below ``ncols``."""
     if isinstance(A, Csr):
@@ -340,7 +362,7 @@ def row_end(A: Matrix, j: Index, ncols: Index) -> int:
     return _row_end_dense(A, j, ncols)
 
 
-@by_storage(_row_col_dense, _row_col_csr)
+@by_storage(_row_col_dense, (Csr, _row_col_csr))
 def row_col(A: Matrix, j: Index, p: Index) -> int:
     """Column of position ``p`` of row ``j``."""
     if isinstance(A, Csr):
@@ -348,7 +370,7 @@ def row_col(A: Matrix, j: Index, p: Index) -> int:
     return _row_col_dense(A, j, p)
 
 
-@by_storage(_row_val_dense, _row_val_csr)
+@by_storage(_row_val_dense, (Csr, _row_val_csr))
 def row_val(A: Matrix, j: Index, p: Index) -> float:
     """Entry at position ``p`` of row ``j``."""
     if isinstance(A, Csr):
@@ -356,7 +378,7 @@ def row_val(A: Matrix, j: Index, p: Index) -> float:
     return _row_val_dense(A, j, p)
 
 
-@by_storage(_col_begin_dense, _col_begin_csr)
+@by_storage(_col_begin_dense, (Csr, _col_begin_csr))
 def col_begin(A: Matrix, i: Index) -> int:
     """First position of column ``i``."""
     if isinstance(A, Csr):
@@ -364,7 +386,7 @@ def col_begin(A: Matrix, i: Index) -> int:
     return _col_begin_dense(A, i)
 
 
-@by_storage(_col_end_dense, _col_end_csr)
+@by_storage(_col_end_dense, (Csr, _col_end_csr))
 def col_end(A: Matrix, i: Index) -> int:
     """End of column ``i``."""
     if isinstance(A, Csr):
@@ -372,7 +394,7 @@ def col_end(A: Matrix, i: Index) -> int:
     return _col_end_dense(A, i)
 
 
-@by_storage(_col_row_dense, _col_row_csr)
+@by_storage(_col_row_dense, (Csr, _col_row_csr))
 def col_row(A: Matrix, i: Index, p: Index) -> int:
     """Row of position ``p`` of column ``i``."""
     if isinstance(A, Csr):
@@ -380,7 +402,7 @@ def col_row(A: Matrix, i: Index, p: Index) -> int:
     return _col_row_dense(A, i, p)
 
 
-@by_storage(_col_val_dense, _col_val_csr)
+@by_storage(_col_val_dense, (Csr, _col_val_csr))
 def col_val(A: Matrix, i: Index, p: Index) -> float:
     """Entry at position ``p`` of column ``i``."""
     if isinstance(A, Csr):
@@ -388,7 +410,7 @@ def col_val(A: Matrix, i: Index, p: Index) -> float:
     return _col_val_dense(A, i, p)
 
 
-@by_storage(_entry_dense, _entry_csr)
+@by_storage(_entry_dense, (Csr, _entry_csr))
 def entry(A: Matrix, j: Index, i: Index) -> float:
     """``A[j, i]``."""
     if isinstance(A, Csr):
@@ -396,7 +418,7 @@ def entry(A: Matrix, j: Index, i: Index) -> float:
     return _entry_dense(A, j, i)
 
 
-@by_storage(_load_row_dense, _load_row_csr)
+@by_storage(_load_row_dense, (Csr, _load_row_csr))
 def load_row(A: Matrix, j: Index) -> None:
     """Make row ``j`` readable by :func:`loaded` (until :func:`unload_row`)."""
     if isinstance(A, Csr):
@@ -405,7 +427,7 @@ def load_row(A: Matrix, j: Index) -> None:
         _load_row_dense(A, j)
 
 
-@by_storage(_loaded_dense, _loaded_csr)
+@by_storage(_loaded_dense, (Csr, _loaded_csr))
 def loaded(A: Matrix, j: Index, i: Index) -> float:
     """``A[j, i]`` of the loaded row ``j``."""
     if isinstance(A, Csr):
@@ -413,7 +435,7 @@ def loaded(A: Matrix, j: Index, i: Index) -> float:
     return _loaded_dense(A, j, i)
 
 
-@by_storage(_unload_row_dense, _unload_row_csr)
+@by_storage(_unload_row_dense, (Csr, _unload_row_csr))
 def unload_row(A: Matrix, j: Index) -> None:
     """End the reads of row ``j`` started by :func:`load_row`."""
     if isinstance(A, Csr):
@@ -422,7 +444,7 @@ def unload_row(A: Matrix, j: Index) -> None:
         _unload_row_dense(A, j)
 
 
-@by_storage(_kappa_dense, _kappa_csr)
+@by_storage(_kappa_dense, (Csr, _kappa_csr))
 def kappa(A: Matrix, j: Index) -> float:
     """Entry of row ``j`` in ``κ``'s column (the last)."""
     if isinstance(A, Csr):
@@ -430,7 +452,7 @@ def kappa(A: Matrix, j: Index) -> float:
     return _kappa_dense(A, j)
 
 
-@by_storage(_set_kappa_dense, _set_kappa_csr)
+@by_storage(_set_kappa_dense, (Csr, _set_kappa_csr))
 def set_kappa(A: Matrix, j: Index, value: float) -> None:
     """Set the entry of row ``j`` in ``κ``'s column."""
     if isinstance(A, Csr):
@@ -439,7 +461,7 @@ def set_kappa(A: Matrix, j: Index, value: float) -> None:
         _set_kappa_dense(A, j, value)
 
 
-@by_storage(_mul_dense, _mul_csr)
+@by_storage(_mul_dense, (Csr, _mul_csr))
 def mul(A: Matrix, x: FloatArray, ncols: int, out: FloatArray) -> None:
     """``out[j] = Σ_{i<ncols} A[j, i] x[i]`` for every row."""
     if isinstance(A, Csr):
@@ -448,7 +470,7 @@ def mul(A: Matrix, x: FloatArray, ncols: int, out: FloatArray) -> None:
         _mul_dense(A, x, ncols, out)
 
 
-@by_storage(_mul_t_add_dense, _mul_t_add_csr)
+@by_storage(_mul_t_add_dense, (Csr, _mul_t_add_csr))
 def mul_t_add(A: Matrix, y: FloatArray, ncols: int, out: FloatArray) -> None:
     """``out[i] += Σ_j A[j, i] y[j]`` for ``i < ncols``, rows with ``y[j] = 0`` skipped."""
     if isinstance(A, Csr):

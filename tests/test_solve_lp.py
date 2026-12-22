@@ -157,7 +157,7 @@ def test_lp_iteration_limit_is_reported() -> None:
 
 def _hard_lp() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     problem, _ = random_lp(30, 30, seed=3)
-    assert problem.A is not None
+    assert isinstance(problem.A, np.ndarray)
     return problem.f, problem.A, problem.lb, problem.ub, problem.lbA, problem.ubA
 
 

@@ -111,10 +111,19 @@ def sizes(n: int, m: int) -> tuple[int, int]:
     return n1, min(m, n1)
 
 
-def _counts(n: int, m: int) -> tuple[int, int, int]:
+def _counts(n: int, m: int, dense_a: bool = True) -> tuple[int, int, int]:
     """Return the float, int32 and int8 entry counts of a workspace (layout of ``_carve``)."""
     n1, p = sizes(n, m)
-    floats = m * n1 + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 10 * n1 + 3 * m + 4 * p + n
+    floats = (
+        (m * n1 if dense_a else 0)
+        + n1 * (n1 + p)
+        + p * p
+        + 7 * (n1 + m)
+        + 10 * n1
+        + 3 * m
+        + 4 * p
+        + n
+    )
     floats += (2 * n1 + 2 * p + ROW_BLOCK) * ROW_BLOCK
     c = min(ROW_BLOCK, p)
     floats += path_floats(n, m)
@@ -204,22 +213,26 @@ class Workspace(NamedTuple):
     bbuf: NDArray[np.int8]
 
     @classmethod
-    def allocate(cls, n: int, m: int, dtype: DType = np.float64) -> Self:
-        """Allocate and zero all buffers for ``n`` variables and ``m`` affine rows."""
+    def allocate(cls, n: int, m: int, dtype: DType = np.float64, *, dense_a: bool = True) -> Self:
+        """Allocate and zero all buffers for ``n`` variables and ``m`` affine rows.
+
+        ``dense_a=False`` leaves out the dense block of ``A`` (``A`` is then a ``0 × n'``
+        placeholder until a ``data.Csr`` replaces it).
+        """
         if n < 0 or m < 0:
             msg = f"n and m must be non-negative, got n={n}, m={m}"
             raise ValueError(msg)
-        nf, ni, nb = _counts(n, m)
+        nf, ni, nb = _counts(n, m, dense_a)
         return cls._carve(
             n, m, np.zeros(nf, dtype=dtype), np.zeros(ni, dtype=np.int32),
             np.zeros(nb, dtype=np.int8), np.zeros(N_COUNTERS, dtype=np.int64),
-            np.zeros(2 * N_PARTS),
+            np.zeros(2 * N_PARTS), dense_a,
         )  # fmt: skip
 
     @classmethod
     def _carve(
         cls, n: int, m: int, fbuf: FloatArray, ibuf: NDArray[np.int32], bbuf: NDArray[np.int8],
-        cnt: NDArray[np.int64], prof: FloatArray,
+        cnt: NDArray[np.int64], prof: FloatArray, dense_a: bool = True,
     ) -> Self:  # fmt: skip
         """Build the arrays as views of the three buffers (one layout for allocate and copy)."""
         n1, p = sizes(n, m)
@@ -247,7 +260,7 @@ class Workspace(NamedTuple):
         pos[:] = -1
         rpos[:] = -1
         return cls(
-            f=z(n1), lb=lo[:n1], ub=hi[:n1], lbA=lo[n1:], ubA=hi[n1:], A=z(m, n1),
+            f=z(n1), lb=lo[:n1], ub=hi[:n1], lbA=lo[n1:], ubA=hi[n1:], A=z(m if dense_a else 0, n1),
             val=val, lo=lo, hi=hi, dv=dv, mu=z(n1 + m), vslack=z(n1 + m), vside=z(n1 + m),
             x=val[:n1], g=z(n1), d=z(n1), hd=z(n1), w=z(n1), tmp=z(n1), xk=z(n1), fk=z(n1),
             y=val[n1:], dy=dv[n1:], r=z(m),
@@ -262,9 +275,9 @@ class Workspace(NamedTuple):
         )  # fmt: skip
 
     @staticmethod
-    def nbytes(n: int, m: int, dtype: DType = np.float64) -> int:
+    def nbytes(n: int, m: int, dtype: DType = np.float64, *, dense_a: bool = True) -> int:
         """Total size in bytes of a workspace for ``(n, m, dtype)`` (ROADMAP §5.1)."""
-        nf, ni, nb = _counts(n, m)
+        nf, ni, nb = _counts(n, m, dense_a)
         return np.dtype(dtype).itemsize * nf + 4 * ni + nb + 8 * N_COUNTERS + 8 * 2 * N_PARTS
 
     @property
@@ -279,8 +292,8 @@ class Workspace(NamedTuple):
 
     def copy(self) -> Self:
         """Return an independent copy with the same views (used by tests)."""
-        n1 = self.x.shape[0]
+        n1, m = self.x.shape[0], self.y.shape[0]
         return self._carve(
-            n1 - 1, self.y.shape[0], self.fbuf.copy(), self.ibuf.copy(), self.bbuf.copy(),
-            self.cnt.copy(), self.prof.copy(),
+            n1 - 1, m, self.fbuf.copy(), self.ibuf.copy(), self.bbuf.copy(),
+            self.cnt.copy(), self.prof.copy(), self.A.shape[0] == m,
         )  # fmt: skip

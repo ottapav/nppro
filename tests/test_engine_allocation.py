@@ -42,7 +42,7 @@ def prepared(n: int, seed: int, active: float, m: int = 0) -> tuple[Any, Workspa
     w.lb[:n] = problem.lb
     w.ub[:n] = problem.ub
     if m:
-        assert problem.A is not None
+        assert isinstance(problem.A, np.ndarray)
         w.A_dense[:, :n] = problem.A
         w.lbA[:] = problem.lbA
         w.ubA[:] = problem.ubA

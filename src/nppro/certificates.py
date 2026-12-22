@@ -10,8 +10,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from nppro._typing import FloatArray
-from nppro.problem import Problem
+from nppro.problem import Matrix, Problem
 from nppro.result import Result, Status
+from nppro.sparse import CsrMatrix
 
 __all__ = ["CertificateResiduals", "certificate_residuals"]
 
@@ -80,7 +81,7 @@ def certificate_residuals(problem: Problem, result: Result) -> CertificateResidu
             )
             return CertificateResiduals("inverted_bounds", 0.0, gap, 0.0)
         return CertificateResiduals("none", 0.0, 0.0, 0.0)
-    A = np.zeros((0, n)) if problem.A is None else np.asarray(problem.A, dtype=float)
+    A = problem.A.astype(np.float64)
     lb, ub = np.asarray(problem.lb, float), np.asarray(problem.ub, float)
     lbA, ubA = np.asarray(problem.lbA, float), np.asarray(problem.ubA, float)
     z, y = c[:n], c[n:]
@@ -88,7 +89,7 @@ def certificate_residuals(problem: Problem, result: Result) -> CertificateResidu
         return _ray(problem, A, z, lb, ub, lbA, ubA)
     if not np.any(c):
         return CertificateResiduals("none", 0.0, 0.0, 0.0)
-    terms = np.abs(A.T * y).sum(axis=1) if m else np.zeros(n)
+    terms = _abs(A).T @ np.abs(y) if m else np.zeros(n)  # |A|ᵀ|y|
     stationarity = float(np.max(np.abs(z + (A.T @ y if m else 0.0)), initial=0.0)) / max(
         1.0, float(np.max(np.abs(z) + terms, initial=0.0))
     )
@@ -99,6 +100,11 @@ def certificate_residuals(problem: Problem, result: Result) -> CertificateResidu
     if result.status is Status.INFEASIBLE:
         return CertificateResiduals("infeasible", stationarity, -sigma / scale, 0.0)
     return CertificateResiduals("implicit_equalities", stationarity, sigma / scale, 0.0)
+
+
+def _abs(A: Matrix) -> Matrix:
+    """Return ``|A|``, entry by entry, in the storage of ``A``."""
+    return abs(A) if isinstance(A, CsrMatrix) else np.abs(A)
 
 
 def _support(v: FloatArray, lo: FloatArray, hi: FloatArray) -> tuple[float, float]:
@@ -115,7 +121,7 @@ def _support(v: FloatArray, lo: FloatArray, hi: FloatArray) -> tuple[float, floa
 
 def _ray(
     problem: Problem,
-    A: FloatArray,
+    A: Matrix,
     d: FloatArray,
     lb: FloatArray,
     ub: FloatArray,
@@ -129,11 +135,11 @@ def _ray(
     hd = (
         0.0
         if problem.H is None
-        else float(np.max(np.abs(np.asarray(problem.H, float) @ d), initial=0.0))
+        else float(np.max(np.abs(problem.H.astype(np.float64) @ d), initial=0.0))
     )
     fd = float(np.asarray(problem.f, float) @ d)
     dy = A @ d if A.shape[0] else np.zeros(0)
-    size = np.abs(A * d).sum(axis=1) if A.shape[0] else np.zeros(0)
+    size = _abs(A) @ np.abs(d) if A.shape[0] else np.zeros(0)  # |A||d|
     cone = max(
         0.0,
         float(np.max(np.where(np.isfinite(ub), d, 0.0), initial=0.0)),
