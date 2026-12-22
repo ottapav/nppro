@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 676" width="640" height="676" role="img" aria-label="How NPPro fits together: a QP, LP or least-squares problem goes to solve_qp, solve_lp or solve_ls, to a Solver for repeated solves, or through qpsolvers (pending); the result can be checked independently.">
+<title>How NPPro fits together</title>
+<rect x="8" y="8" width="624" height="66" rx="10" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="320.0" y="36" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#1c1c1c">Your problem: QP, LP or least squares</text>
+<text x="320.0" y="60" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#59636e">numpy arrays or scipy sparse matrices, bounds</text>
+<path d="M108 76V101" stroke="#818b98" stroke-width="2" fill="none"/>
+<path d="M103 99L108 108L113 99Z" fill="#818b98"/>
+<rect x="8" y="110" width="200" height="150" rx="10" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>
+<path d="M320 76V101" stroke="#818b98" stroke-width="2" fill="none"/>
+<path d="M315 99L320 108L325 99Z" fill="#818b98"/>
+<rect x="220" y="110" width="200" height="150" rx="10" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>
+<path d="M532 76V101" stroke="#818b98" stroke-width="2" fill="none" stroke-dasharray="5 4"/>
+<path d="M527 99L532 108L537 99Z" fill="#818b98"/>
+<rect x="432" y="110" width="200" height="150" rx="10" fill="none" stroke="#d1d9e0" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="108" y="138" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#1c1c1c">One solve</text>
+<text x="108" y="172" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#1c1c1c">solve_qp()</text>
+<text x="108" y="196" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#1c1c1c">solve_lp()</text>
+<text x="108" y="220" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#1c1c1c">solve_ls()</text>
+<text x="320" y="138" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#1c1c1c">Repeated solves</text>
+<text x="320" y="160" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e">MPC, changing data</text>
+<text x="320" y="190" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#1c1c1c">Solver(problem)</text>
+<text x="320" y="214" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#1c1c1c">.update().solve()</text>
+<text x="320" y="242" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e">warm start</text>
+<text x="532" y="138" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#1c1c1c">Via qpsolvers</text>
+<text x="532" y="176" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#1c1c1c">solver="nppro"</text>
+<text x="532" y="222" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e">not yet released:</text>
+<text x="532" y="242" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e">qpsolvers PR #404</text>
+<rect x="8" y="276" width="412" height="56" rx="10" fill="none" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="214" y="300" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1c1c1c">Optional presolve</text>
+<text x="214" y="320" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#59636e">presolve=True, or presolve() once and save it</text>
+<path d="M108 262V269" stroke="#818b98" stroke-width="2" fill="none"/>
+<path d="M103 267L108 276L113 267Z" fill="#818b98"/>
+<path d="M320 262V269" stroke="#818b98" stroke-width="2" fill="none"/>
+<path d="M315 267L320 276L325 267Z" fill="#818b98"/>
+<path d="M214 334V357" stroke="#818b98" stroke-width="2" fill="none"/>
+<path d="M209 355L214 364L219 355Z" fill="#818b98"/>
+<path d="M532 262V357" stroke="#818b98" stroke-width="2" fill="none" stroke-dasharray="5 4"/>
+<path d="M527 355L532 364L537 355Z" fill="#818b98"/>
+<rect x="8" y="366" width="624" height="84" rx="10" fill="#1c1c1c" stroke="#1c1c1c" stroke-width="1.5"/>
+<text x="320.0" y="396" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="600" fill="#ffffff">NPPro active-set solver</text>
+<text x="320.0" y="418" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#c9d1d9">compiled with numba; only needs numpy and numba</text>
+<text x="320.0" y="438" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#c9d1d9">nppro.compile() compiles ahead, at build time</text>
+<path d="M320.0 452V477" stroke="#818b98" stroke-width="2" fill="none"/>
+<path d="M315.0 475L320.0 484L325.0 475Z" fill="#818b98"/>
+<rect x="8" y="486" width="624" height="90" rx="10" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="320.0" y="514" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#1c1c1c">Result</text>
+<text x="320.0" y="538" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1c1c1c">status, x, multipliers lam_x and lam_A</text>
+<text x="320.0" y="560" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#59636e">infeasible or unbounded: with a certificate that proves it</text>
+<path d="M320.0 578V603" stroke="#818b98" stroke-width="2" fill="none"/>
+<path d="M315.0 601L320.0 610L325.0 601Z" fill="#818b98"/>
+<rect x="8" y="612" width="624" height="56" rx="10" fill="none" stroke="#d1d9e0" stroke-width="1.5"/>
+<text x="320.0" y="636" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#1c1c1c">Check it independently</text>
+<text x="320.0" y="658" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#59636e">kkt_residuals()   certificate_residuals()</text>
+</svg>

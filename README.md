@@ -40,6 +40,7 @@ solver.
 ## Contents
 
 - [Quick start](#quick-start)
+- [How it fits together](#how-it-fits-together)
 - [The method](#the-method)
 - [The implementation](#the-implementation)
 - [Reliability and benchmarks](#reliability-and-benchmarks)
@@ -88,6 +89,13 @@ import scipy.sparse as sp
 H, A = sp.eye_array(2), sp.csr_array([[1.0, 1.0]])
 solve_qp(H, [-2.0, -2.0], A=A, ubA=1.0).x  # [0.5, 0.5]
 ```
+
+## How it fits together
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_ecosystem-dark.svg">
+  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_ecosystem.svg" alt="How NPPro fits together: a QP, LP or least-squares problem goes to solve_qp, solve_lp or solve_ls for one solve, or to a Solver for repeated solves, optionally presolved; the result can be checked independently. Use through qpsolvers is not released yet." width="640">
+</picture>
 
 ## The method
 
