@@ -1,3 +1,0 @@
-# numba compiles for the host CPU; do the same for a like-for-like comparison
-[build]
-rustflags = ["-C", "target-cpu=native"]

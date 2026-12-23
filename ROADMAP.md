@@ -27,12 +27,12 @@ Contents: 1 Requirements · 2 Design decisions · 3 Architecture ·
 9 Testing and benchmarking · 10 Errata of the reference
 
 **Scope of this file and the ecosystem plan.** This file is the design record of the
-dense convex solver (`nppro.convex`, M0–M12). The direction beyond it (`nppro.core` as a
+dense convex solver (`nppro.convex`, M0–M13). The direction beyond it (`nppro.core` as a
 shared layer, `nppro.discrete` for mixed-integer problems, the delivery strategy, the phases
 E0–E7 and their gates) is in [`MASTER_PLAN.md`](MASTER_PLAN.md); its Appendix B maps the
 milestones here to those phases. Where the two differ on direction, the master plan decides
 and this file is updated. Two decisions of the master plan change statements below: the
-production core is **C++** (the earlier Rust plan, §11.2 and M10, is withdrawn), and it is
+production core is **C++** (§11.2, M10), and it is
 written **after** the Python prototype (dense convex, `discrete`, sparse) is confirmed and
 frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 
@@ -52,16 +52,16 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 
 | ID | Decision | Reason |
 |---|---|---|
-| D1 | Python ≥ 3.15. Runtime dependencies: **numpy + numba**. scipy is for tests only | scipy's BLAS wrappers copy any strided view, measured at 720 KB per call for n_F = 300, which breaks static memory. Numba kernels work in place on views of the workspace: 0 bytes allocated, 0.36 ms vs 1.9 ms for scipy at n_F = 800 |
+| D1 | Python ≥ 3.12. Runtime dependencies: **numpy + numba**. scipy is for tests only | scipy's BLAS wrappers copy any strided view, measured at 720 KB per call for n_F = 300, which breaks static memory. Numba kernels work in place on views of the workspace: 0 bytes allocated, 0.36 ms vs 1.9 ms for scipy at n_F = 800 |
 | D2 | Dense first; sparse follows in Python once the dense path is done (M11, master plan E3). Iterative KKT solves (MINRES) are not pursued | The thesis targets n, m ≤ 1000, dense |
-| D3 | **One face factor `W = [R | X]` plus `R_S`** serves the Newton step, the projection, the multipliers and the LP mode (§4) | Synergy between the method and the updates: one storage, one kernel set, no factor ever out of date |
-| D4 | **Euclidean projected path while few rows are active, H-metric projection otherwise.** On a QP face whose projection holds at most `n_F/8` rows (32 at most) and whose active rows are all in the factor, the step follows the paper's projected path (Alg. 1): every bound and row it meets is activated, many per Newton solve (`_core/path.py`, §4.3; box QPs since 2026-12-14, faces with rows since 2026-12-16). Otherwise, and for LP, Phase I and Bland's rule, the step stops at the first breakpoint and the direction is re-solved on the new face with the updated factor | The Euclidean projection makes a bound O(1) and a row O(n_F² + m n_F); the cost model and the measurements put the break-even with the re-solve near `K/n_F ≈ 0.15`. The H-metric re-solve gives exactly the Newton direction of the new face, the multipliers and `Hd` with no extra mat-vec, and needs no second factor |
+| D3 | **One face factor `W = [U | X]` plus `R_S`** (dyadic) serves the Newton step, the projection, the multipliers and the LP mode (§4) | Synergy between the method and the updates: one storage, one kernel set, no factor ever out of date |
+| D4 | **Euclidean projected path while few rows are active, H-metric projection otherwise.** On a QP face whose projection holds at most `n_F/8` rows (32 at most) and whose active rows are all in the factor, the step follows the paper's projected path (Alg. 1): every bound and row it meets is activated, many per Newton solve (`_core/path.py`, §4.3; box QPs since 2026-12-14, faces with rows since 2026-12-16). Otherwise, and for LP and Phase I, the step stops at the first breakpoint and the direction is re-solved on the new face with the updated factor | The Euclidean projection makes a bound O(1) and a row O(n_F² + m n_F); the cost model and the measurements put the break-even with the re-solve near `K/n_F ≈ 0.15`. The H-metric re-solve gives exactly the Newton direction of the new face, the multipliers and `Hd` with no extra mat-vec, and needs no second factor |
 | D5 | Multiplier convention: `Hx + f + lam_x + Aᵀlam_A = 0`; `≥ 0` at an upper bound, `≤ 0` at a lower bound | Same as OSQP. Thesis µ maps as `lam = µ_upper − µ_lower` |
 | D6 | Unified constraint index and an `int8` working-set array: variables `0…n'−1`, affine row `j` at `n'+j` (§5.1) | Vectorized breakpoints and release logic |
 | D7 | Tolerance defaults depend on dtype (float64 `1e-9`, float32 `1e-4`) and are scaled by the data | 1e-9 can't be reached in float32 |
 | D8 | Correct first: a dense **reference factor** (numpy, refactorizes on every operation) offers the same operations as the face factor (§7.4) and serves as its test oracle | The update path can be checked operation by operation |
 | D9 | **One engine routine, no strategy classes, no mode switches.** `engine.iterate()` solves the user QP, the user LP and the Phase I LP. The only difference is the face metric (`H + ρI`, or identity when `H is None`). Both the step cap (`1` vs `∞`) and the release size (all vs one) are derived from it, not set by options | LP *is* the engine. Phase I is just one more call to it, so a phase layer or mode flag would duplicate it |
-| D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `Solver`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `certificate_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
+| D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `solve_ls`, `Solver`, `CsrMatrix`, `SparseInputWarning`, `compile`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `certificate_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
 | D11 | **Presolve is a separate, explicit step.** `nppro.presolve()` returns a `PresolvedProblem` that the solver accepts in place of a `Problem`. The solver never presolves. At solve time only an O(n+m), allocation-free data map runs (new bounds in, multipliers out) | Presolve cost stays out of the solve call. It can run once at setup, or offline before deployment |
 | D12 | **Convexity checked once, semidefinite `H` through a proximal loop.** `Solver` setup tries a Cholesky of `H − δ·max|H|·I` in the workspace (δ = 1e-11, float32 1e-5): success means `H` is solved directly (`ρ = 0`, one pass). Otherwise a Cholesky of `H + ρI` decides: success means semidefinite (proximal loop, §6.6), failure raises `ValueError` (not convex). `ρ = prox_rho·max|H|`; a given `prox_rho` asks for `H − ρ/100·I` instead | `H + ρI ≻ 0` holds on every face, so `reset`/`free_var` never meet an indefinite block. The proximal loop reuses the warm-start path and changes only `f`, so a semidefinite `H` costs no new engine code and no new factor. Until 2026-12-23 the direct margin was `ρ/100`: badly scaled but positive definite problems then went through hundreds of proximal passes (§6.6). A direct solve that ends in a numerical error restarts in the proximal loop |
 | D13 | **Compiled core, Python shell.** Everything in `_core` is a plain `@njit` function over arrays (state is a `NamedTuple` of arrays). Python classes only own the arrays and make one compiled call per `solve()` | No per-iteration Python overhead, which dominates for the small n of MPC. The same code runs as plain Python with `NUMBA_DISABLE_JIT=1` for debugging and coverage. Valid for the prototype stage; after the freeze the production core is C++ (§11.2) and this code remains the reference implementation |
@@ -70,30 +70,12 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 
 ## 3. Architecture
 
-```
-src/nppro/
-  __init__.py _typing.py problem.py options.py result.py kkt.py testing.py   ✅ M0
-  api.py            Solver, solve_qp, solve_lp – the pipeline below           ✅ M4
-  certificates.py   certificate_residuals(): independent float64 check        ✅ M4
-  presolve.py       presolve(), PresolvedProblem, PresolveOptions,
-                    PresolveMap (data map + postsolve) (Sec. 3.1)          (M6)
-  _core/
-    workspace.py    all buffers, footprint formula, ws codes (§5)           (M1)
-    kernels.py      numba kernels (§4.4)                                    (M1)
-    face.py         reset, solve, fix_var, free_var, remove_rows,
-                    transition (rows in: _add_rows); metric H or identity (§7.4)                 (M1)
-    (tests/reference.py: ReferenceFace – dense numpy test oracle, §7.4)  (M1)
-    rules.py        pure functions: breakpoints (3.22), residuals (3.32),
-                    proportioning test (3.35), release selection (3.36)    ✅ M2 box, ✅ M3 affine
-    engine.py       run(): the active-set loop (§6.3): QP, LP, Phase I      ✅ M4
-    start.py        box_start(), row_start(), Phase I setup / restore (§6.5) ✅ M4
-    certificate.py  Farkas / ray checks, multiplier repair (§6.7)           ✅ M4
-    profile.py      engine part names, their indices, timers (NPPRO_PROFILE=1)
-    solve.py        solve(): start, Phase I, main run, repair, one restart  ✅ M4
-    prox.py         the proximal loop around engine.iterate() (§6.6); one pass
-                    when ρ = 0                                              ✅ M5
-tests/  benchmarks/  examples/
-```
+The module-by-module layout is generated from the docstrings into the *Package layout* block of
+the [README](README.md), so it is not repeated here. In short: `api.py` (`Solver`, the one-shot
+functions) sits on `_core/`, where `driver.py` runs the start and Phase I (`start.py`), the
+proximal loop (`prox.py`) and the restarts around `engine.iterate`; the engine uses `rules.py`,
+`face.py` and `path.py`, which work on the buffers of `workspace.py` through `kernels.py`,
+`metric.py` and `data.py`. `presolve.py`, `certificates.py` and `kkt.py` stand outside the core.
 
 ### Public API and pipeline
 
@@ -118,15 +100,15 @@ What runs where:
 
 ```
 nppro.presolve()   [once]        structural analysis of A  → PresolvedProblem
-Solver(...)        [setup]       Workspace, JIT warm-up, initial data map
+Solver(...)        [setup]       Workspace, scaling, convexity check
 solve()            [every call]  map data (O(n+m)) → feasible_start → proximal loop of engine.iterate
                                  → postsolve map (O(n+m))
                                         │                 ▲
                                         └── engine.iterate ───┘  (Phase I LP, only if needed)
 ```
 
-Import direction: `api → prox → start → engine → rules, face → kernels`;
-`start` and `prox` also use `certificate`, which depends on `workspace` only.
+Import direction: `api → driver → prox → start → engine → rules, face, path → kernels`;
+`start` and `prox` also use `certificate`.
 `api` uses `presolve` only to read a `PresolvedProblem`'s map. `presolve`
 depends on `problem` alone, not on the solver. `workspace` is shared by the
 core. `rules` and `face` are independent of each other, and neither knows the
@@ -182,7 +164,7 @@ structural link the thesis exploits with its "reduction / augmentation" and
 
 **Identity metric (LP mode, Phase I).** With `H = 0`, the factor runs with
 `R ≡ I` (not stored): `X = Āᵀ`, `fix_var` just drops row `p` of `X`,
-`free_var` appends a row, and `solve` returns the projected steepest descent.
+`free_var` appends a row, and `newton_direction` returns the projected steepest descent.
 This is the thesis' Euclidean Gram factor `ĀĀᵀ` with its row
 updates/downdates (Alg. 3), reached through the same code paths with a flag
 that skips the `R` work.
@@ -200,18 +182,18 @@ With **H-metric projection** (D4), both loops use the same factor:
 
 - After a step hits constraints, the Newton direction of the new face from the
   current point is the H-metric projection of the remaining Newton step. So
-  the "projected direction" is one `solve` with the factor that `fix_var`/
+  the "projected direction" is one `newton_direction` with the factor that `fix_var`/
   `add_row` has just updated. These updates are needed for the next Newton
   step in any case, so nothing is computed twice.
-- `solve` returns `λ`, so the multipliers (Alg. 5 line 9) come for free. At
+- `newton_direction` returns `λ`, so the multipliers (Alg. 5 line 9) come for free. At
   the face minimizer they are exact, and they are constant along the face.
   No least-squares solve is needed.
-- `solve` also returns `(Hd)_F = −g_F − Āᵀλ`, so no `H·d` mat-vec is needed
+- `newton_direction` also returns `(Hd)_F = −g_F − Āᵀλ`, so no `H·d` mat-vec is needed
   and the (3.31) problem disappears.
 - The exact step on a Newton direction is always `γ = 1`, so (3.26) is not
   needed on the QP path. It survives only in the optional Euclidean variant.
 - The inner/outer split collapses into one loop: every iteration does one
-  `solve`, then either a step with activations or a proportioning release
+  `newton_direction`, then either a step with activations or a proportioning release
   (§6.3).
 
 **Trade-off, and what the experiment showed (M8 item 8, 2026-12-14).** In a box-only
@@ -229,8 +211,8 @@ expects about 20 outer iterations at most.
 Since then (`_core/path.py`) a pass with no active affine row (`m = 0`, QP metric) uses the
 Euclidean zeroing. One solve per outer iteration, then O(#fixed) per breakpoint for the slope
 and curvature of the path, and one O(n·n_F) update of `x` and `g` from the displacement.
-Passes with rows, the LP metric and Bland's rule (after a stall) keep the ratio test and the
-H-metric re-solve. Measured on random dense box QPs (cond 100, 18–93 % active bounds, n = 50
+Passes with rows and the LP metric kept the ratio test and the
+H-metric re-solve at that date. Measured on random dense box QPs (cond 100, 18–93 % active bounds, n = 50
 to 400, minimum of repeated runs): 7–14 iterations instead of 13–394, a cold solve 1.4–12.6×
 faster (n = 400, 86 % active: 28.0 → 2.2 ms), a warm solve (a few iterations) unchanged.
 There is no option for the old route; the 400 random problems of the parity check return
@@ -283,8 +265,7 @@ one-bound-per-iteration route; A in the other rows is scaled to the engine's ite
   would make D about 3.8× cheaper than A for a few rows (2.0× now) and more than 15× for a box QP.
   That, not more path work, is the next lever.
 - **One routine.** K = 0 is the box path with empty arrays, LP is the diagonal metric `H̃ = ρI`
-  (every product trivial), and Bland mode is a path of length 1, which is exactly one iteration
-  of A. The path length is a parameter and `K/n_F` a policy, not a second implementation.
+  (every product trivial), and a path of length 1 is exactly one iteration of A. The path length is a parameter and `K/n_F` a policy, not a second implementation.
 - **Numerics.** The Gram matrix is never formed: its UDU factor is the engine's identity-metric
   factor (`X = Āᵀ`, `R_S`), kept by rank-one updates like the Schur factor. The stored arrays
   `N`, `Z` are products, like `X`, and need `n_F K + m K` workspace.
@@ -314,7 +295,7 @@ with a cap on the rows of the projection, and keeps no state between iterations:
 - **Deferred columns.** The new direction and its slope need only the Gram factor; the columns
   of `N` and `Z` (the `n_F²` and `m n_F` parts) are built only if the slope is negative and the
   path goes on. On the MPC sets most paths with rows stop after one event.
-- **Gate and cap** (`path.applies`, `path.row_cap`): a QP face, not in Bland mode, every active
+- **Gate and cap** (`path.applies`, `path.row_cap`): a QP face, every active
   row in the factor, and `K ≤ max(1, n_F/8)` (32 at most, the row-block scratch `zb`, `sb`
   holds `N` and the Gram factor). A row met when the projection is full, a row dependent in the
   Euclidean metric, or a downdate breakdown ends the path at that constraint, which is
@@ -354,11 +335,11 @@ prediction of the face before the first factorization (above), which the lazy pa
 
 | Kernel | Used by |
 |---|---|
-| `trsv_unit(M, n, b)` / `trsv_unit_t(M, n, b)` / `ldl_solve(M, n, b)` – in place; `M` is `U` (a block of `W`) or `R_S` | `solve`, `free_var`, `add_row`, `R_S` solves |
+| `trsv_unit(M, n, b)` / `trsv_unit_t(M, n, b)` / `ldl_solve(M, n, b)` – in place; `M` is `U` (a block of `W`) or `R_S` | `newton_direction`, `free_var`, row insertion, `R_S` solves |
 | `dyadic_delete(M, p, n, X, xc0, xc1) → g` – delete column `p` and restore the form by dyadic rotations of rows `r, r+1`, applying them to a second block; returns the weight of the dropped row | `fix_var` (U and X together), `remove_rows` (R_S) |
 | `ldl_update(RS, K, v, g)` / `ldl_downdate(RS, K, x, g, q, σ, tol²) → int` (dyadic rotations; method C2 of Gill, Golub, Murray and Saunders, the dyadic form of LINPACK `dchdd`, breakdown flag) | `free_var`, `fix_var` |
 | `ldl_inplace(H, perm, nF, ρ, W) → int` | `reset` |
-| `gemv_xt` / `gemv_x` – `Xᵀw` and `Xλ` on the `X` block of `W` | `solve`, `add_row`, `free_var` |
+| `gemv_xt` / `gemv_x` – `Xᵀw` and `Xλ` on the `X` block of `W` | `newton_direction`, row insertion, `free_var` |
 | `dependent_tol2(RS, K, τ, eps)`, `machine_eps(a)` – dependence threshold, machine epsilon | `add_row`, `fix_var` |
 
 All kernels use `@njit(cache=True)`, take buffers plus active sizes, and never
@@ -391,7 +372,7 @@ Let `n' = n + 1` (one extra slot for the Phase I slack κ) and `p = min(m, n')`
 | `f, lb, ub` | `3 × n'` | objective and box data owned by the solver (`update()` overwrites them in place) |
 | `lbA, ubA` | `2 × m` | affine bounds, same ownership |
 | `A_ext` | `m × n'` | reduced `A` plus the column `r` for κ (zero outside Phase I) |
-| `W` | `n' × (n' + p)` | face factor `[R | X]` |
+| `W` | `n' × (n' + p)` | face factor `[U | X]` |
 | `RS` | `p × p` | Schur factor |
 | `x, g, d, hd, w, tmp` | `6 × n'` | iterate, gradient, direction, `Hd`, solve work |
 | `xk, fk` | `2 × n'` | proximal centre and shifted objective `f − ρ·xk` (§6.6); `fk` also holds `e_κ` in Phase I |
@@ -404,22 +385,22 @@ Let `n' = n + 1` (one extra slot for the Phase I slack κ) and `p = min(m, n')`
 | tail of `fbuf`, `ibuf` | `m c + 2m + 2n' + 4c` floats, `c` int32 (`c = min(32, p)`) | projected path (§4.3): `Z = AĀᵀ`, row thresholds, a column of `A`, two vectors, `Δμ` and downdate scratch, rows of the projection; no field (`path.views`) |
 
 ```
-bytes = s·(m n' + n'(n'+p) + p² + 12n' + 7m + 4p + n) + (n'+m) + 4(2n'+p+m) + 4·9
+bytes ≈ s·(m n' + n'(n'+p) + p² + 12n' + 7m + 4p + n) + (n'+m) + 4(2n'+p+m)
 ```
 
 The table lists the main buffers; `workspace._counts` is the exact count (the row-block scratch
 `zb, tb, sb` and the path tail included). For n = m = 1000: 33 MB in float64, 17 MB in float32
 (the path tail is 0.3 MB of it). `H` is the one array
-that is not copied: the solver reads the problem's read-only array. The last
-term is the counter array `cnt` (15 × int64, §7.2). `Workspace.nbytes(n, m,
+that the workspace does not hold: `Solver` keeps its scaled copy. The terms
+not counted here are the fixed-size counter and timer arrays. `Workspace.nbytes(n, m,
 dtype)` returns this before anything is allocated (a test checks it equals the sum of the actual array sizes), and
 `Solver.memory_footprint` reports it after setup.
 
 ### 5.2 Rules
 
 - `Solver.__init__` allocates the `Workspace` for the sizes of the problem it
-  receives (the reduced sizes for a `PresolvedProblem`) and JIT-warms the
-  kernels. It does not presolve. `solve()` and `update()` allocate no arrays.
+  receives (the reduced sizes for a `PresolvedProblem`). It does not presolve;
+  the first solve of a process compiles the kernels or loads them from the cache. `solve()` and `update()` allocate no arrays.
 - `Result` arrays are read-only views of the solver's output buffers. They
   are valid until the next `solve()`; `Result.copy()` keeps them. The one-shot
   functions return copies.
@@ -445,7 +426,7 @@ dtype)` returns this before anything is allocated (a test checks it equals the s
 
 ### 6.2 Multipliers and residuals (3.32)
 
-From `solve`: `λ_A[W_A] = λ`, `λ_A[j] = 0` otherwise. For fixed variables,
+From `newton_direction`: `λ_A[W_A] = λ`, `λ_A[j] = 0` otherwise. For fixed variables,
 `λ_x[i] = −(g + Aᵀλ_A)[i]`, `i ∉ F`. Free residual: `φ = g_F + Āᵀλ =
 −(Hd)_F` (QP) or `−d_F` (LP). Chopped residual `β`: the wrong-sign parts of
 `λ_x` and `λ_A` (`< 0` at UPPER, `> 0` at LOWER; 0 for FIXED and DEPENDENT).
@@ -454,7 +435,7 @@ The thesis' `φ_y` is identically zero, so both proportionality tests use
 
 ### 6.3 `engine.iterate` (Alg. 4 + Alg. 5, unified)
 
-Signature: `run(H, w, ρ, p, max_iter) → status`, where `H` is the `n × n` matrix (an empty
+Signature: `engine.iterate(H, w, ρ, p, max_iter, fresh, final) → status`, where `H` is the `n × n` matrix (an empty
 one selects the identity metric), `w` is the `Workspace` (bounds, `x`, `g`, `ws`, `cnt`, face
 buffers) and `p` the `Params` named tuple of scalars (`τ_dep`, `tol_primal`, `tol_dual`,
 `tol_rel`, `γx`, `γy`, `refactor_every`, `deadline`; M7). The metric is `H + ρI` (`ρ = 0` for a
@@ -536,7 +517,7 @@ first breakpoint, after which the blockers join `ws`. The engine only edits
 
 Mapping to the thesis: a run of consecutive "blocked" iterations is the
 projected line search (Alg. 4), with H-metric projection. A release is
-proportioning (Alg. 5 lines 17–27). Each iteration costs one `solve` plus O(1)
+proportioning (Alg. 5 lines 17–27). Each iteration costs one `newton_direction` plus O(1)
 factor operations. `Result.iterations` counts solves; `Result.updates` and
 `Result.refactorizations` count factor work.
 
@@ -606,7 +587,7 @@ rule.
   active ones (`DEPENDENT`) drift, because nothing in the ratio test sees them. Two
   defences: a tighter `τ_dep` (§7.5), and an exit check that accepts a row violation
   of at most `100·tol_primal` (`engine.ROW_VIOLATION`; the rounding error of `y` is
-  additive). A failed check restarts the solve once from the current point with a
+  additive). A failed check restarts the solve from the current point (at most twice) with a
   fresh factor (`driver.minimize_with_restart`) before `NUMERICAL_ERROR` is returned.
 - **`DEPENDENT` rows stay active (M7).** A row in the span of the factor rows on the face is
   kept active (`ws = DEPENDENT`): every direction of the face leaves it at its bound. When the
@@ -687,13 +668,13 @@ multipliers ← those of the original problem (gradient H x + f)
   `Hx + f + lam_x + Aᵀlam_A = −ρ(x − x_k)`. So `ρ‖Δ‖` *is* the dual residual
   of the original problem. The face multipliers of the last pass are the original `lam_A`, and
   `lam_x` is recomputed from the gradient `Hx + f` at the end.
-- **Synergy.** `H + ρI` never changes between passes, so the face factor
+- **Synergy.** While `ρ` is unchanged, `H + ρI` is the same in every pass, so the face factor
   stays valid and each pass starts from the previous `x` and `ws`. Only `fk`
   changes. This is the `update(f=…)` warm start of MPC, applied inside one
   solve. The engine's gradient is the gradient of the shifted problem, `(H + ρI)x + fk`.
-- **ρ** is `prox_rho·max|H|`. The default is a two-stage weight (M8, below): `1e-6` first,
-  and `1e-4` on a restart after `NUMERICAL_ERROR` (float32: `1e-3`, then `1e-2`). The weights
-  were chosen from `benchmarks/prox_rho.py` (1 500 float64 and 600 float32 random semidefinite QPs,
+- **ρ** is `prox_rho·max|H|`. The default weights and their restarts are listed under
+  *Direct solve and shrinking weight* below. The first weights (M8: `1e-6`, then `1e-4` on a
+  restart; float32 `1e-3`, then `1e-2`) were chosen from `benchmarks/prox_rho.py` (1 500 float64 and 600 float32 random semidefinite QPs,
   rank 0 to n−1, with a planted optimal value; `benchmarks/results/prox_rho_20261207.json`):
 
   | `prox_rho` | failures / 1 500 (f64) | mean passes | max passes |
@@ -904,14 +885,14 @@ class Workspace(NamedTuple):       # Workspace.allocate(n, m, dtype); n' = n+1, 
     A: (m, n')                     # reduced A plus the κ column
     x, g, d, hd, w, tmp: (n',)     y, dy, r: (m,)
     xk, fk: (n',)                  # proximal centre, shifted objective
-    W: (n', n'+p)                  # R = W[:nF, :nF],  X = W[:nF, n':n'+K]
+    W: (n', n'+p)                  # U = W[:nF, :nF],  X = W[:nF, n':n'+K]
     RS: (p, p)                     lam, t, u, v: (p,)
     perm: int32 (n',)              # factor position → variable
     pos:  int32 (n',)              # variable → factor position, −1 if not free
     rows: int32 (p,)               # X column → affine row
     rpos: int32 (m,)               # affine row → X column, −1 if not in the factor
     ws: int8 (n'+m)
-    cnt: int32 (8)                 # NF, K, ITER, UPDATES, REFACTS, SINCE_REFACT, STALL, LAST
+    cnt: int64 (N_COUNTERS,)       # NF, K, ITER and the other counters of workspace.py
     lam_x: (n,)                    lam_A: (m,)
 ```
 
@@ -952,10 +933,10 @@ it, and they write `DEPENDENT` into it. The engine updates `ws` itself.
 | Function | Reads | Writes |
 |---|---|---|
 | `reset(H, A, w, ρ, τ) → code` | `ws` | `W`, `RS`, `perm`, `pos`, `rows`, `rpos`, `cnt`; `DEPENDENT` marks in `ws` |
-| `solve(H, A, w)` | `g` (by variable), `W`, `RS` | `d`, `hd`, `lam` (by factor position) |
+| `newton_direction(H, A, w)` | `g` (by variable), `W`, `RS` | `d`, `hd`, `lam` (by factor position) |
 | `fix_var(H, w, i, τ) → code` | `pos[i]` | `W`, `RS`, `perm`, `pos`, `cnt`; `BREAKDOWN` if rows became dependent |
 | `free_var(H, A, w, i, ρ) → code` | `H[F,i]`, `A[rows,i]` | same, appended at position `nF`; `BREAKDOWN` on a non-positive pivot (factor unchanged) |
-| `add_row(H, A, w, j, τ) → code` | `A[j,F]` | `W` (new X column), `RS`, `rows`, `rpos`, `cnt`; `DEPENDENT` leaves them unchanged |
+| row insertion (`_add_rows`, inside `transition`) | `A[j,F]` | `W` (new X column), `RS`, `rows`, `rpos`, `cnt`; `DEPENDENT` leaves them unchanged |
 | `remove_rows(w) → count` | `ws` of the factor rows | `W`, `RS`, `rows`, `rpos`, `cnt`; `y` of each released row recomputed |
 | `transition(H, A, w, ρ, τ) → code` | `ws` and the factor's own face | the factor for the face in `ws` |
 
@@ -968,11 +949,11 @@ the `R`-related steps are skipped. This is the only metric switch.
 applies them one by one when `c ≤ max(1, (nF + K)/4)`, and calls `reset`
 otherwise (the initial rule, tuned in M8). Changes are applied in the order rows out, variables fixed,
 variables freed, rows in, so dependency is judged on the final face. Every
-change is a single call to the matching operation above, and `solve` is never
+change is a single call to the matching operation above, and `newton_direction` is never
 re-run inside it.
 
 **Reference oracle.** `ReferenceFace(H, A, ρ, τ)` offers the same operations on dense
-numpy arrays: it stores only the face and solves the KKT system from scratch on every `solve`.
+numpy arrays: it stores only the face and solves the KKT system from scratch on every `newton_direction`.
 The tests drive both with one random operation sequence and compare what the
 engine can observe, namely `d`, `hd`, `lam` and the return codes, not the
 internal storage. Dependence decisions that fall in a gray zone (too large to
@@ -1028,8 +1009,8 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 | Call | What happens | Allocates |
 |---|---|---|
 | `Solver(problem or presolved, options)` | validate; scaling `D, E, c` (§7.9); allocate `Workspace`; scaled copies `H̃ = c·DHD` (always a copy, so the caller's array may change), `f̃`, `Ã → A_ext[:, :n]`, scaled bounds; two Cholesky attempts on `H̃` as the convexity check that sets `ρ` (D12), using `W` as scratch | yes, once |
-| `update(f=, lb=, ub=, lbA=, ubA=)` | shape and finiteness check, copy into the owned buffers and scale (through the presolve data map, if any); keeps `x`, `ws` and the factor | no arrays (numpy temporaries of the inputs) |
-| `solve(x0=None)` | `x0 / D` (default: the previous `x`); `core.solve`; for `OPTIMAL` the residuals in the units of the problem (`measure.residuals`) and, if they miss the tolerances, refinement re-solves (§7.9); unscale `x`, multipliers, certificate | no |
+| `update(f=, lb=, ub=, lbA=, ubA=, d=)` | shape and finiteness check, copy into the owned buffers and scale (through the presolve data map, if any; `d` for least squares); keeps `x`, `ws` and the factor | no arrays (numpy temporaries of the inputs) |
+| `solve(x0=None)` | `x0 / D` (default: the previous `x`); `driver.minimize_with_restart`; for `OPTIMAL` the residuals in the units of the problem (`measure.residuals`) and, if they miss the tolerances, refinement re-solves (§7.9); unscale `x`, multipliers, certificate | no |
 | `memory_footprint` | `Solver.estimate_footprint(n, m, dtype, qp=, m_reduced=)`: workspace, `H̃`, `D`, `E`, output buffers, presolve state | no |
 
 ### 7.7 Failure handling
@@ -1094,8 +1075,8 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
   `duality_gap`; the KKT oracle (`kkt_residuals`) also reports the gap.
 - **Refinement** (`Solver._refine`): an `OPTIMAL` result whose residuals miss the tolerances is
   re-solved from its point and working set with the dual tolerances divided by four times the
-  miss (at least ten), at most twice, only while each attempt halves the miss, with a budget
-  of `20 + (n + m)/4` iterations (from an optimum more means cycling); a refinement that does
+  miss (at least ten), at most twice, only while each attempt halves the miss, with the full
+  iteration budget (a cycling one is stopped by the cycle detection); a refinement that does
   not end optimal is undone by one more solve with the original tolerances. The counters of
   `Result` add up all solves.
 
@@ -1483,11 +1464,11 @@ others are below the rounding floor of their scale (strict `xfail`).
   - *Factor routines:* blocked Cholesky (rank-8 trailing updates), batched row insertion
     (one forward substitution and one pass over `X` per block of 32 rows, rank tests as
     pivots of the block's Schur complement), batched row removal, the face solve in three
-    passes over `[R | X]`. Rebuild at nF = 570, K = 400: 86 → 18–31 ms.
+    passes over `[U | X]`. Rebuild at nF = 570, K = 400: 86 → 18–31 ms.
   - *Vectorization:* numba emitted scalar code for every loop of the form
     `for j in range(i + 1, n)`; over a zero-based slice it vectorizes (AVX). Rewriting
     the inner loops this way made Cholesky, Givens sweeps, `chol_update` and the triangular
-    solves 2–3× faster with bitwise the same results (`experiments/rust_kernels`).
+    solves 2–3× faster with bitwise the same results (measured with the trial port of §11.2).
   - *Dyadic reduction* (Peterka's square-root-free rotations) measured on the rotation
     kernel: at most 2–6 % faster than Givens, which is bound by memory bandwidth; not
     adopted.
@@ -2019,7 +2000,7 @@ problems than in the table above.
   residuals and duality gap.
 - **Benchmarks:** JSON with time, iterations, updates, refactorizations and
   residual, per phase; `benchmarks/testsets.py` for the qpbenchmark test sets (solved counts at
-  1e-6 and 1e-9, process isolation, time limit), as a non-blocking CI job (M7).
+  1e-6 and 1e-9, process isolation, time limit), as a CI job that fails on a lost problem (§7.8).
 
 ## 10. Errata and ambiguities of the reference (thesis numbering)
 
@@ -2035,11 +2016,11 @@ and what is extended.
 | E4 | (3.32), (3.35b) | `φ_y ≡ 0` | Both tests use `‖φ‖` (§6.2) |
 | E5 | Alg. 2 vs Alg. 3 | **R̄₀ denotes two different factors**, which clash between the inner and outer loop | A single face factor with H-metric projection (§4) |
 | E6 | (3.31) | The `Hd` update is valid only for box-only steps | `(Hd)_F = −g_F − Āᵀλ` comes out of `solve` |
-| E7 | Phase II with H = 0 | Not specified | Same `engine.iterate`; the identity metric implies step cap ∞ and single release; Bland fallback driven by progress, not by zero-length steps, with one-time activation of tied constraints (§6.4) |
+| E7 | Phase II with H = 0 | Not specified | Same `engine.iterate`; the identity metric implies step cap ∞ and single release; degeneracy is handled by the virtual perturbation (§6.4) |
 | E8 | Phase II | Dependent active rows are not discussed | `DEPENDENT` state, detected in `add_row` and at downdate breakdown |
-| E9 | (3.36) | Releasing everything can cycle | Stall rule (§6.4) |
+| E9 | (3.36) | Releasing everything can cycle | Virtual perturbation and cycle detection (§6.4) |
 | E10 | Sec. 3.1 | Postsolve for implied bounds and fixed-variable elimination conflicts with static memory | Detection only; fixed variables stay in `ws` as `FIXED` |
-| E11 | Sec. 3.2 (row downdate) | Deleting a column of `R` shifts the entries of *all* rows, not only those below it | `delete_col_triu` (§7.3) |
+| E11 | Sec. 3.2 (row downdate) | Deleting a column of `R` shifts the entries of *all* rows, not only those below it | `dyadic_delete` (§7.3) |
 | E12 | Sec. 3.2 | No numerical test for dependent rows | Conditioning-aware threshold (§7.5) |
 | E13 | (3.35), Alg. 5 | The proportioning rule cycles at degenerate points: after a multi-release the Newton direction can push a just-released variable outward; it is blocked at α = 0, re-fixed, and the Γ-test releases it again (25 of 300 random cases hit `MAX_ITER`) | `last_zero` guard: no Γ-release directly after a zero-length blocked step; the stall counter then falls back to single release |
 
@@ -2088,25 +2069,25 @@ Open, in order of importance:
 5. *Allocation at construction:* `scaling._compute` allocates two scratch vectors in
    compiled code (construction time, not the solve; the workspace does not exist yet).
 
-### 11.2 C++ core (replaces the earlier Rust plan)
+### 11.2 C++ core
 
 *Status (2026-12-12).* The production core is C++, written after the Python prototype is
 confirmed. The delivery strategy, phases and gates are in `MASTER_PLAN.md` (§1.1, §7.4,
 E5 freeze, E6 translation T0–T7); this section keeps the measurements and the interface that
 the translation starts from.
 
-Measured (`experiments/rust_kernels`, kept as the method precedent and to become
-`experiments/cpp_kernels`): ports of Cholesky, Givens sweep, triangular solve and `X λ`
+Measured with a trial port of four kernels to a second compiled language (removed in 1.1.0;
+the code is at the tag `v1.0.0`): ports of Cholesky, Givens sweep, triangular solve and `X λ`
 with the same arithmetic (same products, same summation order, no contraction into fused
 multiply-add) agree with numba bitwise. Before the loop rewrite the port was 1.5–3× faster;
 after it (zero-based slices, §M8) the two are within 3 % for n ≥ 600 and within 10–25 % at
 n = 50–200. A port therefore buys no speed in the kernels. What it buys:
 
-- no JIT warm-up (a cold first solve compiles for seconds; the cache hides it after);
+- no JIT warm-up (the first solve compiles for about a minute; the cache hides it after);
 - a C ABI: the solver usable from C/C++, MATLAB, Julia, and embedded MPC targets, where
   the static-memory design already fits (no heap after initialization, caller-provided
   buffer);
-- a cheaper call boundary: passing the 44-array `Workspace` costs 3–5 µs per compiled
+- a cheaper call boundary: passing the `Workspace` of some 50 arrays costs 3–5 µs per compiled
   call from Python, 15–25 % of the smallest solves; an opaque handle costs ~0.1 µs.
 
 Costs: a second implementation to keep in sync during the transition (hence the freeze at
@@ -2181,7 +2162,7 @@ an exception rather than `nan` (§7.1).
 | 5000 | 5000 | 1004 MB | 400 MB | 2.5 |
 
 For n = m the solver holds about 5n² numbers: the scaled copies of `H` and `A` (2n²),
-`W = [R | X]` (2n²: n×(n + p)) and `R_S` (n²). Every one is needed by the method; what is
+`W = [U | X]` (2n²: n×(n + p)) and `R_S` (n²). Every one is needed by the method; what is
 not used is the lower triangles of `R` and `R_S`, about n² of the 5n² (20 %), recoverable
 with packed storage (M10) at the price of index arithmetic in every kernel. A second
 exact saving: since `D` and `c` are powers of two, `c·D_i H_ij D_j` is exact and could be

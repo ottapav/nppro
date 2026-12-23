@@ -32,7 +32,7 @@ It is written for the setting where active-set methods excel: small and medium d
 solved many times with changing data, as in model predictive control (MPC). Each solve
 returns an exact vertex-type solution with its multipliers, or a certified reason why there is none.
 
-**Status:** 1.0, with a [stable public interface](docs/user-guide.md#public-api). Data may be dense
+**Status:** 1.1, with a [stable public interface](docs/user-guide.md#public-api). Data may be dense
 or sparse: scipy sparse `H`, `A` and `C` are stored by compressed rows. The factorization is
 dense, so this saves memory for the data, not time, and the size limit stays that of a dense
 solver.
@@ -136,8 +136,9 @@ The same loop solves every problem class:
 - **Infeasible start:** a Phase I LP finds a feasible point. It runs on the same workspace,
   with one extra variable `κ` that measures the violation.
 - **Semidefinite QP:** a proximal loop solves a sequence of strictly convex problems
-  `½xᵀ(H + ρI)x + (f − ρx_k)ᵀx`. Only `f` changes between passes, so each pass is a warm
-  start on an unchanged factor.
+  `½xᵀ(H + ρI)x + (f − ρx_k)ᵀx`. Each pass is a warm start; the factor is kept as long as
+  the weight `ρ` is, and `ρ` shrinks while the passes converge slowly. A nearly singular
+  positive definite `H` is solved directly, with the loop as the fallback.
 
 **Degeneracy.** A degenerate vertex can make the iterates cycle through working sets
 without progress. At the first step that does not lower the objective, the constraints tied
@@ -216,15 +217,16 @@ for the box), one activation, one release and one virtual perturbation serve bot
 ### Static memory, compiled core
 
 - **One workspace.** All arrays are views of three buffers (float, int32, int8) allocated
-  once by `Solver`. Their size is known before setup (`Solver.estimate_footprint`; the
-  workspace for n = m = 1000 is 33 MB in float64, 17 MB in float32), and `solve()` allocates
-  no arrays. A test counts
+  once by `Solver`. Their size is known before setup: for n = m = 1000 the workspace is
+  33 MB in float64 (17 MB in float32), and `Solver.estimate_footprint`, which also counts the
+  scaled copy of `H` and the outputs, gives 42 MB (21 MB). `solve()` allocates no arrays. A test counts
   runtime allocations inside a compiled loop of every face operation.
 - **Compiled core, thin Python shell.** Everything under `nppro._core` is a plain numba
   function over arrays. The Python classes own the arrays and make one compiled call per
   solve, so there is no per-iteration Python overhead. With `NUMBA_DISABLE_JIT=1` the same
   code runs as plain Python for debugging and coverage. float64 and float32 each compile once.
-- **Warm start.** `update()` overwrites `f`, the bounds or the row bounds in place and keeps
+- **Warm start.** `update()` overwrites `f`, the bounds, the row bounds or a least-squares
+  target `d` in place and keeps
   `H`, `A` and the final face factor. The next solve moves the factor to the new working set
   with a few updates instead of a factorization, which is the typical MPC step.
 

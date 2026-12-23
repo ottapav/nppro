@@ -10,7 +10,7 @@ where an item here is the same issue.
 
 Three lists follow: what the paper has and the code does not (§1), where the code fixes an error
 or a gap of the paper (§2), and where it extends or deliberately changes the method (§3).
-State: `main` at `f3ec97d` (2026-12-16), with the projected path on faces with rows (2026-12-16).
+State: release 1.1.0 (2026-12-23).
 
 ## 1. In the paper, missing here
 
@@ -37,7 +37,7 @@ State: `main` at `f3ec97d` (2026-12-16), with the projected path on faces with r
 | F9 | (31) | Releasing every wrong-signed constraint **cycles** at degenerate points: after a release the Newton direction can push a just-released variable outward, it is blocked at length 0, fixed again and released again (25 of 300 random cases hit the iteration limit) | `last_zero` guard (no proportioning release right after a zero-length blocked step); at the first stalled step the tied constraints get virtual slacks (Wolfe's perturbation, the lexicographic rule in effect: single releases, no repeat of a working set; until 2026-12-16 bound perturbation and Bland's rule); cycle detection as a safety net | E9, E13, §6.4 |
 | F10 | Sec. 3.2.2 | Deleting a column of the Hessian factor shifts the entries right of it in **every** row, not only in the rows below it | `dyadic_delete` works on all rows of `W` and carries `X` along | E11 |
 | F11 | Sec. 3.2 | **Dependent active rows** in Phase II are not discussed, and there is no numerical test for them | Rank test with a conditioning-aware threshold in `add_row`; a dependent row stays active as `DEPENDENT` outside the factor and is re-tested when the face grows | E8, E12, §7.5 |
-| F12 | Sec. 3, Phase I | "The same algorithm, with minor modifications" solves the LP (8); the modifications are not given | The same engine with the identity metric: step capped only by breakpoints, one release at a time, Bland's rule driven by lack of progress, one-time activation of tied constraints | E7, D9 |
+| F12 | Sec. 3, Phase I | "The same algorithm, with minor modifications" solves the LP (8); the modifications are not given | The same engine with the identity metric: step capped only by breakpoints, one release at a time, degeneracy handled as in F9 | E7, D9 |
 
 ## 3. Extended or changed
 
@@ -77,7 +77,8 @@ State: `main` at `f3ec97d` (2026-12-16), with the projected path on faces with r
 - **Test and benchmark setup**: a dense reference factor as the oracle of the updated one, the
   qpbenchmark test sets (Maros–Mészáros dense subset and others) with the benchmark's own
   measures, the paper's oscillating-masses MPC benchmark (`benchmarks/oscillating_masses.py`),
-  and a `qpsolvers` backend.
+  and a `qpsolvers` backend (the one in `qpsolvers` 4.14.0 is still written for the original
+  C++ interface; its update to this package is proposed upstream).
 
 ## 4. Maintenance
 

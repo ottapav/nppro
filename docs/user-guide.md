@@ -53,7 +53,7 @@ with "cycling"). `Result.events` counts the degenerate points met and the zero-l
 | `Result` field | Meaning |
 |---|---|
 | `iterations` | Newton solves of the main run, summed over its proximal passes |
-| `outer_iterations` | proximal passes: 1 for a strictly convex QP or an LP |
+| `outer_iterations` | proximal passes: 1 when `H` is solved directly, and for an LP |
 | `phase1_iterations` | iterations of the Phase I run that found a feasible start |
 | `restarts`, `restart_iterations` | restarts after a numerical failure, and the iterations they discarded |
 | `updates`, `refactorizations` | factor updates and rebuilds from scratch, over every run of the solve |
@@ -100,7 +100,7 @@ Multipliers follow `H x + f + lam_x + Aᵀ lam_A = 0`.
 
 ## Memory
 
-The workspace is static: about `5 n²` numbers for `n` variables and `m ≈ n` rows (`W = [R | X]`
+The workspace is static: about `5 n²` numbers for `n` variables and `m ≈ n` rows (`W = [U | X]`
 factor, Schur factor, a scaled copy of `H`, the data). `Solver.estimate_footprint(n, m, dtype)`
 gives the bytes before you build anything; `solver.memory_footprint` the bytes of an instance.
 `float32` halves it.
