@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# a newer push to a pull request replaces its older run: fewer jobs queue for macOS runners
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   UV_LOCKED: "1"  # uv.lock is the dependency set: fail if it is out of date, never re-resolve
 
@@ -16,8 +21,9 @@ jobs:
   test:
     name: test (py${{ matrix.python }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # macOS arm64 runners are scarce: a job that GitHub cannot place ("not acquired by Runner
-    # of type hosted") must not turn the run red. A real macOS test failure still shows on
+    # macOS arm64 runners are scarce: a job that GitHub cannot place within its 15 minute
+    # queue limit ("not acquired by Runner of type hosted") must not turn the run red, and
+    # only the oldest and newest Python ask for one. A real macOS test failure still shows on
     # the job, but does not block.
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
@@ -25,6 +31,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.12", "3.13", "3.14", "3.15"]
+        exclude:
+          - {os: macos-latest, python: "3.13"}
+          - {os: macos-latest, python: "3.14"}
     defaults:
       run:
         shell: bash
