@@ -61,7 +61,16 @@ from nppro._core.data import Matrix
 from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.rules import breakpoint_of, made_progress, objective
-from nppro._core.workspace import FREE, LOWER, NF, ROW_BLOCK, UPPER, K, Workspace
+from nppro._core.workspace import (
+    FREE,
+    LOWER,
+    NF,
+    ROW_BLOCK,
+    UPPER,
+    K,
+    Workspace,
+    n_vars,
+)
 from nppro._core.wset import set_code, toward
 from nppro._typing import FloatArray
 
@@ -98,7 +107,7 @@ def applies(w: Workspace, capacity: int) -> bool:
     projection; the ratio test handles those faces), and the face may hold at most
     :func:`row_cap` rows.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     if w.cnt[K] > row_cap(w.cnt[NF], capacity):
         return False
     for j in range(w.dy.shape[0]):  # noqa: SIM110 (explicit loop: compiled code)
@@ -111,7 +120,7 @@ def applies(w: Workspace, capacity: int) -> bool:
 @jit
 def row_capacity(w: Workspace) -> int:
     """Rows a path may hold in this workspace: ``min(ROW_BLOCK, p)`` (``workspace.path_rows``)."""
-    p = min(w.dy.shape[0], w.W.shape[0])
+    p = min(w.dy.shape[0], n_vars(w))
     return ROW_BLOCK if p > ROW_BLOCK else int(p)
 
 
@@ -119,7 +128,7 @@ def row_capacity(w: Workspace) -> int:
 def _offset(w: Workspace) -> int:
     """Start of the path's floats in ``fbuf`` (its tail of ``workspace.path_floats`` entries)."""
     m = w.dy.shape[0]
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     c = row_capacity(w)
     return int(w.fbuf.shape[0] - (m * c + 2 * m + 2 * n1 + 4 * c))
 
@@ -134,7 +143,7 @@ def views(w: Workspace) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]
     ``H``. Plain slices: the lazy state needs no more (see :func:`explicit_views`).
     """
     m = w.dy.shape[0]
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     o = _offset(w) + m * row_capacity(w)
     f = w.fbuf
     return (
@@ -154,7 +163,7 @@ def explicit_views(w: Workspace) -> tuple[FloatArray, FloatArray, IntArray]:
     only when a path reaches the explicit state (a reshape costs about 0.3 µs).
     """
     m = w.dy.shape[0]
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     c = row_capacity(w)
     o = _offset(w)
     f = w.fbuf
@@ -430,7 +439,7 @@ def _next_tied(
 @jit
 def _activate_row(w: Workspace, thr: FloatArray, j: int | np.integer) -> None:
     """Row ``j`` reached the bound it moves toward: active there, ``y`` snapped, rate dropped."""
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     up = w.dy[j] > 0.0
     w.y[j] = w.ubA[j] if up else w.lbA[j]
     set_code(w, np.int64(n1 + j), np.int64(UPPER if up else LOWER))  # type: ignore[arg-type]
@@ -579,7 +588,7 @@ def _explicit(
     (:func:`_columns`, :func:`_follow`); the next segment runs to its minimizer or the next
     event. Returns ``(events, decrease, length)`` of the whole path.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     nF = w.cnt[NF]
     k0 = w.cnt[K]
     m = w.dy.shape[0]
@@ -714,7 +723,7 @@ def search(
     each position), ``dv`` (displacement by variable, then ``A d`` of the rows) and the path
     buffers of the workspace.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     nF = w.cnt[NF]
     k0 = w.cnt[K]
     m = w.dy.shape[0]

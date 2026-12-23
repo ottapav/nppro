@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import certificate, cycle, data, face, invariants, kernels, metric, path, rules
+from nppro._core import certificate, cycle, data, face, invariants, metric, path, rules
 from nppro._core._jit import CHECK, FALSE, TRACE, TRUE, clock, jit, jit_inline
 from nppro._core.metric import Metric
 from nppro._core.profile import (
@@ -82,6 +82,8 @@ from nppro._core.workspace import (
     K,
     Params,
     Workspace,
+    eps_of,
+    n_vars,
 )
 
 INF = float("inf")
@@ -255,7 +257,7 @@ def iterate(
     tau_dep = p.tau_dep
     tol_primal = p.tol_primal
     refactor_every = p.refactor_every
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     m = w.A.shape[0]
     lp = metric.rows(H) == 0
     capacity = path.row_capacity(w)  # rows a projected path may hold (workspace.path_rows)
@@ -406,7 +408,7 @@ def iterate(
                 # least squares: the Newton step from the fresh Cᵀ(Cx − d) corrects what φ
                 # cannot see (metric.refines_by_step); take it while it at least halves
                 size = rules.norm_inf(w.d, w.cnt[NF])
-                least = kernels.machine_eps(w.W) * rules.norm_inf(w.x, n1)  # no digit left
+                least = eps_of(w) * rules.norm_inf(w.x, n1)  # no digit left
                 if least < size <= 0.5 * last_refine:
                     last_refine = size
                     refines += 1

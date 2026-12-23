@@ -12,7 +12,15 @@ the side, equalities become ``FIXED`` here.
 from __future__ import annotations
 
 from nppro._core._jit import jit, plain_int
-from nppro._core.workspace import DEP_NONE, FIXED, FREE, LOWER, UPPER, Workspace
+from nppro._core.workspace import (
+    DEP_NONE,
+    FIXED,
+    FREE,
+    LOWER,
+    UPPER,
+    Workspace,
+    n_vars,
+)
 
 INF = float("inf")
 
@@ -32,7 +40,7 @@ def set_code(w: Workspace, k: int, code: int) -> None:
         w.ws[k] = FREE
     else:
         w.ws[k] = FIXED if w.lo[k] == w.hi[k] else code
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     if k >= n1:
         w.dep[k - n1] = DEP_NONE
 

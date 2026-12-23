@@ -34,7 +34,9 @@ from typing import Any, NamedTuple, Self
 import numpy as np
 from numpy.typing import NDArray
 
+from nppro._core._jit import jit_inline
 from nppro._core.data import Matrix
+from nppro._core.kernels import machine_eps
 from nppro._core.profile import N_PARTS
 from nppro._typing import DType, FloatArray
 
@@ -298,3 +300,16 @@ class Workspace(NamedTuple):
             n1 - 1, m, self.fbuf.copy(), self.ibuf.copy(), self.bbuf.copy(),
             self.cnt.copy(), self.prof.copy(), self.A.shape[0] == m,
         )  # fmt: skip
+
+
+# What the core needs to know of the factor arrays without reading them.
+@jit_inline
+def n_vars(w: Workspace) -> int:
+    """``n' = n + 1``, the variables with the Phase I slack."""
+    return int(w.W.shape[0])
+
+
+@jit_inline
+def eps_of(w: Workspace) -> float:
+    """Machine epsilon of the workspace's dtype."""
+    return machine_eps(w.W)

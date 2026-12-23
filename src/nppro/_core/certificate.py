@@ -22,7 +22,11 @@ from __future__ import annotations
 from nppro._core import data, metric, wset
 from nppro._core._jit import jit
 from nppro._core.metric import Metric
-from nppro._core.workspace import NF, Workspace
+from nppro._core.workspace import (
+    NF,
+    Workspace,
+    n_vars,
+)
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -54,7 +58,7 @@ def evaluate(w: Workspace) -> tuple[float, float, float, float]:
     the terms of ``σ``. The κ column of ``A`` is not part of the original
     problem and is ignored.
     """
-    n = w.W.shape[0] - 1
+    n = n_vars(w) - 1
     n1 = n + 1
     m = w.A.shape[0]
     res = 0.0
@@ -115,7 +119,7 @@ def farkas_ok(w: Workspace, tol: float) -> bool:
 @jit
 def fill_multipliers(w: Workspace) -> None:
     """Copy the multipliers ``(lam_x, lam_A)`` of the last run into ``w.cert``."""
-    n = w.W.shape[0] - 1
+    n = n_vars(w) - 1
     n1 = n + 1
     for i in range(n):
         w.cert[i] = w.lam_x[i]
@@ -130,7 +134,7 @@ def fill_ray(w: Workspace) -> bool:
 
     Returns False if the direction is zero.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     nF = w.cnt[NF]
     dmax = 0.0
     for r in range(nF):
@@ -155,7 +159,7 @@ def fill_ray(w: Workspace) -> bool:
 @jit
 def set_ray(w: Workspace, v: FloatArray) -> None:
     """Store the ray ``v[:n]`` (by variable) and its row activity ``A v`` as the certificate."""
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     for i in range(n1):
         w.cert[i] = v[i]
     data.mul(w.A, v, n1 - 1, w.cert[n1:])
@@ -169,7 +173,7 @@ def ray_ok(H: Metric, w: Workspace, c: FloatArray, tol_primal: float, tol_dual: 
     objective falls (``fᵀd < 0``), and must not leave the feasible set: no
     variable or row may move toward a finite bound.
     """
-    n = w.W.shape[0] - 1
+    n = n_vars(w) - 1
     nh = metric.rows(H)
     s = 1.0
     for i in range(n):
@@ -213,7 +217,7 @@ def repair(w: Workspace) -> None:
     gives every multiplier in the support the sign of ``c`` is used.
     Constraints with ``lb = ub`` accept any sign and are skipped.
     """
-    n = w.W.shape[0] - 1
+    n = n_vars(w) - 1
     n1 = n + 1
     t = 0.0
     for i in range(n):
@@ -247,7 +251,7 @@ def force_row(w: Workspace, j: int, upper: bool) -> None:
     becomes ``FIXED``. The caller has decided, within tolerance, that the
     range touches the bound.
     """
-    n = w.W.shape[0] - 1
+    n = n_vars(w) - 1
     n1 = n + 1
     sign = 1.0 if upper else -1.0
     w.cert[n1 + j] += sign
