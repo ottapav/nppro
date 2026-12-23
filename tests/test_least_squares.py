@@ -8,7 +8,7 @@ import pytest
 import nppro
 from nppro import Options, PresolvedProblem, Problem, Solver, Status, presolve, solve_ls, solve_qp
 from nppro._core import metric
-from nppro.api import _compressed_target, _factor_metric
+from nppro.api import _compressed_target, _factor_metric, _triangle
 from nppro.testing import sparse_copy
 
 
@@ -60,7 +60,8 @@ def test_the_factor_metric_reads_c_and_d() -> None:
     metric.gradient_term(M, x, out)
     np.testing.assert_allclose(out, C.T @ (C @ x - d), rtol=1e-13, atol=1e-13)
     assert metric.rows(M) == 5 and metric.extra_terms(M) == 5  # a tall fit: its triangle
-    assert metric.offset_norm(M) == pytest.approx(np.max(np.abs(M.C).T @ np.abs(M.d)))
+    assert M.tri
+    assert metric.offset_norm(M) == pytest.approx(np.max(np.abs(M.C).T @ (M.g * np.abs(M.d))))
     assert metric.entry(M, 1, 3) == pytest.approx((C.T @ C)[1, 3])
     assert metric.refines_by_step(M) and not metric.refines_by_step(np.eye(2))
 
@@ -111,8 +112,8 @@ def test_a_tall_fit_is_reduced_to_its_triangle() -> None:
     rng = np.random.default_rng(12)
     C, d = rng.standard_normal((40, 6)), rng.standard_normal(40)
     M = _factor_metric(C, d, np.ones(6), 1.0, np.float64)
-    assert M.C.shape == (6, 6) and np.allclose(np.tril(M.C, -1), 0.0)
-    np.testing.assert_allclose(M.C.T @ M.C, C.T @ C, atol=1e-12)
+    assert M.C.shape == (6, 6) and np.array_equal(np.tril(M.C), np.eye(6))
+    np.testing.assert_allclose(M.C.T @ (M.g[:, None] * M.C), C.T @ C, atol=1e-12)
     x = rng.standard_normal(6)
     out = np.zeros(6)
     metric.gradient_term(M, x, out)
@@ -220,7 +221,7 @@ def test_a_low_rank_factor_reads_c_and_forms_no_n_by_n_array() -> None:
     rng = np.random.default_rng(11)
     C, d = rng.standard_normal((2, 9)), rng.standard_normal(2)
     M = _factor_metric(C, d, np.ones(9), 1.0, np.float64)
-    assert M.low and M.H.size == 0 and M.B.size == 0
+    assert not M.tri and np.array_equal(M.g, np.ones(2))
     H = C.T @ C
     x, v = rng.standard_normal(9), rng.standard_normal(9)
     perm = rng.permutation(9).astype(np.int32)
@@ -331,9 +332,10 @@ def test_the_compressed_target_is_that_of_the_qr(case: str) -> None:
         C[:, 3] = 0.0 if case == "zero column" else C[:, 1]
     d = rng.standard_normal(m)
     ref = np.linalg.qr(np.column_stack([C, d]), mode="r")
-    R = np.ascontiguousarray(ref[:n, :n])
-    z = _compressed_target(R, C, d, np.ones(n), 1.0)
-    np.testing.assert_allclose(z, ref[:n, n], atol=1e-8)
+    T, g, e = _triangle(C, d)
+    np.testing.assert_allclose(T.T @ (g[:, None] * T), ref[:, :n].T @ ref[:, :n], atol=1e-12)
+    z = _compressed_target(T, g, C, d, np.ones(n), 1.0)
+    np.testing.assert_allclose(np.sqrt(g) * z, np.sqrt(g) * e, atol=1e-8)
 
 
 def test_update_d_of_a_fork_leaves_the_original() -> None:

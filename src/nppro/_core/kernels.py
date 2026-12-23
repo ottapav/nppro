@@ -23,7 +23,7 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core._jit import jit
+from nppro._core._jit import jit, jit_inline
 from nppro._typing import FloatArray
 
 IntArray = NDArray[np.int32]
@@ -146,28 +146,6 @@ def trsv_unit_t(M: FloatArray, n: int, b: FloatArray) -> None:
         tail = b[i + 1 : n]
         for j in range(tail.shape[0]):
             tail[j] -= row[j] * bi
-
-
-@jit
-def trsv_triu(M: FloatArray, b: FloatArray) -> None:
-    """Solve ``R x = b`` in place, ``R`` the upper triangle of ``M`` with its diagonal."""
-    n = b.shape[0]
-    for i in range(n - 1, -1, -1):
-        s = float(b[i])
-        for j in range(i + 1, n):
-            s -= M[i, j] * b[j]
-        b[i] = s / M[i, i]
-
-
-@jit
-def trsv_triu_t(M: FloatArray, b: FloatArray) -> None:
-    """Solve ``Rᵀ x = b`` in place, ``R`` as in :func:`trsv_triu` (row axpy form)."""
-    n = b.shape[0]
-    for i in range(n):
-        bi = b[i] / M[i, i]
-        b[i] = bi
-        for j in range(i + 1, n):
-            b[j] -= M[i, j] * bi
 
 
 @jit
@@ -316,31 +294,107 @@ def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: i
     return float(gi)
 
 
-# --------------------------------------------------------------------------- rank-one up/downdate
+# ------------------------------------------------------- products with a unit upper triangle
 @jit
-def ldl_update(RS: FloatArray, K: int, v: FloatArray, g: float) -> None:
-    """Rank-one update ``U_SᵀD_SU_S ← U_SᵀD_SU_S + g v vᵀ`` (``g > 0``). ``v[:K]`` is destroyed.
+def trmv_unit(U: FloatArray, x: FloatArray, out: FloatArray) -> None:
+    """``out = U x`` for the unit upper triangle of the square ``U`` (diagonal not read).
 
-    The row ``v`` with weight ``g`` is the carry of a chain of dyadic rotations against the
-    rows of the factor (:func:`dyadic_delete`): all weights stay positive.
+    Four rows at a time, as :func:`gemv`.
     """
-    for i in range(K):
+    n = U.shape[0]
+    q = 0
+    while q + 3 < n:
+        t = x[q + 4 : n]
+        r0 = U[q, q + 4 : n]
+        r1 = U[q + 1, q + 4 : n]
+        r2 = U[q + 2, q + 4 : n]
+        r3 = U[q + 3, q + 4 : n]
+        s0 = x[q] + U[q, q + 1] * x[q + 1] + U[q, q + 2] * x[q + 2] + U[q, q + 3] * x[q + 3]
+        s1 = x[q + 1] + U[q + 1, q + 2] * x[q + 2] + U[q + 1, q + 3] * x[q + 3]
+        s2 = x[q + 2] + U[q + 2, q + 3] * x[q + 3]
+        s3 = x[q + 3] * 1.0
+        for i in range(t.shape[0]):
+            xi = t[i]
+            s0 += r0[i] * xi
+            s1 += r1[i] * xi
+            s2 += r2[i] * xi
+            s3 += r3[i] * xi
+        out[q] = s0
+        out[q + 1] = s1
+        out[q + 2] = s2
+        out[q + 3] = s3
+        q += 4
+    for q2 in range(q, n):
+        s = x[q2] * 1.0
+        for i in range(q2 + 1, n):
+            s += U[q2, i] * x[i]
+        out[q2] = s
+
+
+@jit
+def trmv_unit_t_add(U: FloatArray, y: FloatArray, out: FloatArray) -> None:
+    """``out += Uᵀ y``, ``U`` as in :func:`trmv_unit`; rows with ``y[q] = 0`` skipped."""
+    n = U.shape[0]
+    for q in range(n):
+        yq = y[q]
+        if yq == 0.0:
+            continue
+        out[q] += yq
+        row = U[q, q + 1 : n]
+        acc = out[q + 1 : n]
+        for i in range(row.shape[0]):
+            acc[i] += row[i] * yq
+
+
+# --------------------------------------------------------------------------- rank-one up/downdate
+@jit_inline
+def dyadic_add_row(W: FloatArray, n: int, v: FloatArray, g: float) -> None:
+    """Rotate the row ``v`` with weight ``g`` into the factor ``W[:n, :v.size]``; destroys ``v``.
+
+    The row is the carry of a chain of dyadic rotations against the rows of the factor
+    (:func:`dyadic_delete`): all weights stay non-negative. A pivot of weight zero takes
+    the rest of the row and leaves none to carry (Gentleman 1973), so the loop stops there
+    instead of dividing ``0/0`` at the next zero pivot. Columns beyond ``n`` (a right-hand
+    side) take the same rotations.
+    """
+    for i in range(n):
         a = v[i]
         if a == 0.0:
             continue
-        d = RS[i, i]
+        d = W[i, i]
         hi = g * a * a + d
         hj = g * (d / hi)
         nu = a * g
-        row = RS[i, i + 1 : K]
-        vt = v[i + 1 : K]
+        row = W[i, i + 1 : v.shape[0]]
+        vt = v[i + 1 :]
         for j in range(row.shape[0]):
             xi = vt[j]
             xj = row[j]
             vt[j] = xi - xj * a
             row[j] = (d * xj + nu * xi) / hi
-        RS[i, i] = hi
+        W[i, i] = hi
         g = hj
+        if g == 0.0:
+            break
+
+
+@jit
+def ldl_update(RS: FloatArray, K: int, v: FloatArray, g: float) -> None:
+    """Rank-one update ``U_SᵀD_SU_S ← U_SᵀD_SU_S + g v vᵀ`` (``g > 0``). ``v[:K]`` is destroyed."""
+    dyadic_add_row(RS, K, v[:K], g)
+
+
+# ------------------------------------------------------------- dyadic QR (rows rotated in)
+@jit
+def dyadic_qr(M: FloatArray, n: int, W: FloatArray, v: FloatArray) -> None:
+    """Write the dyadic QR of ``M`` by its first ``n`` columns into the zeroed ``W``.
+
+    ``W[:n, :n]`` gets ``U, D`` with ``UᵀDU = M₁ᵀM₁`` and the columns beyond ``n`` get
+    ``U⁻ᵀM₁ᵀM₂ / D``, without ``Q``. ``v`` is a scratch row of ``M``.
+    """
+    for q in range(M.shape[0]):
+        v[:] = M[q]
+        dyadic_add_row(W, n, v, 1.0)
 
 
 @jit

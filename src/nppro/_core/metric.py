@@ -34,7 +34,7 @@ With the QR factor, the Newton steps of the engine are then corrected seminormal
 (Björck), and the solution is accurate to about ``κ(C)·ε``.
 
 The face factor of a :class:`Factor` is the dyadic QR of ``[C[:, F]; √ρ I]``, built row by
-row with positive weights (:func:`_add_row`): no pivot can turn negative, and its
+row with positive weights (:func:`kernels.dyadic_add_row`): no pivot can turn negative, and its
 accuracy is set by ``κ(C)``, not by ``κ(CᵀC) = κ(C)²``. A variable joining the factor gets
 the Schur complement as the sum of squares ``‖r‖² + ρ‖z‖² + ρ`` of the regularized least
 squares fit ``z`` of its column on ``C[:, F]`` (residual ``r``, one corrected seminormal
@@ -59,19 +59,19 @@ from nppro._typing import FloatArray
 
 
 class Factor(NamedTuple):
-    """The metric ``H = CᵀC`` of least squares, with the arrays its functions use.
+    """The metric ``H = CᵀGC`` of least squares, ``G = diag(g)``, and its arrays.
 
-    ``C`` (``mc × n``) and ``d`` (``mc``) are the data. ``H = CᵀC`` and ``B = |C|ᵀ|C|`` are
-    formed once (``n × n``) for the reads that steer the search, unless ``low``
-    (``4·mc ≤ n``: then both are ``0 × 0`` and the reads use ``C``). ``cn`` holds
-    ``‖C[:, i]‖²``, ``bn`` the row sums of ``|C|ᵀ|C|`` and ``e = |C|ᵀ|d|``, for the pivots and
-    the rounding bounds. ``r``, ``u`` (``mc``), ``z`` and ``s`` (``n``) are scratch vectors of
-    this metric: a solver owns its own.
+    The fit is ``½‖G^½(Cx − d)‖²``. A tall fit is held as its dyadic QR: ``C = U`` unit
+    upper triangular (``n × n``, ``tri``) with the weights ``g = D`` and the rotated target
+    ``d``. Otherwise ``C`` and ``d`` are the data and ``g = 1``. ``H`` is never formed: every
+    read goes through ``C``. ``cn`` holds ``diag(H)``, ``bn`` the row sums of
+    ``|C|ᵀG|C|`` and ``e = |C|ᵀG|d|``, for the pivots and the rounding bounds. ``r``, ``u``
+    (``mc``), ``z`` and ``s`` (``n``) are scratch vectors of this metric: a solver owns
+    its own.
     """
 
-    H: FloatArray
-    B: FloatArray
     C: FloatArray
+    g: FloatArray
     d: FloatArray
     e: FloatArray
     cn: FloatArray
@@ -80,7 +80,7 @@ class Factor(NamedTuple):
     u: FloatArray
     z: FloatArray
     s: FloatArray
-    low: bool
+    tri: bool
 
 
 Metric = FloatArray | Factor | Csr
@@ -296,47 +296,55 @@ def _extra_terms_factor(H: Factor) -> int:
 
 
 @jit_inline
-def _product(C: FloatArray, x: FloatArray, u: FloatArray) -> None:
-    """``u = C x``, the columns with ``x_j = 0`` skipped."""
-    for q in range(u.shape[0]):
-        u[q] = 0.0
-    for j in range(C.shape[1]):
-        xj = x[j]
-        if xj != 0.0:
-            for q in range(u.shape[0]):
-                u[q] += C[q, j] * xj
+def _apply(H: Factor, x: FloatArray, out: FloatArray) -> None:
+    """``out = C x``."""
+    if H.tri:
+        k.trmv_unit(H.C, x, out)
+    else:
+        k.gemv(H.C, x, H.C.shape[1], out)
 
 
 @jit_inline
-def _column_dot(C: FloatArray, i: int | np.integer, u: FloatArray) -> float:
+def _apply_t_add(H: Factor, y: FloatArray, out: FloatArray) -> None:
+    """``out += Cᵀ y``."""
+    if H.tri:
+        k.trmv_unit_t_add(H.C, y, out)
+    else:
+        k.gemv_t_add(H.C, y, H.C.shape[1], out)
+
+
+@jit_inline
+def _height(H: Factor, i: int | np.integer) -> int:
+    """Rows of column ``i`` of ``C`` that may be nonzero."""
+    return int(i) + 1 if H.tri else int(H.C.shape[0])
+
+
+@jit_inline
+def _column_dot(H: Factor, i: int | np.integer, u: FloatArray) -> float:
     """``Σ_q C[q, i] u[q]``."""
     s = 0.0
-    for q in range(C.shape[0]):
-        s += C[q, i] * u[q]
+    for q in range(_height(H, i)):
+        s += H.C[q, i] * u[q]
     return s
 
 
 @jit_inline
 def _entry_factor(H: Factor, i: int | np.integer, j: int | np.integer) -> float:
     s = 0.0
-    if H.low:
-        for q in range(H.C.shape[0]):
-            s += H.C[q, i] * H.C[q, j]
-    else:
-        s += H.H[i, j]
+    for q in range(min(_height(H, i), _height(H, j))):
+        s += H.g[q] * H.C[q, i] * H.C[q, j]
     return s
 
 
 @jit_inline
 def _gradient_term_factor(H: Factor, x: FloatArray, out: FloatArray) -> None:
-    n = H.C.shape[1]
     r = H.r
-    k.gemv(H.C, x, n, r)
-    for q in range(r.shape[0]):  # r = C x − d: the cancellation, in the space of the fit
-        r[q] -= H.d[q]
-    for i in range(n):
+    _apply(H, x, r)
+    for q in range(r.shape[0]):  # r = G (C x − d): the cancellation, in the space of the fit
+        r[q] = H.g[q] * (r[q] - H.d[q])
+    for i in range(H.C.shape[1]):
         out[i] = 0.0
-    k.gemv_t_add(H.C, r, n, out)  # out = Cᵀ r
+    _apply_t_add(H, r, out)  # out = Cᵀ r
 
 
 @jit_inline
@@ -354,76 +362,64 @@ def _offset_norm_factor(H: Factor) -> float:
 
 @jit_inline
 def _mul_add_factor(H: Factor, x: FloatArray, out: FloatArray) -> None:
-    n = H.C.shape[1]
-    if H.low:
-        _product(H.C, x, H.r)  # r = C x
-        k.gemv_t_add(H.C, H.r, n, out)  # out += Cᵀ r
-    else:
-        k.gemv_t_add(H.H, x, n, out)
+    r = H.r
+    _apply(H, x, r)
+    for q in range(r.shape[0]):
+        r[q] *= H.g[q]
+    _apply_t_add(H, r, out)  # out += Cᵀ G C x
 
 
 @jit_inline
 def _prepare_dot_factor(H: Factor, x: FloatArray) -> None:
-    if H.low:
-        _product(H.C, x, H.u)
+    u = H.u  # u = G C x
+    _apply(H, x, u)
+    for q in range(u.shape[0]):
+        u[q] *= H.g[q]
 
 
 @jit_inline
 def _prepare_gather_factor(H: Factor, perm: IntArray, v: FloatArray, count: int) -> None:
-    if H.low:  # u = Σ_t C[:, perm[t]] v[t]
-        u, C = H.u, H.C
-        for q in range(u.shape[0]):
-            u[q] = 0.0
-        for t in range(count):
-            vt = v[t]
-            if vt != 0.0:
-                col = perm[t]
-                for q in range(u.shape[0]):
-                    u[q] += C[q, col] * vt
+    u, C = H.u, H.C  # u = G Σ_t C[:, perm[t]] v[t]
+    for q in range(u.shape[0]):
+        u[q] = 0.0
+    for t in range(count):
+        vt = v[t]
+        if vt != 0.0:
+            col = perm[t]
+            for q in range(_height(H, col)):
+                u[q] += C[q, col] * vt
+    for q in range(u.shape[0]):
+        u[q] *= H.g[q]
 
 
 @jit_inline
 def _prepare_abs_factor(H: Factor, x: FloatArray) -> None:
-    if H.low:  # u = |C||x|
-        u, C = H.u, H.C
-        for q in range(u.shape[0]):
-            s = 0.0
-            for j in range(C.shape[1]):
-                s += abs(C[q, j] * x[j])
-            u[q] = s
+    u, C = H.u, H.C  # u = G |C||x|
+    for q in range(u.shape[0]):
+        s = 0.0
+        for j in range(q if H.tri else 0, C.shape[1]):
+            s += abs(C[q, j] * x[j])
+        u[q] = H.g[q] * s
 
 
 @jit_inline
 def _row_dot_factor(H: Factor, i: int | np.integer, x: FloatArray, s0: float) -> float:
-    s = s0
-    if H.low:
-        s += _column_dot(H.C, i, H.u)  # after prepare_dot(H, x)
-    else:
-        s = _row_dot_dense(H.H, i, x, s0)
-    return s
+    return s0 + _column_dot(H, i, H.u)  # after prepare_dot
 
 
 @jit_inline
 def _row_gather_dot_factor(
     H: Factor, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
 ) -> float:
-    s = s0
-    if H.low:
-        s += _column_dot(H.C, i, H.u)  # after prepare_gather(H, perm, v, count)
-    else:
-        s = _row_gather_dot_dense(H.H, i, perm, v, count, s0)
-    return s
+    return s0 + _column_dot(H, i, H.u)  # after prepare_gather
 
 
 @jit_inline
 def _row_abs_dot_factor(H: Factor, i: int | np.integer, x: FloatArray, s0: float) -> float:
-    # |C|ᵀ(|C||x| + |d|) bounds the rounding of Cᵀ(Cx − d)
-    s = s0 + H.e[i]
-    if H.low:  # after prepare_abs(H, x)
-        for q in range(H.C.shape[0]):
-            s += abs(H.C[q, i]) * H.u[q]
-    else:
-        s = _row_abs_dot_dense(H.B, i, x, s)
+    # |C|ᵀG(|C||x| + |d|) bounds the rounding of CᵀG(Cx − d)
+    s = s0 + H.e[i]  # after prepare_abs(H, x)
+    for q in range(_height(H, i)):
+        s += abs(H.C[q, i]) * H.u[q]
     return s  # type: ignore[no-any-return]
 
 
@@ -434,71 +430,37 @@ def _row_norm1_factor(H: Factor, i: int | np.integer, s0: float) -> float:
 
 @jit_inline
 def _column_axpy_factor(H: Factor, j: int | np.integer, alpha: float, y: FloatArray) -> None:
-    if H.low:
-        C = H.C
-        for i in range(C.shape[1]):  # y += alpha·Cᵀ C[:, j]
-            s = 0.0
-            for q in range(C.shape[0]):
-                s += C[q, i] * C[q, j]
-            y[i] += alpha * s
-    else:
-        _column_axpy_dense(H.H, j, alpha, y)
-
-
-@jit_inline
-def _add_row(W: FloatArray, n: int, v: FloatArray) -> None:
-    """Add ``v vᵀ`` (weight one) to the dyadic factor ``W[:n, :n]``; ``v[:n]`` is destroyed.
-
-    :func:`kernels.ldl_update` with zero weights allowed: a pivot of weight zero takes the
-    rest of the row (weight ``g a²``) and leaves none to carry, so the loop stops there
-    instead of dividing ``0/0`` at the next zero pivot.
-    """
-    g = 1.0
-    for i in range(n):
-        a = v[i]
-        if a == 0.0:
-            continue
-        d = W[i, i]
-        hi = g * a * a + d
-        cbar = d / hi  # Gentleman's c̄ = d/d′ and s̄ = g·a/d′: no division in the loop
-        sbar = (a * g) / hi
-        row = W[i, i + 1 : n]
-        vt = v[i + 1 : n]
-        for j in range(row.shape[0]):
-            xi = vt[j]
-            xj = row[j]
-            vt[j] = xi - xj * a
-            row[j] = cbar * xj + sbar * xi
-        W[i, i] = hi
-        g = g * cbar
-        if g == 0.0:
-            break
+    r = H.r  # y += Cᵀ (alpha G C[:, j])
+    for q in range(r.shape[0]):
+        r[q] = alpha * H.g[q] * H.C[q, j]
+    _apply_t_add(H, r, y)
 
 
 @jit
 def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
-    """Write the dyadic QR of ``[C[:, F]; √ρ I]`` into ``W[:nF, :nF]`` (``UᵀDU = C_FᵀC_F + ρI``).
+    """Write the dyadic QR of ``[G^½C[:, F]; √ρ I]`` into ``W[:nF, :nF]`` (``UᵀDU = H_F + ρI``).
 
-    Starts from ``U = I, D = ρ`` and adds the rows of ``C`` one at a time with weight one
-    (:func:`_add_row`, square-root-free Givens rotations, Gentleman 1973). Every
-    weight stays non-negative; with ``ρ = 0`` a pivot starts at zero and takes the first row
-    that reaches it. Returns ``0``, or ``i + 1`` if pivot ``i`` is not positive relative to
-    ``‖C[:, F_i]‖² + ρ`` (the columns are dependent to working precision), as the dense
-    factor does.
+    Starts from ``U = I, D = ρ`` and rotates the rows of ``C`` in with their weights
+    (:func:`kernels.dyadic_add_row`). Every weight stays non-negative; with ``ρ = 0`` a
+    pivot starts at zero and takes the first row that reaches it. Returns ``0``, or
+    ``i + 1`` if pivot ``i`` is not positive relative to ``H[F_i, F_i] + ρ`` (the columns
+    are dependent to working precision), as the dense factor does.
     """
     eps = k.machine_eps(W)
     for i in range(nF):
         for j in range(nF):
             W[i, j] = 0.0
         W[i, i] = rho
-    t = H.z
+    t = H.z[:nF]
     C = H.C
     for q in range(C.shape[0]):
+        if H.g[q] == 0.0:
+            continue
         for r in range(nF):
             t[r] = C[q, perm[r]]
-        _add_row(W, nF, t)
+        k.dyadic_add_row(W, nF, t, H.g[q])
     for i in range(nF):
-        d0 = H.cn[perm[i]] + rho  # ‖C[:, F_i]‖² + ρ
+        d0 = H.cn[perm[i]] + rho
         if not (d0 > 0.0 and W[i, i] > eps * d0):
             return i + 1
     return 0
@@ -520,7 +482,8 @@ def _join_pivot_factor(
     z, s, r, C = H.z, H.s, H.r, H.C
     mc = C.shape[0]
     for t in range(nF):
-        z[t] = u[t] / W[t, t]
+        z[t] = u[t]
+    k.div_diag(W, nF, z)
     k.trsv_unit(W, nF, z)
     for step in range(2):
         for q in range(mc):  # r = c − C_F z
@@ -530,21 +493,20 @@ def _join_pivot_factor(
             r[q] = v
         if step == 1:
             break
-        for t in range(nF):  # s = C_Fᵀ r − ρ z, then z += H̄_F⁻¹ s
+        for q in range(mc):
+            r[q] *= H.g[q]
+        for t in range(nF):  # s = C_Fᵀ G r − ρ z, then z += H̄_F⁻¹ s
             v = -rho * z[t]
             col = perm[t]
             for q in range(mc):
                 v += C[q, col] * r[q]
             s[t] = v
-        k.trsv_unit_t(W, nF, s)
-        for t in range(nF):
-            s[t] /= W[t, t]
-        k.trsv_unit(W, nF, s)
+        k.ldl_solve(W, nF, s)
         for t in range(nF):
             z[t] += s[t]
     out = rho
     for q in range(mc):
-        out += r[q] * r[q]
+        out += H.g[q] * r[q] * r[q]
     for t in range(nF):
         out += rho * z[t] * z[t]
     return out
