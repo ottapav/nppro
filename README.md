@@ -150,7 +150,7 @@ affine rows restrict how they can move. Each iteration does exactly one of three
    the metric of `H`. A cold start with rows therefore first *predicts* the working set, with
    the rows as penalties, which the search passes as cheaply as bounds: 32 Newton solves
    instead of 339 for 186 active constraints
-   ([decision record](docs/decisions/M14-block-changes.md)).
+   ([the two searches side by side](docs/projected-search.md)).
 2. **Proportioning release.** The face solve also gives the multipliers `λ`. Two residuals
    compare progress on the face with progress from leaving it:
    - the *free residual* `φ`, the gradient left on the free variables;

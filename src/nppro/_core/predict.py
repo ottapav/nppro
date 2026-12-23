@@ -72,7 +72,7 @@ MAX_MISSES: int = 4
 # when the rows are few or violated by less than this (in the scaled problem).
 NEAR: float = 0.03
 UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
-NO_FACTOR, EMPTY = plain_int(-1), plain_int(0)  # numbers of free variables, not literals
+NO_FACTOR, EMPTY = plain_int(-1), plain_int(0)  # counts, not literals (jit)
 PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; below it: rebuild
 
 
@@ -124,14 +124,14 @@ def _build(
             return False
     else:
         metric.gather(H, perm, nF, rho, W)
-    b = 0
+    b = EMPTY
     for j in range(active.shape[0]):
         if active[j] == 0.0:
             continue
         z = Z[b]
         data.row_gather(A, np.int64(j), perm, nF, z)
         if rotate:
-            k.ldl_update(W, nF, z, sig[j])
+            k.ldl_update(W, nF, z, np.float64(sig[j]))
             continue
         s = np.sqrt(sig[j])
         for r in range(nF):
@@ -139,7 +139,7 @@ def _build(
         b += 1
         if b == ROW_BLOCK:
             _add_block(W, Z, b, nF)
-            b = 0
+            b = EMPTY
     if rotate:
         return True
     _add_block(W, Z, b, nF)
@@ -178,12 +178,12 @@ def _update(
     for j in range(m):
         if active[j] != 0.0 and held[j] == 0.0:
             data.row_gather(A, np.int64(j), perm, nF, v)
-            k.ldl_update(W, nF, v, sig[j])
+            k.ldl_update(W, nF, v, np.float64(sig[j]))
             held[j] = 1.0
     for i in range(n1):  # variables that leave: the row left over is not needed
-        p = pos[i]
+        p = np.int64(pos[i])
         if p >= 0 and free[i] == 0.0:
-            k.dyadic_delete(W, p, nF, W, n1, n1)
+            k.dyadic_delete(W, p, nF, W, n1, n1)  # type: ignore[arg-type]
             for r in range(p, nF - 1):
                 perm[r] = perm[r + 1]
                 pos[perm[r]] = r
@@ -192,7 +192,7 @@ def _update(
     for j in range(m):
         if active[j] == 0.0 and held[j] != 0.0:
             data.row_gather(A, np.int64(j), perm, nF, v)
-            if k.ldl_downdate(W, nF, v, sig[j], z, w.d, least) != 0:
+            if k.ldl_downdate(W, nF, v, np.float64(sig[j]), z, w.d, least) != 0:
                 return -1
             held[j] = 0.0
     for i in range(n1):  # variables that enter: a new last column
