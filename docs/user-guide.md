@@ -123,6 +123,29 @@ for c, y in stream:
 * Soft rows reach the multiplier convention below through `Cᵀr`, with `r` the distance of `Cx`
   to its range (signed). A dual residual below the rounding error of `Cᵀr` counts as zero.
 
+## Derivatives of the solution
+
+After a solve, the solver can differentiate it. The face factor is there already, so this costs
+one more solve with it, not a new problem:
+
+```python
+solver = Solver(problem)
+x = solver.solve().x
+g = solver.gradient(x - x_wanted)   # L(x) = ½‖x − x_wanted‖²
+g.f, g.lbA, g.H, g.A                # ∂L/∂f, ∂L/∂lbA, ∂L/∂H, ∂L/∂A
+
+dx = solver.derivative(f=df).x      # one direction, all of the solution
+```
+
+* `gradient` (reverse mode) serves one scalar and any number of data: tuning the weights of a
+  controller, or a QP as a layer of a trained model. `derivative` (forward mode) serves one change
+  of the data and gives `x` and both multipliers.
+* Least squares has `g.d` and `g.C` in place of `H`.
+* The derivative is that of the final working set. Where an active constraint has a zero
+  multiplier the solution has a kink, and it is one of the one-sided derivatives.
+* `ValueError` if the solution is not unique, if the data changed since the solve, and for
+  presolved problems, soft rows, or rows added after the setup.
+
 ## Result lifetime
 
 The arrays of a `Result` from `Solver.solve()` (`x`, `lam_x`, `lam_A`, `working_set`,

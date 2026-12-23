@@ -23,6 +23,7 @@ from nppro._core import (
     metric,
     presolve_map,
     scaling,
+    sensitivity,
     setup,
 )
 from nppro._core.rows import RowFactor, readonly_rows
@@ -44,6 +45,7 @@ from nppro._core.workspace import (
 )
 from nppro._interrupt import sigint_flag
 from nppro._typing import DType, FloatArray
+from nppro.derivative import Derivative, Gradient
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem
 from nppro.presolve import presolve as _presolve
@@ -230,6 +232,7 @@ class Solver:
         self._scale = 0.0  # max|H|, the unit of the proximal weights
         self._set_weights()
         self._started = False  # w.x holds a solution or a given start
+        self._optimal = False  # the outputs are the solution of the current data
         self._metric_version = 0  # changes of H, which a checkpoint does not hold
         o = self._opts
         # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
@@ -329,6 +332,7 @@ class Solver:
         ``lbC`` and ``ubC`` are the ranges of soft least squares. To add or remove rows of
         ``C`` use :meth:`add_rows` and :meth:`remove_rows`.
         """
+        self._optimal = False
         w, n, m, dt = self._w, self._n, self._m, self._dtype
         target = None
         if d is not None:  # checked before anything is changed
@@ -539,6 +543,7 @@ class Solver:
         re-applied). The solution and factor are kept, so the next :meth:`solve` is a warm
         start. A variable with ``lb > ub`` makes the next solve ``INFEASIBLE``.
         """
+        self._optimal = False
         n, dt = self._n, self._dtype
         ix = np.atleast_1d(np.asarray(idx))
         if ix.size == 0:
@@ -575,6 +580,7 @@ class Solver:
         not (``face.transition``). Use :meth:`checkpoint` and :meth:`rollback` to also restore
         the factor.
         """
+        self._optimal = False
         x = np.asarray(state.x, dtype=self._dtype)
         if x.shape != (self._n,) or not np.all(np.isfinite(x)):
             raise ValueError(f"state.x must be a finite array of shape ({self._n},)")
@@ -631,6 +637,7 @@ class Solver:
         new._counts = (0, 0, 0, 0, 0)
         new._run_params = self._params
         new._checkpoints, new._checkpoint_metric = [], []
+        new._optimal = False
         if self._pm is not None:
             new._data = tuple(a.copy() for a in self._data)  # type: ignore[assignment]
             new._state = presolve_map.MapState.allocate(n, w.lbA.size)
@@ -670,6 +677,7 @@ class Solver:
         The rows of a least-squares problem are not part of the state: after
         :meth:`add_rows` or :meth:`remove_rows` the new rows stay and the factor is rebuilt.
         """
+        self._optimal = False
         buffers = self._checkpoint_slot(slot)
         for src, dst in zip(buffers, self._state_arrays(), strict=True):
             np.copyto(dst, src)
@@ -728,9 +736,135 @@ class Solver:
             code = self._run() if self._soft is None else self._run_soft(self._soft)
         self._started = True
         result = self._result(code, perf_counter() - t0)
+        self._optimal = result.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
         if self._opts.verbose:
             print(result.summary())
         return result
+
+    # ------------------------------------------------------------------ derivatives
+    def _face_system(self) -> sensitivity.FaceSystem:
+        """Return the linear system of the final face, or raise if there is no derivative."""
+        if not self._optimal:
+            raise ValueError("solve the problem first: there is no optimal solution of this data")
+        if self._pm is not None or self._soft is not None or self._rows is not None:
+            raise ValueError(
+                "derivatives are not available for a presolved problem, soft rows or a "
+                "least-squares problem after add_rows or remove_rows"
+            )
+        return sensitivity.FaceSystem(
+            self._H, self._w, self._rho, self._params, self._D, self._E, self._c
+        )
+
+    def _change(self, name: str, value: ArrayLike | None, shape: tuple[int, ...]) -> FloatArray:
+        """Return the array of a change of the data (zeros for ``None``, scalars broadcast)."""
+        arr = np.asarray(0.0 if value is None else value, dtype=np.float64)
+        if arr.shape not in ((), shape):
+            raise ValueError(f"{name} must have shape {shape}, got {arr.shape}")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{name} must be finite")
+        return np.broadcast_to(arr, shape)
+
+    def derivative(
+        self,
+        *,
+        f: ArrayLike | None = None,
+        lb: ArrayLike | None = None,
+        ub: ArrayLike | None = None,
+        lbA: ArrayLike | None = None,
+        ubA: ArrayLike | None = None,
+        H: ArrayLike | None = None,
+        A: ArrayLike | None = None,
+        d: ArrayLike | None = None,
+    ) -> Derivative:
+        """Return the first-order change of the solution for a change of the data.
+
+        Each argument is the change of that data (``None``: none). One solve with the face
+        factor of the last :meth:`solve`. ``d`` is the target of least squares, where ``H``
+        is not data. For many parameters and one scalar use :meth:`gradient`, which also says
+        where the derivative exists and what raises.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from nppro import Problem, Solver
+        >>> solver = Solver(Problem(np.eye(2), [-2.0, -0.5], ub=1.0))
+        >>> solver.solve().x.tolist()
+        [1.0, 0.5]
+        >>> solver.derivative(f=[0.1, 0.1], ub=[0.2, 0.2]).x.tolist()
+        [0.2, -0.1]
+        """
+        face_system = self._face_system()
+        n, m = self._n, self._m
+        x, lam_A = self._x_out.astype(np.float64), self._lam_A_out.astype(np.float64)
+        slope = np.array(self._change("f", f, (n,)))
+        moved_rows = np.zeros(m)
+        if H is not None:
+            if self._ls is not None:
+                raise ValueError("H is not data of a least-squares problem")
+            slope += self._change("H", H, (n, n)) @ x
+        if d is not None:
+            if self._ls is None:
+                raise ValueError("d is only data of a least-squares problem")
+            slope -= self._ls[0].T @ self._change("d", d, self._ls[1].shape)
+        if A is not None:
+            dA = self._change("A", A, (m, n))
+            slope += dA.T @ lam_A
+            moved_rows -= dA @ x
+        low, up = face_system.lower, face_system.upper
+        dx = low[:n] * self._change("lb", lb, (n,)) + up[:n] * self._change("ub", ub, (n,))
+        moved_rows += low[n:] * self._change("lbA", lbA, (m,))
+        moved_rows += up[n:] * self._change("ubA", ubA, (m,))
+        curved, carried = face_system.apply(dx, np.zeros(m))
+        z, mu = face_system.solve(-slope - curved, moved_rows - carried)
+        dx += z
+        dlam_x = np.where(face_system.held, -slope - face_system.apply(dx, mu)[0], 0.0)
+        return Derivative(dx, dlam_x, mu)
+
+    def gradient(self, v: ArrayLike) -> Gradient:
+        """Gradient of a scalar ``L(x*)`` with respect to all data, from ``v = ∂L/∂x*``.
+
+        ``x*`` is the solution of the last :meth:`solve` as a function of ``H, f, A`` and the
+        bounds (``C, d`` and the bounds for least squares). One solve with the face factor
+        that the solver holds, however many data there are (reverse mode): a fraction of the
+        solve itself, for tuning a controller or training through a QP.
+
+        The derivative is that of the final working set. It exists where that set stays the
+        same for small changes; where an active constraint has a zero multiplier it is one
+        of the one-sided derivatives.
+
+        Raises
+        ------
+        ValueError
+            If the last solve did not end optimal or the data changed since, if the solution
+            is not unique, or if the problem is presolved, has soft rows or rows added later.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from nppro import Problem, Solver
+        >>> solver = Solver(Problem(np.eye(2), [-2.0, -0.5], ub=1.0))
+        >>> solver.solve().x.tolist()
+        [1.0, 0.5]
+        >>> g = solver.gradient([1.0, 1.0])  # L = x[0] + x[1]
+        >>> g.f.tolist(), g.ub.tolist()
+        ([0.0, -1.0], [1.0, 0.0])
+        """
+        face_system = self._face_system()
+        n = self._n
+        weight = self._change("v", v, (n,))
+        z, mu = face_system.solve(weight, np.zeros(self._m))
+        moved = np.where(face_system.held, weight - face_system.apply(z, mu)[0], 0.0)
+        low, up = face_system.lower, face_system.upper
+        x = self._x_out.astype(np.float64)
+        d = residual = None
+        if self._ls is not None:
+            C, target = self._ls
+            d, residual = C @ z, C @ x - target
+        return Gradient(
+            f=0.0 - z, lb=moved * low[:n], ub=moved * up[:n], lbA=mu * low[n:], ubA=mu * up[n:],
+            d=d, _x=x, _lam_A=self._lam_A_out.astype(np.float64), _row_force=mu,
+            _residual=residual,
+        )  # fmt: skip
 
     # ------------------------------------------------------------------ internals
     def _run(self) -> int:

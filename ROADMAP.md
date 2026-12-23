@@ -1993,7 +1993,8 @@ problems than in the table above.
    multipliers, minimized by the method's own projected search (`_core/predict.py`,
    [`docs/decisions/M14-block-changes.md`](docs/decisions/M14-block-changes.md)).
 2. Linear (L1) penalties of rows as a native piecewise term.
-3. Derivatives of the solution from the final face factor.
+3. ✅ **Derivatives of the solution** from the final face factor (`_core/sensitivity.py`,
+   `Solver.gradient`, `Solver.derivative`).
 4. Low-rank updates of `H`.
 
 ## 9. Testing and benchmarking

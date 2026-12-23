@@ -107,6 +107,16 @@ solve_svm(X, [1, 1, -1, -1], rho=0.1).x  # weights w; the class of a point is si
 
 More in [least squares](docs/user-guide.md#least-squares).
 
+A solve can be differentiated with respect to all its data, at the cost of one more solve with the
+factor that the solver holds ([derivatives](docs/user-guide.md#derivatives-of-the-solution)):
+
+```python
+solver = Solver(Problem(np.eye(2), [-2.0, -0.5], ub=1.0))
+solver.solve().x               # [1.0, 0.5]
+g = solver.gradient([1.0, 1.0])  # of L = x[0] + x[1]
+g.f, g.ub                      # [0, -1], [1, 0]
+```
+
 Sparse matrices go in as they are, and the result is that of the same data given dense:
 
 ```python
@@ -393,6 +403,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
   api.py             Public entry points: Solver, solve_qp, solve_ls and solve_lp
   certificates.py    Independent check of the certificates a Result carries
   _compile.py        Compile the solver ahead of the first solve (nppro.compile)
+  derivative.py      Derivatives of the solution with respect to the data (Solver.derivative, .gradient)
   _interrupt.py      Ctrl-C support for Solver.solve (status INTERRUPTED)
   kkt.py             KKT residuals – the independent optimality oracle
   options.py         Solver options
@@ -423,6 +434,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     rows.py          The row factor of least squares: [C | d] as UᵀDU, rows rotated in and out
     rules.py         Pure decision rules of the active-set loop
     scaling.py       Ruiz equilibration of the problem data
+    sensitivity.py   Linear solves with the KKT matrix of the final face, for derivatives of the solution
     setup.py         Setup of the workspace matrices: scaling of sparse rows and the least-squares factor
     soft.py          Soft least squares: rows lo ≤ Cx ≤ hi that cost ½·dist² when they are violated
     start.py         Feasible start: clip, classify, forcing rows, Phase I setup

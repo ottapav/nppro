@@ -13,6 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Recursive least squares: `Solver.add_rows` (with a forgetting factor) and
   `Solver.remove_rows`, `O(n²)` per row, under hard constraints.
 - `solve_svm`: a linear support vector machine with the squared hinge loss.
+- `Solver.gradient(v)` and `Solver.derivative(...)`: derivatives of the solution with respect to
+  all data (`H`, `f`, `A`, the bounds; `C`, `d` for least squares), one solve with the face
+  factor that the solver holds.
 - `Options.predict` and the event count `prediction_solves` (see Changed).
 
 ### Changed

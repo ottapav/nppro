@@ -15,8 +15,8 @@ import nppro
 import nppro.testing
 
 PROBLEM = "f A lb ub lbA ubA"
-NAMES = """CertificateResiduals CsrMatrix KKTResiduals NodeState Options PresolveOptions
-PresolveStats PresolvedProblem Problem Result Solver SparseInputWarning Status
+NAMES = """CertificateResiduals CsrMatrix Derivative Gradient KKTResiduals NodeState Options
+PresolveOptions PresolveStats PresolvedProblem Problem Result Solver SparseInputWarning Status
 certificate_residuals compile kkt_residuals presolve solve_lp solve_ls solve_qp solve_svm"""
 
 
@@ -44,6 +44,8 @@ def test_signatures() -> None:
         nppro.Solver.update: ("", {"f", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC"}),
         nppro.Solver.add_rows: ("C d", {"forget"}),
         nppro.Solver.remove_rows: ("C d", set()),
+        nppro.Solver.gradient: ("v", set()),
+        nppro.Solver.derivative: ("", {"H", "f", "A", "lb", "ub", "lbA", "ubA", "d"}),
         nppro.presolve: ("problem options", set()),
         nppro.kkt_residuals: ("problem x lam_x lam_A", set()),
         nppro.certificate_residuals: ("problem result", set()),

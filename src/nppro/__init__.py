@@ -10,6 +10,7 @@ doi:10.1080/10556788.2024.2436180.
 from nppro._compile import compile
 from nppro.api import NodeState, Solver, solve_lp, solve_ls, solve_qp, solve_svm
 from nppro.certificates import CertificateResiduals, certificate_residuals
+from nppro.derivative import Derivative, Gradient
 from nppro.kkt import KKTResiduals, kkt_residuals
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem, PresolveOptions, PresolveStats, presolve
@@ -20,6 +21,8 @@ from nppro.sparse import CsrMatrix
 __all__ = [
     "CertificateResiduals",
     "CsrMatrix",
+    "Derivative",
+    "Gradient",
     "KKTResiduals",
     "NodeState",
     "Options",
