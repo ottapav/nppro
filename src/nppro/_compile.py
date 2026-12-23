@@ -76,6 +76,6 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
             s = Solver(sparse_copy(problems[0]) if sp else problems[0])
             s.solve()
             s.update(lb=[0.25, 0.0, 0.0]).solve()
-            # least squares with a new target (C is tall: its triangle is kept)
+            # least squares with a new target (C is tall: its QR factor is kept)
             Solver(problems[-2]).update(d=2.0 * d).solve()
     return time.perf_counter() - t0

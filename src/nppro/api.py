@@ -67,9 +67,6 @@ REFINE_TRIES = 2
 REFINE_MARGIN = 4.0
 REFINE_CUT = 10.0
 REFINE_GAIN = 2.0
-# A least-squares C with at most n / LOW_RANK rows is read directly (mc per read, no n × n
-# array); with more rows, forming CᵀC once is faster (measured on random fits, PR #31).
-LOW_RANK = 4
 
 # Status code of Solver only (the engine never returns it): an optimal solve whose unscaled
 # residuals still miss the tolerances after the refinement (Solver._refine).
@@ -362,11 +359,11 @@ class Solver:
         F = self._H
         assert isinstance(F, metric.Factor)
         C = self._ls[0]
-        if C.shape[0] > self._n:  # the factor holds the triangle of a tall C
-            F.d[:] = _compressed_target(F.C, C, d, self._D, self._c)
+        if C.shape[0] > self._n:  # the factor holds the QR of a tall C
+            F.d[:] = _compressed_target(F.Ct.T, F.g, C, d, self._D, self._c)
         else:
             F.d[:] = np.sqrt(self._c) * d
-        F.e[:] = np.abs(F.C).T @ np.abs(F.d)
+        F.e[:] = np.abs(F.Ct) @ (F.g * np.abs(F.d))
         self._ls = (C, d)
 
     # --------------------------------------------------------- node operations (MASTER_PLAN §4.1)
@@ -443,7 +440,7 @@ class Solver:
         else:
             np.copyto(w.A_dense, w0.A)
         new._w = w
-        if isinstance(self._H, metric.Factor):  # shares C, CᵀC and |C|ᵀ|C|; own d and scratch
+        if isinstance(self._H, metric.Factor):  # shares Cᵀ and g; own d and scratch
             F = self._H
             new._H = F._replace(
                 d=F.d.copy(), e=F.e.copy(), r=np.zeros_like(F.r), u=np.zeros_like(F.u),
@@ -873,69 +870,82 @@ def _factor_metric(
     """Return the scaled least-squares metric: ``C̃ = √c·C·D``, ``d̃ = √c·d``.
 
     Then ``½‖C̃x̃ − d̃‖² = c·½‖Cx − d‖²`` for ``x = D x̃``, and ``C̃ᵀC̃ = c·DHD`` as for ``H``.
-    A tall ``C̃`` (more rows than columns) is replaced by the triangle ``R`` of ``[C̃ | d̃]``
-    and ``d̃`` by ``Q₁ᵀd̃``, its last column (``numpy.linalg.qr(mode="r")``: no ``Q`` formed).
-    The residual ``Rx − Q₁ᵀd`` differs from ``Cx − d`` by an orthogonal map and a constant,
-    so the solver's accuracy is the same, and every read costs ``n`` instead of ``mc``.
+    A tall ``C̃`` (more rows than columns) is replaced by its dyadic QR ``U, G``
+    (:func:`kernels.dyadic_qr`, no ``Q``) and ``d̃`` by the rotated target ``e``:
+    ``½‖Cx − d‖² = ½‖G^½(Ux − e)‖² + const``, so the accuracy is the same and every read
+    costs at most ``n`` instead of ``mc``.
     """
     Cs = (np.sqrt(c) * C.astype(np.float64) * D.astype(np.float64)).astype(dt)
     ds = (np.sqrt(c) * d.astype(np.float64)).astype(dt)
     mc, n = Cs.shape
-    if mc > n:  # a tall fit: its triangle, ½‖Cx − d‖² = ½‖Rx − Q₁ᵀd‖² + const
-        # Householder QR of [C | d] without Q (LAPACK geqrf): the last column is Q₁ᵀd
-        Rd = np.linalg.qr(np.column_stack([Cs, ds]).astype(np.float64), mode="r")
-        Cs, ds, mc = Rd[:n, :n].astype(dt), Rd[:n, n].astype(dt), n
+    tri = mc > n
+    if tri:
+        U, g, e = _triangle(Cs, ds)
+        Cs, ds, mc = U.astype(dt), e.astype(dt), n
+        gs: FloatArray = g.astype(dt)
+    else:
+        gs = np.ones(mc, dtype=dt)
     absC = np.abs(Cs)
-    low = LOW_RANK * mc <= n
-    none = np.zeros((0, 0), dtype=dt)
     return metric.Factor(
-        H=none if low else np.ascontiguousarray(Cs.T @ Cs),
-        B=none if low else np.ascontiguousarray(absC.T @ absC),
-        C=np.ascontiguousarray(Cs),
+        Ct=np.ascontiguousarray(Cs.T),
+        g=gs,
         d=ds,
-        e=(absC.T @ np.abs(ds)).astype(dt),
-        cn=np.einsum("qi,qi->i", Cs, Cs).astype(dt),
-        bn=(absC.T @ absC.sum(axis=1)).astype(dt),
+        e=(absC.T @ (gs * np.abs(ds))).astype(dt),
+        cn=np.einsum("q,qi,qi->i", gs, Cs, Cs).astype(dt),
+        bn=(absC.T @ (gs * absC.sum(axis=1))).astype(dt),
         r=np.zeros(mc, dtype=dt),
         u=np.zeros(mc, dtype=dt),
         z=np.zeros(n, dtype=dt),
         s=np.zeros(n, dtype=dt),
-        low=low,
+        tri=tri,
     )
 
 
-def _compressed_target(
-    R: FloatArray, C: Matrix, d: FloatArray, D: FloatArray, c: float
-) -> FloatArray:
-    """Return ``Q₁ᵀd̃`` for the triangle ``R`` of ``C̃ = √c·C·D``, ``d̃ = √c·d``, without ``Q``.
+def _triangle(C: FloatArray, d: FloatArray) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Return ``U, g, e`` of the dyadic QR of ``[C | d]``, computed in float64."""
+    n = C.shape[1]
+    M = np.ascontiguousarray(np.column_stack([C, d]).astype(np.float64))
+    W = np.zeros((n, n + 1))
+    kernels.dyadic_qr(M, n, W, np.zeros(n + 1))
+    U = np.triu(W[:, :n], 1)
+    np.fill_diagonal(U, 1.0)
+    return U, np.diagonal(W).copy(), W[:, n].copy()
 
-    ``RᵀR = C̃ᵀC̃``, so ``z = Q₁ᵀd̃`` solves ``Rᵀz = C̃ᵀd̃`` (the seminormal equations),
-    whose error grows with ``κ(C)²``. One correction from the residual of the fit
-    ``x = R⁻¹z`` brings it to ``κ(C)`` (Björck). The error left is about the square of the
-    relative correction, so a correction above ``√ε`` (``C`` near rank deficient) is not
-    trusted and ``z`` comes from a Householder QR of ``[C̃ | d̃]``, as at setup.
+
+def _compressed_target(
+    U: FloatArray, g: FloatArray, C: Matrix, d: FloatArray, D: FloatArray, c: float
+) -> FloatArray:
+    """Return the rotated target ``e`` for the factor ``U, g`` of ``C̃ = √c·C·D``, without ``Q``.
+
+    ``UᵀGU = C̃ᵀC̃``, so ``e`` solves ``UᵀG e = C̃ᵀd̃`` (the seminormal equations), whose
+    error grows with ``κ(C)²``. One correction from the residual of the fit ``x = U⁻¹e``
+    brings it to ``κ(C)`` (Björck). The error left is about the square of the relative
+    correction, so a correction above ``√ε`` (``C`` near rank deficient) is not trusted and
+    ``e`` comes from the dyadic QR of ``[C̃ | d̃]``, as at setup.
     """
-    scale, n = np.sqrt(c), R.shape[0]
+    scale, n = np.sqrt(c), U.shape[0]
     D = D.astype(np.float64)
     C = C.astype(np.float64)
     target = scale * d
+    Ud = np.ascontiguousarray(U, dtype=np.float64)  # one compiled kernel per dtype
 
-    def solve_t(v: FloatArray) -> FloatArray:  # R⁻ᵀ C̃ᵀ v
+    def solve_t(v: FloatArray) -> FloatArray:  # (UᵀG)⁻¹ C̃ᵀ v
         out: FloatArray = scale * D * (C.T @ v)
-        kernels.trsv_triu_t(R, out)
+        kernels.trsv_unit_t(Ud, n, out)
+        out /= g
         return out
 
-    if np.all(np.diagonal(R) != 0.0):
-        z = solve_t(target)
-        x = z.copy()
-        kernels.trsv_triu(R, x)
-        dz = solve_t(target - scale * (C @ (D * x)))
-        if np.linalg.norm(dz) <= math.sqrt(np.finfo(R.dtype).eps) * np.linalg.norm(z):
-            return z + dz
-    Cs = (scale * to_dense(C, "C") * D).astype(R.dtype).astype(np.float64)
-    Rd = np.linalg.qr(np.column_stack([Cs, target.astype(R.dtype)]), mode="r")
-    out: FloatArray = Rd[:n, n]
-    return out
+    if np.all(g > 0.0):
+        e = solve_t(target)
+        x = e.copy()
+        kernels.trsv_unit(Ud, n, x)
+        de = solve_t(target - scale * (C @ (D * x)))
+        root = np.sqrt(g.astype(np.float64))
+        tol = math.sqrt(np.finfo(U.dtype).eps)
+        if np.linalg.norm(root * de) <= tol * np.linalg.norm(root * e):
+            return e + de
+    Cs = (scale * to_dense(C, "C") * D).astype(U.dtype)
+    return _triangle(Cs, target.astype(U.dtype))[2]
 
 
 def _readonly[T: np.ndarray](a: T) -> T:
