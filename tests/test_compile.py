@@ -9,7 +9,7 @@ of the function and of everything it calls. A function has one copy per storage 
 matrices it takes, by design: ``H`` dense, a least-squares ``metric.Factor`` or a
 ``data.Csr``, and ``A`` dense or a ``data.Csr``. The run needs an empty cache (a function
 loaded from the cache does not list the signatures of its callees), so it happens in a
-subprocess with its own ``NUMBA_CACHE_DIR``; it takes about two minutes.
+subprocess per dtype with its own ``NUMBA_CACHE_DIR``; it takes several minutes.
 """
 
 from __future__ import annotations
@@ -49,9 +49,10 @@ SCRIPT = textwrap.dedent(
                     out[mi.name + "." + name] = [[str(a) for a in s] for s in f.signatures]
         return out
 
-    nppro.compile((np.float64, np.float32), sparse=True)
+    dtypes = (getattr(np, sys.argv[1]),)
+    nppro.compile(dtypes, sparse=True)
     after_compile = census()
-    for dt in (np.float64, np.float32):
+    for dt in dtypes:
         for seed in range(3):
             for p, _ in (
                 random_qp(12, 8, seed=seed, dtype=dt, equality_fraction=0.3),
@@ -108,11 +109,17 @@ def census(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, list
     env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path_factory.mktemp("numba_cache")))
     if env.get("NUMBA_DISABLE_JIT") == "1":
         pytest.skip("JIT disabled")
-    out = subprocess.run(
-        [sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True, check=False
-    )
-    assert out.returncode == 0, out.stderr[-4000:]
-    census: dict[str, dict[str, list[list[str]]]] = json.loads(out.stdout)
+    census: dict[str, dict[str, list[list[str]]]] = {"compile": {}, "solves": {}}
+    for dtype in ("float64", "float32"):  # a process each: both in one need 8 GB
+        out = subprocess.run(
+            [sys.executable, "-c", SCRIPT, dtype],
+            env=env, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        assert out.returncode == 0, out.stderr[-4000:]
+        for part, functions in json.loads(out.stdout).items():
+            for name, signatures in functions.items():
+                seen = census[part].setdefault(name, [])
+                seen += [s for s in signatures if s not in seen]
     return census
 
 
