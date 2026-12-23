@@ -13,19 +13,15 @@ Python by ``isinstance``), so each compiled path holds the code of one storage o
 * a dense symmetric ``H`` (an array). Each function keeps the summation order and the
   starting value of the loop it replaced, so its results are those of the core before this
   layer; where a caller had a running sum, the function takes it as ``s0``.
-* a :class:`Factor` of least squares, ``½‖Cx − d‖²`` (``H = CᵀC``, ``C`` has ``mc`` rows).
-  The gradient term ``Cᵀ(Cx − d)``, the face factor and the pivot of a joining variable come
-  from ``C`` (below);
-  the other reads, which steer the search but do not set the accuracy of the solution (the
-  path, the update of the gradient between refreshes), read the formed ``CᵀC``, or ``C``
-  itself if it has at most a quarter as many rows as columns (``low``: then no ``n × n``
-  array exists, and a read costs ``mc`` instead of one entry or ``n``). The rounding bounds
-  read ``|C|ᵀ|C|`` and ``|C|ᵀ|d|``.
+* a :class:`Factor` of least squares, ``½‖G^½(Cx − d)‖²`` (``H = CᵀGC``, ``C`` has ``mc``
+  rows). A tall fit is held as its dyadic QR (``C = U``, ``G = D``). ``H`` is never formed:
+  every read goes through ``C``, stored as ``Cᵀ`` so that a column is contiguous. The
+  rounding bounds read ``|C|ᵀG|C|`` and ``|C|ᵀG|d|``.
 
 A caller that reads many rows against one vector (``row_dot``, ``row_gather_dot``,
-``row_abs_dot``) first calls the matching ``prepare_*`` with that vector: a low-rank factor
-forms its product with ``C`` there once (``mc`` entries), and each row is then one dot of
-length ``mc``. For a dense ``H`` (and a factor with its ``CᵀC``) ``prepare_*`` does nothing.
+``row_abs_dot``) first calls the matching ``prepare_*`` with that vector: a factor forms its
+product with ``C`` there once, and each row is then one dot with a column of ``C``. For a
+dense ``H`` ``prepare_*`` does nothing.
 
 The gradient term of a :class:`Factor` subtracts ``d`` in the space of the fit: its rounding
 error ``δr`` reaches the step only as ``(CᵀC)⁻¹Cᵀδr = C⁺δr``, of norm ``κ(C)/‖C‖``, while
@@ -778,7 +774,7 @@ def mul_add(H: Metric, x: FloatArray, out: FloatArray) -> None:
 
 @by_storage(_prepare_dot_dense, (Factor, _prepare_dot_factor), (Csr, _prepare_dot_csr))
 def prepare_dot(H: Metric, x: FloatArray) -> None:
-    """Prepare :func:`row_dot` against ``x`` (a low-rank factor forms ``u = C x``)."""
+    """Prepare :func:`row_dot` against ``x`` (a factor forms ``u = G C x``)."""
     if isinstance(H, Csr):
         return _prepare_dot_csr(H, x)
     if isinstance(H, Factor):
@@ -798,7 +794,7 @@ def prepare_gather(H: Metric, perm: IntArray, v: FloatArray, count: int) -> None
 
 @by_storage(_prepare_dot_dense, (Factor, _prepare_abs_factor), (Csr, _prepare_dot_csr))
 def prepare_abs(H: Metric, x: FloatArray) -> None:
-    """Prepare :func:`row_abs_dot` against ``x`` (a low-rank factor forms ``u = |C||x|``)."""
+    """Prepare :func:`row_abs_dot` against ``x`` (a factor forms ``u = G |C||x|``)."""
     if isinstance(H, Csr):
         return _prepare_dot_csr(H, x)
     if isinstance(H, Factor):
@@ -844,7 +840,7 @@ def row_abs_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> flo
 
 @by_storage(_row_norm1_dense, (Factor, _row_norm1_factor), (Csr, _row_norm1_csr))
 def row_norm1(H: Metric, i: int | np.integer, s0: float) -> float:
-    """``s0 + Σ_{j<nh} |H[i, j]|``, ``j`` ascending (a rounding bound; ``|C|ᵀ|C|``)."""
+    """``s0 + Σ_{j<nh} |H[i, j]|``, ``j`` ascending (a rounding bound; ``|C|ᵀG|C|``)."""
     if isinstance(H, Csr):
         return _row_norm1_csr(H, i, s0)
     if isinstance(H, Factor):

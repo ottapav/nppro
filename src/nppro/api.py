@@ -359,7 +359,7 @@ class Solver:
         F = self._H
         assert isinstance(F, metric.Factor)
         C = self._ls[0]
-        if C.shape[0] > self._n:  # the factor holds the triangle of a tall C
+        if C.shape[0] > self._n:  # the factor holds the QR of a tall C
             F.d[:] = _compressed_target(F.Ct.T, F.g, C, d, self._D, self._c)
         else:
             F.d[:] = np.sqrt(self._c) * d

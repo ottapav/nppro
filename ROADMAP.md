@@ -1974,6 +1974,8 @@ QUADCMPC1 241 ms (target 100 ms).
      from `10⁶`. Then (same day): tall fits reduced to their triangle (R-only QR), low-rank
      fits read through `C`, the factor path in `nppro.compile()`. Open: `κ(C) > 10⁸` (a QR
      with `Q`; the solver stays Q-less for now).
+     2026-12-23: a tall fit is held as the dyadic QR of the core (`Cᵀ` stored, so a column is
+     one row); `CᵀC` and `|C|ᵀ|C|` are no longer formed.
 
 **Done when:** items 1–6 are closed or triaged with a measured reason; no test set solves fewer
 problems than in the table above.

@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed
+- Least squares uses the core's own factorization: a tall `C` is held as its dyadic QR
+  `UᵀDU`, and `CᵀC` and `|C|ᵀ|C|` are no longer stored. For `n = 1000`: 35–43% less memory and
+  14–40% faster solves; setup is 1.5–3× slower. Results agree to rounding.
+
 ## [1.1.0] - 2026-12-23
 
 A compatible release: new data through `update(d=...)`, and far better convergence on badly
