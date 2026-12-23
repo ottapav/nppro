@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+
+A compatible release: new data through `update(d=...)`, and far better convergence on badly
+scaled problems.
+
 ### Added
 - `Solver.update(d=...)`: a new target for a least-squares problem, with a warm start. For a
   `C` with more rows than columns the compressed target comes from the triangle and `C`
@@ -21,6 +26,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Faster, same results bit for bit: rebuilding the factor takes its rows four at a time (dense
   problems: 1.35–1.5× faster rebuilds, sparse ones a few percent), and the scaling loop compares
   instead of calling `max` (about 1.7× faster, noticeable in one-shot solves of small problems).
+
+### Removed
+- The trial port of four kernels to another language under `experiments/` (never part of the
+  package; its measurements are kept in ROADMAP §11.2).
+
+### Documentation
+- README, user guide, roadmap and master plan brought up to date with the code.
 
 ## [1.0.0] - 2026-12-22
 

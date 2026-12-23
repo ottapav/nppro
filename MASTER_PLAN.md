@@ -16,9 +16,13 @@
 >
 > **Relation to `ROADMAP.md`.** That file stays the design record of today's solver (M0–M12). This
 > file sits above it. Its milestones are called `E0…E7` so they do not collide with `M0…M12`;
-> [Appendix B](#appendix-b-existing-roadmap-items-and-this-plan) maps the two. The roadmap's Rust plan
+> [Appendix B](#appendix-b-existing-roadmap-items-and-this-plan) maps the two. The roadmap's earlier plan
 > (§11.2, M10) is superseded by the C++ decision of this document; `ROADMAP.md` has been aligned (header,
 > D2, D13, §7.1, M8 priorities, M10, M11, M12, §11.2, §12.3).
+>
+> **Read as a record.** Written before 1.0, at the baseline above: "today", "exists" and the
+> figures of §2 refer to that date. The current state is in `README.md`, `ROADMAP.md` and
+> `CHANGELOG.md`.
 
 Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/no-go gate.
 
@@ -103,7 +107,7 @@ and (b) consecutive subproblems are related, so that warm starts pay off.
 ## 2. Starting point and competitive landscape
 
 Facts about the code are read from `README.md`, `ROADMAP.md`, `CHANGELOG.md`, `docs/user-guide.md`,
-`experiments/rust_kernels/README.md` and the sources at the baseline commit. Facts about other solvers
+the trial kernel port (§7.4, T0) and the sources at the baseline commit. Facts about other solvers
 come from the papers and pages listed in §11 and were read on 2026-12-12; the comparison is only
 as good as those sources.
 
@@ -123,9 +127,9 @@ as good as those sources.
 | A10 | **Exact power-of-two scaling** | `_core/scaling.py` | Integer bounds map through the scaling without rounding, so branching bounds stay exact |
 | A11 | **Existing counters** in `Result`: `iterations`, `outer_iterations`, `phase1_iterations`, `restart_iterations`, `restarts`, `updates`, `refactorizations`; the `working_set` codes (0 free, −1, +1, 2 equality, 3 dependent) | `result.py` | The tree reports its work in the same units; these are the machine-independent metrics of stage P |
 | A12 | **Translation-friendly shape**: `_core` is plain functions over arrays, no Python objects, one specialization per dtype, numpy-scalar constants, documented division invariants (§11.3 of the roadmap) | D13, `tests/test_compile.py` | The code is already close to what a C++ port needs |
-| A13 | **A precedent for bitwise-faithful porting**: Rust ports of four factor kernels agreed with numba bitwise (same products, same summation order, no FMA contraction) and ran within 3 % of numba for n ≥ 600 | `experiments/rust_kernels` | The method, harness and arithmetic rules carry over to C++; the Rust ports are replaced by C++ ones |
+| A13 | **A precedent for bitwise-faithful porting**: a trial port of four factor kernels agreed with numba bitwise (same products, same summation order, no FMA contraction) and ran within 3 % of numba for n ≥ 600 | `ROADMAP.md` §11.2 | The method and arithmetic rules carry over to C++ |
 
-Measured today (README): Maros–Mészáros dense 60/62 solved at 1e-6 (47 at 1e-9), MPC 64/64,
+Measured at the baseline (README): Maros–Mészáros dense 60/62 solved at 1e-6 (47 at 1e-9), MPC 64/64,
 free-for-all 21/22; MPC geometric mean about 1 ms; closed-loop oscillating masses at horizon 50:
 6.3 ms warm-started against 17 ms (OSQP), 30 ms (quadprog), 44 ms (DAQP). These are our own runs
 on one problem family; the independent confirmation (qpsolvers and qpbenchmark pull requests) is
@@ -350,9 +354,8 @@ for future planning, not a commitment:
   cadences diverge.
 * **Existing imports keep working.** `from nppro import solve_qp, Solver, Problem, …` stays valid
   and re-exports from `convex` and `core`, in both stages.
-* **C++ is the only production language.** Rust is retired as a direction: the roadmap's Rust plan
-  (§11.2, M10) is replaced by C++, and `experiments/rust_kernels` is kept only as a method precedent
-  and becomes `experiments/cpp_kernels` (§7.4, T0).
+* **C++ is the only production language** (roadmap §11.2, M10). The trial port of the kernels to
+  another language was removed in 1.1.0; its code is at the tag `v1.0.0`.
 
 ### 3.5 Target source layout
 
@@ -364,7 +367,7 @@ src/nppro/
     result.py            Result, Status
     workspace.py         State (per solver) and footprint formula
     kernels.py
-    face.py              dense face factor [R | X]                              ✅
+    face.py              dense face factor [U | X]                              ✅
     face_schur.py        sparse face: reference LDLᵀ + dense Schur complement   🔧 M11
     rules.py  engine.py  start.py  prox.py  driver.py
     certificate.py       Farkas / ray / reducing certificates                   ✅
@@ -942,7 +945,7 @@ it is meaningful.
 * No dependencies by default: no Eigen, no BLAS. Own kernels, vectorization-friendly loop forms
   with `restrict` pointers and the blocked Cholesky of M8; optional BLAS only if later measured useful.
 * Arithmetic for bitwise parity: no fast-math, FMA contraction off (`-ffp-contract=off`), the same
-  summation order as the Python kernels (the arithmetic rules of `experiments/rust_kernels`).
+  summation order as the Python kernels (the arithmetic rules of roadmap §11.2).
 * Data may be referenced instead of copied where the exact power-of-two scaling allows scaling on
   access; this saves up to `n²` numbers (roadmap §11.4) and matters for the embedded footprint (K15).
   Decided in T4 by measurement: footprint against simplicity.
@@ -957,7 +960,7 @@ it is meaningful.
 
 | Step | Content | Gate |
 |---|---|---|
-| **T0** (optional spike, any time after E0) | `experiments/cpp_kernels`: C++ ports of the four kernels of `experiments/rust_kernels` with the same arithmetic, the same `compare.py` harness, bitwise comparison and timing; validates toolchain, flags and the cost model of §6.2.3 | bitwise equal; kernel rates recorded |
+| **T0** (optional spike, any time after E0) | `experiments/cpp_kernels`: C++ ports of the four kernels of the trial port (tag `v1.0.0`) with the same arithmetic, its comparison harness, bitwise comparison and timing; validates toolchain, flags and the cost model of §6.2.3 | bitwise equal; kernel rates recorded |
 | **T1** | all kernels (`kernels.py`) | class A |
 | **T2** | dense face factor and its reference oracle (C++ reference face for tests); the sparse face (sparse LDLᵀ plus dense Schur complement) follows once the dense one passes | class B, sparse face against the Python sparse face |
 | **T3** | `rules`, `engine`, `start`, `certificate`, `prox`, `scaling`, `presolve_map` | class C on planted problems |
@@ -1075,7 +1078,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 ## 11. References and provenance
 
 **Provenance.** Facts about the current code are taken from `README.md`, `ROADMAP.md`,
-`CHANGELOG.md`, `docs/user-guide.md`, `experiments/rust_kernels/README.md`, `pyproject.toml`,
+`CHANGELOG.md`, `docs/user-guide.md`, the README of the trial kernel port, `pyproject.toml`,
 `src/nppro/api.py`, `src/nppro/result.py` and the module list of the repository at `cf23e3f`.
 Nothing was run: no tests, no benchmarks. Designs, thresholds and effort sizes for `discrete`, for the
 new `core` services and for the C++ translation are proposals. The delivery strategy (Python
@@ -1159,7 +1162,7 @@ decide and to execute. **Competitive:** positioned against real alternatives, wi
 | # | Criterion | Finding | Resolution |
 |---|---|---|---|
 | F22 | coherence | a numba tree kernel would be throwaway work next to the C++ tree; time per node in the prototype is distorted by the wrapper and JIT | no numba tree; stage P judged by machine-independent counts and a projected time; final time claims on the C++ build (§1.1, §7.1, §8.2, Q4) |
-| F23 | consistency | Rust named in the roadmap (§11.2, M10), the plan and the experiments | replaced by C++ throughout; `experiments/rust_kernels` becomes `experiments/cpp_kernels` (T0); roadmap to be updated |
+| F23 | consistency | another language named in the roadmap (§11.2, M10), the plan and the experiments | replaced by C++ throughout; roadmap to be updated |
 | F24 | completeness | no definition of "prototype confirmed" and no rule for a moving target | E5 gate with a checklist, freeze and change record (§7.4, K13) |
 | F25 | completeness | no translation method | §7.4: R9 design-for-translation rules, golden artifacts, translation order T0–T7, C++ design decisions, CI additions |
 | F26 | correctness | acceptance of a port by identical iterations would fail on degenerate problems (path sensitivity, L9) | acceptance classes A–F (§7.4), K14 |
@@ -1184,7 +1187,7 @@ decide and to execute. **Competitive:** positioned against real alternatives, wi
 
 | # | Criterion | Finding | Resolution |
 |---|---|---|---|
-| F38 | consistency | Rust was still mentioned as a direction | retired: C++ is the only production language; `experiments/rust_kernels` stays as a method precedent only (§3.4, A13) |
+| F38 | consistency | the other language was still mentioned as a direction | retired: C++ is the only production language; the trial port stays as a method precedent only (§3.4, A13) |
 | F39 | completeness | the `core` rename was open (Q1) | decided: façade first, move after E1–E2 (§3.4, Q1) |
 | F40 | coherence | sparse was split between a Python contract check and a separate C++ implementation | decided: complete sparse path in Python after the dense path (E3, required for the E5 gate), translated with everything else (T2, T4); golden artifacts and acceptance extended to sparse (§7.1, §7.4, Q12, K18) |
 
@@ -1205,10 +1208,10 @@ facts quoted in §2.2.
 | M8 dependent rows | reliability on degenerate nodes | done as 60/62 after release; open: QFORPLAN, QSCSD1 | triage at E5 |
 | M9 after release: qpsolvers and qpbenchmark PRs | independent evidence (§2.3) | start now, parallel | |
 | M10 packed storage | embedded footprint (K15) | T4/T7 | implemented in C++ |
-| M10 / §11.2 Rust core | no warm-up, C ABI, embedded | **replaced by C++ (E6)** | roadmap §11.2 and M10 rewritten |
+| M10 / §11.2 compiled core | no warm-up, C ABI, embedded | **replaced by C++ (E6)** | roadmap §11.2 and M10 rewritten |
 | M11 sparse | medium sparse convex, block-sparse propagation | E3 (Python, after the dense path), translated in E6 (T2, T4) | limited ambition |
 | M12 item 1 failure-mode generators | degenerate nodes | **M13** (2026-12-16) | QCAPRI, QFORPLAN first |
 | M12 item 2 release rule with a merit | warm-start worst case (L2) | E0 | plus the hot-or-cold budget of §2.4.3, extending `minimize_with_restart` |
 | M12 item 3 event counters in `Result` | tree diagnostics, cost model | E0 | |
 | M12 items 4–5 profiling, regression problems | per-node cost model | E1 | |
-| `experiments/rust_kernels` | bitwise-port method | becomes `experiments/cpp_kernels` (T0) | same harness and arithmetic rules |
+| trial kernel port | bitwise-port method | repeated in C++ (T0) | removed in 1.1.0; same arithmetic rules |
