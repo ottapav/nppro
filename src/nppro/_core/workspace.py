@@ -147,6 +147,7 @@ class Params(NamedTuple):
     refactor_every: int  # updates between rebuilds of the factor
     deadline: float = float("inf")  # time.perf_counter() value at which the solve stops
     interruptible: bool = False  # poll Workspace.cnt[INTERRUPT] (Solver.solve on the main thread)
+    prox_floor: float = 1.0  # the proximal loop may shrink its weight to this fraction of it
 
 
 class Workspace(NamedTuple):

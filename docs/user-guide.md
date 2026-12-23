@@ -33,7 +33,7 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 | `MAX_ITER` | `Options.max_iter` was reached; `x` is the last feasible iterate. |
 | `TIME_LIMIT` | `Options.time_limit` was reached; `x` is the last feasible iterate. |
 | `INTERRUPTED` | Ctrl-C during the solve (see below); `x` is the last feasible iterate. |
-| `NUMERICAL_ERROR` | The factorization broke down, a final check failed, or the run **cycled** (the working set and the iterate repeated exactly: `message` says "cycling"; rare since degenerate points are resolved exactly, see below). The solver has already restarted once from the last iterate with a larger proximal weight. `x` is the last good iterate. |
+| `NUMERICAL_ERROR` | The factorization broke down, a final check failed, or the run **cycled** (the working set and the iterate repeated exactly: `message` says "cycling"; rare since degenerate points are resolved exactly, see below). The solver has already restarted from the last iterate with a larger proximal weight (up to twice). `x` is the last good iterate. |
 
 Solver code never raises on numerical trouble; invalid input raises `ValueError`.
 

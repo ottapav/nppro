@@ -234,3 +234,58 @@ def test_a_solve_without_restart_reports_none() -> None:
     result = Solver(problem).solve()
     assert result.status is Status.OPTIMAL
     assert result.restarts == 0 and result.restart_iterations == 0
+
+
+def weakly_curved_qp(seed: int) -> Problem:
+    """Return a QP whose ``H`` has many curvatures far below ``1e-6`` and three zero ones."""
+    rng = np.random.default_rng(seed)
+    n = 20
+    q = np.linalg.qr(rng.standard_normal((n, n)))[0]
+    lam = 10.0 ** rng.uniform(-9, -6, n)
+    lam[: n // 3] = 1.0
+    lam[-3:] = 0.0
+    h = (q * lam) @ q.T
+    h = (h + h.T) / 2
+    f = -h @ rng.uniform(-1, 1, n) + 1e-7 * rng.standard_normal(n)
+    return Problem(h, f, rng.standard_normal((8, n)), -2.0, 2.0, -5.0, 5.0)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_slow_passes_shrink_the_proximal_weight(seed: int) -> None:
+    problem = weakly_curved_qp(seed)  # unscaled: scaling would change the curvatures
+    solver = Solver(problem, Options(scaling=False))
+    shrunk = solver.solve().copy()
+    # a given weight is never changed
+    fixed = Solver(problem, Options(scaling=False, prox_rho=1e-6, max_iter=100000)).solve()
+    assert shrunk.status is Status.OPTIMAL and fixed.status is Status.OPTIMAL
+    assert 2 * shrunk.outer_iterations < fixed.outer_iterations
+    assert shrunk.objective == pytest.approx(fixed.objective, abs=1e-8)
+    assert kkt_ok(problem, shrunk)
+    # the next solve starts from the first weight again (the factor is rebuilt)
+    again = solver.solve()
+    assert again.status is Status.OPTIMAL
+    assert again.objective == pytest.approx(shrunk.objective, abs=1e-8)
+
+
+def test_a_badly_conditioned_definite_hessian_is_solved_directly() -> None:
+    # the smallest eigenvalue 1e-9 is far below the proximal weight 1e-6, far above rounding
+    problem = Problem(np.diag([1.0, 1e-9]), [-1.0, -5e-9], lb=-10.0, ub=10.0)
+    result = Solver(problem, Options(scaling=False)).solve()
+    assert result.status is Status.OPTIMAL and result.outer_iterations == 1
+    np.testing.assert_allclose(result.x, [1.0, 5.0], rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_the_weights_of_the_three_attempts(dtype: type[np.floating]) -> None:
+    def weights(h: np.ndarray, **options: float) -> tuple[float, float, float]:
+        problem = Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0, dtype=dtype)
+        solver = Solver(problem, Options(scaling=False, **options))  # type: ignore[arg-type]
+        return solver._rho, solver._rho_retry, solver._rho_last
+
+    definite, semidefinite = np.diag([2.0, 1.0]), np.diag([2.0, 0.0])
+    direct, small, safe = weights(definite)  # a direct solve, then two proximal restarts
+    assert direct == 0.0 < small < safe
+    small_, safe_, last = weights(semidefinite)
+    assert (small_, safe_) == (small, safe) and safe < last
+    assert weights(definite, prox_rho=1e-4) == (0.0, 0.0, 0.0)
+    assert weights(semidefinite, prox_rho=1e-4) == (2e-4, 2e-4, 0.0)

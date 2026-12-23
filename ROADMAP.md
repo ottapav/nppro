@@ -63,7 +63,7 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 | D9 | **One engine routine, no strategy classes, no mode switches.** `engine.iterate()` solves the user QP, the user LP and the Phase I LP. The only difference is the face metric (`H + ρI`, or identity when `H is None`). Both the step cap (`1` vs `∞`) and the release size (all vs one) are derived from it, not set by options | LP *is* the engine. Phase I is just one more call to it, so a phase layer or mode flag would duplicate it |
 | D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `Solver`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `certificate_residuals`, `testing`. Everything else lives in `nppro._core` | Internals stay free to change |
 | D11 | **Presolve is a separate, explicit step.** `nppro.presolve()` returns a `PresolvedProblem` that the solver accepts in place of a `Problem`. The solver never presolves. At solve time only an O(n+m), allocation-free data map runs (new bounds in, multipliers out) | Presolve cost stays out of the solve call. It can run once at setup, or offline before deployment |
-| D12 | **Convexity checked once, semidefinite `H` through a proximal loop.** `Solver` setup tries a Cholesky of `H − ρ/100·I` in the workspace: success means `H` is solved directly (`ρ = 0`, one pass). Otherwise a Cholesky of `H + ρI` decides: success means semidefinite (proximal loop, §6.6), failure raises `ValueError` (not convex). `ρ = prox_rho·max|H|` | `H + ρI ≻ 0` holds on every face, so `reset`/`free_var` never meet an indefinite block. The proximal loop reuses the warm-start path and changes only `f`, so a semidefinite `H` costs no new engine code and no new factor. The `ρ/100` margin keeps a positive definite `H` with condition number up to `100/prox_rho` on the direct path: with margin 1 the float32 stress set (condition numbers to 5·10³) was sent to the proximal loop and lost accuracy |
+| D12 | **Convexity checked once, semidefinite `H` through a proximal loop.** `Solver` setup tries a Cholesky of `H − δ·max|H|·I` in the workspace (δ = 1e-11, float32 1e-5): success means `H` is solved directly (`ρ = 0`, one pass). Otherwise a Cholesky of `H + ρI` decides: success means semidefinite (proximal loop, §6.6), failure raises `ValueError` (not convex). `ρ = prox_rho·max|H|`; a given `prox_rho` asks for `H − ρ/100·I` instead | `H + ρI ≻ 0` holds on every face, so `reset`/`free_var` never meet an indefinite block. The proximal loop reuses the warm-start path and changes only `f`, so a semidefinite `H` costs no new engine code and no new factor. Until 2026-12-23 the direct margin was `ρ/100`: badly scaled but positive definite problems then went through hundreds of proximal passes (§6.6). A direct solve that ends in a numerical error restarts in the proximal loop |
 | D13 | **Compiled core, Python shell.** Everything in `_core` is a plain `@njit` function over arrays (state is a `NamedTuple` of arrays). Python classes only own the arrays and make one compiled call per `solve()` | No per-iteration Python overhead, which dominates for the small n of MPC. The same code runs as plain Python with `NUMBA_DISABLE_JIT=1` for debugging and coverage. Valid for the prototype stage; after the freeze the production core is C++ (§11.2) and this code remains the reference implementation |
 | D14 | **MIT license.** Runtime dependencies (numpy, numba) are permissive; copyleft packages (quadprog GPL-2.0, qpsolvers LGPL-3.0) are test and benchmark dependencies only and are never imported by the library | Maximum reuse in MPC and embedded settings. The original NPPro is listed as commercial in qpsolvers, so ownership of the thesis algorithm is to be confirmed with CTU before the first release |
 | D15 | **Certified statuses and cheap facial reduction.** `INFEASIBLE` and `UNBOUNDED` are returned only with a certificate that passed an O(nm) check (Farkas vector or recession ray), otherwise `NUMERICAL_ERROR`. Implicit equalities proved by a reducing certificate become `FIXED` before the engine runs. All certificates come from work already done (the start pass over `A`, the Phase I multipliers, the unbounded step); no extra LP is solved (§6.7) | A wrong `INFEASIBLE` or `UNBOUNDED` is worse than an honest failure, and the check costs one mat-vec. Implicit equalities are active at every feasible point, so treating them as inequalities only produces zero-length release/re-block cycles (E13 class) and unbounded multiplier sets |
@@ -721,6 +721,23 @@ multipliers ← those of the original problem (gradient H x + f)
   1.9 and 1.85 (single weight: 2.8 and 2.4). The convexity and positive-definiteness tests
   of D12 use the larger weight, so the classification of `H` does not depend on the
   first attempt.
+- **Direct solve and shrinking weight (2026-12-23).** A rescaled, strictly convex problem
+  (MPC `WHLIPBAL`, n = 50) fell below the margin `ρ/100` and took 900–5 500 iterations
+  instead of 3–6: along curvatures `λ ≪ ρ` the passes barely move, and the extrapolation
+  covers only one direction at a time. Three changes, only with the default weights:
+  1. direct solve whenever `H − δ·max|H|·I` factors (δ = 1e-11, float32 1e-5);
+  2. a pass that leaves more than a tenth of the last residual `ρ‖Δ‖` divides `ρ` by ten
+     (`prox._reweight`, a factor rebuild), down to `1e-4` of the first weight; a numerical
+     error at a shrunk weight takes it back up. Not in float32, where it solved fewer problems;
+  3. up to two restarts: a direct solve restarts at `1e-6`, then `1e-4`; a semidefinite one
+     at `1e-4`, then `1e-2` (float32: `1e-3`, `1e-2`, then `1e-1`).
+
+  On 143 test-set problems (n ≤ 700, `tol = 1e-6`), solved as given / rescaled by random
+  `10^±3` diagonals: 142/123 before, 143/137 after, none lost; 3× fewer iterations on the
+  rescaled ones. float32 (131 problems, n ≤ 400): 113/110 → 117/116.
+  Tried and not adopted: starting 100× smaller (lost 4), Nesterov and Anderson acceleration
+  of the passes (small gains: the active set keeps changing), and the augmented Lagrangian
+  method alone (too sensitive to its penalty; as a source of starting points it is still open).
 - **Unbounded detection.** A semidefinite QP can be unbounded. Then the passes
   drift along a ray and `Δ` becomes one. Instead of waiting for two equal `Δ`, every pass
   tests the normalized `Δ` with `certificate.ray_ok` (`HΔ ≈ 0`, `fᵀΔ < 0`, no move toward a
@@ -1018,7 +1035,7 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 ### 7.7 Failure handling
 
 Invalid input raises `ValueError` (non-finite data, wrong shapes, `H` not
-convex: an eigenvalue below `−ρ`, with `ρ = prox_rho·max|H|`). Everything numerical returns a `Status`.
+convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `prox_rho`, times `max|H|`). Everything numerical returns a `Status`.
 
 | Situation | Result |
 |---|---|
@@ -1028,7 +1045,7 @@ convex: an eigenvalue below `−ρ`, with `ρ = prox_rho·max|H|`). Everything n
 | LP step is infinite | `UNBOUNDED` if `(d, Ad)` passes `ray` (a QP step is capped at 1, so a QP never reaches this) |
 | Semidefinite QP drifts along a ray | `UNBOUNDED` if the normalized `Δ` passes `ray_ok` (§6.6) |
 | A certificate fails its check | `NUMERICAL_ERROR`; the message names the check |
-| `NUMERICAL_ERROR` after a long LP (a `DEPENDENT` row drifted: the exit check of §6.4 fails) | one restart from the current point with a fresh factor, then `NUMERICAL_ERROR`. The counters in `Result` are those of the last pass |
+| `NUMERICAL_ERROR` after a long LP (a `DEPENDENT` row drifted: the exit check of §6.4 fails) | a restart from the current point with a fresh factor and a larger proximal weight (at most two), then `NUMERICAL_ERROR`. The counters in `Result` are those of the last pass |
 | `max_iter` reached | `MAX_ITER`, with the last iterate. It is always feasible, because every step stays feasible |
 | `time_limit` reached | `TIME_LIMIT`, with the last iterate (the clock is read every 16 iterations) |
 | The tolerance is below the rounding floor of the problem | `OPTIMAL` at the floor (§6.3, progress invariant); `Result` reports the true residuals |
@@ -1243,7 +1260,7 @@ generators, 41 tests, CI.
 - `_core/prox.py` (§6.6) is the main run of every solve; `solve.py` calls it after Phase I.
   `ρ` enters the engine as the shift of the metric: `recompute_gradient`, `finalize` and the
   snap of `activate_blocking` use `(H + ρI)`; the face factor already did.
-- `Solver` setup: the two Cholesky attempts of D12 (`H ⪰ ρ/100·I` → direct, `H ⪰ −ρI` →
+- `Solver` setup: the two Cholesky attempts of D12 (`H ⪰ δ·max|H|·I` → direct, `H ⪰ −ρI` →
   proximal, else `ValueError`).
 - `Options.prox_rho` (relative to `max|H|`; default two-stage `1e-6 → 1e-4` / `1e-3 → 1e-2`,
   chosen from data in §6.6); `Result.outer_iterations`; a `cnt[OUTER_ITER]` counter (footprint `4·9` bytes of

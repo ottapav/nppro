@@ -74,7 +74,7 @@ class Result:
         attempt, so the work of the solve is ``iterations + phase1_iterations +
         restart_iterations``.
     restarts : int
-        Number of restarts (0 or 1 per solve; a refinement solve that restarts adds one).
+        Number of restarts (at most 2 per solve; a refinement solve that restarts adds its own).
     updates : int
         Number of factor updates (add/remove of a variable or row) over every engine
         run of the solve: Phase I, the proximal passes, a discarded attempt, refinement.
