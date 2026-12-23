@@ -60,7 +60,7 @@ with "cycling"). `Result.events` counts the degenerate points met and the zero-l
 | `updates`, `refactorizations` | factor updates and rebuilds from scratch, over every run of the solve |
 | `primal_residual`, `dual_residual`, `duality_gap` | at `x`, unscaled, as benchmarks measure them |
 | `working_set` | final codes: 0 free, -1 lower, +1 upper, 2 equality, 3 dependent row |
-| `events` (dict; `stats` the array, order `STAT_NAMES`) | `releases` (iterations that released constraints), `zero_steps`, `degenerate_points`, `virtual_steps` (zero-length steps blocked by a virtual slack) |
+| `events` (dict; `stats` the array, order `STAT_NAMES`) | `releases` (iterations that released constraints), `zero_steps`, `degenerate_points`, `virtual_steps` (zero-length steps blocked by a virtual slack), `prediction_solves` (Newton solves before the first iteration, `Options.predict`) |
 
 The work of a solve is `iterations + phase1_iterations + restart_iterations`. The counters only
 describe the path; no decision of the solver reads them.
@@ -89,7 +89,7 @@ r = solver.solve(x0)                                  # explicit start (clipped 
 `update` changes `f`, `lb`, `ub`, `lbA`, `ubA` and, for least squares, the target `d` or the
 ranges `lbC`, `ubC` (not `H`, `C` or `A`; for the rows of `C` see
 [Least squares](#least-squares)). A solve
-starts from the previous solution and working set; an infeasible start triggers Phase I. Nothing
+starts from the previous solution and working set; an infeasible start triggers a prediction of the working set, or Phase I if that fails. Nothing
 is allocated after construction (checked by the test suite).
 
 ## Least squares

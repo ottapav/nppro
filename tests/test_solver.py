@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nppro import Problem, Solver, Status, solve_lp, solve_qp
+from nppro import Options, Problem, Solver, Status, solve_lp, solve_qp
 from nppro._core.workspace import Workspace
 from nppro.testing import random_lp, random_qp
 
@@ -83,7 +83,7 @@ def test_update_rejects_bad_data_and_leaves_the_solver_usable(
 
 def test_solving_again_without_changes_costs_no_iterations() -> None:
     problem, _ = random_qp(30, 12, seed=5)
-    solver = Solver(problem)
+    solver = Solver(problem, Options(predict=False))
     first = solver.solve().copy()
     assert first.iterations > 1
     again = solver.solve()
@@ -96,14 +96,15 @@ def test_solving_again_without_changes_costs_no_iterations() -> None:
 
 def test_a_small_change_is_cheaper_from_the_previous_solution_than_from_scratch() -> None:
     warm_total = cold_total = 0
+    options = Options(predict=False)
     for seed in range(10):
         problem, _ = random_qp(40, 15, seed=seed, active_fraction=0.4)
         rng = np.random.default_rng(seed)
         f = problem.f + 0.02 * rng.standard_normal(40)
-        warm = Solver(problem)
+        warm = Solver(problem, options)
         warm.solve()
         warm_total += warm.update(f=f).solve().iterations
-        cold_total += Solver(problem).update(f=f).solve().iterations
+        cold_total += Solver(problem, options).update(f=f).solve().iterations
     assert warm_total < cold_total
 
 

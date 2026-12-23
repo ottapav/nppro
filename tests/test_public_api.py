@@ -54,7 +54,7 @@ def test_signatures() -> None:
 
 
 def test_fields_and_statuses() -> None:
-    options = """max_iter tol_primal tol_dual tol_rel prox_rho scaling gamma_x gamma_y
+    options = """max_iter tol_primal tol_dual tol_rel prox_rho predict scaling gamma_x gamma_y
     time_limit refactor_every verbose"""
     assert [f.name for f in dataclasses.fields(nppro.Options)] == options.split()
     result = """status x lam_x lam_A objective iterations outer_iterations updates

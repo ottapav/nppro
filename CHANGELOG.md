@@ -13,8 +13,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Recursive least squares: `Solver.add_rows` (with a forgetting factor) and
   `Solver.remove_rows`, `O(n²)` per row, under hard constraints.
 - `solve_svm`: a linear support vector machine with the squared hinge loss.
+- `Options.predict` and the event count `prediction_solves` (see Changed).
 
 ### Changed
+- **Block changes with many rows.** At a cold start, or when the start violates a row, a QP
+  with rows first predicts its working set by a few Newton solves that change many rows and
+  bounds each. Cold solves with many active rows are 3–5× faster, and Phase I is rarely
+  needed. `Options(predict=False)` gives the previous path. Iteration counts of cold solves
+  change (`docs/decisions/M14-block-changes.md`).
 - Least squares uses the core's own factorization: a tall `C` is held as its dyadic QR
   `UᵀDU`, and `CᵀC` and `|C|ᵀ|C|` are no longer stored. For `n = 1000`: 35–43% less memory and
   14–40% faster solves; setup is 1.5–3× slower. Results agree to rounding.

@@ -147,7 +147,10 @@ affine rows restrict how they can move. Each iteration does exactly one of three
    (more than one per eight free variables), the step instead stops at the first constraint
    it would cross, the *breakpoint*; that constraint joins the working set, and the next
    direction is the Newton direction of the new face, the projection of the remaining step in
-   the metric of `H`.
+   the metric of `H`. A cold start with rows therefore first *predicts* the working set, with
+   the rows as penalties, which the search passes as cheaply as bounds: 32 Newton solves
+   instead of 339 for 186 active constraints
+   ([decision record](docs/decisions/M14-block-changes.md)).
 2. **Proportioning release.** The face solve also gives the multipliers `λ`. Two residuals
    compare progress on the face with progress from leaving it:
    - the *free residual* `φ`, the gradient left on the free variables;
@@ -292,7 +295,8 @@ certificates in the original variables.
 presolve()   once, optional   structure of A             → PresolvedProblem
 Solver(...)  setup            workspace, compiled kernels, data map
 solve()      every call       map data → start pass (certificates, forcing rows)
-                              → Phase I if x is infeasible → proximal loop of engine.iterate
+                              → prediction of the working set (QP with rows, cold start)
+                              → Phase I if x is still infeasible → proximal loop of engine.iterate
                               → exact verification, refinement → map back
 ```
 
@@ -411,6 +415,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     measure.py       Residuals of the original problem at the end of a solve
     metric.py        Metric access: every read of H by the core
     path.py          Projected path search: many constraints per Newton direction
+    predict.py       Prediction of the working set: block changes of rows and bounds before the first face
     presolve_map.py  The data map and the postsolve of a presolved problem
     profile.py       Timers around the parts of the engine, compiled in with NPPRO_PROFILE=1 (else nothing)
     propagate.py     Bound propagation from row activities

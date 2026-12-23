@@ -9,10 +9,10 @@ infeasibility or unboundedness carry a verified certificate (§6.7).
 
 from __future__ import annotations
 
-from nppro._core import certificate, engine, face, prox, start
-from nppro._core._jit import TRACE, TRUE, jit
+from nppro._core import certificate, engine, face, metric, predict, prox, start
+from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.metric import Metric
-from nppro._core.profile import P_START, timer_start, timer_stop
+from nppro._core.profile import P_PREDICT, P_START, timer_start, timer_stop
 from nppro._core.workspace import (
     ATTEMPTS,
     ITER,
@@ -27,8 +27,14 @@ from nppro._typing import FloatArray
 
 
 @jit
-def _attempt(H: Metric, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
-    """One pass of :func:`minimize_with_restart`."""
+def _attempt(
+    H: Metric, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int, first: bool
+) -> int:
+    """One pass of :func:`minimize_with_restart`.
+
+    The working set is predicted (:mod:`nppro._core.predict`) on the ``first`` pass of a QP with
+    rows, unless a feasible point and multipliers carry over from an earlier solve.
+    """
     tol_primal = p.tol_primal
     n = n_vars(w) - 1
     certificate.clear(w)
@@ -45,6 +51,18 @@ def _attempt(H: Metric, H0: FloatArray, w: Workspace, rho: float, p: Params, max
         return engine.INFEASIBLE
     if rows == start.ROWS_INFEASIBLE:
         return engine.INFEASIBLE if certificate.farkas_ok(w, tol_primal) else engine.NUMERICAL_ERROR
+    if (
+        first and p.predict and metric.rows(H) > 0 and w.A.shape[0] > 0
+        and (rows == start.ROWS_VIOLATED or not predict.has_multipliers(w))
+    ):  # fmt: skip
+        t0 = timer_start()
+        if predict.working_set(H, w, rho, p, max_iter):
+            rows = start.ROWS_OK
+            certificate.clear(w)  # the prediction has multipliers of its own
+        else:
+            start.box_start(w, n, tol_primal)
+            rows = start.row_start(w, tol_primal)
+        timer_stop(w, P_PREDICT, t0)
     if rows == start.ROWS_VIOLATED:
         start.phase1_setup(w, tol_primal)
         face.invalidate(w)
@@ -101,15 +119,15 @@ def minimize_with_restart(
     """
     w.cnt[RESTART_ITER] = 0
     w.cnt[ATTEMPTS] = 1
-    status = _attempt(H, H0, w, rho, p, max_iter)
+    status = _attempt(H, H0, w, rho, p, max_iter, TRUE)
     if TRACE:
         print("first attempt:", status)
     if status == engine.NUMERICAL_ERROR:
         _discard(w)
-        status = _attempt(H, H0, w, rho_retry, p, max_iter)
+        status = _attempt(H, H0, w, rho_retry, p, max_iter, FALSE)
         if status == engine.NUMERICAL_ERROR and rho_last > 0.0:
             _discard(w)
-            status = _attempt(H, H0, w, rho_last, p, max_iter)
+            status = _attempt(H, H0, w, rho_last, p, max_iter, FALSE)
     return status
 
 

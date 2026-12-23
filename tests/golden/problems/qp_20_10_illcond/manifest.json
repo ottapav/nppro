@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_20_10_illcond",
-  "nppro": "0.1.2",
+  "nppro": "1.1.0",
   "n": 20,
   "m": 10,
   "dtype": "float64",
@@ -28,6 +28,7 @@
     "releases": 4,
     "zero_steps": 3,
     "degenerate_points": 1,
-    "virtual_steps": 2
+    "virtual_steps": 2,
+    "prediction_solves": 0
   }
 }

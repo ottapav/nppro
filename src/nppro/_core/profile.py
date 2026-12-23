@@ -18,14 +18,14 @@ if TYPE_CHECKING:
 PROFILE_PARTS: tuple[str, ...] = (
     "transition", "rebuild", "solve", "residuals", "gradient", "row_activity", "ratio_test",
     "step", "activate", "release", "restore", "virtual", "finalize", "outer_loop", "start",
-    "fix_var", "free_var", "add_row", "remove_row", "retest", "path",
+    "fix_var", "free_var", "add_row", "remove_row", "retest", "path", "predict",
 )  # fmt: skip
 N_PARTS: int = len(PROFILE_PARTS)
 
 (
     P_TRANSITION, P_REBUILD, P_SOLVE, P_RESIDUALS, P_GRADIENT, P_ROWS, P_RATIO,
     P_STEP, P_ACTIVATE, P_RELEASE, P_RESTORE, P_VIRTUAL, P_FINALIZE, P_OUTER, P_START,
-    P_FIX, P_FREE, P_ADD, P_REMOVE, P_RETEST, P_PATH,
+    P_FIX, P_FREE, P_ADD, P_REMOVE, P_RETEST, P_PATH, P_PREDICT,
 ) = map(plain_int, range(N_PARTS))  # fmt: skip
 
 

@@ -1,0 +1,589 @@
+"""Prediction of the working set: block changes of rows and bounds before the first face.
+
+The engine changes many bounds per Newton solve, but with many active rows only about one row:
+a row that joins the projection costs as much as a factor update (ROADMAP §4.3). This module
+finds the working set of a QP with rows in few Newton solves, and the engine starts from it.
+It makes the rows penalties, so that they cost what bounds cost. A pass minimizes
+
+    ½xᵀ(H + ρI)x + fkᵀx + Σ_j ½σ_j dist(a_jᵀx + λ_j/σ_j, [lbA_j, ubA_j])²    over the box
+
+and then takes ``λ_j ← σ_j·(signed distance)``: the proximal method of multipliers (with
+``ρ = 0``, the augmented Lagrangian method; the centre of a proximal term moves with the passes).
+
+One pass is the method of the engine on a box problem, with the same two ideas:
+
+* **Exact projected line search** (:func:`_search`). Along the projected Newton direction the
+  objective is piecewise quadratic. A variable that meets its bound stops; a row that meets a
+  bound of its range only starts or stops to count, so the slope is continuous there and the
+  search goes on through it. Either event costs ``O(n + m)``; one Newton solve passes many.
+* **Proportioning**. Wrongly held bounds are released together, when their gradient outweighs
+  the free one.
+
+The Newton matrix ``H_F + ρI + Σ σ_j a_j a_jᵀ`` (free variables ``F``, rows outside their
+range) is held as ``UᵀDU`` in the buffer ``W`` of the face factor: built anew for a pass, and
+then updated by dyadic rotations, one per row or variable that changed. A sum of squares has no
+dependent rows, so nothing here can degenerate.
+
+The rows with a multiplier and the variables at a bound are the predicted working set. The
+face factor of it moves ``x`` onto the active rows (:func:`face.restore`); if that point is
+feasible, or ``x`` itself after a pass, the engine starts there, usually at the solution. The
+prediction cannot give a wrong answer: the engine decides and checks as from any other start,
+and if no pass leads to a feasible point, ``x`` is put back and the solve goes on as without
+prediction (Phase I if ``x`` is infeasible).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from nppro._core import data, face, metric, path, rules, wset
+from nppro._core import kernels as k
+from nppro._core._jit import TRACE, clock, jit, plain_int
+from nppro._core.data import Matrix
+from nppro._core.metric import Metric
+from nppro._core.workspace import (
+    EV_PREDICTION,
+    FREE,
+    INTERRUPT,
+    ROW_BLOCK,
+    Params,
+    Workspace,
+    n_vars,
+)
+from nppro._typing import FloatArray
+
+INF = float("inf")
+
+# The first weights make the penalty of a row as curved as H along it. They grow tenfold per
+# pass, and a hundredfold when the pass left more than SLOW of the violation (a nearly linear
+# objective, where the curvature of H says little about the multipliers). Larger first weights
+# need fewer passes with many more Newton solves each.
+GROWTH: float = 10.0
+FAST_GROWTH: float = 100.0
+SLOW: float = 0.3
+MAX_PASSES: int = 12
+MAX_SOLVES: int = 40  # per pass
+PASS_TOL: float = 0.1  # each pass divides its first residual and the last tolerance by ten
+# Passes in a row that leave more than STUCK of the violation before the prediction gives up:
+# the rows are inconsistent, or the problem is too degenerate.
+STUCK: float = 0.5
+MAX_MISSES: int = 4
+# The face factor of a prediction costs several Newton solves if it has many rows: it is built
+# when the rows are few or violated by less than this (in the scaled problem).
+NEAR: float = 0.03
+UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
+NO_FACTOR, EMPTY = plain_int(-1), plain_int(0)  # numbers of free variables, not literals
+PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; below it: rebuild
+
+
+# --------------------------------------------------------------------------- the Newton matrix
+@jit
+def _add_block(W: FloatArray, Z: FloatArray, b: int, nF: int) -> None:
+    """``W[:nF,:nF] += ZᵀZ`` (upper triangle) for the ``b`` rows of ``Z``, eight at a time."""
+    q = 0
+    while q + 7 < b:
+        z0, z1, z2, z3 = Z[q, :nF], Z[q + 1, :nF], Z[q + 2, :nF], Z[q + 3, :nF]
+        z4, z5, z6, z7 = Z[q + 4, :nF], Z[q + 5, :nF], Z[q + 6, :nF], Z[q + 7, :nF]
+        for r in range(nF):
+            a0, a1, a2, a3 = z0[r], z1[r], z2[r], z3[r]
+            a4, a5, a6, a7 = z4[r], z5[r], z6[r], z7[r]
+            row = W[r, r:nF]
+            t0, t1, t2, t3 = z0[r:], z1[r:], z2[r:], z3[r:]
+            t4, t5, t6, t7 = z4[r:], z5[r:], z6[r:], z7[r:]
+            for c in range(row.shape[0]):
+                row[c] += (
+                    a0 * t0[c] + a1 * t1[c] + a2 * t2[c] + a3 * t3[c]
+                    + a4 * t4[c] + a5 * t5[c] + a6 * t6[c] + a7 * t7[c]
+                )  # fmt: skip
+        q += 8
+    for q1 in range(q, b):
+        z = Z[q1, :nF]
+        for r in range(nF):
+            a = z[r]
+            if a != 0.0:
+                row = W[r, r:nF]
+                t = z[r:]
+                for c in range(row.shape[0]):
+                    row[c] += a * t[c]
+
+
+@jit
+def _build(
+    H: Metric, A: Matrix, w: Workspace, rho: float, sig: FloatArray, active: FloatArray, nF: int
+) -> bool:
+    """Factor ``H_F + ρI + Σ σ_j a_j a_jᵀ`` over the rows with ``active ≠ 0`` into ``W``.
+
+    ``F = perm[:nF]``. For least squares the rows are rotated into the factor of ``H`` (no
+    product ``CᵀC``); else the matrix is formed in blocks of rows and eliminated.
+    """
+    W, perm = w.W, w.perm
+    Z = w.zb.reshape((ROW_BLOCK, W.shape[0]))
+    rotate = metric.refines_by_step(H)
+    if rotate:
+        if metric.ldl_inplace(H, perm, nF, rho, W) != 0:
+            return False
+    else:
+        metric.gather(H, perm, nF, rho, W)
+    b = 0
+    for j in range(active.shape[0]):
+        if active[j] == 0.0:
+            continue
+        z = Z[b]
+        data.row_gather(A, np.int64(j), perm, nF, z)
+        if rotate:
+            k.ldl_update(W, nF, z, sig[j])
+            continue
+        s = np.sqrt(sig[j])
+        for r in range(nF):
+            z[r] *= s
+        b += 1
+        if b == ROW_BLOCK:
+            _add_block(W, Z, b, nF)
+            b = 0
+    if rotate:
+        return True
+    _add_block(W, Z, b, nF)
+    return bool(metric.eliminate(H, perm, nF, rho, W) == 0)
+
+
+@jit
+def _update(
+    H: Metric, A: Matrix, w: Workspace, rho: float, sig: FloatArray, active: FloatArray,
+    held: FloatArray, free: FloatArray, nF: int, work: FloatArray,
+) -> int:  # fmt: skip
+    """Bring the factor to the rows ``active`` and the variables ``free`` (flags, 0 or not).
+
+    ``held`` flags the rows it holds. The rows enter first and leave after the variables did,
+    which keeps the matrix far from singular. Returns the number of free variables, or ``-1`` if
+    a rebuild is cheaper or an update would lose too many digits.
+    """
+    n1 = n_vars(w)
+    m = active.shape[0]
+    W, perm, pos = w.W, w.perm, w.pos
+    changes = 0
+    count = 0
+    for j in range(m):
+        if active[j] != 0.0:
+            count += 1
+        if (active[j] != 0.0) != (held[j] != 0.0):
+            changes += 1
+    for i in range(n1):
+        if (free[i] != 0.0) != (pos[i] >= 0):
+            changes += 1
+    if UPDATE_COST * changes > nF // 3 + count:
+        return -1
+    least = PIVOT * k.machine_eps(W)
+    nh = metric.rows(H)
+    v, z = work[:n1], work[n1 : 2 * n1]
+    for j in range(m):
+        if active[j] != 0.0 and held[j] == 0.0:
+            data.row_gather(A, np.int64(j), perm, nF, v)
+            k.ldl_update(W, nF, v, sig[j])
+            held[j] = 1.0
+    for i in range(n1):  # variables that leave: the row left over is not needed
+        p = pos[i]
+        if p >= 0 and free[i] == 0.0:
+            k.dyadic_delete(W, p, nF, W, n1, n1)
+            for r in range(p, nF - 1):
+                perm[r] = perm[r + 1]
+                pos[perm[r]] = r
+            pos[i] = -1
+            nF -= 1
+    for j in range(m):
+        if active[j] == 0.0 and held[j] != 0.0:
+            data.row_gather(A, np.int64(j), perm, nF, v)
+            if k.ldl_downdate(W, nF, v, sig[j], z, w.d, least) != 0:
+                return -1
+            held[j] = 0.0
+    for i in range(n1):  # variables that enter: a new last column
+        if free[i] == 0.0 or pos[i] >= 0:
+            continue
+        for r in range(nF):
+            v[r] = metric.entry(H, perm[r], i) if i < nh else 0.0
+        dd = rho + (metric.entry(H, i, i) if i < nh else 0.0)
+        for j in range(m):
+            if held[j] != 0.0:
+                a = data.entry(A, j, i)
+                if a != 0.0:
+                    data.row_gather_axpy(A, np.int64(j), perm, sig[j] * a, v, nF)
+                    dd += sig[j] * a * a
+        k.trsv_unit_t(W, nF, v)
+        g = dd
+        for r in range(nF):
+            g -= v[r] * v[r] / W[r, r]
+        if not g > least * dd:
+            return -1
+        for r in range(nF):
+            W[r, nF] = v[r] / W[r, r]
+            W[nF, r] = 0.0
+        W[nF, nF] = g
+        perm[nF] = i
+        pos[i] = nF
+        nF += 1
+    return nF
+
+
+# --------------------------------------------------------------------------- the line search
+@jit
+def _miss(y: float, lo: float, hi: float) -> float:
+    """Signed distance of ``y`` to the range ``[lo, hi]``."""
+    if y < lo:
+        return y - lo
+    if y > hi:
+        return y - hi
+    return 0.0
+
+
+@jit
+def _next_bound(z: float, rate: float, lo: float, hi: float, side: float) -> float:
+    """Step to the next bound a row of value ``z`` meets (``side``: −1 below, 0 in, 1 above)."""
+    if rate > 0.0 and side <= 0.0:
+        b = lo if side < 0.0 else hi
+    elif rate < 0.0 and side >= 0.0:
+        b = hi if side > 0.0 else lo
+    else:
+        return INF
+    return INF if abs(b) == INF else max((b - z) / rate, 0.0)
+
+
+@jit
+def _search(
+    H: Metric, w: Workspace, rho: float, sig: FloatArray, shift: FloatArray, side: FloatArray,
+    tx: FloatArray, ty: FloatArray, col: FloatArray, q: FloatArray, d: FloatArray,
+    hd: FloatArray,
+) -> bool:  # fmt: skip
+    """Exact minimizer of the pass along the projected direction ``d`` from ``w.x``.
+
+    ``q`` is the gradient of the quadratic, ``hd = (H + ρI)d``, ``w.y = Ax`` and ``w.dy = Ad``;
+    all follow the search. ``tx`` and ``ty`` hold the path parameter of the next event of every
+    variable and row, so an event only recomputes what it changes: a row its own, a variable
+    that stops the rows it moved. Returns ``False`` if the objective falls without bound.
+    """
+    x, y, dy, lb, ub, lbA, ubA = w.x, w.y, w.dy, w.lb, w.ub, w.lbA, w.ubA
+    n = n_vars(w)
+    m = y.shape[0]
+    nh = metric.rows(H)
+    slope = 0.0
+    curv = 0.0
+    for i in range(n):
+        tx[i] = INF
+        if d[i] > 0.0:
+            tx[i] = (ub[i] - x[i]) / d[i]
+        elif d[i] < 0.0:
+            tx[i] = (lb[i] - x[i]) / d[i]
+        slope += q[i] * d[i]
+        curv += hd[i] * d[i]
+    for j in range(m):
+        z = y[j] + shift[j]
+        r = dy[j]
+        side[j] = 0.0
+        if z < lbA[j] or (z == lbA[j] and r < 0.0):
+            side[j] = -1.0
+        elif z > ubA[j] or (z == ubA[j] and r > 0.0):
+            side[j] = 1.0
+        if side[j] != 0.0:
+            slope += sig[j] * _miss(z, lbA[j], ubA[j]) * r
+            curv += sig[j] * r * r
+        ty[j] = _next_bound(z, r, lbA[j], ubA[j], side[j])
+    t = 0.0
+    for _ in range(10 * (n + m) + 1):  # every row passes at most two bounds per direction
+        if slope >= 0.0:
+            break
+        nearest = INF
+        e = -1
+        for i in range(n):
+            if tx[i] < nearest:
+                nearest = tx[i]
+                e = i
+        for j in range(m):
+            if ty[j] < nearest:
+                nearest = ty[j]
+                e = n + j
+        t_min = t - slope / curv if curv > 0.0 else INF
+        step = min(t_min, nearest) - t
+        if step == INF:
+            return False
+        for i in range(n):
+            x[i] += step * d[i]
+            q[i] += step * hd[i]
+        for j in range(m):
+            y[j] += step * dy[j]
+        if t_min <= nearest:
+            break
+        slope += step * curv
+        t = nearest
+        if e >= n:  # a row starts or stops to count
+            j = e - n
+            up = dy[j] > 0.0
+            c = sig[j] * dy[j] * dy[j]
+            if side[j] != 0.0:
+                b = lbA[j] if side[j] < 0.0 else ubA[j]
+                side[j] = 0.0
+                curv -= c
+            else:
+                b = ubA[j] if up else lbA[j]
+                side[j] = 1.0 if up else -1.0
+                curv += c
+            y[j] = b - shift[j]
+            ty[j] = t + _next_bound(b, dy[j], lbA[j], ubA[j], side[j])
+            continue
+        # variable e stops: the slope and the curvature lose its terms
+        di = d[e]
+        x[e] = ub[e] if di > 0.0 else lb[e]
+        ge = q[e]
+        he = hd[e]
+        hee = rho
+        if e < nh:
+            hee += metric.entry(H, e, e)
+            metric.column_axpy(H, e, -di, hd)
+        hd[e] -= rho * di
+        data.column(w.A, np.int64(e), col)
+        for j in range(m):
+            a = col[j]
+            if a == 0.0:
+                continue
+            if side[j] != 0.0:
+                ge += sig[j] * a * _miss(y[j] + shift[j], lbA[j], ubA[j])
+                he += sig[j] * a * dy[j]
+                hee += sig[j] * a * a
+            dy[j] -= di * a
+            ty[j] = t + _next_bound(y[j] + shift[j], dy[j], lbA[j], ubA[j], side[j])
+        slope -= di * ge
+        curv += di * (di * hee - 2.0 * he)
+        d[e] = 0.0
+        tx[e] = INF
+    return True
+
+
+# --------------------------------------------------------------------------- one pass
+@jit
+def _minimize_pass(
+    H: Metric, w: Workspace, rho: float, p: Params, sig: FloatArray, shift: FloatArray,
+    side: FloatArray, col: FloatArray, tol: float, tol_min: float, budget: int,
+) -> int:  # fmt: skip
+    """Minimize one pass over the box from ``w.x`` to the residual ``tol``.
+
+    Returns the number of Newton solves, or ``-1`` if it stopped without a minimizer: a broken
+    factor, an unbounded pass, the time limit or an interrupt. ``w.y = Ax`` on return.
+    """
+    n1 = n_vars(w)
+    n = n1 - 1
+    m = w.A.shape[0]
+    A, x, lb, ub, perm, pos = w.A, w.x, w.lb, w.ub, w.perm, w.pos
+    q, g, d, hd, tx = w.g, w.tmp, w.dv[:n1], w.hd, w.w
+    held, ty, _, _ = path.views(w)
+    work = w.rb.reshape(n1 * ROW_BLOCK)
+    metric.gradient_term(H, x, q)
+    for i in range(n1):
+        q[i] = (q[i] if i < metric.rows(H) else 0.0) + rho * x[i] + w.fk[i]
+    data.mul(A, x, n1, w.y)
+    nF = NO_FACTOR
+    for solves in range(budget):
+        for i in range(n1):
+            g[i] = q[i]
+        for j in range(m):
+            side[j] = _miss(w.y[j] + shift[j], w.lbA[j], w.ubA[j])
+            col[j] = sig[j] * side[j]
+        data.mul_t_add(A, col, n1, g)
+        phi = 0.0  # the largest gradient of a free variable, and of a wrongly held one
+        beta = 0.0
+        for i in range(n):
+            if lb[i] < x[i] < ub[i]:
+                phi = max(phi, abs(g[i]))
+            elif lb[i] < ub[i] and (
+                (x[i] <= lb[i] and g[i] < 0.0) or (x[i] >= ub[i] and g[i] > 0.0)
+            ):
+                beta = max(beta, abs(g[i]))
+        if solves == 0:
+            tol = max(tol_min, min(tol, PASS_TOL * max(phi, beta)))
+        if max(phi, beta) <= tol:
+            return solves
+        if p.deadline < INF or p.interruptible:
+            now = clock()  # also lets Python run a pending signal handler
+            if now > p.deadline or w.cnt[INTERRUPT] != 0:
+                return -1
+        d[n] = 0.0
+        for i in range(n):  # the variables of the Newton solve
+            free = lb[i] < x[i] < ub[i]
+            if not free and beta > phi and lb[i] < ub[i]:
+                free = bool(g[i] < 0.0) if x[i] <= lb[i] else bool(g[i] > 0.0)
+            d[i] = 1.0 if free else 0.0
+        if nF >= 0:
+            nF = _update(H, A, w, rho, sig, side, held, d, nF, work)
+        if nF < 0:
+            nF = EMPTY
+            for i in range(n1):
+                pos[i] = -1
+                if d[i] != 0.0:
+                    perm[nF] = i
+                    pos[i] = nF
+                    nF += 1
+            if not _build(H, A, w, rho, sig, side, nF):
+                return -1
+            for j in range(m):
+                held[j] = 1.0 if side[j] != 0.0 else 0.0
+        for r in range(nF):
+            tx[r] = -g[perm[r]]
+        k.ldl_solve(w.W, nF, tx)
+        for i in range(n1):
+            d[i] = 0.0
+        for r in range(nF):
+            i = perm[r]
+            v = tx[r]
+            if not ((x[i] <= lb[i] and v < 0.0) or (x[i] >= ub[i] and v > 0.0)):
+                d[i] = v
+        for i in range(n1):
+            hd[i] = rho * d[i]
+        metric.mul_add(H, d, hd)
+        data.mul(A, d, n1, w.dy)
+        w.cnt[EV_PREDICTION] += 1
+        if not _search(H, w, rho, sig, shift, side, tx, ty, col, q, d, hd):
+            return -1
+    return budget
+
+
+# --------------------------------------------------------------------------- the passes
+@jit
+def _codes(w: Workspace) -> tuple[int, int]:
+    """Working set from ``x`` and the sign of ``lam_A``; return its (free variables, rows)."""
+    n1 = n_vars(w)
+    free = 0
+    rows = 0
+    for i in range(n1):
+        code = wset.TO_FREE
+        if w.lb[i] == w.ub[i]:
+            code = wset.TO_FIXED
+        elif w.x[i] <= w.lb[i]:
+            code = wset.TO_LOWER
+        elif w.x[i] >= w.ub[i]:
+            code = wset.TO_UPPER
+        else:
+            free += 1
+        wset.set_code(w, i, code)
+    for j in range(w.lam_A.shape[0]):
+        code = wset.TO_FREE
+        if w.lbA[j] == w.ubA[j]:
+            code = wset.TO_FIXED
+        elif w.lam_A[j] != 0.0:
+            code = wset.TO_LOWER if w.lam_A[j] < 0.0 else wset.TO_UPPER
+        if code != wset.TO_FREE:
+            rows += 1
+        wset.set_code(w, n1 + j, code)
+    return free, rows
+
+
+@jit
+def _violation(w: Workspace) -> float:
+    """Largest violation of a row by ``w.y``, relative to ``max(1, |bound|)``."""
+    out = 0.0
+    for j in range(w.y.shape[0]):
+        v = _miss(w.y[j], w.lbA[j], w.ubA[j])
+        if v != 0.0:
+            b = w.lbA[j] if v < 0.0 else w.ubA[j]
+            out = max(out, abs(v) / max(1.0, abs(b)))
+    return out
+
+
+@jit
+def has_multipliers(w: Workspace) -> bool:
+    """Whether the workspace holds the multipliers of an earlier solve (a warm start)."""
+    for j in range(w.lam_A.shape[0]):
+        if w.lam_A[j] != 0.0:
+            return True
+    for i in range(w.lam_x.shape[0]):  # noqa: SIM110 (explicit loop: compiled code)
+        if w.lam_x[i] != 0.0:
+            return True
+    return False
+
+
+@jit
+def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -> bool:
+    """Predict the working set from ``w.x`` and the multipliers ``w.lam_A`` (0 at a cold start).
+
+    ``True``: ``w.x`` is feasible and ``w.ws`` the predicted working set. ``False``: ``w.x`` is
+    as it was, ``w.ws`` is undefined and the face factor empty. At most ``max_iter``
+    Newton solves. Needs ``H + ρI`` positive definite.
+    """
+    n1 = n_vars(w)
+    m = w.A.shape[0]
+    nh = metric.rows(H)
+    lam, sig, shift, side, col = w.lam_A, w.r, w.mu[n1:], w.vside[n1:], w.vslack[n1:]
+    _, _, x0, x_pass = path.views(w)
+    warm = has_multipliers(w)
+    for i in range(n1):
+        x0[i] = w.x[i]
+    curvature = 0.0  # the mean of diag(H + ρI)
+    for i in range(nh):
+        curvature += (metric.entry(H, i, i) + rho) / nh
+    for j in range(m):
+        s = 0.0
+        for q in range(data.row_begin(w.A, j), data.row_end(w.A, j, n1)):
+            s += data.row_val(w.A, j, q) ** 2
+        sig[j] = curvature / s if s > 0.0 else 0.0
+        if sig[j] == 0.0:
+            lam[j] = 0.0
+    tol = PASS_TOL * max(1.0, rules.norm_inf(w.f, n1))
+    tol_min = p.tol_dual
+    found = False
+    last = INF
+    misses = 0
+    budget = max_iter
+    for number in range(MAX_PASSES):
+        for i in range(n1):
+            w.xk[i] = w.x[i]
+            w.fk[i] = w.f[i] - rho * w.xk[i]
+        for j in range(m):
+            shift[j] = lam[j] / sig[j] if sig[j] > 0.0 else 0.0
+        solves = _minimize_pass(
+            H, w, rho, p, sig, shift, side, col, tol, tol_min, min(budget, MAX_SOLVES)
+        )
+        if solves < 0:
+            break
+        budget -= solves
+        for j in range(m):
+            lam[j] = sig[j] * _miss(w.y[j] + shift[j], w.lbA[j], w.ubA[j])
+        tol = max(PASS_TOL * tol, tol_min)
+        violation = _violation(w)
+        grow = FAST_GROWTH if number > 0 and violation > SLOW * last else GROWTH
+        for j in range(m):
+            sig[j] *= grow
+        misses = misses + 1 if violation > STUCK * last else 0
+        free, rows = _codes(w)
+        if TRACE:
+            print("predict: pass", number, "solves", solves, "free", free, "rows", rows,
+                  "violation", violation)  # fmt: skip
+        if budget <= 0 or (misses >= MAX_MISSES and violation > p.tol_primal):
+            break
+        last = violation
+        if violation <= p.tol_primal and (number > 0 or warm):  # feasible as it is
+            face.invalidate(w)
+            found = True
+            break
+        if (number == 0 and not warm) or rows > free or (4 * rows > free and violation > NEAR):
+            continue
+        for i in range(n1):
+            x_pass[i] = w.x[i]
+        face.invalidate(w)
+        if face.reset(H, w.A, w, rho, p.tau_dep) == face.OK:
+            face.restore(H, w.A, w)
+            rules.row_activity(w)
+            if _violation(w) <= p.tol_primal:
+                found = True
+                break
+        for i in range(n1):
+            w.x[i] = x_pass[i]
+    for kk in range(w.vside.shape[0]):  # no constraint is tied (rules.enter_virtual)
+        w.vside[kk] = 0.0
+    for i in range(n1):
+        w.fk[i] = w.f[i]
+    if found:  # a row violated within the tolerance is active, as after a step of the engine
+        rules.row_activity(w)
+        for j in range(m):
+            v = _miss(w.y[j], w.lbA[j], w.ubA[j])
+            if v != 0.0 and w.ws[n1 + j] == FREE:
+                wset.set_code(w, n1 + j, wset.TO_LOWER if v < 0.0 else wset.TO_UPPER)
+    else:
+        for i in range(n1):
+            w.x[i] = x0[i]
+        face.invalidate(w)
+    return found

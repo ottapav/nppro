@@ -108,7 +108,7 @@ def test_solve_reaches_the_engine_optimum(n: int, m: int, scale: float, backend:
     """
     for seed in range(3):
         h, f, a, lb, ub, la, ua = _problem(n, m, seed, scale)
-        engine = Solver(Problem(h, f, a, lb, ub, la, ua), Options()).solve()
+        engine = Solver(Problem(h, f, a, lb, ub, la, ua), Options(predict=False)).solve()
         ours = pr.solve(
             h, f, a, lb, ub, la, ua, backend="dense" if backend == "dense" else "updated"
         )

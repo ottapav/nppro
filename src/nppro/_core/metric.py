@@ -181,6 +181,17 @@ CHOL_BLOCK = 8  # rows of the pivot block of the dense factor
 
 
 @jit
+def _gather_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray) -> None:
+    for i in range(nF):
+        pi = perm[i]
+        for j in range(i, nF):
+            W[i, j] = H[pi, perm[j]]
+        W[i, i] += rho
+        for j in range(i):
+            W[i, j] = 0.0
+
+
+@jit
 def _ldl_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
     """Write the dyadic factor ``U, D`` of ``H[F,F] + rho I`` into ``W[:nF,:nF]``.
 
@@ -193,19 +204,13 @@ def _ldl_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray
     triangle in one pass, so the trailing rows are read once per block instead of once per
     pivot. No square roots: the pivot is ``d_i`` itself.
     """
-    for i in range(nF):
-        pi = perm[i]
-        for j in range(i, nF):
-            W[i, j] = H[pi, perm[j]]
-        W[i, i] += rho
-        for j in range(i):
-            W[i, j] = 0.0
-    return _eliminate(H, perm, nF, rho, W)
+    _gather_dense(H, perm, nF, rho, W)
+    return eliminate(H, perm, nF, rho, W)
 
 
 @jit
-def _eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
-    """Factor ``W[:nF,:nF]``, filled with the upper triangle of ``H[F,F] + rho I``, in place.
+def eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+    """Factor ``W[:nF,:nF]``, filled by :func:`gather` (or more, as ``predict._build``), in place.
 
     The elimination of :func:`_ldl_dense` (any storage of ``H`` that fills ``W``: the
     pivot test reads the diagonal of ``H``).
@@ -451,6 +456,14 @@ def _column_axpy_factor(H: Factor, j: int | np.integer, alpha: float, y: FloatAr
 
 
 @jit
+def _gather_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -> None:
+    for i in range(nF):
+        for j in range(nF):
+            W[i, j] = _entry_factor(H, perm[i], perm[j]) if j >= i else 0.0
+        W[i, i] += rho
+
+
+@jit
 def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
     """Write the dyadic QR of ``[G^½C[:, F]; √ρ I]`` into ``W[:nF, :nF]`` (``UᵀDU = H_F + ρI``).
 
@@ -664,8 +677,8 @@ def _join_pivot_csr(
 
 
 @jit
-def _ldl_csr(H: Csr, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
-    """:func:`_ldl_dense` of a CSR ``H``: each row of the block is loaded once."""
+def _gather_csr(H: Csr, perm: IntArray, nF: int, rho: float, W: FloatArray) -> None:
+    """:func:`_gather_dense` of a CSR ``H``: each row of the block is loaded once."""
     for i in range(nF):
         pi = np.int64(perm[i])
         data.csr_load(H, pi)
@@ -675,7 +688,12 @@ def _ldl_csr(H: Csr, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
         W[i, i] += rho
         for j in range(i):
             W[i, j] = 0.0
-    return _eliminate(H, perm, nF, rho, W)
+
+
+@jit
+def _ldl_csr(H: Csr, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+    _gather_csr(H, perm, nF, rho, W)
+    return eliminate(H, perm, nF, rho, W)
 
 
 @jit
@@ -862,6 +880,17 @@ def column_axpy(H: Metric, j: int | np.integer, alpha: float, y: FloatArray) -> 
     if isinstance(H, Factor):
         return _column_axpy_factor(H, j, alpha, y)
     return _column_axpy_dense(H, j, alpha, y)
+
+
+@by_storage(_gather_dense, (Factor, _gather_factor), (Csr, _gather_csr))
+def gather(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> None:
+    """Write the upper triangle of ``H[F,F] + ρI`` into ``W[:nF,:nF]`` (``F = perm[:nF]``)."""
+    if isinstance(H, Csr):
+        _gather_csr(H, perm, nF, rho, W)
+    elif isinstance(H, Factor):
+        _gather_factor(H, perm, nF, rho, W)
+    else:
+        _gather_dense(H, perm, nF, rho, W)
 
 
 @by_storage(_ldl_dense, (Factor, _ldl_factor), (Csr, _ldl_csr))

@@ -245,6 +245,7 @@ class Solver:
             gamma_x=float(o.gamma_x),
             gamma_y=float(o.gamma_y),
             refactor_every=2**62 if o.refactor_every is None else int(o.refactor_every),
+            predict=bool(o.predict),
             prox_floor=o._shrink_floor(dt),
         )
         self._residuals = (math.inf, math.inf, math.inf)

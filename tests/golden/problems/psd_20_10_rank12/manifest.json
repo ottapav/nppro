@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "psd_20_10_rank12",
-  "nppro": "0.1.2",
+  "nppro": "1.1.0",
   "n": 20,
   "m": 10,
   "dtype": "float64",
@@ -19,7 +19,7 @@
     "ws": "ws.bin"
   },
   "status": "OPTIMAL",
-  "objective": -19.865170161921004,
+  "objective": -19.865170161921,
   "iterations": 24,
   "phase1_iterations": 6,
   "updates": 20,
@@ -28,6 +28,7 @@
     "releases": 5,
     "zero_steps": 8,
     "degenerate_points": 3,
-    "virtual_steps": 6
+    "virtual_steps": 6,
+    "prediction_solves": 0
   }
 }

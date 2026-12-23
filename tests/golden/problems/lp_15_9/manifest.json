@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "lp_15_9",
-  "nppro": "0.1.2",
+  "nppro": "1.1.0",
   "n": 15,
   "m": 9,
   "dtype": "float64",
@@ -27,6 +27,7 @@
     "releases": 10,
     "zero_steps": 0,
     "degenerate_points": 0,
-    "virtual_steps": 0
+    "virtual_steps": 0,
+    "prediction_solves": 0
   }
 }
