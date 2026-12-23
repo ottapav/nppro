@@ -13,7 +13,20 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nppro._core import data, driver, engine, kernels, measure, metric, presolve_map, scaling, setup
+from nppro._core import (
+    data,
+    driver,
+    engine,
+    face,
+    kernels,
+    measure,
+    metric,
+    presolve_map,
+    scaling,
+    setup,
+)
+from nppro._core.rows import RowFactor, readonly_rows
+from nppro._core.soft import SoftRows
 from nppro._core.workspace import (
     ATTEMPTS,
     CYCLED,
@@ -38,7 +51,7 @@ from nppro.problem import Matrix, MatrixLike, Problem, to_dense
 from nppro.result import Result, Status
 from nppro.sparse import CsrMatrix
 
-__all__ = ["NodeState", "Solver", "solve_lp", "solve_ls", "solve_qp"]
+__all__ = ["NodeState", "Solver", "solve_lp", "solve_ls", "solve_qp", "solve_svm"]
 
 
 class NodeState(NamedTuple):
@@ -153,9 +166,18 @@ class Solver:
         # H is copied (scaled), so the solver does not depend on the caller's array
         # (D, E and c are powers of two: the scaled entries are exact)
         C = problem.C  # least squares, H = CᵀC
-        self._ls: tuple[Matrix, FloatArray] | None = None  # (C, d) to report the objective
+        # least squares: the data (C, d), or the factor of the rows after add_rows/remove_rows,
+        # or the rows with ranges (soft least squares)
+        self._ls: tuple[Matrix, FloatArray] | None = None
+        self._rows: RowFactor | None = None
+        self._soft: SoftRows | None = None
         if problem.H is None:
             self._H: metric.Metric = self._H0
+        elif C is not None and problem.lbC is not None and problem.ubC is not None:
+            Cd = to_dense(C, "C")
+            self._soft = SoftRows(Cd, problem.lbC, problem.ubC, D, math.sqrt(c))
+            self._soft.activate(*self._soft.nearest(np.zeros(problem.lbC.size)), rebuild=True)
+            self._H = setup.triangular_metric(self._soft.factor, dt)
         elif C is not None:
             d: FloatArray = problem.d  # type: ignore[assignment]
             self._H = setup.factor_metric(to_dense(C, "C"), d, D, c, dt)  # the factor reads C dense
@@ -205,9 +227,10 @@ class Solver:
             self._lam_A_red = np.zeros(m_red, dtype=dt)
             self._cert_red = np.zeros(n + m_red, dtype=dt)
             self._remap()
-        if problem.H is not None:
-            self._rho, self._rho_retry, self._rho_last = self._proximal_weights()
-        self._max_iter = self._opts._iteration_limit(n, m_red, proximal=self._rho > 0.0)
+        self._scale = 0.0  # max|H|, the unit of the proximal weights
+        self._set_weights()
+        self._started = False  # w.x holds a solution or a given start
+        self._metric_version = 0  # changes of H, which a checkpoint does not hold
         o = self._opts
         # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
         # in the units of the problem, so the absolute tolerance is converted with the
@@ -238,6 +261,7 @@ class Solver:
         self._stats_view = _readonly(w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
         self._run_params = self._params
         self._checkpoints: list[tuple[NDArray[np.generic], ...]] = []  # reserve_checkpoints
+        self._checkpoint_metric: list[int] = []
 
     # ------------------------------------------------------------------ public
     @staticmethod
@@ -274,6 +298,7 @@ class Solver:
         for S in (self._H, self._w.A):  # the factor of least squares, the matrices by rows
             if isinstance(S, (metric.Factor, data.Csr)):
                 extra += sum(a.nbytes for a in S if isinstance(a, np.ndarray))
+        extra += sum(o.nbytes for o in (self._rows, self._soft) if o is not None)
         if self._pm is not None:
             extra += presolve_map.state_nbytes(self._n, self._m, self._w.lbA.size, self._dtype)
             extra += self._lam_x_red.nbytes + self._lam_A_red.nbytes + self._cert_red.nbytes
@@ -288,6 +313,8 @@ class Solver:
         lbA: ArrayLike | None = None,
         ubA: ArrayLike | None = None,
         d: ArrayLike | None = None,
+        lbC: ArrayLike | None = None,
+        ubC: ArrayLike | None = None,
     ) -> Solver:
         """Replace problem data in place (no allocation of workspace buffers).
 
@@ -298,10 +325,14 @@ class Solver:
         change. For a ``C`` with more rows than columns the compressed target is
         recomputed from ``C`` and its triangular factor in ``O(mc·n + n²)``; if ``C``
         is near rank deficient, by a QR factorization of ``[C | d]`` as at setup.
+        ``lbC`` and ``ubC`` are the ranges of soft least squares. To add or remove rows of
+        ``C`` use :meth:`add_rows` and :meth:`remove_rows`.
         """
         w, n, m, dt = self._w, self._n, self._m, self._dtype
         target = None
         if d is not None:  # checked before anything is changed
+            if self._rows is not None:
+                raise ValueError("after add_rows or remove_rows the rows are not kept: d is fixed")
             if self._ls is None:
                 raise ValueError("d can only be updated for a least-squares problem")
             mc = self._ls[0].shape[0]
@@ -312,6 +343,7 @@ class Solver:
                 raise ValueError(f"d must have shape ({mc},), got {target.shape}")
             if not np.all(np.isfinite(target)):
                 raise ValueError("d must be finite")
+        ranges = self._new_ranges(lbC, ubC)
         if self._pm is None:
             targets = {"lb": w.lb, "ub": w.ub, "lbA": w.lbA, "ubA": w.ubA}
         else:  # bounds are kept at the size of the original problem
@@ -351,7 +383,133 @@ class Solver:
             self._remap()
         if target is not None:
             self._set_target(target)
+        if ranges is not None:
+            assert self._soft is not None
+            self._soft.lo, self._soft.hi = ranges
         return self
+
+    def _new_ranges(
+        self, lbC: ArrayLike | None, ubC: ArrayLike | None
+    ) -> tuple[FloatArray, FloatArray] | None:
+        """Check new ranges of soft least squares; the side not given keeps its values."""
+        if lbC is None and ubC is None:
+            return None
+        if self._soft is None:
+            raise ValueError("lbC and ubC can only be updated for soft least squares")
+        out = []
+        for name, value, old in (("lbC", lbC, self._soft.lo), ("ubC", ubC, self._soft.hi)):
+            arr = old if value is None else np.array(value, dtype=np.float64)
+            if arr.ndim == 0:
+                arr = np.full(old.size, arr)
+            if arr.shape != old.shape:
+                raise ValueError(f"{name} must have shape {old.shape}, got {arr.shape}")
+            if np.any(np.isnan(arr)):
+                raise ValueError(f"{name} must not contain NaN")
+            out.append(arr)
+        lo, hi = out
+        if np.any(lo > hi) or np.any(lo == np.inf) or np.any(hi == -np.inf):
+            raise ValueError("lbC must not exceed ubC, nor be +inf (ubC: -inf)")
+        return lo, hi
+
+    # -------------------------------------------------------- rows of a least-squares problem
+    def add_rows(self, C: ArrayLike, d: ArrayLike, *, forget: float = 1.0) -> Solver:
+        """Add rows to a least-squares problem: recursive least squares, under the constraints.
+
+        The objective becomes ``forget·½‖Cx − d‖²`` of the rows so far plus ``½‖C_new x −
+        d_new‖²``; ``f`` and the constraints stay. A row costs ``O(n²)`` whatever the number
+        of rows before it, and rows are not stored: the solver keeps the triangular factor of
+        ``[C | d]`` (:mod:`nppro._core.rows`). The next :meth:`solve` is a warm start.
+
+        Parameters
+        ----------
+        C : array_like of shape (k, n) or (n,)
+            The new rows. A row of weight ``g`` is ``√g`` times the row and its target.
+        d : array_like of shape (k,) or scalar
+            Their targets.
+        forget : float
+            Weight of the old rows, in ``(0, 1]``, applied once per call.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from nppro import Problem, Solver
+        >>> s = Solver(Problem(None, np.zeros(1), C=[[1.0], [1.0]], d=[1.0, 3.0], ub=2.5))
+        >>> s.solve().x.tolist(), s.add_rows([[1.0]], 8.0).solve().x.tolist()
+        ([2.0], [2.5])
+        """
+        rows, target = self._check_rows(C, d)
+        if not 0.0 < forget <= 1.0:
+            raise ValueError(f"forget must be in (0, 1], got {forget}")
+        R = self._row_factor()
+        if forget != 1.0:
+            R.forget(forget)
+        R.add(rows, target)
+        self._set_metric(R)
+        return self
+
+    def remove_rows(self, C: ArrayLike, d: ArrayLike) -> Solver:
+        """Remove rows from a least-squares problem, e.g. the oldest of a sliding window.
+
+        ``C`` and ``d`` are the rows and targets as they were added (after ``k`` calls of
+        :meth:`add_rows` with ``forget``, times ``√(forget^k)``): the solver does not store
+        rows and cannot check that they are in the fit. ``O(n²)`` per row.
+
+        Raises
+        ------
+        ValueError
+            If the rows left would be linearly dependent to working precision; the
+            problem is then unchanged.
+        """
+        rows, target = self._check_rows(C, d)
+        R = self._row_factor().copy()
+        if not R.remove(rows, target):
+            raise ValueError("without these rows C would be rank deficient; nothing was removed")
+        self._set_metric(R)
+        return self
+
+    def _check_rows(self, C: ArrayLike, d: ArrayLike) -> tuple[FloatArray, FloatArray]:
+        if self._soft is not None:
+            raise ValueError("rows cannot be added to or removed from soft least squares")
+        if self._ls is None and self._rows is None:
+            raise ValueError("rows can only be added to or removed from a least-squares problem")
+        rows = np.atleast_2d(np.asarray(C, dtype=np.float64))
+        if rows.ndim != 2 or rows.shape[1] != self._n:
+            raise ValueError(f"C must have shape (k, {self._n}), got {rows.shape}")
+        target = np.array(d, dtype=np.float64)
+        if target.ndim == 0:
+            target = np.full(rows.shape[0], target)
+        if target.shape != (rows.shape[0],):
+            raise ValueError(f"d must have shape ({rows.shape[0]},), got {target.shape}")
+        if not (np.all(np.isfinite(rows)) and np.all(np.isfinite(target))):
+            raise ValueError("C and d must be finite")
+        return readonly_rows(rows), target
+
+    def _row_factor(self) -> RowFactor:
+        """Return the factor of the rows; built from the data at the first change of rows."""
+        if self._rows is not None:
+            return self._rows
+        assert self._ls is not None
+        C, d = self._ls
+        return setup.row_factor(to_dense(C, "C"), d, self._D, self._c)
+
+    def _set_metric(self, R: RowFactor) -> None:
+        """Take the rows of ``R`` as the least-squares term; the data are dropped."""
+        self._rows, self._ls = R, None
+        self._replace_metric(R)
+
+    def _replace_metric(self, R: RowFactor) -> None:
+        self._H = setup.triangular_metric(R, self._dtype)
+        self._metric_version += 1
+        face.invalidate(self._w)
+        self._set_weights()
+
+    def _set_weights(self) -> None:
+        """Set the proximal weights of ``H`` and the iteration limit that depends on them."""
+        if self._H is not self._H0:
+            self._rho, self._rho_retry, self._rho_last = self._proximal_weights()
+        self._max_iter = self._opts._iteration_limit(
+            self._n, self._w.lbA.size, proximal=self._rho > 0.0
+        )
 
     def _set_target(self, d: FloatArray) -> None:
         """Replace ``d`` in the metric of least squares (:func:`setup.factor_metric`)."""
@@ -361,10 +519,8 @@ class Solver:
         C = self._ls[0]
         if C.shape[0] > self._n:  # the factor holds the QR of a tall C
             e = setup.compressed_target(F.Ct.T, F.g, C, d, self._D, self._c)
-            if e is None:  # C near rank deficient: the dyadic QR of [C̃ | d̃], as at setup
-                scale = np.sqrt(self._c)
-                Cs = (scale * to_dense(C, "C") * self._D.astype(np.float64)).astype(F.d.dtype)
-                e = setup.triangle(Cs, (scale * d).astype(F.d.dtype))[2]
+            if e is None:  # C near rank deficient: the row factor of [C̃ | d̃], as at setup
+                e = setup.row_factor(to_dense(C, "C"), d, self._D, self._c).arrays()[2]
             F.d[:] = e
         else:
             F.d[:] = np.sqrt(self._c) * d
@@ -422,6 +578,7 @@ class Solver:
         if x.shape != (self._n,) or not np.all(np.isfinite(x)):
             raise ValueError(f"state.x must be a finite array of shape ({self._n},)")
         np.divide(x, self._D, out=self._w.x[: self._n])
+        self._started = True
         return self
 
     def fork(self) -> Solver:
@@ -451,7 +608,11 @@ class Solver:
                 d=F.d.copy(), e=F.e.copy(), r=np.zeros_like(F.r), u=np.zeros_like(F.u),
                 z=np.zeros_like(F.z), s=np.zeros_like(F.s),
             )  # fmt: skip
-        elif isinstance(self._H, data.Csr):  # shares the entries, not the scratch row
+        if self._rows is not None:
+            new._rows = self._rows.copy()
+        if self._soft is not None:
+            new._soft = self._soft.copy()
+        if isinstance(self._H, data.Csr):  # shares the entries, not the scratch row
             new._H = self._H._replace(row=np.zeros_like(self._H.row))
         new._x_out = np.zeros(n, dtype=dt)
         new._ws_out = np.zeros(n + self._m, dtype=np.int8)
@@ -468,7 +629,7 @@ class Solver:
         new._inaccuracy = ""
         new._counts = (0, 0, 0, 0, 0)
         new._run_params = self._params
-        new._checkpoints = []
+        new._checkpoints, new._checkpoint_metric = [], []
         if self._pm is not None:
             new._data = tuple(a.copy() for a in self._data)  # type: ignore[assignment]
             new._state = presolve_map.MapState.allocate(n, w.lbA.size)
@@ -488,6 +649,7 @@ class Solver:
             raise ValueError("slots must be non-negative")
         self._checkpoints = [tuple(np.empty_like(a) for a in self._state_arrays())
                              for _ in range(slots)]  # fmt: skip
+        self._checkpoint_metric = [-1] * slots
         return self
 
     def checkpoint(self, slot: int) -> None:
@@ -499,12 +661,19 @@ class Solver:
         buffers = self._checkpoint_slot(slot)
         for dst, src in zip(buffers, self._state_arrays(), strict=True):
             np.copyto(dst, src)
+        self._checkpoint_metric[slot] = self._metric_version
 
     def rollback(self, slot: int) -> None:
-        """Restore the state saved by :meth:`checkpoint` into ``slot`` (a copy, no rebuild)."""
+        """Restore the state saved by :meth:`checkpoint` into ``slot`` (a copy, no rebuild).
+
+        The rows of a least-squares problem are not part of the state: after
+        :meth:`add_rows` or :meth:`remove_rows` the new rows stay and the factor is rebuilt.
+        """
         buffers = self._checkpoint_slot(slot)
         for src, dst in zip(buffers, self._state_arrays(), strict=True):
             np.copyto(dst, src)
+        if self._checkpoint_metric[slot] != self._metric_version:
+            face.invalidate(self._w)  # the saved factor is that of another H
         if self._pm is not None:  # re-apply the restored original bounds (sets the outcome)
             self._remap()
 
@@ -539,6 +708,7 @@ class Solver:
             if start.shape != (n,) or not np.all(np.isfinite(start)):
                 raise ValueError(f"x0 must be a finite array of shape ({n},)")
             np.divide(start, self._D, out=w.x[:n])
+            self._started = True
         if self._outcome[0] != presolve_map.OK:
             return self._infeasible_data(perf_counter() - t0)
         params = self._params
@@ -554,20 +724,131 @@ class Solver:
         ) as interruptible:
             params = params._replace(interruptible=interruptible)
             self._run_params = params
-            code = driver.minimize_with_restart(
-                self._H, self._H0, w, self._rho, self._rho_retry, self._rho_last,
-                params, self._max_iter,
-            )  # fmt: skip
-            self._counts = self._read_counts()
-            scales = self._finish(code)
-            if code == engine.OPTIMAL:
-                code = self._refine(scales)
+            code = self._run() if self._soft is None else self._run_soft(self._soft)
+        self._started = True
         result = self._result(code, perf_counter() - t0)
         if self._opts.verbose:
             print(result.summary())
         return result
 
     # ------------------------------------------------------------------ internals
+    def _run(self) -> int:
+        """Run the engine from ``w.x`` and check its result in the units of the problem."""
+        code = driver.minimize_with_restart(
+            self._H, self._H0, self._w, self._rho, self._rho_retry, self._rho_last,
+            self._run_params, self._max_iter,
+        )  # fmt: skip
+        self._counts = self._read_counts()
+        scales = self._finish(code)
+        return self._refine(scales) if code == engine.OPTIMAL else code
+
+    def _run_soft(self, S: SoftRows) -> int:
+        """Solve soft least squares: Newton steps on the rows outside (:mod:`nppro._core.soft`).
+
+        Every step is a least-squares problem under the hard constraints, solved by the
+        engine from the last one. It is accepted as the solution if the gradient of the soft
+        rows, computed from ``C``, is the one the engine worked with: then the rows fitted are
+        the rows outside, the factor has not drifted, and the multipliers are those of the
+        soft problem.
+        """
+        w, n = self._w, self._n
+        D = self._D.astype(np.float64)
+        f = w.f[:n].astype(np.float64) / (self._c * D)
+        # the current point is a base for the line search only if it is feasible
+        x: FloatArray = np.clip(w.x[:n].astype(np.float64), w.lb[:n], w.ub[:n]) * D
+        y = S.C @ x
+        S.activate(*(S.outside(y) if self._started else S.nearest(y)))
+        hard = w.lbA.size > 0 or bool(np.any(np.isfinite(w.lb[:n]) | np.isfinite(w.ub[:n])))
+        if not hard:
+            x = S.newton(x, f, self._max_iter, self._stopped)
+            y = S.C @ x
+            w.x[:n] = x / D
+        based = not hard
+        counts = np.zeros(len(self._counts), dtype=np.int64)
+        code = engine.MAX_ITER
+        for _ in range(self._max_iter):
+            self._replace_metric(S.factor)
+            code = self._run()
+            counts += self._counts
+            if code == engine.UNBOUNDED:  # with the rows fitted now: follow the ray
+                cert = self._cert_out if self._pm is None else self._cert_red
+                ray = cert[:n].astype(np.float64)
+                if not based:
+                    x = self._x_out.astype(np.float64)
+                    y = S.C @ x
+                    based = True
+                t = S.search(y, ray, f, math.inf)
+                if t == math.inf:
+                    break
+                x = x + t * ray
+            elif code not in (engine.OPTIMAL, SUBOPTIMAL):
+                break
+            else:
+                x_new = self._x_out.astype(np.float64)
+                y_new = S.C @ x_new
+                miss = self._soft_miss(S, y_new, D)
+                if miss <= 1.0:
+                    break
+                rows = S.outside(y_new)
+                if S.is_active(*rows):
+                    if not S.fresh:  # the right rows, a drifted factor
+                        S.activate(*rows, rebuild=True)
+                        continue
+                    code = self._soft_suboptimal(code, miss)
+                    break
+                t = S.search(y, x_new - x, f, 1.0) if based else 1.0
+                if t == 0.0:
+                    if not S.fresh:
+                        S.activate(S.active, S.target, rebuild=True)
+                        continue
+                    code = self._soft_suboptimal(code, miss)
+                    break
+                x = x + t * (x_new - x)
+                based = True
+            y = S.C @ x
+            w.x[:n] = x / D  # feasible: a point of the segment between feasible points
+            S.activate(*S.outside(y))
+        else:
+            code = engine.MAX_ITER
+        self._counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
+        x = self._x_out.astype(np.float64)
+        r = S.residual(S.C @ x)
+        self._obj = 0.5 * float(r @ r) + float(f @ x)
+        return code
+
+    def _stopped(self) -> bool:
+        """Whether the time limit has passed or the user pressed Ctrl-C."""
+        return bool(self._w.cnt[INTERRUPT]) or perf_counter() > self._run_params.deadline
+
+    def _soft_miss(self, S: SoftRows, y: FloatArray, D: FloatArray) -> float:
+        """Add the error of the engine's gradient to the dual residual; how far it misses (≤ 1).
+
+        The engine's gradient term is that of the rows fitted, read from their factor; the
+        true one is ``Cᵀ(y − clip(y))`` of all rows. Only what exceeds the rounding error of
+        computing the latter counts, as least squares is measured on its factor too.
+        """
+        w, n = self._w, self._n
+        g = w.g[:n].astype(np.float64) / (self._c * D)
+        f = w.f[:n].astype(np.float64) / (self._c * D)
+        true = S.C.T @ S.residual(y)
+        diff = np.abs(true - (g - f))
+        primal, dual, gap = self._residuals
+        tol, rel = self._tol_user
+        scale = max(float(np.max(np.abs(f), initial=0.0)), float(np.max(np.abs(g), initial=0.0)))
+        if dual + float(np.max(diff, initial=0.0)) > tol + rel * scale:
+            diff = np.maximum(diff - S.rounding(self._x_out, y), 0.0)
+        error = float(np.max(diff, initial=0.0))
+        self._residuals = (primal, dual + error, gap)
+        return (dual + error) / (tol + rel * scale)
+
+    def _soft_suboptimal(self, code: int, miss: float) -> int:
+        if code != SUBOPTIMAL:
+            self._inaccuracy = (
+                f"optimal for the working precision, but the stationarity of the soft rows "
+                f"misses its tolerance {miss:.1f} times"
+            )
+        return SUBOPTIMAL
+
     def _remap(self) -> None:
         """Map the original bounds into the workspace (O(n + m), no allocation)."""
         assert self._pm is not None
@@ -619,14 +900,16 @@ class Solver:
         (``Options._direct_margin``; a numerical error falls back to the proximal loop). A
         given ``prox_rho`` asks for ``δ·max|H| = ρ/100``; a least-squares factor uses that too.
 
-        Called once, on the fresh workspace: its factor is empty (``NF = K = 0``), so
-        ``W`` and ``perm`` are scratch and the face needs no invalidation afterwards.
+        Called when the factor is empty (``NF = K = 0``: a fresh workspace, or after
+        ``face.invalidate``), so ``W`` and ``perm`` are scratch.
         """
         w = self._w
         if isinstance(self._H, metric.Factor):
             scale = float(np.max(self._H.cn))  # max|CᵀC| is on the diagonal
         else:
             scale = data.max_abs(self._H)
+        # no row is left in the fit (H = 0): the proximal term keeps the size it had
+        scale = self._scale = scale or self._scale
         first, rho = (r * scale for r in self._opts._proximal_weights(self._dtype))
         rho = max(first, rho)
         factor = isinstance(self._H, metric.Factor)
@@ -691,6 +974,10 @@ class Solver:
             f = w.f[: self._n].astype(np.float64) / (self._c * self._D.astype(np.float64))
             res = C @ x - d
             self._obj = 0.5 * float(res @ res) + float(f @ x)
+        elif self._rows is not None:
+            x64: FloatArray = self._x_out.astype(np.float64)
+            f = w.f[: self._n].astype(np.float64) / (self._c * self._D.astype(np.float64))
+            self._obj = self._rows.cost(x64) + float(f @ x64)
         self._has_cert = has_cert
         return dscale, gscale
 
@@ -931,13 +1218,15 @@ def solve_qp(
 
 def solve_ls(
     C: MatrixLike,
-    d: ArrayLike,
+    d: ArrayLike | None = None,
     A: MatrixLike | None = None,
     lb: ArrayLike | None = None,
     ub: ArrayLike | None = None,
     lbA: ArrayLike | None = None,
     ubA: ArrayLike | None = None,
     *,
+    lbC: ArrayLike | None = None,
+    ubC: ArrayLike | None = None,
     x0: ArrayLike | None = None,
     options: Options | None = None,
     presolve: bool = False,
@@ -950,10 +1239,16 @@ def solve_ls(
     (:class:`~nppro.Problem` with ``C``). A rank-deficient ``C`` (fewer rows than
     variables, or dependent columns) is fine: the solver regularizes it.
 
+    With ``lbC`` and ``ubC`` instead of ``d`` the rows of ``C`` are *soft*: the objective is
+    ``½ Σ dist(C_i x, [lbC_i, ubC_i])²``, so a row costs only when it leaves its range, and
+    ``lbC_i = ubC_i`` is a target. Soft and hard constraints combine.
+
     Parameters
     ----------
     C, d
         The fit: ``C`` of shape ``(mc, n)``, ``d`` of shape ``(mc,)``.
+    lbC, ubC
+        Ranges of the rows of ``C`` (shape ``(mc,)`` or scalar; a side not given is infinite).
     A, lbA, ubA, lb, ub, x0, options, presolve, dtype
         As in :func:`solve_qp`.
 
@@ -961,20 +1256,91 @@ def solve_ls(
     -------
     Result
         As in :func:`solve_qp`: the multipliers follow ``Cᵀ(Cx − d) + lam_x + Aᵀ lam_A = 0``,
-        and ``Result.objective`` is ``½‖Cx − d‖²``.
+        and ``Result.objective`` is ``½‖Cx − d‖²`` (soft rows: ``Cx`` minus its nearest point
+        in the range takes the place of ``Cx − d``).
 
     Examples
     --------
     >>> r = solve_ls([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]], [1.0, 2.0, 2.0], lb=0.0)
     >>> r.status.name, np.round(r.x, 6).tolist()
     ('OPTIMAL', [0.666667, 1.666667])
+
+    A soft limit ``x ≤ 1`` next to the target ``x = 3``:
+
+    >>> solve_ls([[1.0], [1.0]], lbC=[3.0, -np.inf], ubC=[3.0, 1.0]).x.tolist()
+    [2.0]
     """
     # a sparse C is not an array: ask for its own shape
     shape: tuple[int, ...] = C.shape if hasattr(C, "shape") else np.asarray(C).shape
     if len(shape) != 2:
         raise ValueError(f"C must be a 2-D matrix, got shape {shape}")
-    problem = Problem(None, np.zeros(shape[1]), A, lb, ub, lbA, ubA, C=C, d=d, dtype=dtype)
+    if d is None and lbC is None and ubC is None:
+        raise ValueError("give the targets d, or the ranges lbC and ubC")
+    problem = Problem(
+        None, np.zeros(shape[1]), A, lb, ub, lbA, ubA, C=C, d=d, lbC=lbC, ubC=ubC, dtype=dtype
+    )
     return Solver(_presolve(problem) if presolve else problem, options).solve(x0).copy()
+
+
+def solve_svm(
+    X: MatrixLike,
+    y: ArrayLike,
+    rho: ArrayLike = 1.0,
+    lb: ArrayLike | None = None,
+    ub: ArrayLike | None = None,
+    *,
+    x0: ArrayLike | None = None,
+    options: Options | None = None,
+    dtype: DType = np.float64,
+) -> Result:
+    """Train a linear support vector machine with the squared hinge loss.
+
+    ``min ½‖ρ∘w‖² + ½ Σ_i max(0, 1 − y_i X_iw)²  s.t.  lb ≤ w ≤ ub``. The class of a new
+    sample ``x`` is the sign of ``xᵀw``. A thin wrapper of :func:`solve_ls`: the rows ``y_i
+    X_i`` are soft with the range ``[1, ∞)``, and ``ρ`` adds the rows ``diag(ρ) w = 0``.
+
+    Parameters
+    ----------
+    X : array_like or sparse matrix of shape (samples, n)
+        Features, one sample per row. For an intercept add a column of ones.
+    y : array_like of shape (samples,)
+        Labels, ``-1`` or ``+1``.
+    rho : float or array_like of shape (n,)
+        Regularization of each weight; ``0`` for one that is not regularized (an intercept).
+    lb, ub : array_like of shape (n,) or scalar, optional
+        Bounds of the weights.
+    x0, options, dtype
+        As in :func:`solve_qp`.
+
+    Returns
+    -------
+    Result
+        ``Result.x`` holds the weights ``w``.
+
+    Examples
+    --------
+    >>> X = [[1.0, 0.0], [1.0, 1.0], [1.0, 3.0], [1.0, 4.0]]
+    >>> w = solve_svm(X, [-1, -1, 1, 1], rho=[0.0, 0.1]).x
+    >>> np.sign(np.asarray(X) @ w).tolist()
+    [-1.0, -1.0, 1.0, 1.0]
+    """
+    Xd: FloatArray = np.asarray(X.toarray() if hasattr(X, "toarray") else X, dtype=dtype)
+    if Xd.ndim != 2:
+        raise ValueError(f"X must be a 2-D matrix, got shape {Xd.shape}")
+    labels: FloatArray = np.asarray(y, dtype=dtype)
+    if labels.shape != (Xd.shape[0],) or not np.all(np.abs(labels) == 1.0):
+        raise ValueError(f"y must hold {Xd.shape[0]} labels -1 or +1")
+    weights = np.broadcast_to(np.asarray(rho, dtype=dtype), (Xd.shape[1],))
+    if not np.all(weights >= 0.0):
+        raise ValueError("rho must be non-negative")
+    ridge = np.diag(weights)[weights > 0.0]
+    k = ridge.shape[0]
+    return solve_ls(
+        np.vstack([labels[:, None] * Xd, ridge]),
+        lb=lb, ub=ub, x0=x0, options=options, dtype=dtype,
+        lbC=np.concatenate([np.ones(labels.size), np.zeros(k)]),
+        ubC=np.concatenate([np.full(labels.size, np.inf), np.zeros(k)]),
+    )  # fmt: skip
 
 
 def solve_lp(

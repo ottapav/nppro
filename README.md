@@ -78,7 +78,10 @@ solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0]
 
 `solve_lp` takes the same arguments without `H`. `solve_ls(C, d, …)` solves least squares
 `½‖Cx − d‖²` with the factor kept, to about `κ(C)·ε` where the QP form `H = CᵀC` loses
-`κ(C)²` ([decision record](docs/decisions/M13-least-squares.md)). The [user guide](docs/user-guide.md) covers
+`κ(C)²` ([decision record](docs/decisions/M13-least-squares.md)). With ranges `lbC`, `ubC`
+instead of `d` the rows are soft constraints, `Solver.add_rows` fits data that arrive over time,
+and `solve_svm` trains a linear classifier
+([least squares](docs/user-guide.md#least-squares)). The [user guide](docs/user-guide.md) covers
 the options, statuses, warm start, memory, float32, time limits, threads and presolve.
 
 Sparse matrices go in as they are, and the result is that of the same data given dense:
@@ -95,6 +98,15 @@ solve_qp(H, [-2.0, -2.0], A=A, ubA=1.0).x  # [0.5, 0.5]
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_ecosystem-dark.svg">
   <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_ecosystem.svg" alt="How NPPro fits together: a QP, LP or least-squares problem goes to solve_qp, solve_lp or solve_ls for one solve, or to a Solver for repeated solves, optionally presolved; the result can be checked independently. Use through qpsolvers is not released yet." width="640">
+</picture>
+
+Inside, every problem goes through one engine and one set of kernels. Least squares, recursive
+and soft least squares and the SVM add only a factor of their rows, which is the `H` that the
+engine reads:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_architecture-dark.svg">
+  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_architecture.svg" alt="Architecture of NPPro. solve_svm calls solve_ls; solve_ls, solve_qp and solve_lp build a Problem for Solver. The rows of least squares are held in a row factor: all rows at setup, rows added or removed by the caller, or the soft rows outside their range, chosen by a Newton loop around the engine. The engine reads H (dense, sparse or the row factor) and A (dense or sparse) through two interfaces, and works on the face factor. The row factor and the face factor use the same dyadic kernels." width="640">
 </picture>
 
 ## The method
@@ -227,7 +239,8 @@ for the box), one activation, one release and one virtual perturbation serve bot
   code runs as plain Python for debugging and coverage. float64 and float32 each compile once.
 - **Warm start.** `update()` overwrites `f`, the bounds, the row bounds or a least-squares
   target `d` in place and keeps
-  `H`, `A` and the final face factor. The next solve moves the factor to the new working set
+  `H`, `A` and the final face factor. Rows added to or removed from a least-squares problem
+  update the factor of `C` in `O(n²)` each. The next solve moves the factor to the new working set
   with a few updates instead of a factorization, which is the typical MPC step.
 
 ### Numerical safeguards
@@ -379,9 +392,11 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     profile.py       Timers around the parts of the engine, compiled in with NPPRO_PROFILE=1 (else nothing)
     propagate.py     Bound propagation from row activities
     prox.py          Proximal loop for a semidefinite Hessian
+    rows.py          The row factor of least squares: [C | d] as UᵀDU, rows rotated in and out
     rules.py         Pure decision rules of the active-set loop
     scaling.py       Ruiz equilibration of the problem data
     setup.py         Setup of the workspace matrices: scaling of sparse rows and the least-squares factor
+    soft.py          Soft least squares: rows lo ≤ Cx ≤ hi that cost ½·dist² when they are violated
     start.py         Feasible start: clip, classify, forcing rows, Phase I setup
     workspace.py     Static workspace: every buffer the solver touches, allocated once
     wset.py          Changes of the working set, in one place

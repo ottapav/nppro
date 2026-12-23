@@ -135,13 +135,15 @@ class PresolvedProblem:
     """
 
     __slots__ = (
-        "A_reduced", "C", "H", "_reduced", "d", "dtype", "f", "lb", "lbA", "map", "stats", "ub",
-        "ubA",
+        "A_reduced", "C", "H", "_reduced", "d", "dtype", "f", "lb", "lbA", "lbC", "map", "stats",
+        "ub", "ubA", "ubC",
     )  # fmt: skip
 
     H: Matrix | None
     C: Matrix | None
     d: FloatArray | None
+    lbC: FloatArray | None
+    ubC: FloatArray | None
     f: FloatArray
     lb: FloatArray
     ub: FloatArray
@@ -166,14 +168,16 @@ class PresolvedProblem:
         *,
         C: Matrix | None = None,
         d: FloatArray | None = None,
+        lbC: FloatArray | None = None,
+        ubC: FloatArray | None = None,
     ) -> None:
         self.dtype = f.dtype.type
         self.H, self.f, self.lb, self.ub = H, f, lb, ub
-        self.C, self.d = C, d
+        self.C, self.d, self.lbC, self.ubC = C, d, lbC, ubC
         self.lbA, self.ubA, self.A_reduced = lbA, ubA, A_reduced
         self.map, self.stats = pmap, stats
         self._reduced: Problem | None = None
-        for a in (H, C, d, f, lb, ub, lbA, ubA, A_reduced, *pmap):
+        for a in (H, C, d, lbC, ubC, f, lb, ub, lbA, ubA, A_reduced, *pmap):
             if isinstance(a, np.ndarray):  # a CsrMatrix is read-only already
                 a.flags.writeable = False
 
@@ -208,6 +212,8 @@ class PresolvedProblem:
         """Bytes held by the arrays of this object."""
         arrays: list[np.ndarray[Any, Any] | None] = [
             self.d,
+            self.lbC,
+            self.ubC,
             self.f,
             self.lb,
             self.ub,
@@ -243,7 +249,7 @@ class PresolvedProblem:
                 raise ValueError("the presolved problem is infeasible; it has no reduced problem")
             self._reduced = Problem(
                 self.H if self.C is None else None, self.f, self.A_reduced, lb, ub, lbA, ubA,
-                C=self.C, d=self.d, dtype=self.dtype,
+                C=self.C, d=self.d, lbC=self.lbC, ubC=self.ubC, dtype=self.dtype,
             )  # fmt: skip
         return self._reduced
 
@@ -269,8 +275,8 @@ class PresolvedProblem:
         }  # fmt: skip
         for name, M in (("H", self.H), ("C", self.C), ("A_reduced", self.A_reduced)):
             _pack(arrays, name, M)
-        if self.d is not None:
-            arrays["d"] = self.d
+        fit = {"d": self.d, "lbC": self.lbC, "ubC": self.ubC}
+        arrays |= {name: v for name, v in fit.items() if v is not None}
         with Path(path).open("wb") as fh:
             np.savez_compressed(fh, **arrays)
 
@@ -297,7 +303,8 @@ class PresolvedProblem:
             arrays["ubA"], A_reduced,
             PresolveMap(arrays["kind"], arrays["target"], arrays["scale"]),
             PresolveStats(rows, empty, singleton, merged, reduced_rows),
-            C=_unpack(arrays, "C", n), d=arrays.get("d"),
+            C=_unpack(arrays, "C", n), d=arrays.get("d"), lbC=arrays.get("lbC"),
+            ubC=arrays.get("ubC"),
         )  # fmt: skip
 
     # ------------------------------------------------------------------ internals
@@ -385,6 +392,8 @@ def presolve(problem: Problem, options: PresolveOptions | None = None) -> Presol
         stats,
         C=None if problem.C is None else problem.C.copy(),
         d=None if problem.d is None else problem.d.copy(),
+        lbC=None if problem.lbC is None else problem.lbC.copy(),
+        ubC=None if problem.ubC is None else problem.ubC.copy(),
     )  # fmt: skip
 
 

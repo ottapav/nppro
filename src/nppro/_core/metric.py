@@ -544,6 +544,12 @@ def _definiteness_factor(
     (``H − ρ/100·I`` positive definite) stops at ``κ(C)² < 10⁸``, much earlier.
     """
     n = H.Ct.shape[0]
+    if H.tri:  # C = U is its own QR: the pivots are the weights
+        eps = k.machine_eps(W)
+        for i in range(n):
+            if not H.g[i] > DIRECT_MARGIN * eps * H.cn[i]:
+                return 1
+        return 0
     for i in range(n):
         perm[i] = i
     if _ldl_factor(H, perm, n, 0.0, W) != 0:

@@ -15,8 +15,9 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 |---|---|
 | `solve_qp(H, f, A=…, lb=…, ub=…, lbA=…, ubA=…, options=…, presolve=…)` | one-shot QP |
 | `solve_lp(f, …)` | one-shot LP |
-| `solve_ls(C, d, …, presolve=…)` | one-shot least squares `½‖Cx − d‖²`, accurate to `κ(C)` (not `κ(C)²`) |
-| `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` instead of `H` for `½‖Cx − d‖² + fᵀx` |
+| `solve_ls(C, d, …, presolve=…)` | one-shot least squares `½‖Cx − d‖²`, accurate to `κ(C)` (not `κ(C)²`); `lbC=…, ubC=…` instead of `d` for soft rows |
+| `solve_svm(X, y, rho, …)` | linear support vector machine (squared hinge loss), on soft `solve_ls` |
+| `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` (or `lbC=…, ubC=…`) instead of `H` for least squares `+ fᵀx` |
 | `Solver(problem, options)` | static workspace for repeated solves |
 | `presolve(problem)` | structure of `A` analysed once (`Solver(presolved)`) |
 | `nppro.compile(dtypes)` | compile ahead of the first solve (see the README) |
@@ -85,10 +86,42 @@ r = solver.update(f=new_f, lbA=new_lbA).solve()      # new data, warm start from
 r = solver.solve(x0)                                  # explicit start (clipped into the box)
 ```
 
-`update` changes `f`, `lb`, `ub`, `lbA`, `ubA` and, for least squares, the target `d`
-(not `H`, `C` or `A`, which fix the workspace). A solve
+`update` changes `f`, `lb`, `ub`, `lbA`, `ubA` and, for least squares, the target `d` or the
+ranges `lbC`, `ubC` (not `H`, `C` or `A`; for the rows of `C` see
+[Least squares](#least-squares)). A solve
 starts from the previous solution and working set; an infeasible start triggers Phase I. Nothing
 is allocated after construction (checked by the test suite).
+
+## Least squares
+
+Four problems share one interface, and all of them take the hard constraints of a QP
+(`lb ≤ x ≤ ub`, `lbA ≤ A x ≤ ubA`):
+
+| | |
+|---|---|
+| Targets | `solve_ls(C, d)`: `½‖Cx − d‖²` |
+| Soft ranges | `solve_ls(C, lbC=l, ubC=u)`: `½ Σ dist(C_i x, [l_i, u_i])²`; a row costs only outside its range, `l_i = u_i` is a target |
+| Rows arriving over time | `solver.add_rows(C, d, forget=1.0)`, `solver.remove_rows(C, d)`: recursive least squares |
+| Classification | `solve_svm(X, y, rho)`: soft rows `y_i X_i w ≥ 1` and the ridge term `½‖ρ∘w‖²` |
+
+```python
+# a target next to a soft limit and a hard one
+solve_ls(np.vstack([C, G]), lbC=np.r_[d, np.full(k, -np.inf)], ubC=np.r_[d, g], lb=0.0)
+
+solver = Solver(Problem(None, np.zeros(n), C=C0, d=d0, lb=0.0))
+for c, y in stream:
+    x = solver.add_rows(c, y, forget=0.99).solve().x
+```
+
+* The weight `g` of a row is `√g` times the row and its target or range.
+* A new row costs `O(n²)`, independent of the rows before it, and rows are not stored. To
+  start without data give a small ridge, `C=δ·I, d=0`. After the first `add_rows` or
+  `remove_rows` the target `d` can no longer be updated.
+* `remove_rows` takes the rows as they were added and trusts you that they are in the fit. It
+  refuses (`ValueError`, nothing changed) if the rows left would not have full column rank.
+* Rows cannot be added to a soft problem yet; build a new `Solver`.
+* Soft rows reach the multiplier convention below through `Cᵀr`, with `r` the distance of `Cx`
+  to its range (signed). A dual residual below the rounding error of `Cᵀr` counts as zero.
 
 ## Result lifetime
 
@@ -147,7 +180,7 @@ faster, and memory still grows with `n²`. Give a mostly dense matrix as an arra
 it solves up to about twice as slowly. A large, very sparse problem (tens of thousands of
 variables) is better served by a sparse interior-point or first-order solver.
 
-`presolve` and the least-squares factor read a sparse matrix dense while they work, with a
+`presolve`, soft rows and the least-squares factor read a sparse matrix dense while they work, with a
 `SparseInputWarning` above 4 million elements and a `ValueError` above 400 million (3.2 GB as
 float64). The reduced rows of a presolved problem are sparse again if `A` was.
 

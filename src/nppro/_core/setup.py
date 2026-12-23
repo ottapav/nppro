@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from nppro._core import data, kernels, metric
+from nppro._core.rows import RowFactor, readonly_rows
 from nppro._typing import DType, FloatArray
 
 
@@ -30,45 +31,47 @@ def factor_metric(
 
     Then ``½‖C̃x̃ − d̃‖² = c·½‖Cx − d‖²`` for ``x = D x̃``, and ``C̃ᵀC̃ = c·DHD`` as for ``H``.
     A tall ``C̃`` (more rows than columns) is replaced by its dyadic QR ``U, G``
-    (:func:`kernels.dyadic_qr`, no ``Q``) and ``d̃`` by the rotated target ``e``:
+    (:class:`~nppro._core.rows.RowFactor`, no ``Q``) and ``d̃`` by the rotated target ``e``:
     ``½‖Cx − d‖² = ½‖G^½(Ux − e)‖² + const``, so the accuracy is the same and every read
     costs at most ``n`` instead of ``mc``.
     """
+    if C.shape[0] > C.shape[1]:
+        return triangular_metric(row_factor(C, d, D, c), dt)
     Cs = (np.sqrt(c) * C.astype(np.float64) * D.astype(np.float64)).astype(dt)
     ds = (np.sqrt(c) * d.astype(np.float64)).astype(dt)
-    mc, n = Cs.shape
-    tri = mc > n
-    if tri:
-        U, g, e = triangle(Cs, ds)
-        Cs, ds, mc = U.astype(dt), e.astype(dt), n
-        gs: FloatArray = g.astype(dt)
-    else:
-        gs = np.ones(mc, dtype=dt)
-    absC = np.abs(Cs)
+    return _metric(Cs, np.ones(Cs.shape[0], dtype=dt), ds, tri=False)
+
+
+def row_factor(C: FloatArray, d: FloatArray, D: FloatArray, c: float) -> RowFactor:
+    """Return the row factor of ``[C̃ | d̃]``, in float64."""
+    R = RowFactor(D, math.sqrt(c))
+    R.add(readonly_rows(C), d.astype(np.float64))
+    return R
+
+
+def triangular_metric(R: RowFactor, dt: DType) -> metric.Factor:
+    """Return the metric of the rows held in ``R``."""
+    U, g, e = R.arrays()
+    return _metric(U.astype(dt), g.astype(dt), e.astype(dt), tri=True)
+
+
+def _metric(C: FloatArray, g: FloatArray, d: FloatArray, tri: bool) -> metric.Factor:
+    dt = C.dtype
+    mc, n = C.shape
+    absC = np.abs(C)
     return metric.Factor(
-        Ct=np.ascontiguousarray(Cs.T),
-        g=gs,
-        d=ds,
-        e=(absC.T @ (gs * np.abs(ds))).astype(dt),
-        cn=np.einsum("q,qi,qi->i", gs, Cs, Cs).astype(dt),
-        bn=(absC.T @ (gs * absC.sum(axis=1))).astype(dt),
+        Ct=np.ascontiguousarray(C.T),
+        g=g,
+        d=d,
+        e=(absC.T @ (g * np.abs(d))).astype(dt),
+        cn=np.einsum("q,qi,qi->i", g, C, C).astype(dt),
+        bn=(absC.T @ (g * absC.sum(axis=1))).astype(dt),
         r=np.zeros(mc, dtype=dt),
         u=np.zeros(mc, dtype=dt),
         z=np.zeros(n, dtype=dt),
         s=np.zeros(n, dtype=dt),
         tri=tri,
     )
-
-
-def triangle(C: FloatArray, d: FloatArray) -> tuple[FloatArray, FloatArray, FloatArray]:
-    """Return ``U, g, e`` of the dyadic QR of ``[C | d]``, computed in float64."""
-    n = C.shape[1]
-    M = np.ascontiguousarray(np.column_stack([C, d]).astype(np.float64))
-    W = np.zeros((n, n + 1))
-    kernels.dyadic_qr(M, n, W, np.zeros(n + 1))
-    U = np.triu(W[:, :n], 1)
-    np.fill_diagonal(U, 1.0)
-    return U, np.diagonal(W).copy(), W[:, n].copy()
 
 
 def compressed_target(
@@ -80,7 +83,7 @@ def compressed_target(
     error grows with ``κ(C)²``. One correction from the residual of the fit ``x = U⁻¹e``
     brings it to ``κ(C)`` (Björck). The error left is about the square of the relative
     correction, so a correction above ``√ε`` (``C`` near rank deficient) is not trusted: ``None``,
-    and the caller takes ``e`` from the dyadic QR of ``[C̃ | d̃]``, as at setup.
+    and the caller takes ``e`` from the row factor of ``[C̃ | d̃]``, as at setup.
     ``C`` is the data matrix of the problem, dense or sparse (``@``, ``.T``, ``astype``).
     """
     scale, n = np.sqrt(c), U.shape[0]

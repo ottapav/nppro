@@ -1010,6 +1010,7 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 |---|---|---|
 | `Solver(problem or presolved, options)` | validate; scaling `D, E, c` (§7.9); allocate `Workspace`; scaled copies `H̃ = c·DHD` (always a copy, so the caller's array may change), `f̃`, `Ã → A_ext[:, :n]`, scaled bounds; two Cholesky attempts on `H̃` as the convexity check that sets `ρ` (D12), using `W` as scratch | yes, once |
 | `update(f=, lb=, ub=, lbA=, ubA=, d=)` | shape and finiteness check, copy into the owned buffers and scale (through the presolve data map, if any; `d` for least squares); keeps `x`, `ws` and the factor | no arrays (numpy temporaries of the inputs) |
+| `add_rows(C, d, forget=)`, `remove_rows(C, d)` | rows rotated into or out of the row factor (`_core/rows.py`), new metric and proximal weights; keeps `x` and `ws`, the face factor is rebuilt | the metric |
 | `solve(x0=None)` | `x0 / D` (default: the previous `x`); `driver.minimize_with_restart`; for `OPTIMAL` the residuals in the units of the problem (`measure.residuals`) and, if they miss the tolerances, refinement re-solves (§7.9); unscale `x`, multipliers, certificate | no |
 | `memory_footprint` | `Solver.estimate_footprint(n, m, dtype, qp=, m_reduced=)`: workspace, `H̃`, `D`, `E`, output buffers, presolve state | no |
 
@@ -1976,6 +1977,12 @@ QUADCMPC1 241 ms (target 100 ms).
      with `Q`; the solver stays Q-less for now).
      2026-12-23: a tall fit is held as the dyadic QR of the core (`Cᵀ` stored, so a column is
      one row); `CᵀC` and `|C|ᵀ|C|` are no longer formed.
+   - *The least-squares family, done (2026-12-23; `docs/decisions/M13-ls-family.md`):* one row
+     factor (`_core/rows.py`) is the metric of a tall fit, of recursive least squares
+     (`Solver.add_rows`, `remove_rows`) and of soft least squares (`lbC`, `ubC`,
+     `_core/soft.py`), all under hard constraints and with the engine unchanged; `solve_svm` is
+     a wrapper. Open: rows added to a soft problem; the face factor is rebuilt after every
+     change of rows.
 
 **Done when:** items 1–6 are closed or triaged with a measured reason; no test set solves fewer
 problems than in the table above.

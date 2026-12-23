@@ -597,6 +597,6 @@ def sparse_copy(problem: Problem) -> Problem:
     ls = problem.C is not None
     return Problem(
         None if ls else sp(problem.H), problem.f, sp(problem.A), problem.lb, problem.ub,
-        problem.lbA, problem.ubA, C=sp(problem.C) if ls else None, d=problem.d if ls else None,
-        dtype=problem.dtype,
+        problem.lbA, problem.ubA, C=sp(problem.C) if ls else None, d=problem.d,
+        lbC=problem.lbC, ubC=problem.ubC, dtype=problem.dtype,
     )  # fmt: skip
