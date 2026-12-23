@@ -236,8 +236,8 @@ for the box), one activation, one release and one virtual perturbation serve bot
   `OPTIMAL`, the active rows are restored onto their bounds, and the constraint violation is
   checked. A result whose residuals still miss the tolerance is refined from its own point
   and working set. One that cannot reach the tolerance is reported as `SUBOPTIMAL`.
-- **No exceptions on numerical trouble.** A breakdown restarts the solve once from the last
-  iterate with a larger proximal weight. If that fails, the solver returns
+- **No exceptions on numerical trouble.** A breakdown restarts the solve from the last
+  iterate with a larger proximal weight (at most twice). If that fails, the solver returns
   `NUMERICAL_ERROR` with the last good iterate. Invalid input raises `ValueError`.
 
 ### Presolve
@@ -328,7 +328,7 @@ benchmark's own measures, and the table is rewritten when the solved sets change
 | `INFEASIBLE` | no feasible point; `Result.certificate` is a Farkas vector |
 | `UNBOUNDED` | the objective decreases along the ray in `Result.certificate` |
 | `MAX_ITER`, `TIME_LIMIT`, `INTERRUPTED` | stopped early; `x` is the last feasible iterate |
-| `NUMERICAL_ERROR` | breakdown or cycling after one restart; `message` says which |
+| `NUMERICAL_ERROR` | breakdown or cycling after the restarts; `message` says which |
 
 - **Multipliers** follow `Hx + f + lam_x + Aᵀlam_A = 0`: positive at an upper bound and
   negative at a lower bound.

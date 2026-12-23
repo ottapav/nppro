@@ -76,6 +76,7 @@ def minimize_with_restart(
     w: Workspace,
     rho: float,
     rho_retry: float,
+    rho_last: float,
     p: Params,
     max_iter: int,
 ) -> int:
@@ -88,14 +89,14 @@ def minimize_with_restart(
     (``OPTIMAL``, already applied to the multipliers).
 
     A ``NUMERICAL_ERROR`` (a failed check at the end, a broken factor) gets
-    one restart from the last iterate: the working set is rebuilt from that
+    a restart from the last iterate: the working set is rebuilt from that
     point on fresh numbers, which repairs the drift that long LP steps leave
-    in rows the factor had judged dependent. The restart uses the proximal
-    weight ``rho_retry``, normally the larger and better conditioned one
-    (``rho`` is the first attempt's: few proximal passes, but a subproblem
-    that is closer to singular). The counters are those of the last attempt;
-    ``RESTART_ITER`` holds the iterations of the discarded first one (Phase I
-    included) and ``ATTEMPTS`` the number of attempts.
+    in rows the factor had judged dependent. The first attempt uses the weight
+    ``rho`` (0: ``H`` is solved directly), the restart the proximal weight
+    ``rho_retry``; a second restart with ``rho_last`` follows if that is not 0.
+    The counters are those of the last attempt; ``RESTART_ITER`` holds the
+    iterations of the discarded ones (Phase I included) and ``ATTEMPTS`` the
+    number of attempts.
     """
     w.cnt[RESTART_ITER] = 0
     w.cnt[ATTEMPTS] = 1
@@ -103,8 +104,17 @@ def minimize_with_restart(
     if TRACE:
         print("first attempt:", status)
     if status == engine.NUMERICAL_ERROR:
-        w.cnt[RESTART_ITER] = w.cnt[PHASE1_ITER] + w.cnt[ITER]  # the work the restart discards
-        w.cnt[ATTEMPTS] = 2
-        face.invalidate(w)
+        _discard(w)
         status = _attempt(H, H0, w, rho_retry, p, max_iter)
+        if status == engine.NUMERICAL_ERROR and rho_last > 0.0:
+            _discard(w)
+            status = _attempt(H, H0, w, rho_last, p, max_iter)
     return status
+
+
+@jit
+def _discard(w: Workspace) -> None:
+    """Count the work of an attempt that ended in a numerical error and forget its factor."""
+    w.cnt[RESTART_ITER] += w.cnt[PHASE1_ITER] + w.cnt[ITER]
+    w.cnt[ATTEMPTS] += 1
+    face.invalidate(w)

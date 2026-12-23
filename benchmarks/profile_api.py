@@ -46,7 +46,7 @@ def load(name: str) -> Problem:
 
 def call(s: Solver) -> int:
     return driver.minimize_with_restart(
-        s._H, s._H0, s._w, s._rho, s._rho_retry, s._params, s._max_iter
+        s._H, s._H0, s._w, s._rho, s._rho_retry, s._rho_last, s._params, s._max_iter
     )
 
 
