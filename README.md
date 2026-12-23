@@ -76,13 +76,36 @@ solver.solve().x                         # [1.0, 1.0]
 solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0]
 ```
 
-`solve_lp` takes the same arguments without `H`. `solve_ls(C, d, …)` solves least squares
-`½‖Cx − d‖²` with the factor kept, to about `κ(C)·ε` where the QP form `H = CᵀC` loses
-`κ(C)²` ([decision record](docs/decisions/M13-least-squares.md)). With ranges `lbC`, `ubC`
-instead of `d` the rows are soft constraints, `Solver.add_rows` fits data that arrive over time,
-and `solve_svm` trains a linear classifier
-([least squares](docs/user-guide.md#least-squares)). The [user guide](docs/user-guide.md) covers
+`solve_lp` takes the same arguments without `H`. The [user guide](docs/user-guide.md) covers
 the options, statuses, warm start, memory, float32, time limits, threads and presolve.
+
+Least squares has its own entry points. The factor of the rows is kept, so the accuracy is about
+`κ(C)·ε` where the QP form `H = CᵀC` loses `κ(C)²`
+([decision record](docs/decisions/M13-least-squares.md)). All of them take hard constraints
+(`solve_svm` bounds on the weights):
+
+```python
+from nppro import solve_ls, solve_svm
+
+C = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+d = np.array([1.0, 2.0, 2.0])
+
+# targets: min ½‖Cx − d‖²   s.t.  x ≤ 1
+solve_ls(C, d, ub=1.0).x  # [1.0, 1.0]
+
+# soft rows: a row costs only where Cx is outside its range [lbC, ubC]
+solve_ls(C, lbC=[1.0, 2.0, -np.inf], ubC=[np.inf, np.inf, 2.0]).x  # [0.667, 1.667]
+
+# rows that arrive over time (recursive least squares): each costs O(n²) and is not stored
+solver = Solver(Problem(None, np.zeros(2), C=C, d=d))
+solver.add_rows([[1.0, -1.0]], [0.0], forget=0.99).solve().x
+
+# linear SVM: hinge rows y_i X_i w ≥ 1 and a ridge term
+X = np.array([[2.0, 1.0], [1.0, 2.0], [-1.0, -1.0], [-2.0, -1.0]])
+solve_svm(X, [1, 1, -1, -1], rho=0.1).x  # weights w; the class of a point is sign(X @ w)
+```
+
+More in [least squares](docs/user-guide.md#least-squares).
 
 Sparse matrices go in as they are, and the result is that of the same data given dense:
 
