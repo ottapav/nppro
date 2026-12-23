@@ -294,54 +294,54 @@ def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: i
     return float(gi)
 
 
-# ------------------------------------------------------- products with a unit upper triangle
+# ------------------------------------------------------- products with a unit lower triangle
 @jit
-def trmv_unit(U: FloatArray, x: FloatArray, out: FloatArray) -> None:
-    """``out = U x`` for the unit upper triangle of the square ``U`` (diagonal not read).
+def trmv_unit(L: FloatArray, x: FloatArray, out: FloatArray) -> None:
+    """``out = L x`` for the unit lower triangle of the square ``L`` (diagonal not read).
 
     Four rows at a time, as :func:`gemv`.
     """
-    n = U.shape[0]
+    n = L.shape[0]
     q = 0
     while q + 3 < n:
-        t = x[q + 4 : n]
-        r0 = U[q, q + 4 : n]
-        r1 = U[q + 1, q + 4 : n]
-        r2 = U[q + 2, q + 4 : n]
-        r3 = U[q + 3, q + 4 : n]
-        s0 = x[q] + U[q, q + 1] * x[q + 1] + U[q, q + 2] * x[q + 2] + U[q, q + 3] * x[q + 3]
-        s1 = x[q + 1] + U[q + 1, q + 2] * x[q + 2] + U[q + 1, q + 3] * x[q + 3]
-        s2 = x[q + 2] + U[q + 2, q + 3] * x[q + 3]
-        s3 = x[q + 3] * 1.0
+        t = x[:q]
+        r0 = L[q, :q]
+        r1 = L[q + 1, :q]
+        r2 = L[q + 2, :q]
+        r3 = L[q + 3, :q]
+        s0 = 0.0
+        s1 = 0.0
+        s2 = 0.0
+        s3 = 0.0
         for i in range(t.shape[0]):
             xi = t[i]
             s0 += r0[i] * xi
             s1 += r1[i] * xi
             s2 += r2[i] * xi
             s3 += r3[i] * xi
-        out[q] = s0
-        out[q + 1] = s1
-        out[q + 2] = s2
-        out[q + 3] = s3
+        out[q] = s0 + x[q]
+        out[q + 1] = s1 + L[q + 1, q] * x[q] + x[q + 1]
+        out[q + 2] = s2 + L[q + 2, q] * x[q] + L[q + 2, q + 1] * x[q + 1] + x[q + 2]
+        s3 += L[q + 3, q] * x[q] + L[q + 3, q + 1] * x[q + 1] + L[q + 3, q + 2] * x[q + 2]
+        out[q + 3] = s3 + x[q + 3]
         q += 4
     for q2 in range(q, n):
-        s = x[q2] * 1.0
-        for i in range(q2 + 1, n):
-            s += U[q2, i] * x[i]
-        out[q2] = s
+        s = 0.0
+        for i in range(q2):
+            s += L[q2, i] * x[i]
+        out[q2] = s + x[q2]
 
 
 @jit
-def trmv_unit_t_add(U: FloatArray, y: FloatArray, out: FloatArray) -> None:
-    """``out += Uᵀ y``, ``U`` as in :func:`trmv_unit`; rows with ``y[q] = 0`` skipped."""
-    n = U.shape[0]
-    for q in range(n):
+def trmv_unit_t_add(L: FloatArray, y: FloatArray, out: FloatArray) -> None:
+    """``out += Lᵀ y``, ``L`` as in :func:`trmv_unit`; rows with ``y[q] = 0`` skipped."""
+    for q in range(L.shape[0]):
         yq = y[q]
         if yq == 0.0:
             continue
         out[q] += yq
-        row = U[q, q + 1 : n]
-        acc = out[q + 1 : n]
+        row = L[q, :q]
+        acc = out[:q]
         for i in range(row.shape[0]):
             acc[i] += row[i] * yq
 

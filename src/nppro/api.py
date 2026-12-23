@@ -360,10 +360,10 @@ class Solver:
         assert isinstance(F, metric.Factor)
         C = self._ls[0]
         if C.shape[0] > self._n:  # the factor holds the triangle of a tall C
-            F.d[:] = _compressed_target(F.C, F.g, C, d, self._D, self._c)
+            F.d[:] = _compressed_target(F.Ct.T, F.g, C, d, self._D, self._c)
         else:
             F.d[:] = np.sqrt(self._c) * d
-        F.e[:] = np.abs(F.C).T @ (F.g * np.abs(F.d))
+        F.e[:] = np.abs(F.Ct) @ (F.g * np.abs(F.d))
         self._ls = (C, d)
 
     # --------------------------------------------------------- node operations (MASTER_PLAN §4.1)
@@ -440,7 +440,7 @@ class Solver:
         else:
             np.copyto(w.A_dense, w0.A)
         new._w = w
-        if isinstance(self._H, metric.Factor):  # shares C and g; own d and scratch
+        if isinstance(self._H, metric.Factor):  # shares Cᵀ and g; own d and scratch
             F = self._H
             new._H = F._replace(
                 d=F.d.copy(), e=F.e.copy(), r=np.zeros_like(F.r), u=np.zeros_like(F.u),
@@ -887,7 +887,7 @@ def _factor_metric(
         gs = np.ones(mc, dtype=dt)
     absC = np.abs(Cs)
     return metric.Factor(
-        C=np.ascontiguousarray(Cs),
+        Ct=np.ascontiguousarray(Cs.T),
         g=gs,
         d=ds,
         e=(absC.T @ (gs * np.abs(ds))).astype(dt),
@@ -927,7 +927,7 @@ def _compressed_target(
     D = D.astype(np.float64)
     C = C.astype(np.float64)
     target = scale * d
-    Ud = U.astype(np.float64)  # the kernels are compiled per dtype, not for mixed ones
+    Ud = np.ascontiguousarray(U, dtype=np.float64)  # one compiled kernel per dtype
 
     def solve_t(v: FloatArray) -> FloatArray:  # (UᵀG)⁻¹ C̃ᵀ v
         out: FloatArray = scale * D * (C.T @ v)
