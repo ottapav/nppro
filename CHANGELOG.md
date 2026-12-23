@@ -10,6 +10,18 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   `C` with more rows than columns the compressed target comes from the triangle and `C`
   (corrected seminormal equations, no `Q`); a near rank-deficient `C` is factored again.
 
+### Changed
+- Badly scaled and nearly singular problems converge far better (ROADMAP §6.6), with the default
+  `prox_rho=None` only: `H` is solved directly whenever it is positive definite beyond rounding
+  (`H ⪰ 1e-11·max|H|·I`; float32 `1e-5`) instead of only if `H ⪰ 1e-6·max|H|·I`; the proximal
+  loop shrinks its weight while the passes converge slowly (float64); and a numerical error
+  allows a second restart (`Result.restarts` can be 2). On the test sets rescaled by random
+  `10^±3` factors, 137 of 143 problems are solved instead of 123, in 3× fewer iterations; none
+  that was solved before is lost. Solutions within the tolerances may differ from those of 1.0.0.
+- Faster, same results bit for bit: rebuilding the factor takes its rows four at a time (dense
+  problems: 1.35–1.5× faster rebuilds, sparse ones a few percent), and the scaling loop compares
+  instead of calling `max` (about 1.7× faster, noticeable in one-shot solves of small problems).
+
 ## [1.0.0] - 2026-12-22
 
 The public interface is now stable and follows semantic versioning (`docs/user-guide.md`,

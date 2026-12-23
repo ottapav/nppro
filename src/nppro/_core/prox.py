@@ -4,9 +4,9 @@ For ``H ⪰ 0`` the loop solves a sequence of strictly convex QPs
 
     minimize ½ xᵀ(H + ρI)x + (f − ρ·x_k)ᵀx        (same constraints)
 
-with the unchanged engine. ``H + ρI`` never changes, so the face factor and
-the working set carry over from one pass to the next: only ``fk = f − ρ·x_k``
-differs, exactly as after ``Solver.update(f=…)``. At the subproblem optimum
+with the unchanged engine. While ``ρ`` stays (see "Weight" below), ``H + ρI`` does not
+change, so the face factor and the working set carry over from one pass to the next: only
+``fk = f − ρ·x_k`` differs, exactly as after ``Solver.update(f=…)``. At the subproblem optimum
 
     H x + f + lam_x + Aᵀ lam_A = −ρ (x − x_k),
 
@@ -30,13 +30,20 @@ up to it: the move also stops at the minimum of the objective along ``d``, which
 descent step and also shortens passes along weakly curved directions (QFORPLAN: 7 600
 passes to 45).
 
+Weight. The passes contract the error along a direction of curvature ``λ`` by ``ρ/(λ + ρ)``,
+so where ``λ ≪ ρ`` (a badly scaled or nearly singular ``H``) they barely move. A pass that
+leaves more than ``SLOW`` of the last residual divides the weight by ten, down to
+``Params.prox_floor`` times the first one; the face factor holds ``H + ρI`` and is rebuilt. A
+subproblem that then ends in a numerical error takes the weight back up and does not go that
+low again.
+
 With ``ρ = 0`` (a positive definite ``H``, or an LP) the first pass is the
 whole solve: there is a single code path for every QP.
 """
 
 from __future__ import annotations
 
-from nppro._core import certificate, data, engine, kernels, metric, rules
+from nppro._core import certificate, data, engine, face, kernels, metric, rules
 from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.metric import Metric
 from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
@@ -52,6 +59,8 @@ from nppro._core.workspace import (
 from nppro._typing import FloatArray
 
 INF = float("inf")
+# a pass that leaves more than this part of the last residual ρ‖x − x_k‖ converges slowly
+SLOW: float = 0.1
 
 
 @jit
@@ -77,10 +86,21 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
     hnorm = rules.matrix_row_norm(H, 0.0)
     eps = kernels.machine_eps(w.W)
     fresh = TRUE
+    rho_first = rho
+    rho_floor = rho * p.prox_floor
+    last = INF  # ρ‖x − x_k‖ of the last pass at this weight
     while iters < max_iter:
         status = engine.iterate(H, w, rho, p, max_iter - iters, fresh, FALSE)
         passes += 1
         iters += w.cnt[ITER]
+        if status == engine.NUMERICAL_ERROR and rho < rho_first:  # shrunk too far
+            rho = min(100.0 * rho, rho_first)
+            rho_floor = rho
+            _reweight(w, rho)
+            fresh = TRUE
+            last = INF
+            status = engine.MAX_ITER
+            continue
         if status != engine.OPTIMAL:
             break
         t0 = timer_start()
@@ -143,6 +163,15 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
             fresh = TRUE  # g and y at the new x
             status = engine.MAX_ITER
             continue
+        slow = rho * step > SLOW * last
+        last = rho * step
+        if slow and rho > rho_floor:
+            rho = max(0.1 * rho, rho_floor)
+            _reweight(w, rho)
+            fresh = TRUE
+            last = INF
+            status = engine.MAX_ITER
+            continue
         # next pass: centre x_k ← x; g = (H + ρI)x + fk follows the change of fk exactly
         # (fk_new − fk_old = −ρ(x − x_k), one rounding per entry); y = A x is unchanged
         for i in range(n1):
@@ -159,9 +188,20 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
         t0 = timer_start()
         engine.finalize(H, w, 0.0, status == engine.OPTIMAL)
         timer_stop(w, P_FINALIZE, t0)
+    if rho != rho_first:  # the factor holds another H + ρI than the next solve starts with
+        face.invalidate(w)
     w.cnt[ITER] = iters
     w.cnt[OUTER_ITER] = passes
     return status
+
+
+@jit
+def _reweight(w: Workspace, rho: float) -> None:
+    """Centre the next pass at ``x`` with the weight ``rho``: ``H + ρI`` changed, rebuild."""
+    face.invalidate(w)
+    for i in range(w.W.shape[0]):
+        w.xk[i] = w.x[i]
+        w.fk[i] = w.f[i] - rho * w.xk[i]
 
 
 @jit

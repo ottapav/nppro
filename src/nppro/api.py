@@ -55,7 +55,8 @@ class NodeState(NamedTuple):
     ws: NDArray[np.int8]
 
 
-# H is solved directly if H ⪰ PD_MARGIN·ρ·I; ρ is the proximal weight (ROADMAP §6.6).
+# With a given prox_rho (and for a least-squares factor) H is solved directly if
+# H ⪰ PD_MARGIN·ρ·I; ρ is the proximal weight (ROADMAP §6.6).
 PD_MARGIN = 0.01
 # Solves of fewer than n + m = 40 unknowns are not interruptible by Ctrl-C (they take microseconds).
 INTERRUPTIBLE_MIN_SIZE = 40
@@ -103,7 +104,7 @@ class Solver:
     problem : Problem or PresolvedProblem
         The problem. ``H`` must be positive semidefinite (or absent: a linear
         program). A positive definite ``H`` is solved directly, a semidefinite
-        one by a proximal loop around the same engine (``Options.prox_rho``).
+        (or nearly singular) one by a proximal loop around the same engine (``Options.prox_rho``).
         The data ``f, lb, ub, lbA, ubA`` are copied into the solver; ``H`` and
         ``A`` are fixed for its lifetime. For a :class:`~nppro.PresolvedProblem`
         the workspace has the size of the reduced problem; data, solution,
@@ -182,6 +183,7 @@ class Solver:
         self._tau = engine.TAU_DEP[dt.__name__]
         self._rho = 0.0
         self._rho_retry = 0.0
+        self._rho_last = 0.0
         # output buffers (the result holds read-only views of them)
         self._x_out = np.zeros(n, dtype=dt)
         self._ws_out = np.zeros(n + m, dtype=np.int8)
@@ -207,7 +209,7 @@ class Solver:
             self._cert_red = np.zeros(n + m_red, dtype=dt)
             self._remap()
         if problem.H is not None:
-            self._rho, self._rho_retry = self._proximal_weights()
+            self._rho, self._rho_retry, self._rho_last = self._proximal_weights()
         self._max_iter = self._opts._iteration_limit(n, m_red, proximal=self._rho > 0.0)
         o = self._opts
         # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
@@ -223,6 +225,7 @@ class Solver:
             gamma_x=float(o.gamma_x),
             gamma_y=float(o.gamma_y),
             refactor_every=2**62 if o.refactor_every is None else int(o.refactor_every),
+            prox_floor=o._shrink_floor(dt),
         )
         self._residuals = (math.inf, math.inf, math.inf)
         self._obj = math.inf
@@ -550,8 +553,9 @@ class Solver:
             params = params._replace(interruptible=interruptible)
             self._run_params = params
             code = driver.minimize_with_restart(
-                self._H, self._H0, w, self._rho, self._rho_retry, params, self._max_iter
-            )
+                self._H, self._H0, w, self._rho, self._rho_retry, self._rho_last,
+                params, self._max_iter,
+            )  # fmt: skip
             self._counts = self._read_counts()
             scales = self._finish(code)
             if code == engine.OPTIMAL:
@@ -601,14 +605,17 @@ class Solver:
             message=message,
         )
 
-    def _proximal_weights(self) -> tuple[float, float]:
-        """Return ``(0, 0)`` if ``H ⪰ ρ/100·I`` (solved directly), else ``(ρ, ρ_retry)``.
+    def _proximal_weights(self) -> tuple[float, float, float]:
+        """Return the proximal weights of the three attempts (:func:`driver.minimize_with_restart`).
 
-        The weights are ``Options._proximal_weights`` times ``max|H|``. Two Cholesky attempts
-        on the workspace, both with the larger (retry) weight ρ (ROADMAP D12): ``H − ρ/100·I``
-        decides whether the problem is positive definite with a condition number the
-        direct solve handles (no proximal term, a single pass); ``H + ρI`` whether it
-        is convex to within the tolerance. Raises ``ValueError`` if it is not.
+        ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, ρ_3)``; the weights are
+        ``Options._proximal_weights`` times ``max|H|``, ``ρ_1`` the small one, and
+        ``ρ_3 = Options._last_weight·max|H|`` (0: no third attempt). Two Cholesky
+        attempts on the workspace (ROADMAP D12): ``H + ρ_2 I`` decides whether ``H`` is convex
+        to within the tolerance (``ValueError`` if it is not), ``H − δ·max|H|·I`` whether it
+        is positive definite enough to be solved without a proximal term
+        (``Options._direct_margin``; a numerical error falls back to the proximal loop). A
+        given ``prox_rho`` asks for ``δ·max|H| = ρ/100``; a least-squares factor uses that too.
 
         Called once, on the fresh workspace: its factor is empty (``NF = K = 0``), so
         ``W`` and ``perm`` are scratch and the face needs no invalidation afterwards.
@@ -620,7 +627,10 @@ class Solver:
             scale = data.max_abs(self._H)
         first, rho = (r * scale for r in self._opts._proximal_weights(self._dtype))
         rho = max(first, rho)
-        kind = metric.definiteness(self._H, w.perm, -PD_MARGIN * rho, rho, w.W)
+        factor = isinstance(self._H, metric.Factor)
+        delta = None if factor else self._opts._direct_margin(self._dtype)
+        margin = PD_MARGIN * rho if delta is None else delta * scale
+        kind = metric.definiteness(self._H, w.perm, -margin, rho, w.W)
         strict, convex = kind == 0, kind <= 1
         if not convex:
             raise ValueError(
@@ -628,9 +638,13 @@ class Solver:
                 f"-{rho:.3g} (prox_rho times the largest entry of H); only convex "
                 "problems are supported"
             )
-        if strict and isinstance(self._H, metric.Factor):
-            return 0.0, rho  # direct, with the proximal weight for a restart (a dependent face)
-        return (0.0, 0.0) if strict else (first, rho)
+        if not strict:
+            return first, rho, self._opts._last_weight(self._dtype) * scale
+        if factor:
+            return 0.0, rho, 0.0  # direct, the proximal weight for a restart (a dependent face)
+        if delta is None:
+            return 0.0, 0.0, 0.0
+        return 0.0, first, rho
 
     def _read_counts(self) -> tuple[int, int, int, int, int]:
         """Return the counters of the last engine run of the solve (its last attempt).
@@ -717,8 +731,9 @@ class Solver:
             # the full budget: a refinement that cycles is stopped by the exact cycle
             # detection (cycle.py), not by a guessed iteration count
             code = driver.minimize_with_restart(
-                self._H, self._H0, self._w, self._rho, self._rho_retry, params, self._max_iter
-            )
+                self._H, self._H0, self._w, self._rho, self._rho_retry, self._rho_last,
+                params, self._max_iter,
+            )  # fmt: skip
             self._add_counts()
             if code in (engine.INTERRUPTED, engine.TIME_LIMIT):
                 # the user's stop applies to the refinement too: do not run another solve
@@ -728,7 +743,14 @@ class Solver:
             if code != engine.OPTIMAL:
                 # undo the refinement with the original tolerances, then judge that result
                 code = driver.minimize_with_restart(
-                    self._H, self._H0, self._w, self._rho, self._rho_retry, p, self._max_iter
+                    self._H,
+                    self._H0,
+                    self._w,
+                    self._rho,
+                    self._rho_retry,
+                    self._rho_last,
+                    p,
+                    self._max_iter,
                 )
                 self._add_counts()
                 scales = self._finish(code)
