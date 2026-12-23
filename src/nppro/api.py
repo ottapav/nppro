@@ -13,7 +13,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nppro._core import data, driver, engine, kernels, measure, metric, presolve_map, scaling
+from nppro._core import data, driver, engine, kernels, measure, metric, presolve_map, scaling, setup
 from nppro._core.workspace import (
     ATTEMPTS,
     CYCLED,
@@ -158,10 +158,10 @@ class Solver:
             self._H: metric.Metric = self._H0
         elif C is not None:
             d: FloatArray = problem.d  # type: ignore[assignment]
-            self._H = _factor_metric(to_dense(C, "C"), d, D, c, dt)  # the factor reads C dense
+            self._H = setup.factor_metric(to_dense(C, "C"), d, D, c, dt)  # the factor reads C dense
             self._ls = (C, d)
         elif isinstance(Hs, data.Csr):
-            _scale_rows(Hs, D, D, c)
+            setup.scale_rows(Hs, D, D, c)
             self._H = Hs
         elif Hs is not None:
             self._H = np.empty((n, n), dtype=dt)
@@ -171,7 +171,7 @@ class Solver:
         w = self._w
         w.f[:n] = c * D * problem.f
         if isinstance(As, data.Csr):
-            _scale_rows(As, E, D, 1.0)
+            setup.scale_rows(As, E, D, 1.0)
             self._w = w = w._replace(A=As)
         else:
             kernels.scale_into(As, E, D, 1.0, w.A_dense)
@@ -354,13 +354,18 @@ class Solver:
         return self
 
     def _set_target(self, d: FloatArray) -> None:
-        """Replace ``d`` in the metric of least squares (:func:`_factor_metric`)."""
+        """Replace ``d`` in the metric of least squares (:func:`setup.factor_metric`)."""
         assert self._ls is not None
         F = self._H
         assert isinstance(F, metric.Factor)
         C = self._ls[0]
         if C.shape[0] > self._n:  # the factor holds the QR of a tall C
-            F.d[:] = _compressed_target(F.Ct.T, F.g, C, d, self._D, self._c)
+            e = setup.compressed_target(F.Ct.T, F.g, C, d, self._D, self._c)
+            if e is None:  # C near rank deficient: the dyadic QR of [C̃ | d̃], as at setup
+                scale = np.sqrt(self._c)
+                Cs = (scale * to_dense(C, "C") * self._D.astype(np.float64)).astype(F.d.dtype)
+                e = setup.triangle(Cs, (scale * d).astype(F.d.dtype))[2]
+            F.d[:] = e
         else:
             F.d[:] = np.sqrt(self._c) * d
         F.e[:] = np.abs(F.Ct) @ (F.g * np.abs(F.d))
@@ -854,98 +859,6 @@ def _storage(M: Matrix, kappa: bool) -> FloatArray | data.Csr:
     if not isinstance(M, CsrMatrix):
         return M
     return data.from_rows(M.indptr, M.indices, M.data, M.shape[1], kappa)
-
-
-def _scale_rows(S: data.Csr, left: FloatArray, right: FloatArray, c: float) -> None:
-    """Scale ``S`` in place as ``kernels.scale_into``: ``(c·left_i·s_ij)·right_j`` (κ unscaled)."""
-    rows = np.repeat(np.arange(S.shape[0]), np.diff(S.indptr))
-    r = np.append(right.astype(np.float64), 1.0)  # κ's column (its slots are zero here)
-    li = c * left.astype(np.float64)[rows]
-    S.values[:] = (li * S.values.astype(np.float64)) * r[np.minimum(S.indices, r.size - 1)]
-
-
-def _factor_metric(
-    C: FloatArray, d: FloatArray, D: FloatArray, c: float, dt: DType
-) -> metric.Factor:
-    """Return the scaled least-squares metric: ``C̃ = √c·C·D``, ``d̃ = √c·d``.
-
-    Then ``½‖C̃x̃ − d̃‖² = c·½‖Cx − d‖²`` for ``x = D x̃``, and ``C̃ᵀC̃ = c·DHD`` as for ``H``.
-    A tall ``C̃`` (more rows than columns) is replaced by its dyadic QR ``U, G``
-    (:func:`kernels.dyadic_qr`, no ``Q``) and ``d̃`` by the rotated target ``e``:
-    ``½‖Cx − d‖² = ½‖G^½(Ux − e)‖² + const``, so the accuracy is the same and every read
-    costs at most ``n`` instead of ``mc``.
-    """
-    Cs = (np.sqrt(c) * C.astype(np.float64) * D.astype(np.float64)).astype(dt)
-    ds = (np.sqrt(c) * d.astype(np.float64)).astype(dt)
-    mc, n = Cs.shape
-    tri = mc > n
-    if tri:
-        U, g, e = _triangle(Cs, ds)
-        Cs, ds, mc = U.astype(dt), e.astype(dt), n
-        gs: FloatArray = g.astype(dt)
-    else:
-        gs = np.ones(mc, dtype=dt)
-    absC = np.abs(Cs)
-    return metric.Factor(
-        Ct=np.ascontiguousarray(Cs.T),
-        g=gs,
-        d=ds,
-        e=(absC.T @ (gs * np.abs(ds))).astype(dt),
-        cn=np.einsum("q,qi,qi->i", gs, Cs, Cs).astype(dt),
-        bn=(absC.T @ (gs * absC.sum(axis=1))).astype(dt),
-        r=np.zeros(mc, dtype=dt),
-        u=np.zeros(mc, dtype=dt),
-        z=np.zeros(n, dtype=dt),
-        s=np.zeros(n, dtype=dt),
-        tri=tri,
-    )
-
-
-def _triangle(C: FloatArray, d: FloatArray) -> tuple[FloatArray, FloatArray, FloatArray]:
-    """Return ``U, g, e`` of the dyadic QR of ``[C | d]``, computed in float64."""
-    n = C.shape[1]
-    M = np.ascontiguousarray(np.column_stack([C, d]).astype(np.float64))
-    W = np.zeros((n, n + 1))
-    kernels.dyadic_qr(M, n, W, np.zeros(n + 1))
-    U = np.triu(W[:, :n], 1)
-    np.fill_diagonal(U, 1.0)
-    return U, np.diagonal(W).copy(), W[:, n].copy()
-
-
-def _compressed_target(
-    U: FloatArray, g: FloatArray, C: Matrix, d: FloatArray, D: FloatArray, c: float
-) -> FloatArray:
-    """Return the rotated target ``e`` for the factor ``U, g`` of ``C̃ = √c·C·D``, without ``Q``.
-
-    ``UᵀGU = C̃ᵀC̃``, so ``e`` solves ``UᵀG e = C̃ᵀd̃`` (the seminormal equations), whose
-    error grows with ``κ(C)²``. One correction from the residual of the fit ``x = U⁻¹e``
-    brings it to ``κ(C)`` (Björck). The error left is about the square of the relative
-    correction, so a correction above ``√ε`` (``C`` near rank deficient) is not trusted and
-    ``e`` comes from the dyadic QR of ``[C̃ | d̃]``, as at setup.
-    """
-    scale, n = np.sqrt(c), U.shape[0]
-    D = D.astype(np.float64)
-    C = C.astype(np.float64)
-    target = scale * d
-    Ud = np.ascontiguousarray(U, dtype=np.float64)  # one compiled kernel per dtype
-
-    def solve_t(v: FloatArray) -> FloatArray:  # (UᵀG)⁻¹ C̃ᵀ v
-        out: FloatArray = scale * D * (C.T @ v)
-        kernels.trsv_unit_t(Ud, n, out)
-        out /= g
-        return out
-
-    if np.all(g > 0.0):
-        e = solve_t(target)
-        x = e.copy()
-        kernels.trsv_unit(Ud, n, x)
-        de = solve_t(target - scale * (C @ (D * x)))
-        root = np.sqrt(g.astype(np.float64))
-        tol = math.sqrt(np.finfo(U.dtype).eps)
-        if np.linalg.norm(root * de) <= tol * np.linalg.norm(root * e):
-            return e + de
-    Cs = (scale * to_dense(C, "C") * D).astype(U.dtype)
-    return _triangle(Cs, target.astype(U.dtype))[2]
 
 
 def _readonly[T: np.ndarray](a: T) -> T:

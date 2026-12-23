@@ -381,6 +381,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     prox.py          Proximal loop for a semidefinite Hessian
     rules.py         Pure decision rules of the active-set loop
     scaling.py       Ruiz equilibration of the problem data
+    setup.py         Setup of the workspace matrices: scaling of sparse rows and the least-squares factor
     start.py         Feasible start: clip, classify, forcing rows, Phase I setup
     workspace.py     Static workspace: every buffer the solver touches, allocated once
     wset.py          Changes of the working set, in one place
