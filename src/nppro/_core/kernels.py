@@ -384,66 +384,69 @@ def ldl_update(RS: FloatArray, K: int, v: FloatArray, g: float) -> None:
     dyadic_add_row(RS, K, v[:K], g)
 
 
-# ------------------------------------------------------------- dyadic QR (rows rotated in)
-@jit
-def dyadic_qr(M: FloatArray, n: int, W: FloatArray, v: FloatArray) -> None:
-    """Write the dyadic QR of ``M`` by its first ``n`` columns into the zeroed ``W``.
+@jit_inline
+def dyadic_remove_row(
+    W: FloatArray, n: int, v: FloatArray, g: float, q: FloatArray, sig: FloatArray, tau2: float
+) -> float:
+    """Take the row ``v`` with weight ``g > 0`` out of the factor ``W[:n, :v.size]``.
 
-    ``W[:n, :n]`` gets ``U, D`` with ``UᵀDU = M₁ᵀM₁`` and the columns beyond ``n`` get
-    ``U⁻ᵀM₁ᵀM₂ / D``, without ``Q``. ``v`` is a scratch row of ``M``.
+    The inverse of :func:`dyadic_add_row`, square-root free. ``v`` is read only; ``q`` (the
+    length of ``v``) and ``sig`` (``n``) are scratch. Returns ``α² = 1 − g vᵀ(UᵀDU)⁻¹v``, or
+    ``0`` and leaves ``W`` unchanged if the result would be singular to working precision:
+    ``α² ≤ tau2`` (the test of LINPACK ``dchdd``, of which this is the dyadic form) or a zero
+    pivot. Columns beyond ``n`` (a right-hand side) are updated with the rest; ``q[n:]`` is
+    then the residual of the row in them, before the row left.
+
+    With ``q = U⁻ᵀv`` and ``σ_k = α²/g + Σ_{j≥k} q_j²/d_j`` (sums of positive terms, from
+    the last row back; Gill, Golub, Murray and Saunders 1974, method C2), the new factor is
+    ``d̄_k = d_k σ_{k+1}/σ_k`` and ``ū_k = (σ_k u_k − (q_k/d_k) y⁽ᵏ⁾)/σ_{k+1}``, where
+    ``y⁽¹⁾ = v`` and ``y⁽ᵏ⁺¹⁾ = y⁽ᵏ⁾ − q_k u_k``. Every ``d̄_k`` is a ratio of positive
+    numbers: rounding cannot make it negative.
     """
-    for q in range(M.shape[0]):
-        v[:] = M[q]
-        dyadic_add_row(W, n, v, 1.0)
+    for i in range(n):
+        q[i] = v[i]
+    trsv_unit_t(W, n, q)
+    s2 = 0.0
+    for i in range(n):
+        if not W[i, i] > 0.0:
+            return 0.0
+        s2 += q[i] * q[i] / W[i, i]
+    alpha2 = 1.0 - g * s2
+    if not (alpha2 > tau2):
+        return 0.0
+    last = alpha2 / g
+    acc = last
+    for i in range(n - 1, -1, -1):
+        acc += q[i] * q[i] / W[i, i]
+        sig[i] = acc
+    for i in range(v.shape[0]):
+        q[i] = v[i]  # y⁽¹⁾
+    for kk in range(n):
+        dk = W[kk, kk]
+        sk = sig[kk]
+        sk1 = sig[kk + 1] if kk + 1 < n else last
+        qk = q[kk]
+        coef = qk / dk
+        row = W[kk, kk + 1 : v.shape[0]]
+        yt = q[kk + 1 : v.shape[0]]
+        for j in range(row.shape[0]):
+            u = row[j]
+            row[j] = (sk * u - coef * yt[j]) / sk1
+            yt[j] -= qk * u
+        W[kk, kk] = dk * (sk1 / sk)
+    return alpha2
 
 
 @jit
 def ldl_downdate(
     RS: FloatArray, K: int, x: FloatArray, g: float, q: FloatArray, sig: FloatArray, tau2: float
 ) -> int:
-    """Rank-one downdate ``U_SᵀD_SU_S ← U_SᵀD_SU_S − g x xᵀ`` (``g > 0``), square-root free.
+    """Rank-one downdate ``U_SᵀD_SU_S ← U_SᵀD_SU_S − g x xᵀ`` (``g > 0``).
 
     ``x[:K]`` is read only; ``q`` and ``sig`` are scratch vectors of length ``K``. Returns
-    ``0`` on success. Returns ``1`` and leaves ``RS`` unchanged if the result would be
-    singular to working precision: ``α² = 1 − g xᵀS⁻¹x ≤ tau2`` (the test of LINPACK
-    ``dchdd``, of which this is the dyadic form).
-
-    With ``q = U⁻ᵀx`` and ``σ_k = α²/g + Σ_{j≥k} q_j²/d_j`` (sums of positive terms, from
-    the last row back; Gill, Golub, Murray and Saunders 1974, method C2), the new factor is
-    ``d̄_k = d_k σ_{k+1}/σ_k`` and ``ū_k = (σ_k u_k − (q_k/d_k) y⁽ᵏ⁾)/σ_{k+1}``, where
-    ``y⁽¹⁾ = x`` and ``y⁽ᵏ⁺¹⁾ = y⁽ᵏ⁾ − q_k u_k``. Every ``d̄_k`` is a ratio of positive
-    numbers: rounding cannot make it negative.
+    ``0`` on success, ``1`` with ``RS`` unchanged if :func:`dyadic_remove_row` refuses.
     """
-    for i in range(K):
-        q[i] = x[i]
-    trsv_unit_t(RS, K, q)
-    s2 = 0.0
-    for i in range(K):
-        s2 += q[i] * q[i] / RS[i, i]
-    alpha2 = 1.0 - g * s2
-    if not (alpha2 > tau2):
-        return 1
-    last = alpha2 / g
-    acc = last
-    for i in range(K - 1, -1, -1):
-        acc += q[i] * q[i] / RS[i, i]
-        sig[i] = acc
-    for i in range(K):
-        q[i] = x[i]  # y⁽¹⁾
-    for kk in range(K):
-        dk = RS[kk, kk]
-        sk = sig[kk]
-        sk1 = sig[kk + 1] if kk + 1 < K else last
-        qk = q[kk]
-        coef = qk / dk
-        row = RS[kk, kk + 1 : K]
-        yt = q[kk + 1 : K]
-        for j in range(row.shape[0]):
-            u = row[j]
-            row[j] = (sk * u - coef * yt[j]) / sk1
-            yt[j] -= qk * u
-        RS[kk, kk] = dk * (sk1 / sk)
-    return 0
+    return 0 if dyadic_remove_row(RS, K, x[:K], g, q, sig, tau2) > 0.0 else 1
 
 
 @jit

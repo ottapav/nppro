@@ -74,6 +74,14 @@ SCRIPT = textwrap.dedent(
                 s.solve()
                 s.update(ub=0.5).solve()
                 Solver(sparse_copy(p)).solve()
+                s.add_rows(C[:3], d[:3]).solve()
+                if mc > 12:  # a fit without full rank keeps its rows
+                    s.remove_rows(C[:1], d[:1]).solve()
+                for box in ({}, {"A": A, "ubA": 0.5, "lb": -1.0}):  # soft rows
+                    p = Problem(None, np.zeros(12), C=C, lbC=d, ubC=d + 1.0, dtype=dt, **box)
+                    s = Solver(p)
+                    s.solve()
+                    s.update(lbC=d - 0.5).solve()
             for p, _ in (  # H and A sparse: stored by compressed rows
                 random_qp(12, 8, seed=seed, dtype=dt, equality_fraction=0.3),
                 random_psd_qp(12, 8, rank=4, seed=seed, dtype=dt),

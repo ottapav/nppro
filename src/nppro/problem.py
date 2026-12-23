@@ -40,6 +40,11 @@ class Problem:
         ``Cᵀ(Cx − d) + f`` and factors ``C`` by QR, so its accuracy depends on ``κ(C)``
         instead of ``κ(C)²``. ``H`` holds the formed ``CᵀC`` and :attr:`qp_f` the linear
         term ``f − Cᵀd`` of the same problem as a QP (presolve, certificates).
+    lbC, ubC : array_like of shape (mc,) or scalar, optional
+        Ranges of the rows of ``C`` instead of the targets ``d``: *soft* least squares,
+        ``½ Σ dist(C_i x, [lbC_i, ubC_i])² + fᵀx``. A row costs only outside its range;
+        ``lbC_i = ubC_i`` is an ordinary target, a missing side is infinite. ``H`` then
+        holds ``CᵀC``, an upper bound of the curvature.
     f : array_like of shape (n,)
         Linear cost term.
     A : array_like or sparse matrix of shape (m, n), optional
@@ -83,11 +88,13 @@ class Problem:
     array([-inf])
     """
 
-    __slots__ = ("A", "C", "H", "d", "dtype", "f", "lb", "lbA", "ub", "ubA")
+    __slots__ = ("A", "C", "H", "d", "dtype", "f", "lb", "lbA", "lbC", "ub", "ubA", "ubC")
 
     H: Matrix | None
     C: Matrix | None
     d: FloatArray | None
+    lbC: FloatArray | None
+    ubC: FloatArray | None
     f: FloatArray
     A: Matrix
     lb: FloatArray
@@ -108,6 +115,8 @@ class Problem:
         *,
         C: MatrixLike | None = None,
         d: ArrayLike | None = None,
+        lbC: ArrayLike | None = None,
+        ubC: ArrayLike | None = None,
         dtype: DType = np.float64,
     ) -> None:
         if dtype not in (np.float64, np.float32):
@@ -126,22 +135,35 @@ class Problem:
             raise ValueError("give H or C (H = CᵀC), not both")
         if d is not None and C is None:
             raise ValueError("d is the target of the least-squares term ½‖Cx − d‖²: give C")
+        soft = lbC is not None or ubC is not None
+        if soft and (C is None or d is not None):
+            raise ValueError("lbC and ubC are the ranges of the rows of C: give C, and not d")
+        lo_arr: FloatArray | None = None
+        hi_arr: FloatArray | None = None
         if C is not None:
             C_arr = _as_matrix(C, "C", dtype)
             if C_arr.ndim != 2 or C_arr.shape[1] != n:
                 raise ValueError(f"C must have shape (mc, {n}), got {C_arr.shape}")
             mc = C_arr.shape[0]
-            d_arr = np.zeros(mc, dtype=dtype) if d is None else _as_array(d, "d", dtype)
-            if d_arr.shape != (mc,):
-                raise ValueError(f"d must have shape ({mc},), got {d_arr.shape}")
-            _require_finite(d_arr, "d")
+            if soft:
+                lo_arr = _bound(lbC, "lbC", mc, -np.inf, dtype)
+                hi_arr = _bound(ubC, "ubC", mc, np.inf, dtype)
+                if np.any(lo_arr > hi_arr):
+                    raise ValueError("lbC must not exceed ubC")
+            else:
+                d_arr = np.zeros(mc, dtype=dtype) if d is None else _as_array(d, "d", dtype)
+                if d_arr.shape != (mc,):
+                    raise ValueError(f"d must have shape ({mc},), got {d_arr.shape}")
+                _require_finite(d_arr, "d")
             if isinstance(C_arr, CsrMatrix) and C_arr.nnz:
                 Cd = to_dense(C_arr, "C")  # CᵀC as for a dense C (the solver's factor is dense)
                 H_arr = CsrMatrix.from_dense(Cd.T @ Cd, dtype)
             elif isinstance(C_arr, np.ndarray) and np.any(C_arr):
                 H_arr = C_arr.T @ C_arr
             else:
-                C_arr = d_arr = None  # an all-zero factor is an LP (the constant ½‖d‖² aside)
+                C_arr = d_arr = lo_arr = hi_arr = (
+                    None  # an all-zero factor is an LP (the constant ½‖d‖² aside)
+                )
         elif H is not None:
             H_arr = _as_matrix(H, "H", dtype)
             if H_arr.shape != (n, n):
@@ -165,6 +187,8 @@ class Problem:
         self.H = _freeze(H_arr)
         self.C = _freeze(C_arr)
         self.d = _freeze(d_arr)
+        self.lbC = _freeze(lo_arr)
+        self.ubC = _freeze(hi_arr)
         self.f = _freeze(f_arr)
         self.A = _freeze(A_arr)
         self.lb = _freeze(_bound(lb, "lb", n, -np.inf, dtype))
@@ -189,17 +213,28 @@ class Problem:
         return self.H is None
 
     @property
+    def is_soft(self) -> bool:
+        """``True`` for soft least squares: the rows of ``C`` have ranges, not targets."""
+        return self.lbC is not None
+
+    @property
     def qp_f(self) -> FloatArray:
-        """The linear term of the problem as a QP: ``f``, or ``f − Cᵀd`` for least squares."""
+        """The linear term of the problem as a QP: ``f``, or ``f − Cᵀd`` for least squares.
+
+        Soft least squares is not a QP in ``x`` alone; for it this is ``f``.
+        """
         return qp_linear_term(self.f, self.C, self.d)
 
     # ------------------------------------------------------------------ helpers
     def objective(self, x: ArrayLike) -> float:
-        """Evaluate ``½ xᵀHx + fᵀx`` (least squares: ``½‖Cx − d‖² + fᵀx``)."""
+        """Evaluate ``½ xᵀHx + fᵀx`` (least squares: ``½‖Cx − d‖² + fᵀx``).
+
+        Soft least squares: ``½ Σ dist(C_i x, [lbC_i, ubC_i])² + fᵀx``.
+        """
         x_arr: FloatArray = np.asarray(x, dtype=self.dtype)
         val = float(np.dot(self.f, x_arr))
-        if self.C is not None and self.d is not None:
-            res = self.C @ x_arr - self.d
+        if self.C is not None:
+            res = fit_residual(self.C @ x_arr, self.d, self.lbC, self.ubC)
             val += 0.5 * float(np.dot(res, res))
         elif self.H is not None:
             val += 0.5 * float(np.dot(x_arr, self.H @ x_arr))
@@ -208,11 +243,20 @@ class Problem:
     def __repr__(self) -> str:
         kind = "LP" if self.is_lp else "QP"
         if self.C is not None:
-            kind = f"least squares, mc={self.C.shape[0]}"
+            soft = "soft " if self.is_soft else ""
+            kind = f"{soft}least squares, mc={self.C.shape[0]}"
         return f"Problem({kind}, n={self.n}, m={self.m}, dtype={self.dtype.__name__})"
 
 
 # ---------------------------------------------------------------------- internals
+def fit_residual(
+    y: FloatArray, d: FloatArray | None, lbC: FloatArray | None, ubC: FloatArray | None
+) -> FloatArray:
+    """Return the residual of ``y = Cx``: ``y − d``, or ``y − clip(y, lbC, ubC)`` for ranges."""
+    out: FloatArray = y - (np.clip(y, lbC, ubC) if d is None else d)
+    return out
+
+
 def qp_linear_term(f: FloatArray, C: Matrix | None, d: FloatArray | None) -> FloatArray:
     """``f``, or ``f − Cᵀd`` for the least-squares term ``½‖Cx − d‖²``."""
     if C is None or d is None:

@@ -17,7 +17,7 @@ import nppro.testing
 PROBLEM = "f A lb ub lbA ubA"
 NAMES = """CertificateResiduals CsrMatrix KKTResiduals NodeState Options PresolveOptions
 PresolveStats PresolvedProblem Problem Result Solver SparseInputWarning Status
-certificate_residuals compile kkt_residuals presolve solve_lp solve_ls solve_qp"""
+certificate_residuals compile kkt_residuals presolve solve_lp solve_ls solve_qp solve_svm"""
 
 
 def _signature(function: Callable[..., Any]) -> tuple[list[str], set[str]]:
@@ -34,13 +34,16 @@ def test_names() -> None:
 def test_signatures() -> None:
     one_shot = {"x0", "options", "presolve", "dtype"}
     expected: dict[Callable[..., Any], tuple[str, set[str]]] = {
-        nppro.Problem: (f"H {PROBLEM}", {"C", "d", "dtype"}),
+        nppro.Problem: (f"H {PROBLEM}", {"C", "d", "lbC", "ubC", "dtype"}),
         nppro.solve_qp: (f"H {PROBLEM}", one_shot),
         nppro.solve_lp: (PROBLEM, one_shot),
-        nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot),
+        nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot | {"lbC", "ubC"}),
+        nppro.solve_svm: ("X y rho lb ub", {"x0", "options", "dtype"}),
         nppro.Solver: ("problem options", set()),
         nppro.Solver.solve: ("x0", set()),
-        nppro.Solver.update: ("", {"f", "lb", "ub", "lbA", "ubA", "d"}),
+        nppro.Solver.update: ("", {"f", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC"}),
+        nppro.Solver.add_rows: ("C d", {"forget"}),
+        nppro.Solver.remove_rows: ("C d", set()),
         nppro.presolve: ("problem options", set()),
         nppro.kkt_residuals: ("problem x lam_x lam_A", set()),
         nppro.certificate_residuals: ("problem result", set()),

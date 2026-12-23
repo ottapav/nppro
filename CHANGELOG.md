@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- Soft least squares: `solve_ls(C, lbC=…, ubC=…)` and `Problem(…, C=…, lbC=…, ubC=…)`
+  minimize `½ Σ dist(C_i x, [lbC_i, ubC_i])²` under the same hard constraints as before.
+  `Solver.update` takes `lbC` and `ubC`; `kkt_residuals`, `certificate_residuals` and
+  `presolve` know soft rows.
+- Recursive least squares: `Solver.add_rows` (with a forgetting factor) and
+  `Solver.remove_rows`, `O(n²)` per row, under hard constraints.
+- `solve_svm`: a linear support vector machine with the squared hinge loss.
+
 ### Changed
 - Least squares uses the core's own factorization: a tall `C` is held as its dyadic QR
   `UᵀDU`, and `CᵀC` and `|C|ᵀ|C|` are no longer stored. For `n = 1000`: 35–43% less memory and

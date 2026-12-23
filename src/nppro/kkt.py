@@ -4,7 +4,8 @@ For the problem of :class:`nppro.Problem` and the multiplier convention of
 :class:`nppro.Result`, a point ``(x, lam_x, lam_A)`` is optimal iff:
 
 * primal feasibility: ``lb ≤ x ≤ ub`` and ``lbA ≤ A x ≤ ubA``;
-* stationarity: ``H x + f + lam_x + Aᵀ lam_A = 0``;
+* stationarity: ``H x + f + lam_x + Aᵀ lam_A = 0`` (least squares: ``Cᵀr`` for ``H x``, with
+  ``r = Cx − d``, or ``Cx`` minus its nearest point in ``[lbC, ubC]``);
 * dual sign: positive multipliers only on finite upper bounds, negative
   multipliers only on finite lower bounds;
 * complementarity: a non-zero multiplier only on an active bound.
@@ -106,7 +107,13 @@ def kkt_residuals(
     res = None
     if C is not None:
         C64 = C.astype(np.float64)
-        res = C64 @ x_ - np.asarray(problem.d, dtype=np.float64)
+        y_C = C64 @ x_
+        if problem.d is not None:
+            res = y_C - problem.d.astype(np.float64)
+        else:  # soft rows: the derivative of ½·dist², zero inside the range
+            assert problem.lbC is not None
+            assert problem.ubC is not None
+            res = np.minimum(y_C - problem.lbC, 0.0) + np.maximum(y_C - problem.ubC, 0.0)
         grad += C64.T @ res
     elif problem.H is not None:
         grad += problem.H.astype(np.float64) @ x_
@@ -122,7 +129,7 @@ def kkt_residuals(
 
     gap = float(x_ @ problem.f.astype(np.float64))
     if res is not None:
-        gap += float((C64 @ x_) @ res)  # xᵀ(Hx + f) − fᵀx = (Cx)ᵀ(Cx − d)
+        gap += float(y_C @ res)  # xᵀ(Hx + f) − fᵀx = (Cx)ᵀ(Cx − d)
     elif problem.H is not None:
         gap += float(x_ @ (problem.H.astype(np.float64) @ x_))
     gap += _finite_support(lx, problem.lb, problem.ub) + _finite_support(

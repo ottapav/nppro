@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable
+from typing import Any
 
 import numpy as np
 
@@ -25,7 +26,8 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
     second). Calling this once, for example in a Docker build step or after ``pip
     install``, moves that cost out of the first solve. It solves a handful of tiny problems
     that together reach every compiled path: QP and LP, the proximal outer loop of a
-    semidefinite QP, least squares with the factor kept (direct and proximal),
+    semidefinite QP, least squares with the factor kept (direct and proximal), with rows added and
+    removed and with soft rows,
     infeasibility and unboundedness certificates, warm-started re-solves, unscaled problems
     and presolve.
 
@@ -77,5 +79,13 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
             s.solve()
             s.update(lb=[0.25, 0.0, 0.0]).solve()
             # least squares with a new target (C is tall: its QR factor is kept)
-            Solver(problems[-2]).update(d=2.0 * d).solve()
+            ls = Solver(problems[-2]).update(d=2.0 * d)
+            ls.solve()
+            ls.add_rows(C[:2], d[:2]).remove_rows(C[:1], d[:1]).solve()
+        # soft rows, without and with hard constraints
+        constraints: tuple[dict[str, Any], ...] = ({}, {"A": A, "ubA": [1.0, 1.0], "lb": lb})
+        for hard in constraints:
+            soft = Solver(Problem(None, f, C=np.vstack([C, C]), lbC=0.5, ubC=2.0, dtype=dt, **hard))
+            soft.solve()
+            soft.update(lbC=1.0).solve()
     return time.perf_counter() - t0
