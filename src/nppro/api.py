@@ -290,13 +290,31 @@ class Solver:
         ub: ArrayLike | None = None,
         lbA: ArrayLike | None = None,
         ubA: ArrayLike | None = None,
+        d: ArrayLike | None = None,
     ) -> Solver:
         """Replace problem data in place (no allocation of workspace buffers).
 
         The previous solution and factor are kept, so the next :meth:`solve`
         is a warm start. ``H`` and ``A`` cannot change.
+
+        ``d`` is the target of a least-squares problem, ``½‖Cx − d‖²``; ``C`` cannot
+        change. For a ``C`` with more rows than columns the compressed target is
+        recomputed from ``C`` and its triangular factor in ``O(mc·n + n²)``; if ``C``
+        is near rank deficient, by a QR factorization of ``[C | d]`` as at setup.
         """
         w, n, m, dt = self._w, self._n, self._m, self._dtype
+        target = None
+        if d is not None:  # checked before anything is changed
+            if self._ls is None:
+                raise ValueError("d can only be updated for a least-squares problem")
+            mc = self._ls[0].shape[0]
+            target = np.array(d, dtype=np.float64)
+            if target.ndim == 0:
+                target = np.full(mc, target)
+            if target.shape != (mc,):
+                raise ValueError(f"d must have shape ({mc},), got {target.shape}")
+            if not np.all(np.isfinite(target)):
+                raise ValueError("d must be finite")
         if self._pm is None:
             targets = {"lb": w.lb, "ub": w.ub, "lbA": w.lbA, "ubA": w.ubA}
         else:  # bounds are kept at the size of the original problem
@@ -334,7 +352,22 @@ class Solver:
                     np.multiply(targets[name], self._E, out=targets[name])
         if remap and self._pm is not None:
             self._remap()
+        if target is not None:
+            self._set_target(target)
         return self
+
+    def _set_target(self, d: FloatArray) -> None:
+        """Replace ``d`` in the metric of least squares (:func:`_factor_metric`)."""
+        assert self._ls is not None
+        F = self._H
+        assert isinstance(F, metric.Factor)
+        C = self._ls[0]
+        if C.shape[0] > self._n:  # the factor holds the triangle of a tall C
+            F.d[:] = _compressed_target(F.C, C, d, self._D, self._c)
+        else:
+            F.d[:] = np.sqrt(self._c) * d
+        F.e[:] = np.abs(F.C).T @ np.abs(F.d)
+        self._ls = (C, d)
 
     # --------------------------------------------------------- node operations (MASTER_PLAN §4.1)
     def set_bounds(
@@ -410,11 +443,11 @@ class Solver:
         else:
             np.copyto(w.A_dense, w0.A)
         new._w = w
-        if isinstance(self._H, metric.Factor):  # shares C, CᵀC and |C|ᵀ|C|, not the scratch
+        if isinstance(self._H, metric.Factor):  # shares C, CᵀC and |C|ᵀ|C|; own d and scratch
             F = self._H
             new._H = F._replace(
-                r=np.zeros_like(F.r), u=np.zeros_like(F.u), z=np.zeros_like(F.z),
-                s=np.zeros_like(F.s),
+                d=F.d.copy(), e=F.e.copy(), r=np.zeros_like(F.r), u=np.zeros_like(F.u),
+                z=np.zeros_like(F.z), s=np.zeros_like(F.s),
             )  # fmt: skip
         elif isinstance(self._H, data.Csr):  # shares the entries, not the scratch row
             new._H = self._H._replace(row=np.zeros_like(self._H.row))
@@ -869,6 +902,40 @@ def _factor_metric(
         s=np.zeros(n, dtype=dt),
         low=low,
     )
+
+
+def _compressed_target(
+    R: FloatArray, C: Matrix, d: FloatArray, D: FloatArray, c: float
+) -> FloatArray:
+    """Return ``Q₁ᵀd̃`` for the triangle ``R`` of ``C̃ = √c·C·D``, ``d̃ = √c·d``, without ``Q``.
+
+    ``RᵀR = C̃ᵀC̃``, so ``z = Q₁ᵀd̃`` solves ``Rᵀz = C̃ᵀd̃`` (the seminormal equations),
+    whose error grows with ``κ(C)²``. One correction from the residual of the fit
+    ``x = R⁻¹z`` brings it to ``κ(C)`` (Björck). The error left is about the square of the
+    relative correction, so a correction above ``√ε`` (``C`` near rank deficient) is not
+    trusted and ``z`` comes from a Householder QR of ``[C̃ | d̃]``, as at setup.
+    """
+    scale, n = np.sqrt(c), R.shape[0]
+    D = D.astype(np.float64)
+    C = C.astype(np.float64)
+    target = scale * d
+
+    def solve_t(v: FloatArray) -> FloatArray:  # R⁻ᵀ C̃ᵀ v
+        out: FloatArray = scale * D * (C.T @ v)
+        kernels.trsv_triu_t(R, out)
+        return out
+
+    if np.all(np.diagonal(R) != 0.0):
+        z = solve_t(target)
+        x = z.copy()
+        kernels.trsv_triu(R, x)
+        dz = solve_t(target - scale * (C @ (D * x)))
+        if np.linalg.norm(dz) <= math.sqrt(np.finfo(R.dtype).eps) * np.linalg.norm(z):
+            return z + dz
+    Cs = (scale * to_dense(C, "C") * D).astype(R.dtype).astype(np.float64)
+    Rd = np.linalg.qr(np.column_stack([Cs, target.astype(R.dtype)]), mode="r")
+    out: FloatArray = Rd[:n, n]
+    return out
 
 
 def _readonly[T: np.ndarray](a: T) -> T:

@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- `Solver.update(d=...)`: a new target for a least-squares problem, with a warm start. For a
+  `C` with more rows than columns the compressed target comes from the triangle and `C`
+  (corrected seminormal equations, no `Q`); a near rank-deficient `C` is factored again.
+
 ### Changed
 - Badly scaled and nearly singular problems converge far better (ROADMAP §6.6), with the default
   `prox_rho=None` only: `H` is solved directly whenever it is positive definite beyond rounding
