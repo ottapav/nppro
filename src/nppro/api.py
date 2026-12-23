@@ -927,17 +927,18 @@ def _compressed_target(
     D = D.astype(np.float64)
     C = C.astype(np.float64)
     target = scale * d
+    Ud = U.astype(np.float64)  # the kernels are compiled per dtype, not for mixed ones
 
     def solve_t(v: FloatArray) -> FloatArray:  # (UᵀG)⁻¹ C̃ᵀ v
         out: FloatArray = scale * D * (C.T @ v)
-        kernels.trsv_unit_t(U, n, out)
+        kernels.trsv_unit_t(Ud, n, out)
         out /= g
         return out
 
     if np.all(g > 0.0):
         e = solve_t(target)
         x = e.copy()
-        kernels.trsv_unit(U, n, x)
+        kernels.trsv_unit(Ud, n, x)
         de = solve_t(target - scale * (C @ (D * x)))
         root = np.sqrt(g.astype(np.float64))
         tol = math.sqrt(np.finfo(U.dtype).eps)
