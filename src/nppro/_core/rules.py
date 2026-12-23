@@ -20,7 +20,7 @@ import numpy as np
 from nppro._core import data, metric
 from nppro._core._jit import TRACE, jit, jit_inline, plain_int
 from nppro._core.data import Matrix
-from nppro._core.kernels import ROUNDING, machine_eps, rounding_gamma
+from nppro._core.kernels import ROUNDING, rounding_gamma
 from nppro._core.metric import Metric
 from nppro._core.workspace import (
     DEP_BLOCKED,
@@ -35,6 +35,8 @@ from nppro._core.workspace import (
     K,
     Params,
     Workspace,
+    eps_of,
+    n_vars,
 )
 from nppro._core.wset import TO_FREE, TO_LOWER, TO_UPPER, at_bound, margin, set_code, toward
 from nppro._typing import FloatArray
@@ -63,7 +65,7 @@ def reduced_gradient(A: Matrix, w: Workspace) -> None:
     variable, ``λ`` of a factor row, 0 for the others (free variables, inactive and
     dependent rows).
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     n = n1
     for i in range(n):
         w.tmp[i] = w.g[i]
@@ -112,7 +114,7 @@ def free_gap(w: Workspace, phi_floor: float) -> tuple[float, float]:
         out += w.x[i] * w.tmp[i]
         size += abs(w.x[i] * w.tmp[i])
         xsum += abs(w.x[i])
-    return out, rounding_gamma(w.cnt[NF], machine_eps(w.W)) * size + xsum * phi_floor
+    return out, rounding_gamma(w.cnt[NF], eps_of(w)) * size + xsum * phi_floor
 
 
 @jit
@@ -142,7 +144,7 @@ def residual_floor(
     for q in range(w.cnt[K]):
         lam1 += abs(w.lam[q])
     size = hnorm * norm_inf(w.x, n1) + norm_inf(w.fk, n1) + anorm * lam1 + offset
-    return rounding_gamma(n1 + w.cnt[K] + 1 + extra, machine_eps(w.W)) * size
+    return rounding_gamma(n1 + w.cnt[K] + 1 + extra, eps_of(w)) * size
 
 
 @jit
@@ -166,9 +168,7 @@ def residual_floor_free(H: Metric, A: Matrix, w: Workspace, rho: float) -> float
             s = metric.row_abs_dot(H, i, w.x, s)
         s += data.column_abs_dot(A, i, w.rows, w.lam, w.cnt[K])
         out = max(out, s)
-    return (
-        rounding_gamma(w.W.shape[0] + w.cnt[K] + 1 + metric.extra_terms(H), machine_eps(w.W)) * out
-    )
+    return rounding_gamma(n_vars(w) + w.cnt[K] + 1 + metric.extra_terms(H), eps_of(w)) * out
 
 
 @jit
@@ -280,7 +280,7 @@ def release_constraints(
     if lp or degenerate:
         release_one(w, thresh)
     else:
-        n1 = w.W.shape[0]
+        n1 = n_vars(w)
         if release_x:
             release(w, VARS, n1, thresh)
         if release_a:
@@ -299,7 +299,7 @@ def move_to(H: Metric, w: Workspace, rho: float, k: int, value: float) -> None:
     factor stay at their bound, ``face._left``). A row's ``y`` is only snapped: the rounding
     gap to ``A_j x`` is closed by :func:`face.restore` and the refresh of ``y`` at the exit.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     delta = value - w.val[k]
     if delta == 0.0:
         return
@@ -332,7 +332,7 @@ def row_violation(w: Workspace) -> float:
     """
     n = w.x.shape[0]
     xmax = norm_inf(w.x, n)
-    eps = machine_eps(w.W)
+    eps = eps_of(w)
     out = 0.0
     for j in range(w.A.shape[0]):
         v = 0.0
@@ -363,7 +363,7 @@ def directions(w: Workspace, noise: float) -> None:
     below that it is rounding noise and the row gets 0. A constraint moves with the step
     exactly when its ``dv`` is not 0.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     nF = w.cnt[NF]
     for i in range(n1):
         w.dv[i] = 0.0
@@ -435,7 +435,7 @@ def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
 
     Returns ``(α, k)`` with the limiting constraint ``k`` (``-1`` and ``inf`` if none).
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     nk = w.ws.shape[0]
     alpha_max = INF
     for k in range(nk):
@@ -478,7 +478,7 @@ def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
 def objective(w: Workspace) -> float:
     """Return the objective ``½xᵀ(H + ρI)x + fkᵀx``, as ``½(fk + g)ᵀx`` from the gradient."""
     obj = 0.0
-    for i in range(w.W.shape[0]):
+    for i in range(n_vars(w)):
         obj += 0.5 * (w.fk[i] + w.g[i]) * w.x[i]
     return obj
 
@@ -542,7 +542,7 @@ def activate(H: Metric, w: Workspace, rho: float, arg: int, tol: float, floor: f
     becomes ``DEP_BLOCKED`` (``face.transition`` tries it under the evidenced floor).
     Returns the number of constraints activated or marked.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     count = 0
     for k in range(w.ws.shape[0]):
         s = w.dv[k]
@@ -601,7 +601,7 @@ def enter_virtual(w: Workspace, tol: float) -> int:
     (``DEP_MEASURED``: their rate is the error of the direction, and they never block).
     Equalities and κ are never tied.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     kappa = n1 - 1
     count = 0
     for k in range(w.ws.shape[0]):
@@ -639,7 +639,7 @@ def join_virtual(w: Workspace, tol: float) -> None:
     (Wolfe's recursion; the ε² of the lexicographic rule), ``LEVEL`` times the smallest
     positive slack, distinct by index.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     kappa = n1 - 1
     smallest = 1.0
     for k in range(w.ws.shape[0]):
@@ -689,7 +689,7 @@ def rate_floor(w: Workspace, virtual: bool) -> float:
     rmax = 0.0
     for k in range(w.ws.shape[0]):
         rmax = max(rmax, abs(w.dv[k]))
-    return NOISE_RATE * machine_eps(w.W) * rmax
+    return NOISE_RATE * eps_of(w) * rmax
 
 
 @jit
@@ -740,6 +740,6 @@ def virtual_step(H: Metric, w: Workspace, rho: float, arg: int, tau: float) -> N
     w.vside[arg] = 0.0
     w.vslack[arg] = 0.0
     _snap_active(H, w, rho, arg, TO_LOWER if side < 0.0 else TO_UPPER)
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     if arg >= n1:  # it blocked a step: if dependent, it is tried under the evidenced floor
         w.dep[arg - n1] = DEP_BLOCKED

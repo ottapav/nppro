@@ -21,6 +21,7 @@ from nppro._core.workspace import (
     RESTART_ITER,
     Params,
     Workspace,
+    n_vars,
 )
 from nppro._typing import FloatArray
 
@@ -29,7 +30,7 @@ from nppro._typing import FloatArray
 def _attempt(H: Metric, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
     """One pass of :func:`minimize_with_restart`."""
     tol_primal = p.tol_primal
-    n = w.W.shape[0] - 1
+    n = n_vars(w) - 1
     certificate.clear(w)
     w.cnt[PHASE1_ITER] = 0
     w.cnt[OUTER_ITER] = 0

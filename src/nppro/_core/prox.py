@@ -55,6 +55,8 @@ from nppro._core.workspace import (
     UPDATES,
     Params,
     Workspace,
+    eps_of,
+    n_vars,
 )
 from nppro._typing import FloatArray
 
@@ -72,7 +74,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
     number; the multipliers belong to the original problem, not to the last
     subproblem. For ``UNBOUNDED`` the ray is in ``w.cert``.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     n = n1 - 1
     if rho == 0.0:
         w.cnt[OUTER_ITER] = 1
@@ -84,7 +86,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
         w.fk[i] = w.f[i] - rho * w.xk[i]
     passes = 0
     hnorm = rules.matrix_row_norm(H, 0.0)
-    eps = kernels.machine_eps(w.W)
+    eps = eps_of(w)
     fresh = TRUE
     rho_first = rho
     rho_floor = rho * p.prox_floor
@@ -199,7 +201,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
 def _reweight(w: Workspace, rho: float) -> None:
     """Centre the next pass at ``x`` with the weight ``rho``: ``H + ρI`` changed, rebuild."""
     face.invalidate(w)
-    for i in range(w.W.shape[0]):
+    for i in range(n_vars(w)):
         w.xk[i] = w.x[i]
         w.fk[i] = w.f[i] - rho * w.xk[i]
 
@@ -214,7 +216,7 @@ def blocking_step(H: Metric, w: Workspace, c: FloatArray, eps: float) -> tuple[f
     constraints and dependent active rows do; a row that ``c`` moves only by the rounding
     error of evaluating ``A_j c`` (a rigorous bound) does not. Needs ``w.y = A x`` exact.
     """
-    n = w.W.shape[0] - 1
+    n = n_vars(w) - 1
     nh = metric.rows(H)
     curvature = 0.0
     metric.prepare_dot(H, c)

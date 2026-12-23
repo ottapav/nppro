@@ -9,7 +9,14 @@ from __future__ import annotations
 
 from nppro._core import certificate, data, rules, wset
 from nppro._core._jit import FALSE, TRUE, jit
-from nppro._core.workspace import FIXED, FREE, LOWER, UPPER, Workspace
+from nppro._core.workspace import (
+    FIXED,
+    FREE,
+    LOWER,
+    UPPER,
+    Workspace,
+    n_vars,
+)
 from nppro._core.wset import margin
 
 INF = float("inf")
@@ -131,7 +138,7 @@ def row_start(w: Workspace, tol: float) -> int:
     row bound by more than that tolerance, ``ROWS_INCONSISTENT`` when some
     ``lbA > ubA`` or ``ROWS_INFEASIBLE`` (see :func:`_forcing_rows`).
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     n = n1 - 1
     m = w.A.shape[0]
     for j in range(m):
@@ -179,7 +186,7 @@ def phase1_setup(w: Workspace, tol: float) -> None:
     column whose only free entry is that speck and a factor pivot to match).
     Violated rows become active at the bound they miss.
     """
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     n = n1 - 1
     rules.row_activity(w)  # κ = 0 here, so this is A x
     for j in range(w.A.shape[0]):
@@ -214,7 +221,7 @@ def phase1_setup(w: Workspace, tol: float) -> None:
 @jit
 def phase1_feasible(w: Workspace, tol: float) -> bool:
     """Return True if the Phase I optimum ``κ*`` leaves the rows feasible within tolerance."""
-    n = w.W.shape[0] - 1
+    n = n_vars(w) - 1
     kappa = w.x[n]
     worst = 0.0
     for j in range(w.A.shape[0]):
@@ -231,7 +238,7 @@ def phase1_feasible(w: Workspace, tol: float) -> bool:
 @jit
 def phase1_restore(w: Workspace) -> None:
     """Undo :func:`phase1_setup`: κ back to ``FIXED`` at 0 with a zero column, ``fk ← f``."""
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     n = n1 - 1
     for j in range(w.A.shape[0]):
         data.set_kappa(w.A, j, 0.0)

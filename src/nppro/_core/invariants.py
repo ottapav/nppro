@@ -28,7 +28,15 @@ import numpy as np
 from nppro._core import data
 from nppro._core._jit import jit
 from nppro._core.face import wants_factor
-from nppro._core.workspace import DEP_NONE, FIXED, FREE, LOWER, UPPER, Workspace
+from nppro._core.workspace import (
+    DEP_NONE,
+    FIXED,
+    FREE,
+    LOWER,
+    UPPER,
+    Workspace,
+    n_vars,
+)
 
 KINDS = (
     "var_code",
@@ -58,7 +66,7 @@ def _note(
 @jit
 def check(w: Workspace, tol: float, it: int) -> int:
     """Check the invariants of the state; print the violated ones. Returns their number."""
-    n1 = w.W.shape[0]
+    n1 = n_vars(w)
     m = w.A.shape[0]
     count = np.zeros(N_KINDS, dtype=np.int64)
     worst = np.zeros(N_KINDS)
