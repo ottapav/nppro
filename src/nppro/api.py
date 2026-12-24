@@ -353,7 +353,7 @@ class Solver:
         ``C`` use :meth:`add_rows` and :meth:`remove_rows`.
         """
         self._optimal = False
-        w, n, m, dt = self._w, self._n, self._m, self._dtype
+        w, n = self._w, self._n
         target = None
         if d is not None:  # checked before anything is changed
             if self._rows is not None:
@@ -369,39 +369,24 @@ class Solver:
             if not np.all(np.isfinite(target)):
                 raise ValueError("d must be finite")
         ranges = self._new_ranges(lbC, ubC)
-        if wx is not None or wA is not None:
-            self._replace_weights(wx, wA)
+        vectors = self._new_vectors(f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA)
+        weights = None if wx is None and wA is None else self._new_weights(wx, wA)
         if H is not None or A is not None:
-            self._replace_matrices(H, A)
+            self._replace_matrices(H, A)  # the last step that can fail
+        if weights is not None:
+            self._set_penalties(*weights)
         if self._pm is None:
             targets = {"lb": w.lb, "ub": w.ub, "lbA": w.lbA, "ubA": w.ubA}
         else:  # bounds are kept at the size of the original problem
             targets = {"lb": self._data[0], "ub": self._data[1]}
             targets |= {"lbA": self._data[2], "ubA": self._data[3]}
         remap = False
-        for name, value, size in (
-            ("f", f, n),
-            ("lb", lb, n),
-            ("ub", ub, n),
-            ("lbA", lbA, m),
-            ("ubA", ubA, m),
-        ):
-            if value is None:
-                continue
-            arr = np.asarray(value, dtype=dt)
-            if arr.ndim == 0:
-                arr = np.full(size, arr)
-            if arr.shape != (size,):
-                raise ValueError(f"{name} must have shape ({size},), got {arr.shape}")
-            if name == "f" and not np.all(np.isfinite(arr)):
-                raise ValueError("f must be finite")
-            if np.any(np.isnan(arr)):
-                raise ValueError(f"{name} must not contain NaN")
+        for name, arr in vectors:
             if name == "f":  # into the units of the scaled problem (exact: powers of two)
                 np.multiply(arr, self._D, out=w.f[:n])
                 w.f[:n] *= self._c
                 continue
-            targets[name][:size] = arr
+            targets[name][: arr.size] = arr
             remap = True
             if self._pm is None:
                 if name in ("lb", "ub"):
@@ -417,7 +402,27 @@ class Solver:
             self._soft.lo, self._soft.hi = ranges
         return self
 
-    def _replace_weights(self, wx: ArrayLike | None, wA: ArrayLike | None) -> None:
+    def _new_vectors(self, **values: ArrayLike | None) -> list[tuple[str, FloatArray]]:
+        """Check the new ``f`` and bounds; return those given, at full size."""
+        out = []
+        for name, value in values.items():
+            if value is None:
+                continue
+            size = self._m if name in ("lbA", "ubA") else self._n
+            arr: FloatArray = np.asarray(value, dtype=self._dtype)
+            if arr.ndim == 0:
+                arr = np.full(size, arr)
+            if arr.shape != (size,):
+                raise ValueError(f"{name} must have shape ({size},), got {arr.shape}")
+            if name == "f" and not np.all(np.isfinite(arr)):
+                raise ValueError("f must be finite")
+            if np.any(np.isnan(arr)):
+                raise ValueError(f"{name} must not contain NaN")
+            out.append((name, arr))
+        return out
+
+    def _new_weights(self, wx: ArrayLike | None, wA: ArrayLike | None) -> list[FloatArray]:
+        """Check new weights; the side not given keeps its values."""
         if self._pm is not None or self._soft is not None:
             raise ValueError("a presolved problem or soft rows cannot have penalized bounds")
         old = self._penalties
@@ -432,7 +437,7 @@ class Solver:
             if arr.shape not in ((), (size,)) or not np.all(arr >= 0.0):
                 raise ValueError(f"{name} must be non-negative, of shape ({size},) or a scalar")
             given.append(np.array(np.broadcast_to(arr, (size,))))
-        self._set_penalties(*given)
+        return given
 
     def _replace_matrices(self, H: MatrixLike | None, A: MatrixLike | None) -> None:
         """Take new ``H`` and ``A`` in the scaling of the solver; nothing changes if one is bad."""

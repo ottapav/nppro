@@ -10,7 +10,7 @@ where an item here is the same issue.
 
 Three lists follow: what the paper has and the code does not (§1), where the code fixes an error
 or a gap of the paper (§2), and where it extends or deliberately changes the method (§3).
-State: release 1.1.0 (2026-12-23).
+State: release 1.2.0 (2026-12-24).
 
 ## 1. In the paper, missing here
 
@@ -72,6 +72,9 @@ State: release 1.1.0 (2026-12-23).
   data updates in place, time limit, interrupt. ROADMAP §7.6.
 - **Outputs**: multipliers with a documented sign convention (OSQP's, D5; the paper's `µ` maps
   as `lam = µ_upper − µ_lower`), KKT and certificate residuals, solve statistics.
+- **Beyond the QP of the paper**: exact (L1) penalties on bounds, soft and recursive least
+  squares (`solve_svm` among them), derivatives of the solution, new matrices and low-rank
+  changes of `H` with a warm start.
 - **Mixed-integer layer** (`nppro.discrete`): branch and bound on top of the convex solver, with
   bound propagation. MASTER_PLAN.
 - **Test and benchmark setup**: a dense reference factor as the oracle of the updated one, the
