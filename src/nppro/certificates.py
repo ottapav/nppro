@@ -82,8 +82,8 @@ def certificate_residuals(problem: Problem, result: Result) -> CertificateResidu
             return CertificateResiduals("inverted_bounds", 0.0, gap, 0.0)
         return CertificateResiduals("none", 0.0, 0.0, 0.0)
     A = problem.A.astype(np.float64)
-    lb, ub = np.asarray(problem.lb, float), np.asarray(problem.ub, float)
-    lbA, ubA = np.asarray(problem.lbA, float), np.asarray(problem.ubA, float)
+    lb, ub = np.array(problem.lb, float), np.array(problem.ub, float)
+    lbA, ubA = np.array(problem.lbA, float), np.array(problem.ubA, float)
     z, y = c[:n], c[n:]
     if result.status is Status.UNBOUNDED:
         return _ray(problem, A, z, lb, ub, lbA, ubA)
@@ -144,6 +144,14 @@ def _ray(
     fd = float(np.asarray(problem.f, float) @ d)
     dy = A @ d if A.shape[0] else np.zeros(0)
     size = _abs(A) @ np.abs(d) if A.shape[0] else np.zeros(0)  # |A||d|
+    for w, v, lo, hi in ((problem.wx, d, lb, ub), (problem.wA, dy, lbA, ubA)):
+        if w is None:
+            continue
+        soft = np.isfinite(w)  # a penalized bound does not stop the ray, it costs
+        out = np.where(np.isfinite(hi), np.maximum(v, 0.0), 0.0)
+        out += np.where(np.isfinite(lo), np.maximum(-v, 0.0), 0.0)
+        fd += float(w[soft].astype(np.float64) @ out[soft])
+        lo[soft], hi[soft] = -np.inf, np.inf
     cone = max(
         0.0,
         float(np.max(np.where(np.isfinite(ub), d, 0.0), initial=0.0)),

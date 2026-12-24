@@ -130,6 +130,36 @@ for c, y in stream:
 * Soft rows reach the multiplier convention below through `Cᵀr`, with `r` the distance of `Cx`
   to its range (signed). A dual residual below the rounding error of `Cᵀr` counts as zero.
 
+## Bounds that may be violated: exact penalties
+
+A weight makes a bound soft. Violating it costs `weight·distance`, without slack variables:
+
+```python
+# keep the output in [-1, 1] if possible; every unit beyond costs 100
+solve_qp(H, f, A=A, lbA=-1.0, ubA=1.0, wA=100.0)
+
+w = np.full(m, np.inf)      # inf: a hard row
+w[outputs] = 100.0
+```
+
+* The penalty is **exact**: the bound holds to the solver's tolerance as long as that costs
+  less than the weight per unit, that is, while its multiplier is smaller. The multiplier never
+  exceeds the weight, and equals it where the bound is violated.
+* A problem whose hard constraints are consistent cannot become infeasible through soft ones,
+  and any start point satisfies them, so they need no Phase I.
+* `lb = ub = 0` with `wx = μ` is the term `μ‖x‖₁`.
+
+| | |
+|---|---|
+| Soft output limits (MPC) | `solve_qp(H, f, A=A, lbA=l, ubA=u, wA=w)` |
+| Lasso | `solve_ls(C, d, lb=0, ub=0, wx=mu)`: zeros are exact |
+| Least absolute deviations | `solve_lp(np.zeros(n), A=C, lbA=d, ubA=d, wA=1)` |
+| SVM with the hinge loss | `solve_qp(rho**2 * I, 0, A=y[:, None] * X, lbA=1, wA=1)` |
+
+Soft rows `lbC`, `ubC` of least squares cost the *square* of the distance: they give way a
+little under any force. An exact penalty does not give way until the force reaches its weight.
+Not available with presolve, nor together with `lbC`, `ubC`.
+
 ## Derivatives of the solution
 
 After a solve, the solver can differentiate it. The face factor is there already, so this costs

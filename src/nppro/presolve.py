@@ -351,6 +351,8 @@ def presolve(problem: Problem, options: PresolveOptions | None = None) -> Presol
     >>> np.round(Solver(pre).solve().x, 6).tolist()
     [0.5, 0.5]
     """
+    if problem.is_penalized:
+        raise ValueError("presolve does not support penalized bounds (wx, wA)")
     opts = options or PresolveOptions()
     m, dt = problem.m, problem.dtype
     A = to_dense(problem.A, "A").astype(np.float64)  # rows are compared as a whole

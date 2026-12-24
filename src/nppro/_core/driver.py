@@ -29,7 +29,7 @@ SETTLE: int = 4  # moves of a predicted point onto its active rows; each may mee
 
 
 @jit
-def _settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
+def settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
     """Derive the working set from ``w.x``; with ``move``, put ``x`` exactly on its active rows.
 
     A predicted point may miss its rows by the tolerance. The engine keeps an exact point exact,
@@ -89,7 +89,7 @@ def _attempt(
         if found and rules.row_violation(w) == 0.0:
             rows = start.ROWS_OK  # on the bounds of the predicted working set
         else:
-            rows = _settle(H, w, rho, p, found)
+            rows = settle(H, w, rho, p, found)
         timer_stop(w, P_PREDICT, t0)
     if rows == start.ROWS_VIOLATED:
         start.phase1_setup(w, tol_primal)

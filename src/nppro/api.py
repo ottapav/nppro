@@ -21,16 +21,20 @@ from nppro._core import (
     kernels,
     measure,
     metric,
+    predict,
     presolve_map,
+    rules,
     scaling,
     sensitivity,
     setup,
 )
+from nppro._core.penalty import Penalties
 from nppro._core.rows import RowFactor, readonly_rows
 from nppro._core.soft import SoftRows
 from nppro._core.workspace import (
     ATTEMPTS,
     CYCLED,
+    DEPENDENT,
     EV_RELEASES,
     INTERRUPT,
     ITER,
@@ -230,6 +234,9 @@ class Solver:
             self._lam_A_red = np.zeros(m_red, dtype=dt)
             self._cert_red = np.zeros(n + m_red, dtype=dt)
             self._remap()
+        self._penalties: Penalties | None = None  # bounds that may be violated at a price
+        if not isinstance(problem, PresolvedProblem) and problem.is_penalized:
+            self._set_penalties(problem.wx, problem.wA)
         self._scale = 0.0  # max|H|, the unit of the proximal weights
         self._set_weights()
         self._started = False  # w.x holds a solution or a given start
@@ -323,6 +330,8 @@ class Solver:
         ubC: ArrayLike | None = None,
         H: MatrixLike | None = None,
         A: MatrixLike | None = None,
+        wx: ArrayLike | None = None,
+        wA: ArrayLike | None = None,
     ) -> Solver:
         """Replace problem data in place (no allocation of workspace buffers).
 
@@ -339,7 +348,8 @@ class Solver:
         change. For a ``C`` with more rows than columns the compressed target is
         recomputed from ``C`` and its triangular factor in ``O(mc·n + n²)``; if ``C``
         is near rank deficient, by a QR factorization of ``[C | d]`` as at setup.
-        ``lbC`` and ``ubC`` are the ranges of soft least squares. To add or remove rows of
+        ``lbC`` and ``ubC`` are the ranges of soft least squares, ``wx`` and ``wA`` the weights
+        of penalized bounds. To add or remove rows of
         ``C`` use :meth:`add_rows` and :meth:`remove_rows`.
         """
         self._optimal = False
@@ -359,6 +369,8 @@ class Solver:
             if not np.all(np.isfinite(target)):
                 raise ValueError("d must be finite")
         ranges = self._new_ranges(lbC, ubC)
+        if wx is not None or wA is not None:
+            self._replace_weights(wx, wA)
         if H is not None or A is not None:
             self._replace_matrices(H, A)
         if self._pm is None:
@@ -404,6 +416,23 @@ class Solver:
             assert self._soft is not None
             self._soft.lo, self._soft.hi = ranges
         return self
+
+    def _replace_weights(self, wx: ArrayLike | None, wA: ArrayLike | None) -> None:
+        if self._pm is not None or self._soft is not None:
+            raise ValueError("a presolved problem or soft rows cannot have penalized bounds")
+        old = self._penalties
+        weights = np.full(self._w.val.size, np.inf) if old is None else old.weights
+        n, m = self._n, self._m
+        given = []
+        for name, value, size, held in (
+            ("wx", wx, n, weights[:n] / (self._c * self._D)),
+            ("wA", wA, m, weights[n + 1 :] * self._E / self._c),
+        ):
+            arr: FloatArray = np.asarray(held if value is None else value, dtype=self._dtype)
+            if arr.shape not in ((), (size,)) or not np.all(arr >= 0.0):
+                raise ValueError(f"{name} must be non-negative, of shape ({size},) or a scalar")
+            given.append(np.array(np.broadcast_to(arr, (size,))))
+        self._set_penalties(*given)
 
     def _replace_matrices(self, H: MatrixLike | None, A: MatrixLike | None) -> None:
         """Take new ``H`` and ``A`` in the scaling of the solver; nothing changes if one is bad."""
@@ -742,6 +771,8 @@ class Solver:
             new._rows = self._rows.copy()
         if self._soft is not None:
             new._soft = self._soft.copy()
+        if self._penalties is not None:
+            new._penalties = Penalties(w, self._penalties.weights)
         if isinstance(self._H, data.Csr):  # shares the entries, not the scratch row
             new._H = self._H._replace(row=np.zeros_like(self._H.row))
         new._x_out = np.zeros(n, dtype=dt)
@@ -860,7 +891,7 @@ class Solver:
         ) as interruptible:
             params = params._replace(interruptible=interruptible)
             self._run_params = params
-            code = self._run() if self._soft is None else self._run_soft(self._soft)
+            code = self._run_problem()
         self._started = True
         result = self._result(code, perf_counter() - t0)
         self._optimal = result.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
@@ -1003,6 +1034,103 @@ class Solver:
         self._counts = self._read_counts()
         scales = self._finish(code)
         return self._refine(scales) if code == engine.OPTIMAL else code
+
+    def _run_problem(self) -> int:
+        """Run the loop around the engine that the problem needs, if any."""
+        if self._soft is not None:
+            return self._run_soft(self._soft)
+        if self._penalties is not None:
+            return self._run_penalized(self._penalties)
+        return self._run()
+
+    def _set_penalties(self, wx: FloatArray | None, wA: FloatArray | None) -> None:
+        """Scale the weights of the bounds (``None``: hard) and take them."""
+        n, w = self._n, self._w
+        weights = np.full(w.val.size, np.inf, dtype=self._dtype)
+        if wx is not None:
+            weights[:n] = wx * self._c * self._D
+        if wA is not None:
+            weights[n + 1 :] = wA * self._c / self._E
+        self._penalties = Penalties(w, weights) if np.isfinite(weights).any() else None
+
+    def _run_penalized(self, P: Penalties) -> int:
+        """Solve with bounds that may be violated at a price (:mod:`nppro._core.penalty`).
+
+        Every run is an ordinary problem on the sides of the penalized bounds where the last
+        point lies. If the start violates a hard row, the first run leaves the penalized
+        bounds out and serves as Phase I.
+        """
+        w, n = self._w, self._n
+        counts = np.zeros(len(self._counts), dtype=np.int64)
+        code, best, single = engine.OPTIMAL, math.inf, False
+        P.enter(w)
+        predicted = self._predict_penalized(P)
+        P.relax()
+        np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
+        data.mul(w.A, w.x, n + 1, w.y)
+        feasible = True
+        if rules.row_violation(w) > self._tol_p:
+            code = self._run()
+            counts += self._counts
+            feasible = code in (engine.OPTIMAL, SUBOPTIMAL, engine.UNBOUNDED)
+        if feasible:
+            P.choose(self._tol_p)
+            if predicted:
+                driver.settle(self._H, w, self._rho, self._run_params, True)
+            for _ in range(self._max_iter):
+                code = self._run()
+                counts += self._counts
+                if code not in (engine.OPTIMAL, SUBOPTIMAL):
+                    break
+                p = self._run_params
+                scale = max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n))
+                if not P.cross(engine.dual_threshold(p, scale), single=single):
+                    break
+                cost = self._obj * self._c + P.constant()
+                single = not cost < best - 1e-12 * abs(best)  # a degenerate point
+                best = min(best, cost)
+                P.apply()
+            else:
+                code = engine.MAX_ITER
+        self._counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
+        self._leave_penalties(P)
+        return code
+
+    def _predict_penalized(self, P: Penalties) -> bool:
+        """Move ``w.x`` to the predicted solution, penalties included; whether there is one.
+
+        Only for penalized rows of a QP; the sides of penalized variables change in blocks
+        on the way of the runs.
+        """
+        w, n, params = self._w, self._n, self._run_params
+        rows = P.weights[n + 1 :]
+        if not params.predict or self._H is self._H0 or np.isfinite(P.weights[:n]).any():
+            return False
+        np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
+        data.mul(w.A, w.x, n + 1, w.y)
+        if predict.has_multipliers(w):  # a warm start: only if it violates a hard row
+            miss = np.maximum(w.lbA - w.y, w.y - w.ubA)[np.isinf(rows)]
+            if float(np.max(miss, initial=0.0)) <= self._tol_p:
+                return False
+        w.cap[:] = rows
+        found = predict.working_set(self._H, w, self._rho, params, self._max_iter)
+        w.cap[:] = np.inf
+        self._run_params = params._replace(predict=False)
+        return bool(found)
+
+    def _leave_penalties(self, P: Penalties) -> None:
+        """Put the data back; the outputs become those of the problem (multipliers, cost, set)."""
+        w, n = self._w, self._n
+        self._obj += P.constant() / self._c
+        P.leave()
+        force = np.zeros(w.val.size, dtype=self._dtype)
+        force[P.soft] = P.force
+        w.lam_x[:] += force[:n]
+        w.lam_A[:] += force[n + 1 :]
+        self._lam_x_out += force[:n] / (self._c * self._D)
+        self._lam_A_out += force[n + 1 :] * self._E / self._c
+        code = np.concatenate([w.ws[:n], w.ws[n + 1 :]])
+        self._ws_out[:] = np.where(self._ws_out == DEPENDENT, DEPENDENT, code)
 
     def _run_soft(self, S: SoftRows) -> int:
         """Solve soft least squares: Newton steps on the rows outside (:mod:`nppro._core.soft`).
@@ -1437,6 +1565,8 @@ def solve_qp(
     lbA: ArrayLike | None = None,
     ubA: ArrayLike | None = None,
     *,
+    wx: ArrayLike | None = None,
+    wA: ArrayLike | None = None,
     x0: ArrayLike | None = None,
     options: Options | None = None,
     presolve: bool = False,
@@ -1452,6 +1582,10 @@ def solve_qp(
         Affine constraints ``lbA ≤ A x ≤ ubA`` (default: unbounded rows).
     lb, ub
         Box bounds (default: unbounded).
+    wx, wA
+        Weights of bounds of ``x`` and ``A x`` that may be violated at the cost
+        ``weight·distance`` (exact penalty; default ``inf``: hard bounds). ``lb = ub = 0`` with
+        ``wx = μ`` is the term ``μ‖x‖₁``.
     x0
         Starting point (default: the origin). It is clipped into the box; if
         it violates the affine constraints, a Phase I finds a feasible start.
@@ -1486,7 +1620,7 @@ def solve_qp(
     >>> r.status.name, np.round(r.x, 6).tolist()
     ('OPTIMAL', [0.5, 0.5])
     """
-    problem = Problem(H, f, A, lb, ub, lbA, ubA, dtype=dtype)
+    problem = Problem(H, f, A, lb, ub, lbA, ubA, wx=wx, wA=wA, dtype=dtype)
     return Solver(_presolve(problem) if presolve else problem, options).solve(x0).copy()
 
 
@@ -1501,6 +1635,8 @@ def solve_ls(
     *,
     lbC: ArrayLike | None = None,
     ubC: ArrayLike | None = None,
+    wx: ArrayLike | None = None,
+    wA: ArrayLike | None = None,
     x0: ArrayLike | None = None,
     options: Options | None = None,
     presolve: bool = False,
@@ -1523,7 +1659,7 @@ def solve_ls(
         The fit: ``C`` of shape ``(mc, n)``, ``d`` of shape ``(mc,)``.
     lbC, ubC
         Ranges of the rows of ``C`` (shape ``(mc,)`` or scalar; a side not given is infinite).
-    A, lbA, ubA, lb, ub, x0, options, presolve, dtype
+    A, lbA, ubA, lb, ub, wx, wA, x0, options, presolve, dtype
         As in :func:`solve_qp`.
 
     Returns
@@ -1551,8 +1687,9 @@ def solve_ls(
     if d is None and lbC is None and ubC is None:
         raise ValueError("give the targets d, or the ranges lbC and ubC")
     problem = Problem(
-        None, np.zeros(shape[1]), A, lb, ub, lbA, ubA, C=C, d=d, lbC=lbC, ubC=ubC, dtype=dtype
-    )
+        None, np.zeros(shape[1]), A, lb, ub, lbA, ubA, C=C, d=d, lbC=lbC, ubC=ubC, wx=wx, wA=wA,
+        dtype=dtype,
+    )  # fmt: skip
     return Solver(_presolve(problem) if presolve else problem, options).solve(x0).copy()
 
 
@@ -1625,6 +1762,8 @@ def solve_lp(
     lbA: ArrayLike | None = None,
     ubA: ArrayLike | None = None,
     *,
+    wx: ArrayLike | None = None,
+    wA: ArrayLike | None = None,
     x0: ArrayLike | None = None,
     options: Options | None = None,
     presolve: bool = False,
@@ -1642,5 +1781,5 @@ def solve_lp(
     >>> r.status.name, np.round(r.x, 6).tolist()
     ('OPTIMAL', [3.0, 0.0])
     """
-    problem = Problem(None, f, A, lb, ub, lbA, ubA, dtype=dtype)
+    problem = Problem(None, f, A, lb, ub, lbA, ubA, wx=wx, wA=wA, dtype=dtype)
     return Solver(_presolve(problem) if presolve else problem, options).solve(x0).copy()
