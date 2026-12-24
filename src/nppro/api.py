@@ -118,7 +118,8 @@ class Solver:
         The problem. ``H`` must be positive semidefinite (or absent: a linear
         program). A positive definite ``H`` is solved directly, a semidefinite
         (or nearly singular) one by a proximal loop around the same engine (``Options.prox_rho``).
-        The data are copied into the solver (:meth:`update` changes them). For a :class:`~nppro.PresolvedProblem`
+        The data are copied into the solver (:meth:`update` changes them). For a
+        :class:`~nppro.PresolvedProblem`
         the workspace has the size of the reduced problem; data, solution,
         multipliers and certificates stay those of the original one.
     options : Options, optional
