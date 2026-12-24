@@ -22,12 +22,15 @@ import numpy as np
 
 from nppro import __version__
 from nppro.api import Solver
+from nppro.options import Options
 from nppro.problem import Problem
 from nppro.result import STAT_NAMES, Result, Status
 
-__all__ = ["FORMAT", "make_corpus", "read_problem", "write_problem"]
+__all__ = ["ENGINE_ONLY", "FORMAT", "make_corpus", "read_problem", "write_problem"]
 
 FORMAT = 1
+# the record is that of the active-set method itself: from the start point, no prediction
+ENGINE_ONLY = Options(predict=False)
 
 _DATA = ("H", "f", "A", "lb", "ub", "lbA", "ubA")
 
@@ -122,13 +125,13 @@ def make_corpus(directory: str | Path) -> list[Path]:
 
 
 def _solve(problem: Problem) -> Result:
-    result = Solver(problem).solve().copy()
+    result = Solver(problem, ENGINE_ONLY).solve().copy()
     if result.status is not Status.OPTIMAL:
         raise RuntimeError(f"reference solve did not reach OPTIMAL: {result.status}")
     return result
 
 
-assert len(STAT_NAMES) == 4  # the manifest records Result.events by these names
+assert len(STAT_NAMES) == 5  # the manifest records Result.events by these names
 
 
 if __name__ == "__main__":

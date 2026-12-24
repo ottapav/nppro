@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_30_20_eq",
-  "nppro": "0.1.2",
+  "nppro": "1.1.0",
   "n": 30,
   "m": 20,
   "dtype": "float64",
@@ -28,6 +28,7 @@
     "releases": 4,
     "zero_steps": 5,
     "degenerate_points": 3,
-    "virtual_steps": 2
+    "virtual_steps": 2,
+    "prediction_solves": 0
   }
 }

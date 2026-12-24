@@ -58,6 +58,12 @@ class Options:
         only, down to ``1e-10``). A numerical error restarts the solve with a larger weight,
         at most twice. A given value is used as it is, for the solve and its one restart,
         and ``H`` is solved directly if ``H ⪰ ρ/100·I``.
+    predict : bool
+        Predict the working set of a QP with affine rows before the first iteration, by a few
+        Newton solves that treat the rows as penalties and change many of them at once. Used at
+        a cold start and when the start point violates a row (instead of Phase I). The active-set
+        iterations start from the prediction and decide the result; ``False`` starts them
+        directly.
     scaling : bool
         Equilibrate the problem (Ruiz scaling by powers of two, exact) before solving. The
         result is always in the units of the problem.
@@ -92,6 +98,7 @@ class Options:
     tol_dual: float | None = None
     tol_rel: float | None = None
     prox_rho: float | None = None
+    predict: bool = True
     scaling: bool = True
     gamma_x: float = 1.0
     gamma_y: float = 1.0

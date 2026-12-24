@@ -143,7 +143,10 @@ def test_inconsistent_rows_are_infeasible() -> None:
 
 
 def test_start_violating_the_rows_runs_phase_one() -> None:
-    r = solve_qp(np.eye(2), [0.0, 0.0], A=[[1.0, 1.0]], lbA=1.0, x0=[0.0, 0.0])
+    r = solve_qp(
+        np.eye(2), [0.0, 0.0], A=[[1.0, 1.0]], lbA=1.0, x0=[0.0, 0.0],
+        options=Options(predict=False),
+    )  # fmt: skip
     assert r.status is Status.OPTIMAL, r.message
     assert r.phase1_iterations >= 1
     np.testing.assert_allclose(r.x, [0.5, 0.5], atol=1e-9)

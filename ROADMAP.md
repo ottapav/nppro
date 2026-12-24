@@ -1987,6 +1987,15 @@ QUADCMPC1 241 ms (target 100 ms).
 **Done when:** items 1–6 are closed or triaged with a measured reason; no test set solves fewer
 problems than in the table above.
 
+### M14 – More from the exact line search (owner, 2026-12-23)
+
+1. ✅ **Block changes with many rows**: the working set is predicted by passes of the method of
+   multipliers, minimized by the method's own projected search (`_core/predict.py`,
+   [`docs/decisions/M14-block-changes.md`](docs/decisions/M14-block-changes.md)).
+2. Linear (L1) penalties of rows as a native piecewise term.
+3. Derivatives of the solution from the final face factor.
+4. Low-rank updates of `H`.
+
 ## 9. Testing and benchmarking
 
 - **Oracle:** every `OPTIMAL` result passes `kkt_residuals`. QP solutions must

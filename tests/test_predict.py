@@ -1,0 +1,269 @@
+"""Prediction of the working set (``_core/predict.py``): block changes of rows and bounds."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pytest
+import scipy.sparse as sp
+
+import nppro
+from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
+from nppro._core import predict
+from nppro._core.workspace import Workspace
+from nppro.testing import random_infeasible, random_psd_qp, random_qp
+from planted import add_redundant_rows
+
+OFF = Options(predict=False)
+compiled = pytest.mark.skipif(
+    __import__("numba").config.DISABLE_JIT, reason="needs the compiled core"
+)
+
+
+def _dense_qp(n: int, m: int, seed: int) -> Problem:
+    """QP with random dense rows ``|Ax| ≤ 1``, many of them active at the solution."""
+    rng = np.random.default_rng(seed)
+    q, _ = np.linalg.qr(rng.normal(size=(n, n)))
+    h = (q * np.geomspace(1.0, 100.0, n)) @ q.T
+    return Problem(
+        h, 20.0 * rng.normal(size=n), rng.normal(size=(m, n)), -2.0, 2.0, -np.ones(m), np.ones(m)
+    )
+
+
+# ------------------------------------------------------------------ whole solves
+@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize(("n", "m"), [(20, 8), (30, 60), (60, 40)])
+def test_same_solution_with_far_fewer_iterations(n: int, m: int, seed: int) -> None:
+    problem = _dense_qp(n, m, seed)
+    a = Solver(problem).solve()
+    b = Solver(problem, OFF).solve()
+    assert a.status is b.status is Status.OPTIMAL
+    np.testing.assert_allclose(a.x, b.x, atol=1e-8)
+    np.testing.assert_allclose(a.lam_A, b.lam_A, atol=1e-6)
+    assert kkt_residuals(problem, a.x, a.lam_x, a.lam_A).max < 1e-8
+    assert b.events["prediction_solves"] == 0 < a.events["prediction_solves"]
+    if n > 20:
+        assert a.iterations + a.events["prediction_solves"] < b.iterations
+
+
+def test_one_newton_solve_changes_many_rows() -> None:
+    """300 rows, about 180 constraints active: far fewer solves than constraints."""
+    r = Solver(_dense_qp(200, 300, 0)).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.working_set is not None
+    active = np.count_nonzero(r.working_set)
+    assert active > 150
+    assert r.iterations + r.events["prediction_solves"] < active / 3
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_planted_degenerate_redundant_and_equality_rows(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(3, 40)), int(rng.integers(1, 40))
+    base, planted = random_qp(
+        n, m, seed=seed, cond=1e4, active_fraction=0.8, degenerate_fraction=0.5 * (seed % 2),
+        equality_fraction=0.2,
+    )  # fmt: skip
+    problem = add_redundant_rows(base, planted, rng, 5)
+    r = Solver(problem).solve()
+    assert r.status is Status.OPTIMAL, r.message
+    np.testing.assert_allclose(r.x, planted.x, atol=1e-6 * (1 + np.max(np.abs(planted.x))))
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_semidefinite_hessian(seed: int) -> None:
+    problem, _ = random_psd_qp(25, 15, rank=10, seed=seed)
+    a = Solver(problem).solve()
+    b = Solver(problem, OFF).solve()
+    assert a.status is b.status is Status.OPTIMAL
+    assert a.objective == pytest.approx(b.objective, abs=1e-6 * (1 + abs(b.objective)))
+
+
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("seed", [1, 12, 52, 53, 100, 249])
+def test_multipliers_at_an_ill_conditioned_vertex(seed: int, warm: bool) -> None:
+    """A point that misses its rows by 1e-10 there would give multipliers off by up to 0.5."""
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(5, 45)), int(rng.integers(3, 40))
+    problem, planted = random_qp(
+        n, m, seed=seed, cond=1e4, active_fraction=1.0 if seed % 2 else 0.7
+    )
+    r = Solver(problem).solve(planted.x if warm else None)
+    assert r.status is Status.OPTIMAL
+    scale = 1.0 + float(np.abs(planted.lam_A).max())
+    np.testing.assert_allclose(r.lam_A, planted.lam_A, atol=1e-4 * scale)
+
+
+@pytest.mark.parametrize("kind", ["sparse", "float32", "least squares", "wide least squares"])
+def test_every_storage(kind: str) -> None:
+    problem = _dense_qp(30, 25, 1)
+    h, f, a = problem.H, problem.f, problem.A
+    assert isinstance(h, np.ndarray) and isinstance(a, np.ndarray)
+    lo, hi = problem.lbA, problem.ubA
+    bounds: dict[str, Any] = {"lb": -2.0, "ub": 2.0, "lbA": lo, "ubA": hi}
+    tol = 1e-8
+    if kind == "sparse":
+        h = np.where(np.abs(h) > 1e-12, h, 0.0)
+        r = nppro.solve_qp(sp.csr_array(h), f, sp.csr_array(a), **bounds)
+        ref = Solver(problem, OFF).solve()
+    elif kind == "float32":
+        r = nppro.solve_qp(h, f, a, dtype=np.float32, **bounds)
+        ref, tol = Solver(problem, OFF).solve(), 1e-3
+    else:
+        rng = np.random.default_rng(2)
+        rows = 80 if kind == "least squares" else 12
+        c, d = rng.normal(size=(rows, 30)), 5.0 * rng.normal(size=rows)
+        extra = 0.0 if rows > 30 else 0.1  # a wide C needs some curvature for a unique solution
+        if extra:
+            c, d = np.vstack([c, extra * np.eye(30)]), np.r_[d, np.zeros(30)]
+        r = solve_ls(c, d, A=a, **bounds)
+        ref = nppro.solve_qp(c.T @ c, -c.T @ d, a, options=OFF, **bounds)
+        tol = 1e-6
+    assert r.status is ref.status is Status.OPTIMAL
+    assert r.events["prediction_solves"] > 0
+    np.testing.assert_allclose(r.x, ref.x, atol=tol)
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_infeasible_rows_are_still_certified(seed: int) -> None:
+    problem = random_infeasible(12, 15, seed=seed)[0]
+    r = Solver(problem).solve()
+    assert r.status is Status.INFEASIBLE
+    assert r.certificate is not None
+    assert nppro.certificate_residuals(problem, r).is_valid(1e-6)
+
+
+def test_a_warm_start_that_violates_rows_needs_no_phase_one() -> None:
+    problem = _dense_qp(40, 60, 0)
+    rng = np.random.default_rng(0)
+    solver, cold = Solver(problem), 0
+    cold = solver.solve().events["prediction_solves"]
+    assert problem.lbA is not None and problem.ubA is not None
+    lo, hi = problem.lbA.copy(), problem.ubA.copy()
+    warm = []
+    for _ in range(10):
+        shift = 0.02 * rng.normal(size=60)
+        lo, hi = lo + shift, hi + shift
+        r = solver.update(lbA=lo, ubA=hi).solve()
+        assert r.status is Status.OPTIMAL
+        assert r.phase1_iterations == 0
+        ref = Solver(Problem(problem.H, problem.f, problem.A, -2.0, 2.0, lo, hi), OFF).solve()
+        np.testing.assert_allclose(r.x, ref.x, atol=1e-8)
+        warm.append(r.events["prediction_solves"])
+    assert np.mean(warm) < cold
+
+
+def test_a_feasible_warm_start_goes_straight_to_the_engine() -> None:
+    problem = _dense_qp(30, 20, 3)
+    solver = Solver(problem)
+    solver.solve()
+    r = solver.update(f=problem.f * 1.001).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.events["prediction_solves"] == 0
+
+
+def test_box_qps_and_lps_are_not_predicted() -> None:
+    rng = np.random.default_rng(0)
+    box = nppro.solve_qp(np.eye(5), rng.normal(size=5), lb=-0.1, ub=0.1)
+    lp = nppro.solve_lp(rng.normal(size=5), A=rng.normal(size=(3, 5)), ubA=1.0, lb=-1.0, ub=1.0)
+    assert box.events["prediction_solves"] == lp.events["prediction_solves"] == 0
+
+
+@compiled
+def test_the_time_limit_holds_during_the_prediction() -> None:
+    r = Solver(_dense_qp(200, 300, 0), Options(time_limit=1e-9)).solve()
+    assert r.status is Status.TIME_LIMIT
+
+
+# ------------------------------------------------------------------ the parts
+def _workspace(n: int, m: int, seed: int) -> tuple[Workspace, np.ndarray, np.ndarray]:
+    """Workspace with random data and the (n', n') Hessian padded for the κ slot."""
+    rng = np.random.default_rng(seed)
+    w = Workspace.allocate(n, m)
+    q = rng.normal(size=(n, n))
+    h = q @ q.T + np.eye(n)
+    w.A_dense[:, :n] = rng.normal(size=(m, n))
+    w.lb[:n], w.ub[:n] = -1.0, 1.0
+    w.lbA[:], w.ubA[:] = -0.5, 0.5
+    return w, h, rng.uniform(0.5, 2.0, m)
+
+
+def _held(w: Workspace, nF: int) -> np.ndarray:
+    """``UᵀDU`` of the factor, in the order of the variables (zero outside)."""
+    W = w.W[:nF, :nF]
+    u = np.triu(W, 1) + np.eye(nF)
+    out = np.zeros((w.x.size, w.x.size))
+    f = w.perm[:nF]
+    out[np.ix_(f, f)] = u.T @ np.diag(np.diag(W)) @ u
+    return out
+
+
+def test_updates_of_the_newton_matrix_match_a_rebuild() -> None:
+    n, m = 40, 60
+    w, h, sig = _workspace(n, m, 0)
+    rng = np.random.default_rng(1)
+    active = (rng.random(m) < 0.5).astype(float)
+    free = np.r_[(rng.random(n) < 0.7).astype(float), 0.0]
+    held, work = active.copy(), np.zeros(2 * (n + 1))
+
+    def fill() -> int:
+        f = np.flatnonzero(free)
+        w.pos[:] = -1
+        w.perm[: f.size] = f
+        w.pos[f] = np.arange(f.size)
+        return int(f.size)
+
+    nF = fill()
+    assert predict._build(h, w.A, w, 0.1, sig, active, nF)
+    updated = 0
+    for _ in range(30):
+        for flags, size in ((active, m), (free, n)):
+            k = rng.integers(size, size=2)
+            flags[k] = 1.0 - flags[k]
+        nF = predict._update(h, w.A, w, 0.1, sig, active, held, free, nF, work)
+        if nF < 0:
+            nF = fill()
+            assert predict._build(h, w.A, w, 0.1, sig, active, nF)
+            held[:] = active
+            continue
+        updated += 1
+        a = w.A_dense[:, :n]
+        want = (h + 0.1 * np.eye(n) + (a.T * (sig * active)) @ a) * np.outer(free[:n], free[:n])
+        np.testing.assert_allclose(_held(w, nF)[:n, :n], want, atol=1e-10 * np.abs(want).max())
+    assert updated > 20
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_the_search_ends_at_the_first_minimizer_of_the_projected_path(seed: int) -> None:
+    n, m = 12, 15
+    w, h, sig = _workspace(n, m, seed)
+    rng = np.random.default_rng(100 + seed)
+    a = w.A_dense[:, :n]
+    x0, shift, f = rng.uniform(-1, 1, n), rng.normal(size=m), 3.0 * rng.normal(size=n)
+
+    def value(x: np.ndarray) -> float:
+        z = a @ x + shift
+        dist = z - np.clip(z, w.lbA, w.ubA)
+        return float(0.5 * x @ h @ x + f @ x + 0.5 * sig @ dist**2)
+
+    d = np.r_[rng.normal(size=n), 0.0]
+    z = a @ x0 + shift
+    gradient = h @ x0 + f + a.T @ (sig * (z - np.clip(z, w.lbA, w.ubA)))
+    if gradient @ d[:n] > 0:
+        d = -d
+    direction = d[:n].copy()
+    w.x[:n], w.y[:], w.dy[:] = x0, a @ x0, a @ direction
+    q, hd = np.r_[h @ x0 + f, 0.0], np.r_[h @ direction, 0.0]
+    scratch = [np.zeros(m), np.zeros(n + 1), np.zeros(m), np.zeros(m)]
+    side, tx, ty, col = scratch
+    assert predict._search(h, w, 0.0, sig, shift, side, tx, ty, col, q, d, hd)
+    # reference: the first local minimum on a fine grid of the path P(x0 + t d)
+    ts = np.linspace(0.0, 4.0, 400001)
+    step = 200
+    values = np.array([value(np.clip(x0 + t * direction, -1, 1)) for t in ts[::step]])
+    rise = np.flatnonzero(np.diff(values) > 0)
+    best = values[rise[0]] if rise.size else values[-1]
+    assert value(w.x[:n]) <= best + 1e-6 * (1 + abs(best))
+    np.testing.assert_allclose(w.y, a @ w.x[:n], atol=1e-12)
+    np.testing.assert_allclose(q[:n], h @ w.x[:n] + f, atol=1e-11)

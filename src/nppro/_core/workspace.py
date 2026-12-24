@@ -86,8 +86,9 @@ EV_RELEASES: int = 19  # iterations that released constraints
 EV_ZERO_STEPS: int = 20  # steps of length zero (blocked at once)
 EV_DEGENERATE: int = 21  # degenerate points: virtual perturbations entered (rules.enter_virtual)
 EV_VIRTUAL_STEPS: int = 22  # steps blocked by a virtual slack (real length 0)
-N_EVENTS: int = 4
-N_COUNTERS: int = 23
+EV_PREDICTION: int = 23  # Newton solves of the prediction of the working set (predict.py)
+N_EVENTS: int = 5
+N_COUNTERS: int = 24
 
 ROW_BLOCK: int = 32  # rows inserted together into the factor (face._add_rows)
 
@@ -149,6 +150,7 @@ class Params(NamedTuple):
     refactor_every: int  # updates between rebuilds of the factor
     deadline: float = float("inf")  # time.perf_counter() value at which the solve stops
     interruptible: bool = False  # poll Workspace.cnt[INTERRUPT] (Solver.solve on the main thread)
+    predict: bool = True  # predict the working set before a run (predict.py)
     prox_floor: float = 1.0  # the proximal loop may shrink its weight to this fraction of it
 
 

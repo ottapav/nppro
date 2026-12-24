@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_25_15_degenerate",
-  "nppro": "0.1.2",
+  "nppro": "1.1.0",
   "n": 25,
   "m": 15,
   "dtype": "float64",
@@ -28,6 +28,7 @@
     "releases": 4,
     "zero_steps": 0,
     "degenerate_points": 0,
-    "virtual_steps": 0
+    "virtual_steps": 0,
+    "prediction_solves": 0
   }
 }

@@ -12,7 +12,7 @@ from nppro._typing import FloatArray
 __all__ = ["STAT_NAMES", "Result", "Status"]
 
 # order of Result.stats (the counters EV_* of nppro._core.workspace)
-STAT_NAMES = ("releases", "zero_steps", "degenerate_points", "virtual_steps")
+STAT_NAMES = ("releases", "zero_steps", "degenerate_points", "virtual_steps", "prediction_solves")
 
 
 class Status(enum.Enum):
@@ -83,11 +83,12 @@ class Result:
     working_set : ndarray of int8, shape (n + m,), or None
         Final working set: variables first, then affine rows. Codes: 0 free,
         -1 at lower bound, +1 at upper bound, 2 equality, 3 dependent row.
-    stats : ndarray of int64, shape (4,), or None
+    stats : ndarray of int64, shape (5,), or None
         Event counts of the solve, over every engine run (:data:`STAT_NAMES` gives the order,
         :attr:`events` a dict): iterations that released constraints, steps of length zero,
-        degenerate points met (each starts a virtual perturbation), and the steps among the
-        zero-length ones that a virtual slack blocked. They only describe the path;
+        degenerate points met (each starts a virtual perturbation), the steps among the
+        zero-length ones that a virtual slack blocked, and the Newton solves that predicted the
+        working set before the first iteration (``Options.predict``). They only describe the path;
         no decision of the solver reads them.
     certificate : ndarray of shape (n + m,), or None
         Variables first, then rows. ``INFEASIBLE``: a Farkas vector

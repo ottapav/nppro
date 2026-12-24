@@ -17,14 +17,14 @@ import pytest
 
 from nppro import Problem, Result, Solver, Status
 from nppro.testing import random_qp
-from nppro.testing.golden import FORMAT, make_corpus, read_problem, write_problem
+from nppro.testing.golden import ENGINE_ONLY, FORMAT, make_corpus, read_problem, write_problem
 
 CORPUS = Path(__file__).parent / "golden" / "problems"
 NAMES = sorted(p.name for p in CORPUS.iterdir() if p.is_dir()) if CORPUS.exists() else []
 
 
 def _solve(problem: Problem) -> Result:
-    return Solver(problem).solve().copy()
+    return Solver(problem, ENGINE_ONLY).solve().copy()
 
 
 def test_round_trip_is_bitwise(tmp_path: Path) -> None:

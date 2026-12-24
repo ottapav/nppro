@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_12_6",
-  "nppro": "0.1.2",
+  "nppro": "1.1.0",
   "n": 12,
   "m": 6,
   "dtype": "float64",
@@ -28,6 +28,7 @@
     "releases": 6,
     "zero_steps": 5,
     "degenerate_points": 2,
-    "virtual_steps": 3
+    "virtual_steps": 3,
+    "prediction_solves": 0
   }
 }
