@@ -71,7 +71,7 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 ## 3. Architecture
 
 The module-by-module layout is generated from the docstrings into the *Package layout* block of
-the [README](README.md), so it is not repeated here. In short: `api.py` (`Solver`, the one-shot
+the [development page](docs/development.md), so it is not repeated here. In short: `api.py` (`Solver`, the one-shot
 functions) sits on `_core/`, where `driver.py` runs the start and Phase I (`start.py`), the
 proximal loop (`prox.py`) and the restarts around `engine.iterate`; the engine uses `rules.py`,
 `face.py` and `path.py`, which work on the buffers of `workspace.py` through `kernels.py`,
@@ -1043,8 +1043,8 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
   (`.github/workflows/benchmarks.yml`, about 25 minutes): a problem of the baseline that is no
   longer solved fails it. On `main` the same job ratchets the baseline.
 - Conventional commit messages. `CHANGELOG.md` is updated in every PR.
-- The *Package layout* block of the README is generated from the first lines of the module
-  docstrings (`python tools/readme_layout.py --update`); `tests/test_docs.py` fails when it is
+- The *Package layout* block of `docs/development.md` is generated from the first lines of the module
+  docstrings (`python tools/package_layout.py --update`); `tests/test_docs.py` fails when it is
   stale, and when the README or `docs/` name a repository path that does not exist.
 - Tags: `v0.1.0` after M4 (QP and LP behind the public API), `v0.2.0` after M6
   (semidefinite QP and separate presolve), `v1.0.0` after M8 (benchmarked and robust).
