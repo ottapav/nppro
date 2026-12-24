@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-24
+
+A compatible release: soft constraints and soft fits, derivatives, new matrices with a warm
+start, and much faster cold solves with many active rows.
+
 ### Added
 - Exact (L1) penalties: weights `wx` and `wA` make bounds of `x` and `A x` soft, at the cost
   `weight·distance` (`Problem`, `solve_qp`, `solve_lp`, `solve_ls`, `Solver.update`). For soft
@@ -28,6 +33,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ### Fixed
 - After a solve that ended in a restart, the next solve started from a factor with the weight of
   the restart. The factor is now built again.
+- `Solver.update` with one bad argument raises and changes nothing; before, the arguments
+  checked earlier in the same call stayed applied.
 
 ### Changed
 - **Block changes with many rows.** At a cold start, or when the start violates a row, a QP

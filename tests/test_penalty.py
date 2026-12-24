@@ -191,3 +191,15 @@ def test_bad_input() -> None:
         Problem(None, [0.0], C=[[1.0]], lbC=0.0, wx=1.0, lb=0.0)
     with pytest.raises(ValueError, match="non-negative"):
         Solver(p).update(wA=-1.0)
+
+
+@pytest.mark.parametrize(
+    "bad", [{"lb": [1.0, 2.0, 3.0]}, {"f": [np.nan, 0.0]}, {"H": -np.eye(2)}, {"wx": -1.0}]
+)
+def test_a_rejected_update_changes_nothing(bad: dict[str, Any]) -> None:
+    solver = Solver(Problem(np.eye(2), [-2.0, -2.0], ub=1.0))
+    solver.solve()
+    good: dict[str, Any] = {"f": [-3.0, -3.0], "ub": 1.5, "wx": 0.1}
+    with pytest.raises(ValueError, match=r"must|not positive"):
+        solver.update(**(good | bad))
+    assert solver.solve().x.tolist() == [1.0, 1.0]
