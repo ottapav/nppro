@@ -348,14 +348,15 @@ def trmv_unit_t_add(L: FloatArray, y: FloatArray, out: FloatArray) -> None:
 
 # --------------------------------------------------------------------------- rank-one up/downdate
 @jit_inline
-def dyadic_add_row(W: FloatArray, n: int, v: FloatArray, g: float) -> None:
+def dyadic_add_row(W: FloatArray, n: int, v: FloatArray, g: float) -> float:
     """Rotate the row ``v`` with weight ``g`` into the factor ``W[:n, :v.size]``; destroys ``v``.
 
     The row is the carry of a chain of dyadic rotations against the rows of the factor
     (:func:`dyadic_delete`): all weights stay non-negative. A pivot of weight zero takes
     the rest of the row and leaves none to carry (Gentleman 1973), so the loop stops there
     instead of dividing ``0/0`` at the next zero pivot. Columns beyond ``n`` (a right-hand
-    side) take the same rotations.
+    side) take the same rotations; ``v[n:]`` is then what the row leaves in them, with the
+    weight returned.
     """
     for i in range(n):
         a = v[i]
@@ -376,6 +377,7 @@ def dyadic_add_row(W: FloatArray, n: int, v: FloatArray, g: float) -> None:
         g = hj
         if g == 0.0:
             break
+    return g
 
 
 @jit

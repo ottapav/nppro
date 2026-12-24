@@ -16,7 +16,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - `Solver.gradient(v)` and `Solver.derivative(...)`: derivatives of the solution with respect to
   all data (`H`, `f`, `A`, the bounds; `C`, `d` for least squares), one solve with the face
   factor that the solver holds.
+- `Solver.update(H=..., A=...)`: new matrices of the same size with a warm start, for
+  sequential quadratic programming and time-varying models.
+- `Solver.update_hessian(V, g)`: `H + Σ g_k v_k v_kᵀ` with the factor updated, `O(n²)` per term.
 - `Options.predict` and the event count `prediction_solves` (see Changed).
+
+### Fixed
+- After a solve that ended in a restart, the next solve started from a factor with the weight of
+  the restart. The factor is now built again.
 
 ### Changed
 - **Block changes with many rows.** At a cold start, or when the start violates a row, a QP
