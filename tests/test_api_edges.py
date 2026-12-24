@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import os
+import pickle
 import threading
 import warnings
 from typing import Any, cast
@@ -146,3 +148,35 @@ _M = np.eye(2) * (1 + 1j)
 def test_complex_data_are_rejected_not_cut_to_the_real_part(call: Any) -> None:
     with pytest.raises(ValueError, match="must be real"):
         call()
+
+
+def _pickled(solver: Solver) -> Solver:
+    twin: Solver = pickle.loads(pickle.dumps(solver))
+    return twin
+
+
+@pytest.mark.parametrize("duplicate", [copy.deepcopy, _pickled])
+@pytest.mark.parametrize("kind", ["dense", "sparse", "ls", "soft", "penalized", "presolved"])
+def test_a_copied_solver_solves_like_the_original(duplicate: Any, kind: str) -> None:
+    rng = np.random.default_rng(1)
+    C, d, A = rng.standard_normal((9, 6)), rng.standard_normal(9), rng.standard_normal((4, 6))
+    H, f = C.T @ C, rng.standard_normal(6)
+    box: Any = {"lb": -1.0, "ub": 1.0, "ubA": 0.5}
+    problem: Any = {
+        "dense": lambda: Problem(H, f, A, **box),
+        "sparse": lambda: Problem(sp.csr_matrix(H), f, sp.csr_matrix(A), **box),
+        "ls": lambda: Problem(None, f, A, C=C, d=d, **box),
+        "soft": lambda: Problem(None, f, A, C=C, lbC=d - 0.2, ubC=d + 0.2, **box),
+        "penalized": lambda: Problem(H, f, A, wx=0.3, wA=0.7, **box),
+        "presolved": lambda: nppro.presolve(Problem(H, f, A, **box)),
+    }[kind]()
+    original = Solver(problem)
+    original.solve()
+    twin = duplicate(original)
+    for solver in (original, twin):
+        solver.update(f=-3 * f)
+    expected, result = original.solve(), twin.solve()
+    assert result.status is expected.status is Status.OPTIMAL, result.message
+    np.testing.assert_array_equal(result.x, expected.x)
+    np.testing.assert_array_equal(result.lam_A, expected.lam_A)
+    np.testing.assert_array_equal(result.working_set, expected.working_set)

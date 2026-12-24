@@ -265,16 +265,27 @@ class Solver:
         self._has_cert = False
         self._inaccuracy = ""  # message of Status.SUBOPTIMAL
         self._counts = (0, 0, 0, 0, 0)
-        # read-only views of the output buffers, made once (the buffers are static)
+        self._make_views()
+        self._run_params = self._params
+        self._checkpoints: list[tuple[NDArray[np.generic], ...]] = []  # reserve_checkpoints
+        self._checkpoint_metric: list[tuple[int, int]] = []
+
+    def _make_views(self) -> None:
+        """Make the read-only views of the output buffers, once (the buffers are static)."""
         self._x_view: FloatArray = _readonly(self._x_out)
         self._lam_x_view: FloatArray = _readonly(self._lam_x_out)
         self._lam_A_view: FloatArray = _readonly(self._lam_A_out)
         self._ws_view = _readonly(self._ws_out)
         self._cert_view: FloatArray = _readonly(self._cert_out)
-        self._stats_view = _readonly(w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
-        self._run_params = self._params
-        self._checkpoints: list[tuple[NDArray[np.generic], ...]] = []  # reserve_checkpoints
-        self._checkpoint_metric: list[tuple[int, int]] = []
+        self._stats_view = _readonly(self._w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
+
+    def __getstate__(self) -> dict[str, object]:
+        """Leave the views out: a loaded view would be a copy that no solve writes to."""
+        return {k: v for k, v in self.__dict__.items() if not k.endswith("_view")}
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        self.__dict__.update(state)
+        self._make_views()
 
     # ------------------------------------------------------------------ public
     @staticmethod
@@ -787,10 +798,7 @@ class Solver:
         new._cert_out = np.zeros(n + self._m, dtype=dt)
         new._lam_x_out = np.zeros(n, dtype=dt)
         new._lam_A_out = np.zeros(self._m, dtype=dt)
-        new._x_view, new._lam_x_view = _readonly(new._x_out), _readonly(new._lam_x_out)
-        new._lam_A_view, new._ws_view = _readonly(new._lam_A_out), _readonly(new._ws_out)
-        new._cert_view = _readonly(new._cert_out)
-        new._stats_view = _readonly(w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
+        new._make_views()
         new._residuals = (math.inf, math.inf, math.inf)
         new._obj = math.inf
         new._has_cert = False
