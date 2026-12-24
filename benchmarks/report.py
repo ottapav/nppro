@@ -157,18 +157,19 @@ def readme_block(rows: list[str], commit: str, version: str) -> str:
     )
 
 
-def update_readme(rows: list[str], commit: str, version: str) -> bool:
-    """Rewrite the block when its table differs; return whether the README changed."""
+def update_readme(rows: list[str], commit: str, version: str) -> None:
+    """Rewrite the block, also when the counts are the same.
+
+    The date, commit and version under the table also describe the figures, which are drawn
+    again at every recording.
+    """
     text = README.read_text()
     match = re.search(re.escape(START) + r"(.*?)" + re.escape(END), text, re.S)
     if match is None:
         raise SystemExit(f"README.md has no {START} … {END} block")
-    if "\n".join(rows) in match.group(1):
-        return False
     README.write_text(
         text[: match.start()] + readme_block(rows, commit, version) + text[match.end() :]
     )
-    return True
 
 
 def summary(
@@ -239,8 +240,7 @@ def main() -> None:
         sys.path.insert(0, str(ROOT / "src"))
         import nppro
 
-        changed = update_readme(table(now), args.commit, nppro.__version__)
-        print(f"README.md {'updated' if changed else 'unchanged'}")
+        update_readme(table(now), args.commit, nppro.__version__)
 
 
 if __name__ == "__main__":
