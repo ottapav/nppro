@@ -7,6 +7,7 @@ import os
 import pickle
 import threading
 import warnings
+from collections.abc import Callable
 from typing import Any, cast
 
 import numpy as np
@@ -162,15 +163,15 @@ def test_a_copied_solver_solves_like_the_original(duplicate: Any, kind: str) -> 
     C, d, A = rng.standard_normal((9, 6)), rng.standard_normal(9), rng.standard_normal((4, 6))
     H, f = C.T @ C, rng.standard_normal(6)
     box: Any = {"lb": -1.0, "ub": 1.0, "ubA": 0.5}
-    problem: Any = {
+    makers: dict[str, Callable[[], Any]] = {
         "dense": lambda: Problem(H, f, A, **box),
         "sparse": lambda: Problem(sp.csr_matrix(H), f, sp.csr_matrix(A), **box),
         "ls": lambda: Problem(None, f, A, C=C, d=d, **box),
         "soft": lambda: Problem(None, f, A, C=C, lbC=d - 0.2, ubC=d + 0.2, **box),
         "penalized": lambda: Problem(H, f, A, wx=0.3, wA=0.7, **box),
         "presolved": lambda: nppro.presolve(Problem(H, f, A, **box)),
-    }[kind]()
-    original = Solver(problem)
+    }
+    original = Solver(makers[kind]())
     original.solve()
     twin = duplicate(original)
     for solver in (original, twin):
