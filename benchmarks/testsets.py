@@ -204,6 +204,10 @@ def main() -> None:
     cache = args.cache / args.test_set
     cache.mkdir(parents=True, exist_ok=True)
 
+    import nppro
+
+    nppro.compile()  # into the cache on disk: the first problem must not pay for it
+
     rows = []
     for problem in test_set:
         if args.only and problem.name not in args.only:
