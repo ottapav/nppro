@@ -1995,7 +1995,8 @@ problems than in the table above.
 2. Linear (L1) penalties of rows as a native piecewise term.
 3. ✅ **Derivatives of the solution** from the final face factor (`_core/sensitivity.py`,
    `Solver.gradient`, `Solver.derivative`).
-4. Low-rank updates of `H`.
+4. ✅ **New matrices**: low-rank changes of `H` in the face factor (`face.change_metric`,
+   `Solver.update_hessian`), and whole new `H` and `A` with a warm start (`Solver.update`).
 
 ## 9. Testing and benchmarking
 

@@ -35,6 +35,7 @@ from nppro._core.workspace import (
     INTERRUPT,
     ITER,
     N_EVENTS,
+    NF,
     OUTER_ITER,
     PHASE1_ITER,
     RESTART_ITER,
@@ -117,8 +118,7 @@ class Solver:
         The problem. ``H`` must be positive semidefinite (or absent: a linear
         program). A positive definite ``H`` is solved directly, a semidefinite
         (or nearly singular) one by a proximal loop around the same engine (``Options.prox_rho``).
-        The data ``f, lb, ub, lbA, ubA`` are copied into the solver; ``H`` and
-        ``A`` are fixed for its lifetime. For a :class:`~nppro.PresolvedProblem`
+        The data are copied into the solver (:meth:`update` changes them). For a :class:`~nppro.PresolvedProblem`
         the workspace has the size of the reduced problem; data, solution,
         multipliers and certificates stay those of the original one.
     options : Options, optional
@@ -234,6 +234,7 @@ class Solver:
         self._started = False  # w.x holds a solution or a given start
         self._optimal = False  # the outputs are the solution of the current data
         self._metric_version = 0  # changes of H, which a checkpoint does not hold
+        self._rows_version = 0  # changes of A
         o = self._opts
         # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
         # in the units of the problem, so the absolute tolerance is converted with the
@@ -265,7 +266,7 @@ class Solver:
         self._stats_view = _readonly(w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
         self._run_params = self._params
         self._checkpoints: list[tuple[NDArray[np.generic], ...]] = []  # reserve_checkpoints
-        self._checkpoint_metric: list[int] = []
+        self._checkpoint_metric: list[tuple[int, int]] = []
 
     # ------------------------------------------------------------------ public
     @staticmethod
@@ -319,11 +320,19 @@ class Solver:
         d: ArrayLike | None = None,
         lbC: ArrayLike | None = None,
         ubC: ArrayLike | None = None,
+        H: MatrixLike | None = None,
+        A: MatrixLike | None = None,
     ) -> Solver:
         """Replace problem data in place (no allocation of workspace buffers).
 
         The previous solution and factor are kept, so the next :meth:`solve`
-        is a warm start. ``H`` and ``A`` cannot change.
+        is a warm start.
+
+        New matrices ``H`` and ``A`` (sequential quadratic programming, a linear
+        time-varying model) keep the solution, the multipliers and the working set as the
+        start, the sizes and the storage (dense or sparse), and the scaling chosen at
+        setup; the factor is built again. For a change of ``H`` of low rank see
+        :meth:`update_hessian`. Not for a presolved problem.
 
         ``d`` is the target of a least-squares problem, ``½‖Cx − d‖²``; ``C`` cannot
         change. For a ``C`` with more rows than columns the compressed target is
@@ -349,6 +358,8 @@ class Solver:
             if not np.all(np.isfinite(target)):
                 raise ValueError("d must be finite")
         ranges = self._new_ranges(lbC, ubC)
+        if H is not None or A is not None:
+            self._replace_matrices(H, A)
         if self._pm is None:
             targets = {"lb": w.lb, "ub": w.ub, "lbA": w.lbA, "ubA": w.ubA}
         else:  # bounds are kept at the size of the original problem
@@ -391,6 +402,117 @@ class Solver:
         if ranges is not None:
             assert self._soft is not None
             self._soft.lo, self._soft.hi = ranges
+        return self
+
+    def _replace_matrices(self, H: MatrixLike | None, A: MatrixLike | None) -> None:
+        """Take new ``H`` and ``A`` in the scaling of the solver; nothing changes if one is bad."""
+        if self._pm is not None:
+            raise ValueError("H and A cannot change in a presolved problem")
+        if H is not None and not isinstance(self._H, (np.ndarray, data.Csr)):
+            raise ValueError("a least-squares problem has no H: use add_rows and remove_rows")
+        if H is not None and self._H is self._H0:
+            raise ValueError("the problem is an LP: H cannot be added")
+        n, m, dt, w = self._n, self._m, self._dtype, self._w
+        new = Problem(H, np.zeros(n), A, dtype=dt)  # checks shape, symmetry and values
+        if A is not None and new.m != m:
+            raise ValueError(f"A must have {m} rows, got {new.m}")
+        for name, value, held in (("H", new.H, self._H), ("A", new.A, w.A)):
+            given = H is not None if name == "H" else A is not None
+            if given and isinstance(value, CsrMatrix) != isinstance(held, data.Csr):
+                raise ValueError(f"{name} must stay dense or sparse, as at the setup")
+        if new.H is not None:
+            Hs = _storage(new.H, kappa=False)
+            if isinstance(Hs, data.Csr):
+                setup.scale_rows(Hs, self._D, self._D, self._c)
+            else:
+                kernels.scale_into(Hs, self._D, self._D, self._c, scaled := np.empty_like(Hs))
+                Hs = scaled
+            self._take_hessian(Hs)
+        if A is None:
+            return
+        As = _storage(new.A, kappa=True)
+        if isinstance(As, data.Csr):
+            setup.scale_rows(As, self._E, self._D, 1.0)
+            self._w = w._replace(A=As)
+        else:
+            kernels.scale_into(As, self._E, self._D, 1.0, w.A_dense)
+        self._rows_version += 1
+        face.invalidate(self._w)
+
+    def _take_hessian(self, H: FloatArray | data.Csr, *, definite: bool = False) -> bool:
+        """Make ``H`` (scaled) the Hessian and choose its weight; on ``ValueError`` nothing changes.
+
+        ``definite``: known to be positive definite enough for a direct solve. Returns whether
+        the weight in the factor is still the right one.
+        """
+        old, weight = self._H, self._rho
+        self._H = H
+        try:
+            self._set_weights(definite=definite, scratch=True)
+        except ValueError:
+            self._H = old
+            self._set_weights(definite=weight == 0.0, scratch=True)
+            raise
+        self._metric_version += 1
+        if self._rho != weight:
+            face.invalidate(self._w)
+        return self._rho == weight
+
+    def update_hessian(self, V: ArrayLike, g: ArrayLike = 1.0) -> Solver:
+        """Add ``Σ g_k v_k v_kᵀ`` to ``H`` and to the factor of the last solve.
+
+        For Hessians that change by low rank: quasi-Newton updates (BFGS: two terms), a new
+        measurement, a term switched on or off. The factor follows by dyadic rotations,
+        ``O(n²)`` per term, so the next :meth:`solve` starts warm, factor included. Terms with
+        ``g_k < 0`` need a check that ``H`` stays convex, one factorization of ``H``.
+
+        Parameters
+        ----------
+        V : array_like of shape (k, n) or (n,)
+            The vectors, one per row.
+        g : float or array_like of shape (k,)
+            Their weights, of either sign.
+
+        Raises
+        ------
+        ValueError
+            If ``H`` would not be convex (nothing has changed then), or the solver has no
+            dense ``H``: for least squares use :meth:`add_rows`.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from nppro import Problem, Solver
+        >>> solver = Solver(Problem(np.eye(2), [-2.0, -2.0], ub=3.0))
+        >>> solver.solve().x.tolist()
+        [2.0, 2.0]
+        >>> solver.update_hessian([1.0, 0.0], 3.0).solve().x.tolist()  # H = diag(4, 1)
+        [0.5, 2.0]
+        """
+        if not isinstance(self._H, np.ndarray) or self._H is self._H0:
+            raise ValueError("update_hessian needs a dense H (least squares: use add_rows)")
+        vectors = np.atleast_2d(np.asarray(V, dtype=np.float64))
+        if vectors.ndim != 2 or vectors.shape[1] != self._n:
+            raise ValueError(f"V must have shape (k, {self._n}), got {vectors.shape}")
+        weights = np.array(np.broadcast_to(self._change("g", g, vectors.shape[:1]), len(vectors)))
+        if not np.all(np.isfinite(vectors)):
+            raise ValueError("V must be finite")
+        vectors, weights = vectors[weights != 0.0], weights[weights != 0.0]
+        order = np.argsort(weights < 0.0, kind="stable")  # what is added comes first
+        scaled = (vectors * self._D)[order].astype(self._dtype)
+        gs = weights[order] * self._c
+        H = self._H + ((scaled.T * gs) @ scaled).astype(self._dtype)
+        H = 0.5 * (H + H.T)
+        kept = self._take_hessian(H, definite=self._rho == 0.0 and bool(np.all(gs > 0.0)))
+        self._optimal = False
+        w = self._w
+        if kept and w.cnt[NF] > 0:
+            row = np.zeros(self._n + 1, dtype=self._dtype)
+            for v, weight in zip(scaled, gs, strict=True):
+                row[:-1] = v
+                if face.change_metric(w, row, float(weight), self._tau) != face.OK:
+                    face.invalidate(w)
+                    break
         return self
 
     def _new_ranges(
@@ -508,10 +630,10 @@ class Solver:
         face.invalidate(self._w)
         self._set_weights()
 
-    def _set_weights(self) -> None:
+    def _set_weights(self, *, definite: bool = False, scratch: bool = False) -> None:
         """Set the proximal weights of ``H`` and the iteration limit that depends on them."""
         if self._H is not self._H0:
-            self._rho, self._rho_retry, self._rho_last = self._proximal_weights()
+            self._rho, self._rho_retry, self._rho_last = self._proximal_weights(definite, scratch)
         self._max_iter = self._opts._iteration_limit(
             self._n, self._w.lbA.size, proximal=self._rho > 0.0
         )
@@ -657,7 +779,7 @@ class Solver:
             raise ValueError("slots must be non-negative")
         self._checkpoints = [tuple(np.empty_like(a) for a in self._state_arrays())
                              for _ in range(slots)]  # fmt: skip
-        self._checkpoint_metric = [-1] * slots
+        self._checkpoint_metric = [(-1, self._rows_version)] * slots
         return self
 
     def checkpoint(self, slot: int) -> None:
@@ -669,19 +791,23 @@ class Solver:
         buffers = self._checkpoint_slot(slot)
         for dst, src in zip(buffers, self._state_arrays(), strict=True):
             np.copyto(dst, src)
-        self._checkpoint_metric[slot] = self._metric_version
+        self._checkpoint_metric[slot] = (self._metric_version, self._rows_version)
 
     def rollback(self, slot: int) -> None:
         """Restore the state saved by :meth:`checkpoint` into ``slot`` (a copy, no rebuild).
 
         The rows of a least-squares problem are not part of the state: after
         :meth:`add_rows` or :meth:`remove_rows` the new rows stay and the factor is rebuilt.
+        The same holds for a new ``H``. A checkpoint made before ``A`` changed is lost
+        (``ValueError``).
         """
         self._optimal = False
         buffers = self._checkpoint_slot(slot)
+        if self._checkpoint_metric[slot][1] != self._rows_version:
+            raise ValueError("A changed after this checkpoint")
         for src, dst in zip(buffers, self._state_arrays(), strict=True):
             np.copyto(dst, src)
-        if self._checkpoint_metric[slot] != self._metric_version:
+        if self._checkpoint_metric[slot][0] != self._metric_version:
             face.invalidate(self._w)  # the saved factor is that of another H
         if self._pm is not None:  # re-apply the restored original bounds (sets the outcome)
             self._remap()
@@ -1023,7 +1149,7 @@ class Solver:
             message=message,
         )
 
-    def _proximal_weights(self) -> tuple[float, float, float]:
+    def _proximal_weights(self, definite: bool, scratch: bool) -> tuple[float, float, float]:
         """Return the proximal weights of the three attempts (:func:`driver.minimize_with_restart`).
 
         ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, ρ_3)``; the weights are
@@ -1036,7 +1162,8 @@ class Solver:
         given ``prox_rho`` asks for ``δ·max|H| = ρ/100``; a least-squares factor uses that too.
 
         Called when the factor is empty (``NF = K = 0``: a fresh workspace, or after
-        ``face.invalidate``), so ``W`` and ``perm`` are scratch.
+        ``face.invalidate``), so ``W`` and ``perm`` are scratch; or with ``scratch``, which
+        allocates its own. ``definite`` skips both attempts: ``H`` is solved directly.
         """
         w = self._w
         if isinstance(self._H, metric.Factor):
@@ -1050,7 +1177,18 @@ class Solver:
         factor = isinstance(self._H, metric.Factor)
         delta = None if factor else self._opts._direct_margin(self._dtype)
         margin = PD_MARGIN * rho if delta is None else delta * scale
-        kind = metric.definiteness(self._H, w.perm, -margin, rho, w.W)
+        if definite:
+            kind = 0
+        elif scratch:
+            kind = metric.definiteness(
+                self._H,
+                np.empty_like(w.perm),
+                -margin,
+                rho,
+                np.empty((self._n + 1,) * 2, w.W.dtype),
+            )
+        else:
+            kind = metric.definiteness(self._H, w.perm, -margin, rho, w.W)
         strict, convex = kind == 0, kind <= 1
         if not convex:
             raise ValueError(

@@ -156,6 +156,7 @@ def minimize_with_restart(
         if status == engine.NUMERICAL_ERROR and rho_last > 0.0:
             _discard(w)
             status = _attempt(H, H0, w, rho_last, p, max_iter, FALSE)
+        face.invalidate(w)  # the factor holds the weight of a restart, not the next solve's
     return status
 
 

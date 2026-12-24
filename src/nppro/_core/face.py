@@ -929,6 +929,42 @@ def free_var(H: Metric, A: Matrix, w: Workspace, i: int, rho: float) -> int:
 
 
 @jit
+def change_metric(w: Workspace, v: FloatArray, g: float, tau: float) -> int:
+    """Follow the change ``H + g vvᵀ`` of the metric (``v`` by variable, ``g`` of either sign).
+
+    ``v`` enters or leaves the factor as a row ``[v_F | 0]`` with weight ``|g|``: ``UᵀDU`` changes
+    by ``g v_F v_Fᵀ`` and ``UᵀDX = Āᵀ`` stays. What the row leaves in the columns of ``X`` is the
+    rank-one change of the Schur complement. ``O(n_F² + n_F k + k²)``. Returns ``OK`` or
+    ``BREAKDOWN`` (too many digits lost: the caller must :func:`reset`).
+    """
+    n1 = w.W.shape[0]
+    nF, kk = w.cnt[NF], w.cnt[K]
+    row, left = w.vslack[: n1 + kk], w.mu[: n1 + kk]  # scratch between solves
+    for r in range(nF):
+        row[r] = v[w.perm[r]]
+    for r in range(nF, n1 + kk):
+        row[r] = 0.0
+    eps = k.machine_eps(w.W)
+    if g > 0.0:
+        weight = k.dyadic_add_row(w.W, nF, row, g)
+        for q in range(kk):
+            w.t[q] = row[n1 + q]
+        if kk > 0 and weight > 0.0:
+            tau2 = k.dependent_tol2(w.RS, kk, tau, eps)
+            if k.ldl_downdate(w.RS, kk, w.t, weight, w.u, w.v, tau2) != 0:
+                return BREAKDOWN
+        return OK
+    alpha2 = k.dyadic_remove_row(w.W, nF, row, -g, left, w.w, np.sqrt(eps))
+    if not alpha2 > 0.0:
+        return BREAKDOWN
+    for q in range(kk):
+        w.t[q] = left[n1 + q]
+    if kk > 0:
+        k.ldl_update(w.RS, kk, w.t, -g / alpha2)
+    return OK
+
+
+@jit
 def reset(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> int:
     """Rebuild the factor for the face given by ``w.ws`` (start, refactorization).
 

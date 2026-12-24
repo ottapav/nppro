@@ -84,13 +84,20 @@ solver = Solver(Problem(H, f, A=A, lbA=lbA, ubA=ubA))
 r = solver.solve()
 r = solver.update(f=new_f, lbA=new_lbA).solve()      # new data, warm start from r
 r = solver.solve(x0)                                  # explicit start (clipped into the box)
+r = solver.update(H=new_H, A=new_A).solve()           # new matrices, same sizes (SQP)
+r = solver.update_hessian([y, H @ s], [1 / (y @ s), -1 / (s @ H @ s)]).solve()  # BFGS
 ```
 
 `update` changes `f`, `lb`, `ub`, `lbA`, `ubA` and, for least squares, the target `d` or the
-ranges `lbC`, `ubC` (not `H`, `C` or `A`; for the rows of `C` see
-[Least squares](#least-squares)). A solve
-starts from the previous solution and working set; an infeasible start triggers a prediction of the working set, or Phase I if that fails. Nothing
-is allocated after construction (checked by the test suite).
+ranges `lbC`, `ubC` (for the rows of `C` see [Least squares](#least-squares)). A solve starts
+from the previous solution and working set; an infeasible start triggers a prediction of the
+working set, or Phase I if that fails. Nothing is allocated after construction (checked by the
+test suite).
+
+New `H` and `A` keep the start and the scaling, and the factor is built again. If `H` changes by
+a few terms `g·vvᵀ`, `update_hessian` changes the factor too, `O(n²)` per term. Measured for 200
+variables, 300 rows and two terms per step: 2.7 ms for update and solve, 5.5 ms with
+`update(H=…)`, 19 ms with a new solver.
 
 ## Least squares
 
