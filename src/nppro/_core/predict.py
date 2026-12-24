@@ -43,7 +43,6 @@ from nppro._core.data import Matrix
 from nppro._core.metric import Metric
 from nppro._core.workspace import (
     EV_PREDICTION,
-    FREE,
     INTERRUPT,
     ROW_BLOCK,
     Params,
@@ -576,13 +575,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         w.vside[kk] = 0.0
     for i in range(n1):
         w.fk[i] = w.f[i]
-    if found:  # a row violated within the tolerance is active, as after a step of the engine
-        rules.row_activity(w)
-        for j in range(m):
-            v = _miss(w.y[j], w.lbA[j], w.ubA[j])
-            if v != 0.0 and w.ws[n1 + j] == FREE:
-                wset.set_code(w, n1 + j, wset.TO_LOWER if v < 0.0 else wset.TO_UPPER)
-    else:
+    if not found:
         for i in range(n1):
             w.x[i] = x0[i]
         face.invalidate(w)

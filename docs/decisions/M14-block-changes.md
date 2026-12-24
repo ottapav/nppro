@@ -44,8 +44,7 @@ Test sets (n ≤ 700, 143 problems, the same solver with the prediction on and o
 
 * `tol = 1e-6`: 143 solved either way; geometric mean time 2.1× lower (Maros–Mészáros dense),
   1.3× (MPC), 1.35× (free-for-all). QSTAIR 23×, QSCSD1 18×, QGROW15 9×, DUALC* 13–22×.
-* `tol = 1e-9`, absolute: 130 against 131. QSHARE1B ends at a duality gap of 2.3e-9 with an
-  objective of 7e5, at the rounding level.
+* `tol = 1e-9`, absolute: 131 either way.
 * Variables and rows rescaled by random `10^±3`: 135 solved either way.
 * Infeasible problems pay for a prediction that cannot succeed: 5–10 % for n ≥ 50, up to 2×
   for n = 10 (0.2 ms).
@@ -57,6 +56,7 @@ Test sets (n ≤ 700, 143 problems, the same solver with the prediction on and o
 | Large first weights (100×, 10⁴×) | fewer passes, but up to 3× more Newton solves: the path along stiff rows is short |
 | Weights that always grow tenfold | nearly linear objectives (QSCSD1, QSTAIR) never get close; hence the hundredfold step after a slow pass |
 | The dual box QP, solved by the engine | 116 iterations where the passes need 32; `m + n` variables |
+| Starting the engine from a point that meets its rows to the tolerance (1e-9) | at ill-conditioned vertices (11 of 1200 solves) multipliers off by up to 0.5, although the residuals pass; the point is now put exactly on its active rows |
 | Building the face factor after every pass | half of the time for m = 1000; now only when the rows are nearly satisfied or few |
 
 ## Open

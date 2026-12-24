@@ -80,12 +80,19 @@ def test_semidefinite_hessian(seed: int) -> None:
     assert a.objective == pytest.approx(b.objective, abs=1e-6 * (1 + abs(b.objective)))
 
 
-def test_a_row_missed_within_the_tolerance_is_active() -> None:
-    """At a vertex a wrong row within 1e-9 would give multipliers off by 0.3."""
-    problem, planted = random_qp(37, 18, seed=100, cond=1e4, active_fraction=1.0)
-    r = Solver(problem).solve(planted.x)
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("seed", [1, 12, 52, 53, 100, 249])
+def test_multipliers_at_an_ill_conditioned_vertex(seed: int, warm: bool) -> None:
+    """A point that misses its rows by 1e-10 there would give multipliers off by up to 0.5."""
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(5, 45)), int(rng.integers(3, 40))
+    problem, planted = random_qp(
+        n, m, seed=seed, cond=1e4, active_fraction=1.0 if seed % 2 else 0.7
+    )
+    r = Solver(problem).solve(planted.x if warm else None)
     assert r.status is Status.OPTIMAL
-    np.testing.assert_allclose(r.lam_A, planted.lam_A, atol=1e-4)
+    scale = 1.0 + float(np.abs(planted.lam_A).max())
+    np.testing.assert_allclose(r.lam_A, planted.lam_A, atol=1e-4 * scale)
 
 
 @pytest.mark.parametrize("kind", ["sparse", "float32", "least squares", "wide least squares"])

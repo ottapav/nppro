@@ -9,7 +9,7 @@ infeasibility or unboundedness carry a verified certificate (§6.7).
 
 from __future__ import annotations
 
-from nppro._core import certificate, engine, face, metric, predict, prox, start
+from nppro._core import certificate, engine, face, metric, predict, prox, rules, start
 from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.metric import Metric
 from nppro._core.profile import P_PREDICT, P_START, timer_start, timer_stop
@@ -24,6 +24,31 @@ from nppro._core.workspace import (
     n_vars,
 )
 from nppro._typing import FloatArray
+
+SETTLE: int = 4  # moves of a predicted point onto its active rows; each may meet more rows
+
+
+@jit
+def _settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
+    """Derive the working set from ``w.x``; with ``move``, put ``x`` exactly on its active rows.
+
+    A predicted point may miss its rows by the tolerance. The engine keeps an exact point exact,
+    and at an ill-conditioned vertex the multipliers need that. Returns the code of
+    :func:`start.row_start`.
+    """
+    n = n_vars(w) - 1
+    rows = start.ROWS_OK
+    for _ in range(SETTLE):
+        certificate.clear(w)
+        start.box_start(w, n, p.tol_primal)
+        rows = start.row_start(w, p.tol_primal)
+        if (
+            not move or rows != start.ROWS_OK
+            or face.transition(H, w.A, w, rho, p.tau_dep) != face.OK
+            or not face.restore(H, w.A, w)
+        ):  # fmt: skip
+            break
+    return rows
 
 
 @jit
@@ -56,12 +81,15 @@ def _attempt(
         and (rows == start.ROWS_VIOLATED or not predict.has_multipliers(w))
     ):  # fmt: skip
         t0 = timer_start()
-        if predict.working_set(H, w, rho, p, max_iter):
-            rows = start.ROWS_OK
-            certificate.clear(w)  # the prediction has multipliers of its own
+        found = predict.working_set(H, w, rho, p, max_iter)
+        certificate.clear(w)
+        if found and face.transition(H, w.A, w, rho, p.tau_dep) == face.OK:
+            face.restore(H, w.A, w)
+        rules.row_activity(w)
+        if found and rules.row_violation(w) == 0.0:
+            rows = start.ROWS_OK  # on the bounds of the predicted working set
         else:
-            start.box_start(w, n, tol_primal)
-            rows = start.row_start(w, tol_primal)
+            rows = _settle(H, w, rho, p, found)
         timer_stop(w, P_PREDICT, t0)
     if rows == start.ROWS_VIOLATED:
         start.phase1_setup(w, tol_primal)
