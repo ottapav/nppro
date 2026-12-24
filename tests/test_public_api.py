@@ -33,15 +33,19 @@ def test_names() -> None:
 
 def test_signatures() -> None:
     one_shot = {"x0", "options", "presolve", "dtype"}
+    weights = {"wx", "wA"}
     expected: dict[Callable[..., Any], tuple[str, set[str]]] = {
-        nppro.Problem: (f"H {PROBLEM}", {"C", "d", "lbC", "ubC", "dtype"}),
-        nppro.solve_qp: (f"H {PROBLEM}", one_shot),
-        nppro.solve_lp: (PROBLEM, one_shot),
-        nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot | {"lbC", "ubC"}),
+        nppro.Problem: (f"H {PROBLEM}", {"C", "d", "lbC", "ubC", "wx", "wA", "dtype"}),
+        nppro.solve_qp: (f"H {PROBLEM}", one_shot | weights),
+        nppro.solve_lp: (PROBLEM, one_shot | weights),
+        nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot | weights | {"lbC", "ubC"}),
         nppro.solve_svm: ("X y rho lb ub", {"x0", "options", "dtype"}),
         nppro.Solver: ("problem options", set()),
         nppro.Solver.solve: ("x0", set()),
-        nppro.Solver.update: ("", {"f", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC", "H", "A"}),
+        nppro.Solver.update: (
+            "",
+            {"f", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC", "H", "A", "wx", "wA"},
+        ),
         nppro.Solver.update_hessian: ("V g", set()),
         nppro.Solver.add_rows: ("C d", {"forget"}),
         nppro.Solver.remove_rows: ("C d", set()),

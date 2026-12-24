@@ -10,6 +10,9 @@ It makes the rows penalties, so that they cost what bounds cost. A pass minimize
 and then takes ``λ_j ← σ_j·(signed distance)``: the proximal method of multipliers (with
 ``ρ = 0``, the augmented Lagrangian method; the centre of a proximal term moves with the passes).
 
+A row with a finite weight ``w.cap`` (an exact penalty, :mod:`nppro._core.penalty`) has a
+multiplier of at most that size: farther out its cost goes on linearly.
+
 One pass is the method of the engine on a box problem, with the same two ideas:
 
 * **Exact projected line search** (:func:`_search`). Along the projected Newton direction the
@@ -234,14 +237,39 @@ def _miss(y: float, lo: float, hi: float) -> float:
 
 
 @jit
-def _next_bound(z: float, rate: float, lo: float, hi: float, side: float) -> float:
-    """Step to the next bound a row of value ``z`` meets (``side``: −1 below, 0 in, 1 above)."""
-    if rate > 0.0 and side <= 0.0:
-        b = lo if side < 0.0 else hi
-    elif rate < 0.0 and side >= 0.0:
-        b = hi if side > 0.0 else lo
-    else:
+def _push(z: float, lo: float, hi: float, sig: float, cap: float) -> float:
+    """Multiplier of a row of value ``z``: ``σ·distance``, at most the weight ``cap`` in size."""
+    return min(max(sig * _miss(z, lo, hi), -cap), cap)
+
+
+@jit
+def _reach(cap: float, sig: float) -> float:
+    """Distance at which the multiplier ``σ·distance`` of a row reaches its weight."""
+    return INF if cap == INF or sig == 0.0 else cap / sig
+
+
+@jit
+def _next_bound(w: Workspace, j: int, z: float, side: float, sig: float) -> float:
+    """Step to the next point where the cost of row ``j``, of value ``z``, changes its formula.
+
+    ``side``: 0 inside the range (no cost), ±1 outside (quadratic), ±2 farther out than ``_reach``
+    (linear: a penalized row whose multiplier is at its weight).
+    """
+    rate, lo, hi, reach = w.dy[j], w.lbA[j], w.ubA[j], _reach(w.cap[j], sig)
+    if rate == 0.0:
         return INF
+    if rate > 0.0:
+        b = lo - reach if side == -2.0 else (lo if side == -1.0 else hi)
+        if side == 1.0:
+            b = hi + reach
+        if side == 2.0:
+            return INF
+    else:
+        b = hi + reach if side == 2.0 else (hi if side == 1.0 else lo)
+        if side == -1.0:
+            b = lo - reach
+        if side == -2.0:
+            return INF
     return INF if abs(b) == INF else max((b - z) / rate, 0.0)
 
 
@@ -258,7 +286,7 @@ def _search(
     variable and row, so an event only recomputes what it changes: a row its own, a variable
     that stops the rows it moved. Returns ``False`` if the objective falls without bound.
     """
-    x, y, dy, lb, ub, lbA, ubA = w.x, w.y, w.dy, w.lb, w.ub, w.lbA, w.ubA
+    x, y, dy, lb, ub, lbA, ubA, cap = w.x, w.y, w.dy, w.lb, w.ub, w.lbA, w.ubA, w.cap
     n = n_vars(w)
     m = y.shape[0]
     nh = metric.rows(H)
@@ -281,11 +309,15 @@ def _search(
         elif z > ubA[j] or (z == ubA[j] and r > 0.0):
             side[j] = 1.0
         if side[j] != 0.0:
-            slope += sig[j] * _miss(z, lbA[j], ubA[j]) * r
-            curv += sig[j] * r * r
-        ty[j] = _next_bound(z, r, lbA[j], ubA[j], side[j])
+            push = _push(z, lbA[j], ubA[j], sig[j], cap[j])
+            if abs(push) >= cap[j] and not push * r < 0.0:
+                side[j] *= 2.0
+            slope += push * r
+            if abs(side[j]) == 1.0:
+                curv += sig[j] * r * r
+        ty[j] = _next_bound(w, j, np.float64(z), side[j], sig[j])
     t = 0.0
-    for _ in range(10 * (n + m) + 1):  # every row passes at most two bounds per direction
+    for _ in range(10 * (n + m) + 1):  # a row passes at most four such points
         if slope >= 0.0:
             break
         nearest = INF
@@ -315,16 +347,17 @@ def _search(
             j = e - n
             up = dy[j] > 0.0
             c = sig[j] * dy[j] * dy[j]
-            if side[j] != 0.0:
-                b = lbA[j] if side[j] < 0.0 else ubA[j]
-                side[j] = 0.0
-                curv -= c
+            reach = _reach(cap[j], sig[j])
+            old = side[j]
+            side[j] = old + 1.0 if up else old - 1.0
+            curv += c if abs(side[j]) == 1.0 else -c
+            outer = max(abs(old), abs(side[j])) == 2.0  # where the cost turns linear, or a bound
+            if old + side[j] < 0.0:
+                b = lbA[j] - reach if outer else lbA[j]
             else:
-                b = ubA[j] if up else lbA[j]
-                side[j] = 1.0 if up else -1.0
-                curv += c
+                b = ubA[j] + reach if outer else ubA[j]
             y[j] = b - shift[j]
-            ty[j] = t + _next_bound(b, dy[j], lbA[j], ubA[j], side[j])
+            ty[j] = t + _next_bound(w, j, np.float64(b), side[j], sig[j])
             continue
         # variable e stops: the slope and the curvature lose its terms
         di = d[e]
@@ -342,11 +375,12 @@ def _search(
             if a == 0.0:
                 continue
             if side[j] != 0.0:
-                ge += sig[j] * a * _miss(y[j] + shift[j], lbA[j], ubA[j])
+                ge += a * _push(y[j] + shift[j], lbA[j], ubA[j], sig[j], cap[j])
+            if abs(side[j]) == 1.0:
                 he += sig[j] * a * dy[j]
                 hee += sig[j] * a * a
             dy[j] -= di * a
-            ty[j] = t + _next_bound(y[j] + shift[j], dy[j], lbA[j], ubA[j], side[j])
+            ty[j] = t + _next_bound(w, j, np.float64(y[j] + shift[j]), side[j], sig[j])
         slope -= di * ge
         curv += di * (di * hee - 2.0 * he)
         d[e] = 0.0
@@ -381,8 +415,8 @@ def _minimize_pass(
         for i in range(n1):
             g[i] = q[i]
         for j in range(m):
-            side[j] = _miss(w.y[j] + shift[j], w.lbA[j], w.ubA[j])
-            col[j] = sig[j] * side[j]
+            col[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
+            side[j] = 0.0 if abs(col[j]) >= w.cap[j] else col[j]  # has curvature
         data.mul_t_add(A, col, n1, g)
         phi = 0.0  # the largest gradient of a free variable, and of a wrongly held one
         beta = 0.0
@@ -463,7 +497,7 @@ def _codes(w: Workspace) -> tuple[int, int]:
         code = wset.TO_FREE
         if w.lbA[j] == w.ubA[j]:
             code = wset.TO_FIXED
-        elif w.lam_A[j] != 0.0:
+        elif w.lam_A[j] != 0.0 and abs(w.lam_A[j]) < w.cap[j]:
             code = wset.TO_LOWER if w.lam_A[j] < 0.0 else wset.TO_UPPER
         if code != wset.TO_FREE:
             rows += 1
@@ -473,11 +507,14 @@ def _codes(w: Workspace) -> tuple[int, int]:
 
 @jit
 def _violation(w: Workspace) -> float:
-    """Largest violation of a row by ``w.y``, relative to ``max(1, |bound|)``."""
+    """Largest violation of a row by ``w.y``, relative to ``max(1, |bound|)``.
+
+    A penalized row whose multiplier is at its weight is meant to be violated.
+    """
     out = 0.0
     for j in range(w.y.shape[0]):
         v = _miss(w.y[j], w.lbA[j], w.ubA[j])
-        if v != 0.0:
+        if v != 0.0 and abs(w.lam_A[j]) < w.cap[j]:
             b = w.lbA[j] if v < 0.0 else w.ubA[j]
             out = max(out, abs(v) / max(1.0, abs(b)))
     return out
@@ -540,7 +577,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
             break
         budget -= solves
         for j in range(m):
-            lam[j] = sig[j] * _miss(w.y[j] + shift[j], w.lbA[j], w.ubA[j])
+            lam[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
         tol = max(PASS_TOL * tol, tol_min)
         violation = _violation(w)
         grow = FAST_GROWTH if number > 0 and violation > SLOW * last else GROWTH

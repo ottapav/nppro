@@ -107,6 +107,11 @@ solve_svm(X, [1, 1, -1, -1], rho=0.1).x  # weights w; the class of a point is si
 
 More in [least squares](docs/user-guide.md#least-squares).
 
+A bound with a finite weight is soft: `solve_qp(H, f, A=A, ubA=1, wA=100)` pays 100 per unit
+beyond it, exactly and without slack variables. That covers soft limits of a controller, lasso,
+least absolute deviations and hinge losses
+([exact penalties](docs/user-guide.md#bounds-that-may-be-violated-exact-penalties)).
+
 A solve can be differentiated with respect to all its data, at the cost of one more solve with the
 factor that the solver holds ([derivatives](docs/user-guide.md#derivatives-of-the-solution)):
 
@@ -426,6 +431,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     measure.py       Residuals of the original problem at the end of a solve
     metric.py        Metric access: every read of H by the core
     path.py          Projected path search: many constraints per Newton direction
+    penalty.py       Exact (L1) penalties: a bound that may be crossed at a price
     predict.py       Prediction of the working set: block changes of rows and bounds before the first face
     presolve_map.py  The data map and the postsolve of a presolved problem
     profile.py       Timers around the parts of the engine, compiled in with NPPRO_PROFILE=1 (else nothing)

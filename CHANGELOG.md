@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Added
+- Exact (L1) penalties: weights `wx` and `wA` make bounds of `x` and `A x` soft, at the cost
+  `weight·distance` (`Problem`, `solve_qp`, `solve_lp`, `solve_ls`, `Solver.update`). For soft
+  constraints of a controller, `‖x‖₁` terms, least absolute deviations and hinge losses,
+  without slack variables.
 - Soft least squares: `solve_ls(C, lbC=…, ubC=…)` and `Problem(…, C=…, lbC=…, ubC=…)`
   minimize `½ Σ dist(C_i x, [lbC_i, ubC_i])²` under the same hard constraints as before.
   `Solver.update` takes `lbC` and `ubC`; `kkt_residuals`, `certificate_residuals` and

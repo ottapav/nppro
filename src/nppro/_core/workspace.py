@@ -123,7 +123,7 @@ def _counts(n: int, m: int, dense_a: bool = True) -> tuple[int, int, int]:
         + p * p
         + 7 * (n1 + m)
         + 10 * n1
-        + 3 * m
+        + 4 * m
         + 4 * p
         + n
     )
@@ -183,7 +183,8 @@ class Workspace(NamedTuple):
     fk: FloatArray  # shifted objective f − ρ·xk (Phase I: e_κ)
     y: FloatArray  # (m,) A x, kept for every row (rules.step)
     dy: FloatArray  # (m,) A d
-    r: FloatArray  # (m,) Phase I direction
+    r: FloatArray  # (m,) weights of the rows in a prediction
+    cap: FloatArray  # (m,) largest multiplier of a row in a prediction (inf: a hard row)
     # face factor
     W: FloatArray  # (n', n'+p): [R | X]
     RS: FloatArray  # (p, p): Schur factor
@@ -228,11 +229,13 @@ class Workspace(NamedTuple):
             msg = f"n and m must be non-negative, got n={n}, m={m}"
             raise ValueError(msg)
         nf, ni, nb = _counts(n, m, dense_a)
-        return cls._carve(
+        w = cls._carve(
             n, m, np.zeros(nf, dtype=dtype), np.zeros(ni, dtype=np.int32),
             np.zeros(nb, dtype=np.int8), np.zeros(N_COUNTERS, dtype=np.int64),
             np.zeros(2 * N_PARTS), dense_a,
         )  # fmt: skip
+        w.cap[:] = np.inf
+        return w
 
     @classmethod
     def _carve(
@@ -268,7 +271,7 @@ class Workspace(NamedTuple):
             f=z(n1), lb=lo[:n1], ub=hi[:n1], lbA=lo[n1:], ubA=hi[n1:], A=z(m if dense_a else 0, n1),
             val=val, lo=lo, hi=hi, dv=dv, mu=z(n1 + m), vslack=z(n1 + m), vside=z(n1 + m),
             x=val[:n1], g=z(n1), d=z(n1), hd=z(n1), w=z(n1), tmp=z(n1), xk=z(n1), fk=z(n1),
-            y=val[n1:], dy=dv[n1:], r=z(m),
+            y=val[n1:], dy=dv[n1:], r=z(m), cap=z(m),
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
             zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
             rb=z(n1, ROW_BLOCK), cb=z(p, ROW_BLOCK),

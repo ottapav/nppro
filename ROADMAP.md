@@ -1992,7 +1992,8 @@ problems than in the table above.
 1. ✅ **Block changes with many rows**: the working set is predicted by passes of the method of
    multipliers, minimized by the method's own projected search (`_core/predict.py`,
    [`docs/decisions/M14-block-changes.md`](docs/decisions/M14-block-changes.md)).
-2. Linear (L1) penalties of rows as a native piecewise term.
+2. ✅ **Exact (L1) penalties** of rows and variables, `wx` and `wA` (`_core/penalty.py`,
+   [`docs/decisions/M14-penalties.md`](docs/decisions/M14-penalties.md)).
 3. ✅ **Derivatives of the solution** from the final face factor (`_core/sensitivity.py`,
    `Solver.gradient`, `Solver.derivative`).
 4. ✅ **New matrices**: low-rank changes of `H` in the face factor (`face.change_metric`,

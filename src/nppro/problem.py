@@ -59,6 +59,11 @@ class Problem:
         Box bounds on ``x``. Default: no bounds (``-inf`` / ``+inf``).
     lbA, ubA : array_like of shape (m,) or scalar, optional
         Bounds on ``A x``. Default: no bounds.
+    wx, wA : array_like or scalar, optional
+        Exact (L1) penalties: a bound of ``x`` or ``A x`` with a finite weight may be violated
+        at the cost ``weight·distance``; ``inf`` (the default) is a hard bound. The solution
+        satisfies such a bound exactly whenever that costs less than the weight. ``lb = ub = 0``
+        with ``wx = μ`` is the term ``μ‖x‖₁``.
     dtype : numpy.float64 or numpy.float32, optional
         Working precision. Default ``numpy.float64``.
 
@@ -88,7 +93,22 @@ class Problem:
     array([-inf])
     """
 
-    __slots__ = ("A", "C", "H", "d", "dtype", "f", "lb", "lbA", "lbC", "ub", "ubA", "ubC")
+    __slots__ = (
+        "A",
+        "C",
+        "H",
+        "d",
+        "dtype",
+        "f",
+        "lb",
+        "lbA",
+        "lbC",
+        "ub",
+        "ubA",
+        "ubC",
+        "wA",
+        "wx",
+    )
 
     H: Matrix | None
     C: Matrix | None
@@ -101,6 +121,8 @@ class Problem:
     ub: FloatArray
     lbA: FloatArray
     ubA: FloatArray
+    wx: FloatArray | None
+    wA: FloatArray | None
     dtype: DType
 
     def __init__(
@@ -117,6 +139,8 @@ class Problem:
         d: ArrayLike | None = None,
         lbC: ArrayLike | None = None,
         ubC: ArrayLike | None = None,
+        wx: ArrayLike | None = None,
+        wA: ArrayLike | None = None,
         dtype: DType = np.float64,
     ) -> None:
         if dtype not in (np.float64, np.float32):
@@ -195,6 +219,10 @@ class Problem:
         self.ub = _freeze(_bound(ub, "ub", n, np.inf, dtype))
         self.lbA = _freeze(_bound(lbA, "lbA", m, -np.inf, dtype))
         self.ubA = _freeze(_bound(ubA, "ubA", m, np.inf, dtype))
+        self.wx = _freeze(_weights(wx, "wx", n, self.lb, self.ub, dtype))
+        self.wA = _freeze(_weights(wA, "wA", m, self.lbA, self.ubA, dtype))
+        if soft and self.is_penalized:
+            raise ValueError("wx and wA cannot be combined with soft rows lbC, ubC")
 
     # ------------------------------------------------------------------ properties
     @property
@@ -218,6 +246,23 @@ class Problem:
         return self.lbC is not None
 
     @property
+    def is_penalized(self) -> bool:
+        """``True`` if some bound may be violated at a price (``wx``, ``wA``)."""
+        return self.wx is not None or self.wA is not None
+
+    def penalty(self, x: ArrayLike) -> float:
+        """Return ``Σ wx_i·dist(x_i, [lb_i, ub_i]) + Σ wA_j·dist(A_j x, [lbA_j, ubA_j])``."""
+        x_arr = np.asarray(x, dtype=np.float64)
+        total = 0.0
+        for w, v, lo, hi in ((self.wx, x_arr, self.lb, self.ub),
+                             (self.wA, self.A @ x_arr, self.lbA, self.ubA)):  # fmt: skip
+            if w is not None:
+                soft = np.isfinite(w)
+                miss = np.abs(v - np.clip(v, lo, hi))[soft]
+                total += float(w[soft].astype(np.float64) @ miss)
+        return total
+
+    @property
     def qp_f(self) -> FloatArray:
         """The linear term of the problem as a QP: ``f``, or ``f − Cᵀd`` for least squares.
 
@@ -229,7 +274,8 @@ class Problem:
     def objective(self, x: ArrayLike) -> float:
         """Evaluate ``½ xᵀHx + fᵀx`` (least squares: ``½‖Cx − d‖² + fᵀx``).
 
-        Soft least squares: ``½ Σ dist(C_i x, [lbC_i, ubC_i])² + fᵀx``.
+        Soft least squares: ``½ Σ dist(C_i x, [lbC_i, ubC_i])² + fᵀx``. Penalties
+        (:meth:`penalty`) are added.
         """
         x_arr: FloatArray = np.asarray(x, dtype=self.dtype)
         val = float(np.dot(self.f, x_arr))
@@ -238,7 +284,7 @@ class Problem:
             val += 0.5 * float(np.dot(res, res))
         elif self.H is not None:
             val += 0.5 * float(np.dot(x_arr, self.H @ x_arr))
-        return val
+        return val + (self.penalty(x_arr) if self.is_penalized else 0.0)
 
     def __repr__(self) -> str:
         kind = "LP" if self.is_lp else "QP"
@@ -386,6 +432,24 @@ def _bound(
     if np.any(arr == bad):
         raise ValueError(f"{name} must not contain {bad}")
     return arr
+
+
+def _weights(
+    value: ArrayLike | None, name: str, size: int, lo: FloatArray, hi: FloatArray, dtype: DType
+) -> FloatArray | None:
+    """Return the weights of the penalties, ``inf`` for hard bounds; ``None`` if all are hard."""
+    if value is None:
+        return None
+    arr = _as_array(value, name, dtype)
+    if arr.ndim == 0:
+        arr = np.full(size, arr.item(), dtype=dtype)
+    if arr.shape != (size,):
+        raise ValueError(f"{name} must have shape ({size},) or be a scalar, got {arr.shape}")
+    if np.any(arr < 0.0):
+        raise ValueError(f"{name} must not be negative")
+    if np.any(np.isfinite(arr) & (lo > hi)):
+        raise ValueError(f"{name}: a bound that may be violated must have lower <= upper")
+    return arr if np.isfinite(arr).any() else None
 
 
 def _freeze[T: np.ndarray | CsrMatrix | None](arr: T) -> T:

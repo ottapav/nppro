@@ -10,6 +10,9 @@ For the problem of :class:`nppro.Problem` and the multiplier convention of
   multipliers only on finite lower bounds;
 * complementarity: a non-zero multiplier only on an active bound.
 
+A penalized bound (weight ``w``, ``Problem.wx`` and ``wA``) may be violated. Its multiplier is at
+most ``w`` in size, and equal to ``w`` where the bound is violated.
+
 The duality gap ``|xᵀHx + fᵀx + Σ (lam⁺·upper bound + lam⁻·lower bound)|`` (over the finite
 bounds of ``x`` and ``A x``) is reported as well: it is the measure of qpbenchmark and
 vanishes at a KKT point, but it is an absolute number in the units of the objective, so
@@ -100,7 +103,15 @@ def kkt_residuals(
     A = problem.A.astype(np.float64)
     y = A @ x_
 
-    primal = max(_violation(x_, problem.lb, problem.ub), _violation(y, problem.lbA, problem.ubA))
+    groups = [
+        (x_, lx, problem.lb.astype(np.float64), problem.ub.astype(np.float64), problem.wx),
+        (y, la, problem.lbA.astype(np.float64), problem.ubA.astype(np.float64), problem.wA),
+    ]
+    # a penalized bound may be violated, and its multiplier lies in [−w, w]
+    hard = [np.ones(v.size, bool) if w is None else np.isinf(w) for v, _, _, _, w in groups]
+    primal = max(
+        _violation(v[h], lo[h], hi[h]) for (v, _, lo, hi, _), h in zip(groups, hard, strict=True)
+    )
 
     grad = problem.f.astype(np.float64) + lx + A.T @ la
     C = getattr(problem, "C", None)  # least squares: H x + f as Cᵀ(Cx − d) + f
@@ -120,11 +131,15 @@ def kkt_residuals(
     stationarity = _norm_inf(grad)
 
     dual_sign = max(
-        _sign_violation(lx, problem.lb, problem.ub), _sign_violation(la, problem.lbA, problem.ubA)
+        max(_sign_violation(lam, lo, hi), 0.0 if w is None else float(np.max(np.abs(lam) - w)))
+        for _, lam, lo, hi, w in groups
     )
     complementarity = max(
-        _complementarity(x_, lx, problem.lb, problem.ub),
-        _complementarity(y, la, problem.lbA, problem.ubA),
+        max(
+            _complementarity(v[h], lam[h], lo[h], hi[h]),
+            0.0 if w is None else _price(v[~h], lam[~h], lo[~h], hi[~h], w[~h]),
+        )
+        for (v, lam, lo, hi, w), h in zip(groups, hard, strict=True)
     )
 
     gap = float(x_ @ problem.f.astype(np.float64))
@@ -135,6 +150,9 @@ def kkt_residuals(
     gap += _finite_support(lx, problem.lb, problem.ub) + _finite_support(
         la, problem.lbA, problem.ubA
     )
+
+    if problem.is_penalized:
+        gap += problem.penalty(x_)
 
     return KKTResiduals(primal, stationarity, dual_sign, complementarity, abs(gap))
 
@@ -181,3 +199,15 @@ def _complementarity(v: FloatArray, lam: FloatArray, lo: FloatArray, hi: FloatAr
         upper = np.where(np.isfinite(hi), np.maximum(lam, 0.0) * np.abs(hi - v), 0.0)
         lower = np.where(np.isfinite(lo), np.maximum(-lam, 0.0) * np.abs(v - lo), 0.0)
     return float(max(np.max(upper), np.max(lower)))
+
+
+def _price(v: FloatArray, lam: FloatArray, lo: FloatArray, hi: FloatArray, w: FloatArray) -> float:
+    """Complementarity of penalized bounds: inside, as for hard ones; outside, ``|lam| = w``."""
+    if lam.size == 0:
+        return 0.0
+    above, below = np.maximum(v - hi, 0.0), np.maximum(lo - v, 0.0)
+    with np.errstate(invalid="ignore"):
+        up = np.where(np.isfinite(hi), np.maximum(lam, 0.0) * np.maximum(hi - v, 0.0), 0.0)
+        low = np.where(np.isfinite(lo), np.maximum(-lam, 0.0) * np.maximum(v - lo, 0.0), 0.0)
+    outside = np.abs(w - lam) * above + np.abs(w + lam) * below
+    return float(max(np.max(up), np.max(low), np.max(outside)))
