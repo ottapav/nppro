@@ -249,12 +249,13 @@ def _reach(cap: float, sig: float) -> float:
 
 
 @jit
-def _next_bound(z: float, rate: float, lo: float, hi: float, side: float, reach: float) -> float:
-    """Step to the next point where the cost of a row of value ``z`` changes its formula.
+def _next_bound(w: Workspace, j: int, z: float, side: float, sig: float) -> float:
+    """Step to the next point where the cost of row ``j``, of value ``z``, changes its formula.
 
-    ``side``: 0 inside the range (no cost), ±1 outside (quadratic), ±2 farther out than ``reach``
+    ``side``: 0 inside the range (no cost), ±1 outside (quadratic), ±2 farther out than ``_reach``
     (linear: a penalized row whose multiplier is at its weight).
     """
+    rate, lo, hi, reach = w.dy[j], w.lbA[j], w.ubA[j], _reach(w.cap[j], sig)
     if rate == 0.0:
         return INF
     if rate > 0.0:
@@ -314,7 +315,7 @@ def _search(
             slope += push * r
             if abs(side[j]) == 1.0:
                 curv += sig[j] * r * r
-        ty[j] = _next_bound(z, r, lbA[j], ubA[j], side[j], _reach(cap[j], sig[j]))
+        ty[j] = _next_bound(w, j, np.float64(z), side[j], sig[j])
     t = 0.0
     for _ in range(10 * (n + m) + 1):  # a row passes at most four such points
         if slope >= 0.0:
@@ -356,7 +357,7 @@ def _search(
             else:
                 b = ubA[j] + reach if outer else ubA[j]
             y[j] = b - shift[j]
-            ty[j] = t + _next_bound(b, dy[j], lbA[j], ubA[j], side[j], reach)
+            ty[j] = t + _next_bound(w, j, np.float64(b), side[j], sig[j])
             continue
         # variable e stops: the slope and the curvature lose its terms
         di = d[e]
@@ -379,9 +380,7 @@ def _search(
                 he += sig[j] * a * dy[j]
                 hee += sig[j] * a * a
             dy[j] -= di * a
-            ty[j] = t + _next_bound(
-                y[j] + shift[j], dy[j], lbA[j], ubA[j], side[j], _reach(cap[j], sig[j])
-            )
+            ty[j] = t + _next_bound(w, j, np.float64(y[j] + shift[j]), side[j], sig[j])
         slope -= di * ge
         curv += di * (di * hee - 2.0 * he)
         d[e] = 0.0
