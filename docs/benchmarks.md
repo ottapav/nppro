@@ -1,0 +1,59 @@
+# Benchmarks
+
+The table of solved problems is in the [README](../README.md#performance); CI writes it on every
+merge to `main`. Here is how it is measured, and what else we measure.
+
+## Test sets
+
+The dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpbenchmark): Maros–Mészáros
+(dense subset), MPC and Free-for-all (dense). Each problem is solved at absolute tolerances of 1e-6
+and 1e-9 (`tol_rel = 0`) and judged by the measures of the benchmark: primal residual, dual
+residual and duality gap.
+
+They are regression tests. Every problem in `benchmarks/results/baseline.json` must stay solved
+at its level, unless the miss is within the rounding error of the benchmark's own measures.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/maros_meszaros_time-dark.svg">
+  <img src="assets/maros_meszaros_time.svg" alt="Setup and solve time of every Maros–Mészáros problem at absolute tolerance 1e-9, against problem size">
+</picture>
+
+## Comparison with other solvers
+
+The Maros–Mészáros problems at 1e-9 with 15 other solvers (Clarabel, CVXOPT, DAQP, ECOS, HiGHS, jaxopt
+OSQP, KVXOPT, OSQP, PIQP, ProxQP, QPALM, qpax, quadprog, SCS and SIP), all on one CI machine, one
+solve at a time. The curve of a solver is the fraction of the problems it solves within a factor τ
+of the fastest solver's time on that problem (a performance profile); the five strongest others are
+in colour. The others are called through qpsolvers with qpbenchmark's settings at this accuracy
+(the two JAX solvers in 64-bit floats), and every solver is judged by the benchmark's measures as
+above, with a time limit of 60 s (`benchmarks/compare.py`). NPPro counts as solving a problem
+only with status `OPTIMAL`; the others count when they report success. CI redraws the figure on
+every merge to `main`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/maros_meszaros_profile-dark.svg">
+  <img src="assets/maros_meszaros_profile.svg" alt="Performance profile of NPPro and 15 other solvers on the Maros–Mészáros problems at absolute tolerance 1e-9">
+</picture>
+
+On the MPC set the geometric mean time of a solve, setup included, is about 1 ms. The
+unsolved problems and the open work are listed in the [roadmap](../ROADMAP.md).
+
+## Many active rows
+
+`benchmarks/block_changes.py` compares cold solves of random dense problems with and without the
+prediction of the working set, and with other solvers. Results:
+[projected-search.md](projected-search.md#measured) and the
+[decision record](decisions/M14-block-changes.md#measured).
+
+## Closed loop
+
+`benchmarks/oscillating_masses.py` runs the paper's oscillating-masses MPC
+(horizons 5 to 50, up to 450 variables and 300 rows, 1000 steps each) and warm-starts every
+step through `Solver.update`. Warm-started NPPro has the lowest mean solve time from horizon 10
+upward: at horizon 50, 6.3 ms against 17 ms for OSQP (at its looser default tolerance), 30 ms
+for quadprog and 44 ms for DAQP, all through qpsolvers. No solver failed, and the exact
+solvers agree on the objective to 1e-13 (`benchmarks/results/oscillating_masses_20261209.*`).
+Since 0.1.3 the projected path takes every bound and row it meets in one Newton solve: the
+largest warm-started step of the 20 configurations takes 9–23 iterations, against 8–22 for a
+cold start (135–216 before), and a warm step stays 2.5–4× faster than a cold one because it
+keeps the factor (ROADMAP M12).

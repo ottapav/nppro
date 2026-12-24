@@ -9,6 +9,14 @@ subject to  lb  ≤ x  ≤ ub
 `H` is symmetric positive semidefinite (or absent: an LP). Bounds may be `±inf`; an equality
 is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 
+**Contents:** [Entry points](#entry-points) · [First solve](#first-solve) ·
+[Statuses](#what-a-status-guarantees) · [Options](#options) ·
+[Warm start](#repeated-solves-warm-start-update) · [Least squares](#least-squares) ·
+[Exact penalties](#bounds-that-may-be-violated-exact-penalties) ·
+[Derivatives](#derivatives-of-the-solution) · [Results](#result-lifetime) · [Memory](#memory) ·
+[float32](#float32) · [Time limits](#time-limits-and-ctrl-c) · [Threads](#threads) ·
+[Presolve](#presolve) · [Sparse data](#sparse-data) · [Public API](#public-api)
+
 ## Entry points
 
 | | |
@@ -20,8 +28,15 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 | `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` (or `lbC=…, ubC=…`) instead of `H` for least squares `+ fᵀx` |
 | `Solver(problem, options)` | static workspace for repeated solves |
 | `presolve(problem)` | structure of `A` analysed once (`Solver(presolved)`) |
-| `nppro.compile(dtypes)` | compile ahead of the first solve (see the README) |
+| `nppro.compile(dtypes)` | compile ahead of the [first solve](#first-solve) |
 | `kkt_residuals`, `certificate_residuals` | independent checks of a result |
+
+## First solve
+
+The core is compiled on first use and cached on disk next to the package. That takes a minute or
+two after an install or upgrade; later processes load the cache in well under a second. Call
+`nppro.compile()` at build time to move that cost, and set `NUMBA_CACHE_DIR` for a read-only
+installation.
 
 ## What a status guarantees
 
@@ -69,7 +84,8 @@ describe the path; no decision of the solver reads them.
 
 `tol_primal`, `tol_dual`, `tol_rel` (default `1e-9` for float64, `1e-4` for float32;
 `tol_rel` defaults to `tol_dual`), `max_iter`, `time_limit`, `scaling` (Ruiz scaling by powers of
-two, exact; default on), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
+two, exact; default on), `predict` (find the working set of a problem with rows by a few Newton
+solves before the first iteration; default on), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
 `gamma_x`, `gamma_y` (proportioning parameters of the paper), `verbose`. All are validated in
 `Options`.
 
@@ -189,7 +205,8 @@ The arrays of a `Result` from `Solver.solve()` (`x`, `lam_x`, `lam_A`, `working_
 `certificate`) are **read-only views of the solver's buffers**, valid until the next `solve()` or
 `update()`. Use `result.copy()` to keep them. `solve_qp` and `solve_lp` return copies.
 
-Multipliers follow `H x + f + lam_x + Aᵀ lam_A = 0`.
+Multipliers follow `H x + f + lam_x + Aᵀ lam_A = 0`: positive at an upper bound and negative at a
+lower bound.
 
 ## Memory
 
