@@ -60,7 +60,7 @@ class CsrMatrix:
         """Build from triplets: duplicates summed (in the order given), zeros dropped."""
         rows = np.asarray(rows, dtype=np.int64)
         cols = np.asarray(cols, dtype=np.int64)
-        vals = np.asarray(vals, dtype=dtype)
+        vals = np.asarray(require_real(vals, "vals"), dtype=dtype)
         order = np.lexsort((cols, rows))  # by row, then column; stable for duplicates
         rows, cols, vals = rows[order], cols[order], vals[order]
         if rows.size:
@@ -154,6 +154,13 @@ class CsrMatrix:
         return f"CsrMatrix(shape={self.shape}, nnz={self.nnz}, dtype={self.dtype})"
 
 
+def require_real(value: Any, name: str) -> Any:
+    """Return ``value`` unchanged; raise if it is complex (a cast would drop the imaginary part)."""
+    if np.iscomplexobj(value):
+        raise ValueError(f"{name} must be real, got complex values")
+    return value
+
+
 def is_sparse(value: Any) -> bool:
     """Whether ``value`` is a sparse matrix nppro keeps sparse (a scipy one, or a CsrMatrix)."""
     return isinstance(value, CsrMatrix) or callable(getattr(value, "tocsr", None))
@@ -172,5 +179,5 @@ def as_csr(value: Any, dtype: DType) -> CsrMatrix:
     indptr = np.asarray(S.indptr, dtype=np.int64)
     rows = np.repeat(np.arange(m, dtype=np.int64), np.diff(indptr))
     with np.errstate(invalid="ignore"):
-        vals = np.asarray(S.data).astype(dtype)  # complex or non-numeric data fail here
+        vals = require_real(np.asarray(S.data), "sparse data").astype(dtype)
     return CsrMatrix.from_coo(rows, S.indices, vals, (m, S.shape[1]), dtype)

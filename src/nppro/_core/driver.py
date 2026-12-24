@@ -100,7 +100,8 @@ def _attempt(
         if TRACE:
             print("phase I:", status, "feasible", feasible)
         if status == engine.OPTIMAL and not feasible:
-            certificate.fill_multipliers(w)
+            certificate.repair(w)  # signs on what the forcing rows fixed (still in w.cert)
+            certificate.fill_multipliers(w, tol_primal)
             status = (
                 engine.INFEASIBLE
                 if certificate.farkas_ok(w, tol_primal)

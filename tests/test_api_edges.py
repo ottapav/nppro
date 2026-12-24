@@ -108,3 +108,41 @@ def test_solvers_in_threads_give_the_same_answers_as_in_sequence() -> None:
     for want, have in zip(expected, got, strict=True):
         assert have is not None and have.status is want.status
         np.testing.assert_array_equal(have.x, want.x)
+
+
+def _solved() -> Solver:
+    solver = Solver(Problem(np.eye(2), [1.0, 1.0], np.eye(2), -1.0, 1.0, -2.0, 2.0))
+    solver.solve()
+    return solver
+
+
+_Z = np.array([1j, 0j])
+_M = np.eye(2) * (1 + 1j)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: nppro.solve_qp(_M, [1.0, 1.0]),
+        lambda: nppro.solve_qp(sp.csr_matrix(_M), [1.0, 1.0]),
+        lambda: nppro.solve_qp(np.eye(2), [1.0, 1.0], sp.csr_matrix(_M), 0.0),
+        lambda: nppro.solve_qp(np.eye(2), [1.0, 1.0], _M, 0.0),
+        lambda: nppro.solve_lp(_Z, lb=0.0, ub=1.0),
+        lambda: nppro.solve_ls(sp.csr_matrix(_M), [1.0, 1.0]),
+        lambda: nppro.solve_ls(np.eye(2), _Z),
+        lambda: nppro.solve_svm(_M, [1.0, -1.0]),
+        lambda: nppro.CsrMatrix.from_coo(np.array([0]), np.array([0]), np.array([1j]), (1, 1)),
+        lambda: _solved().update(f=_Z),
+        lambda: _solved().update(H=_M),
+        lambda: _solved().update(A=_M),
+        lambda: _solved().update(wx=1j),
+        lambda: _solved().set_bounds([0], lb=[1j]),
+        lambda: _solved().solve(_Z),
+        lambda: _solved().update_hessian(_Z, 1.0),
+        lambda: _solved().derivative(f=_Z),
+        lambda: _solved().gradient(_Z),
+    ],
+)
+def test_complex_data_are_rejected_not_cut_to_the_real_part(call: Any) -> None:
+    with pytest.raises(ValueError, match="must be real"):
+        call()
