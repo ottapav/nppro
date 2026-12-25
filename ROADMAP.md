@@ -2278,6 +2278,11 @@ certificates unchanged.
 
 ### 12.3 Order of work and checks
 
+*Update (2026-12-25).* The prediction takes more time than the face factor on most real LPs, so its
+system comes first: a sparse quasi-definite `LDLᵀ` with a fixed ordering, refined to convergence
+(measured in `docs/decisions/M11-sparse-factor.md`). It is step 2 below; step 3 follows on the same
+factor.
+
 *Placement (master plan E3).* Steps 1–4 below are carried out in Python after the dense path
 (dense convex and `discrete` v0) is done; step 1's data-access layer is already part of the
 groundwork (master plan E0). The sparse path is frozen with the rest at master plan E5 and
