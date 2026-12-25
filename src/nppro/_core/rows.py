@@ -5,7 +5,8 @@ target): ``D`` on the diagonal, the unit upper triangle ``U`` above it and the r
 ``e`` in the last column, so ``½‖C̃x − d̃‖² = ½‖D^½(Ux − e)‖² + ½ rss`` with the residual sum of
 squares ``rss`` as the last pivot. The rows themselves are not kept: a row costs ``O(n²)`` to
 enter (:func:`kernels.dyadic_add_row`) or to leave (:func:`kernels.dyadic_remove_row`), and
-forgetting scales ``D``.
+forgetting scales ``D``. Many rows at once are reduced as a tree
+(:func:`rotate_in_tree`), so that the rounding error does not grow with their number.
 
 Every least-squares fit of the package goes through it: the QR of a tall ``C`` at setup
 (:mod:`nppro._core.setup`), recursive least squares (``Solver.add_rows``) and the rows of soft
@@ -26,6 +27,7 @@ from numpy.typing import NDArray
 
 from nppro._core import kernels
 from nppro._core._jit import jit
+from nppro._core.settings import FIT_LEAF
 from nppro._typing import FloatArray
 
 # A row may leave the factor if α² > √ε: the rounding of the update is amplified by 1/α², so at
@@ -47,6 +49,52 @@ def rotate_in(
             v[j] = s * C[i, j] * scale[j]
         v[n] = s * d[i]
         kernels.dyadic_add_row(W, n + 1, v, 1.0)
+
+
+@jit
+def merge(W: FloatArray, S: FloatArray, v: FloatArray) -> None:
+    """Rotate the rows of the triangle ``S``, with their weights, into ``W``."""
+    n1 = W.shape[0]
+    for i in range(n1):
+        g = S[i, i]
+        if g == 0.0:
+            continue
+        for j in range(n1):
+            v[j] = S[i, j] if j > i else 0.0
+        v[i] = 1.0
+        kernels.dyadic_add_row(W, n1, v, g)
+
+
+@jit
+def rotate_in_tree(
+    W: FloatArray, C: FloatArray, d: FloatArray, rows: IndexArray, scale: FloatArray, s: float,
+    v: FloatArray, leaf: int, stack: FloatArray, level: IndexArray,
+) -> None:  # fmt: skip
+    """:func:`rotate_in` as a binary tree: triangles of ``leaf`` rows, merged in pairs.
+
+    A row at a time, every entry of ``W`` is the end of a chain of as many rotations as there
+    are rows, and its error grows with the length of the chain (about ``0.3·√rows`` eps). Here
+    the chain is one leaf and one merge per level: the pairwise summation of triangles, with the
+    same rotation. ``stack`` holds the triangles that wait for a partner, ``level`` how many
+    leaves (``2^level``) each stands for, falling along the stack as the digits of a binary counter.
+    """
+    top = 0
+    for begin in range(0, rows.shape[0], leaf):
+        T = stack[top]
+        for i in range(T.shape[0]):
+            for j in range(T.shape[1]):
+                T[i, j] = 0.0
+        rotate_in(T, C, d, rows[begin : begin + leaf], scale, s, v)
+        level[top] = 0
+        top += 1
+        while top > 1 and level[top - 2] == level[top - 1]:
+            merge(stack[top - 2], stack[top - 1], v)
+            level[top - 2] += 1
+            top -= 1
+    while top > 1:  # the odd ones out, the smallest first
+        merge(stack[top - 2], stack[top - 1], v)
+        top -= 1
+    merge(W, stack[0], v)
 
 
 @jit
@@ -107,9 +155,21 @@ class RowFactor:
         self.W[np.arange(n), np.arange(n)] *= factor
 
     def add(self, C: FloatArray, d: FloatArray, rows: IndexArray | None = None) -> None:
-        """Rotate rows of ``[C | d]`` in (``C`` from :func:`readonly_rows`; default: all)."""
+        """Rotate rows of ``[C | d]`` in (``C`` from :func:`readonly_rows`; default: all).
+
+        More than ``FIT_LEAF·(n + 1)`` rows go in as a tree (:func:`rotate_in_tree`).
+        """
         rows = np.arange(C.shape[0]) if rows is None else rows
-        rotate_in(self.W, C, d, rows, self.scale, self.s, self._v)
+        n1 = self.W.shape[0]
+        leaf = FIT_LEAF * n1
+        if rows.size <= leaf:
+            rotate_in(self.W, C, d, rows, self.scale, self.s, self._v)
+            return
+        depth = (-(-rows.size // leaf)).bit_length() + 1  # triangles that can wait at once
+        rotate_in_tree(
+            self.W, C, d, rows, self.scale, self.s, self._v, leaf,
+            np.empty((depth, n1, n1)), np.empty(depth, dtype=np.int64),
+        )  # fmt: skip
 
     def remove(self, C: FloatArray, d: FloatArray, rows: IndexArray | None = None) -> bool:
         """Take rows out. ``False``: the factor broke down on the way and must be rebuilt."""

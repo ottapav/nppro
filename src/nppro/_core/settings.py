@@ -156,5 +156,10 @@ PREDICT_NEAR: float = 0.03
 PREDICT_UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
 PREDICT_PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; else rebuild
 
+# ---------------------------------------------------------------- least-squares fits (rows.py)
+#: Rows of a leaf of the tree reduction, in units of the columns. A merge costs about a twelfth of
+#: such a leaf; smaller leaves gain less than one eps and cost more.
+FIT_LEAF: int = 4
+
 # ---------------------------------------------------------------- derivatives (sensitivity.py)
 SENSITIVITY_REFINEMENTS: int = 20  # refinement steps, at most

@@ -25,6 +25,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   and the arrays of its results were not updated.
 
 ### Changed
+- Tall least-squares fits (`solve_ls`, the squared hinge of `solve_svm`, soft rows, `add_rows` with
+  many rows) are reduced in blocks that are merged in pairs. The rounding error no longer grows with
+  the number of rows. With 20 columns the solution is 6 to 48 times more accurate at 20 000 to
+  200 000 rows, with 200 columns twice (20 000 rows), in about the same time.
 - The prediction of the working set gives up only when it stops making progress, not after three
   long passes, and its proximal weight may fall again after a hard pass.
 - The residuals of a result are accurate to about the last digit (`primal_residual`,
