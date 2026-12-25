@@ -200,8 +200,10 @@ def test_fork_and_presolve() -> None:
     p = Problem(None, np.zeros(5), A=rng.standard_normal((2, 5)), ubA=0.1, C=C, d=d, lb=-1.0)
     s = Solver(p)
     t = s.fork()
-    assert isinstance(s._H, metric.Factor) and isinstance(t._H, metric.Factor)
-    assert t._H.Ct is s._H.Ct and t._H.r is not s._H.r and t._H.z is not s._H.z
+    assert isinstance(s._eng.H, metric.Factor) and isinstance(t._eng.H, metric.Factor)
+    assert (
+        t._eng.H.Ct is s._eng.H.Ct and t._eng.H.r is not s._eng.H.r and t._eng.H.z is not s._eng.H.z
+    )
     x = s.solve().x.copy()
     np.testing.assert_allclose(t.solve().x, x, atol=1e-12)
     # presolve continues as the QP CᵀC (no factor), with the same solution

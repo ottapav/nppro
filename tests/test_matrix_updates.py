@@ -133,7 +133,7 @@ def test_a_fork_keeps_its_own_h_and_checkpoints_know_a() -> None:
 def test_the_face_factor_follows_the_change_of_h(seed: int) -> None:
     solver, rng = Solver(Problem(**_data(seed))), np.random.default_rng(seed)
     solver.solve()
-    w = solver._w
+    w = solver._eng.w
     nF, kk = int(w.cnt[NF]), int(w.cnt[K])
     assert nF > kk > 0
     v = rng.normal(size=(3, 25))
@@ -146,7 +146,7 @@ def test_the_face_factor_follows_the_change_of_h(seed: int) -> None:
     X = w.W[:nF, n1 : n1 + kk]
     S = np.triu(w.RS[:kk, :kk], 1) + np.eye(kk)
     free, rows = w.perm[:nF], w.rows[:kk]
-    H = solver._H
+    H = solver._eng.H
     assert isinstance(H, np.ndarray)
     np.testing.assert_allclose(U.T @ D @ U, H[np.ix_(free, free)], atol=1e-12)
     np.testing.assert_allclose(U.T @ D @ X, w.A_dense[np.ix_(rows, free)].T, atol=1e-12)
@@ -200,4 +200,4 @@ def test_a_singular_change_is_refused_by_the_factor() -> None:
     solver = Solver(Problem(np.eye(3), [-1.0, 0.0, 0.0]), Options(scaling=False))
     solver.solve()
     v = np.array([1.0, 0.0, 0.0, 0.0])
-    assert face.change_metric(solver._w, v, -1.0, 1e-6) == face.BREAKDOWN
+    assert face.change_metric(solver._eng.w, v, -1.0, 1e-6) == face.BREAKDOWN

@@ -13,7 +13,7 @@ It ends when the rows outside at the solution are the rows that were fitted.
 
 Each step changes few rows, which enter and leave the row factor
 (:class:`~nppro._core.rows.RowFactor`) one by one; the factor is the metric of the solver's
-engine, which is used as it is (``Solver._solve_soft``). Without hard constraints a step is two
+engine, which is used as it is (``Solver._run_soft``). Without hard constraints a step is two
 triangular solves (:meth:`SoftRows.newton`) and the engine only confirms the solution.
 """
 

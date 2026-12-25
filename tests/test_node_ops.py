@@ -79,8 +79,8 @@ def test_fork_is_independent_and_equal(presolved: bool) -> None:
     solver, problem = _solver(presolved=presolved)
     a = solver.solve().x.copy()
     twin = solver.fork()
-    assert twin._H is solver._H and twin._D is solver._D  # shared, immutable
-    assert twin._w.fbuf is not solver._w.fbuf
+    assert twin._eng.H is solver._eng.H and twin._eng.D is solver._eng.D  # shared, immutable
+    assert twin._eng.w.fbuf is not solver._eng.w.fbuf
     np.testing.assert_allclose(twin.solve().x, a, atol=1e-9)
     twin.set_bounds([0], ub=problem.lb[0] + 1e-3 if np.isfinite(problem.lb[0]) else 0.0)
     twin.solve()
