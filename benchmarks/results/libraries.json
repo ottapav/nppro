@@ -1,0 +1,1363 @@
+{
+ "miplib": {
+  "commit": "b3c19ce",
+  "date": "2026-12-25T22:02:38+00:00",
+  "rows": [
+   {
+    "highs": 0.000561,
+    "m": 27,
+    "n": 30,
+    "name": "gen-ip054",
+    "nppro": 0.00139,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00029,
+    "m": 4,
+    "n": 34,
+    "name": "markshare_4_0",
+    "nppro": 0.000428,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.000735,
+    "m": 24,
+    "n": 41,
+    "name": "gen-ip002",
+    "nppro": 0.00111,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00137,
+    "m": 63,
+    "n": 63,
+    "name": "neos5",
+    "nppro": 0.00112,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.000573,
+    "m": 7,
+    "n": 74,
+    "name": "markshare2",
+    "nppro": 0.000649,
+    "reference": "OPTIMAL",
+    "status": "hard",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.000676,
+    "m": 45,
+    "n": 86,
+    "name": "pk1",
+    "nppro": 0.000795,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0014,
+    "m": 13,
+    "n": 151,
+    "name": "mas74",
+    "nppro": 0.00582,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00134,
+    "m": 12,
+    "n": 151,
+    "name": "mas76",
+    "nppro": 0.0117,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00982,
+    "m": 161,
+    "n": 156,
+    "name": "assign1-5-8",
+    "nppro": 0.00697,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00126,
+    "m": 164,
+    "n": 160,
+    "name": "neos859080",
+    "nppro": 0.0019,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.000437,
+    "m": 100,
+    "n": 200,
+    "name": "enlight_hard",
+    "nppro": 0.000866,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00147,
+    "m": 51,
+    "n": 220,
+    "name": "mad",
+    "nppro": 0.00191,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00314,
+    "m": 402,
+    "n": 253,
+    "name": "neos-3754480-nidda",
+    "nppro": 0.0151,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00372,
+    "m": 865,
+    "n": 254,
+    "name": "graphdraw-domain",
+    "nppro": 0.00872,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00374,
+    "m": 195,
+    "n": 270,
+    "name": "mik-250-20-75-4",
+    "nppro": 0.00458,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00101,
+    "m": 498,
+    "n": 274,
+    "name": "neos-3046615-murg",
+    "nppro": 0.00667,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00146,
+    "m": 396,
+    "n": 322,
+    "name": "glass4",
+    "nppro": 0.00536,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00122,
+    "m": 171,
+    "n": 397,
+    "name": "timtab1",
+    "nppro": 0.0101,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00177,
+    "m": 870,
+    "n": 436,
+    "name": "supportcase26",
+    "nppro": 0.022,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0378,
+    "m": 447,
+    "n": 504,
+    "name": "ran14x18-disj-8",
+    "nppro": 0.406,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00909,
+    "m": 620,
+    "n": 520,
+    "name": "fhnw-binpack4-4",
+    "nppro": 0.014,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00349,
+    "m": 342,
+    "n": 524,
+    "name": "neos-2657525-crna",
+    "nppro": 0.0193,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0105,
+    "m": 486,
+    "n": 535,
+    "name": "neos17",
+    "nppro": 0.354,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00223,
+    "m": 450,
+    "n": 600,
+    "name": "sp150x300d",
+    "nppro": 0.212,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00425,
+    "m": 1046,
+    "n": 728,
+    "name": "ic97_potential",
+    "nppro": 0.0739,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00309,
+    "m": 107,
+    "n": 888,
+    "name": "neos-911970",
+    "nppro": 0.0593,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00359,
+    "m": 550,
+    "n": 990,
+    "name": "exp-1-500-5-5",
+    "nppro": 0.832,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 6.17,
+    "m": 1024,
+    "n": 1024,
+    "name": "cod105",
+    "nppro": 14.5,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00404,
+    "m": 750,
+    "n": 1080,
+    "name": "tr12-30",
+    "nppro": 0.0643,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0493,
+    "m": 2295,
+    "n": 1166,
+    "name": "roll3000",
+    "nppro": 7.08,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00949,
+    "m": 424,
+    "n": 1205,
+    "name": "gmu-35-40",
+    "nppro": 0.349,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0059,
+    "m": 1701,
+    "n": 1344,
+    "name": "neos-4338804-snowy",
+    "nppro": 0.202,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.158,
+    "m": 850,
+    "n": 1385,
+    "name": "neos-860300",
+    "nppro": 1.19,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0194,
+    "m": 111,
+    "n": 1456,
+    "name": "bppc4-08",
+    "nppro": 0.357,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0131,
+    "m": 1655,
+    "n": 1462,
+    "name": "neos-3627168-kasai",
+    "nppro": 2.33,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00738,
+    "m": 1848,
+    "n": 1533,
+    "name": "neos-4954672-berkel",
+    "nppro": 2.7,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.027,
+    "m": 351,
+    "n": 1536,
+    "name": "csched008",
+    "nppro": 0.727,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.148,
+    "m": 2932,
+    "n": 1629,
+    "name": "ns1830653",
+    "nppro": 5.38,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.173,
+    "m": 2107,
+    "n": 1747,
+    "name": "mcsched",
+    "nppro": 16.9,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0537,
+    "m": 351,
+    "n": 1758,
+    "name": "csched007",
+    "nppro": 22.4,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0142,
+    "m": 435,
+    "n": 1919,
+    "name": "gmu-35-50",
+    "nppro": 0.455,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00674,
+    "m": 233,
+    "n": 2013,
+    "name": "50v-10",
+    "nppro": 0.394,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.096,
+    "m": 1973,
+    "n": 2256,
+    "name": "uct-subprob",
+    "nppro": 5.87,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0113,
+    "m": 1026,
+    "n": 2298,
+    "name": "binkar10_1",
+    "nppro": 12.8,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0186,
+    "m": 479,
+    "n": 2375,
+    "name": "neos-3381206-awhea",
+    "nppro": 1.23,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.005,
+    "m": 1388,
+    "n": 2376,
+    "name": "p200x1188c",
+    "nppro": 2.28,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00974,
+    "m": 1203,
+    "n": 2494,
+    "name": "icir97_tension",
+    "nppro": 2.04,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00642,
+    "m": 1750,
+    "n": 2500,
+    "name": "beasleyC3",
+    "nppro": 7.48,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0169,
+    "m": 1062,
+    "n": 2550,
+    "name": "n5-3",
+    "nppro": 2.11,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00604,
+    "m": 225,
+    "n": 2600,
+    "name": "pg5_34",
+    "nppro": 10.7,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00626,
+    "m": 125,
+    "n": 2700,
+    "name": "pg",
+    "nppro": 0.998,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0117,
+    "m": 1920,
+    "n": 2985,
+    "name": "lotsize",
+    "nppro": 20.4,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   }
+  ],
+  "statuses": {
+   "easy": 234,
+   "hard": 5,
+   "open": 1
+  },
+  "timeout": 60.0,
+  "total": 240,
+  "version": "1.2.0"
+ },
+ "miplib-mip": {
+  "commit": "b3c19ce",
+  "date": "2026-12-25T23:00:42+00:00",
+  "rows": [
+   {
+    "highs": 60.0,
+    "m": 27,
+    "n": 30,
+    "name": "gen-ip054",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "error"
+   },
+   {
+    "highs": 60.0,
+    "m": 4,
+    "n": 34,
+    "name": "markshare_4_0",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 24,
+    "n": 41,
+    "name": "gen-ip002",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "error"
+   },
+   {
+    "highs": 53.1,
+    "m": 63,
+    "n": 63,
+    "name": "neos5",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 7,
+    "n": 74,
+    "name": "markshare2",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "hard",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 45,
+    "n": 86,
+    "name": "pk1",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 13,
+    "n": 151,
+    "name": "mas74",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 53.6,
+    "m": 12,
+    "n": 151,
+    "name": "mas76",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 161,
+    "n": 156,
+    "name": "assign1-5-8",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 0.11,
+    "m": 164,
+    "n": 160,
+    "name": "neos859080",
+    "nppro": 11.9,
+    "reference": "INFEASIBLE",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 4.2,
+    "m": 100,
+    "n": 200,
+    "name": "enlight_hard",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "error"
+   },
+   {
+    "highs": 60.0,
+    "m": 51,
+    "n": 220,
+    "name": "mad",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 402,
+    "n": 253,
+    "name": "neos-3754480-nidda",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 865,
+    "n": 254,
+    "name": "graphdraw-domain",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 11.2,
+    "m": 195,
+    "n": 270,
+    "name": "mik-250-20-75-4",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 48.2,
+    "m": 498,
+    "n": 274,
+    "name": "neos-3046615-murg",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "error"
+   },
+   {
+    "highs": 60.0,
+    "m": 396,
+    "n": 322,
+    "name": "glass4",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 39.6,
+    "m": 171,
+    "n": 397,
+    "name": "timtab1",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 870,
+    "n": 436,
+    "name": "supportcase26",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 447,
+    "n": 504,
+    "name": "ran14x18-disj-8",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 620,
+    "n": 520,
+    "name": "fhnw-binpack4-4",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 342,
+    "n": 524,
+    "name": "neos-2657525-crna",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 4.22,
+    "m": 486,
+    "n": 535,
+    "name": "neos17",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 0.0297,
+    "m": 450,
+    "n": 600,
+    "name": "sp150x300d",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 60.0,
+    "m": 1046,
+    "n": 728,
+    "name": "ic97_potential",
+    "reference": "TIME_LIMIT_REACHED",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 5.31,
+    "m": 107,
+    "n": 888,
+    "name": "neos-911970",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 2.59,
+    "m": 550,
+    "n": 990,
+    "name": "exp-1-500-5-5",
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "time_limit"
+   },
+   {
+    "m": 1024,
+    "n": 1024,
+    "name": "cod105",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 750,
+    "n": 1080,
+    "name": "tr12-30",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 2295,
+    "n": 1166,
+    "name": "roll3000",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 424,
+    "n": 1205,
+    "name": "gmu-35-40",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1701,
+    "n": 1344,
+    "name": "neos-4338804-snowy",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 850,
+    "n": 1385,
+    "name": "neos-860300",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 111,
+    "n": 1456,
+    "name": "bppc4-08",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1655,
+    "n": 1462,
+    "name": "neos-3627168-kasai",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1848,
+    "n": 1533,
+    "name": "neos-4954672-berkel",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 351,
+    "n": 1536,
+    "name": "csched008",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 2932,
+    "n": 1629,
+    "name": "ns1830653",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 2107,
+    "n": 1747,
+    "name": "mcsched",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 351,
+    "n": 1758,
+    "name": "csched007",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 435,
+    "n": 1919,
+    "name": "gmu-35-50",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 233,
+    "n": 2013,
+    "name": "50v-10",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1973,
+    "n": 2256,
+    "name": "uct-subprob",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1026,
+    "n": 2298,
+    "name": "binkar10_1",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 479,
+    "n": 2375,
+    "name": "neos-3381206-awhea",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1388,
+    "n": 2376,
+    "name": "p200x1188c",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1203,
+    "n": 2494,
+    "name": "icir97_tension",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1750,
+    "n": 2500,
+    "name": "beasleyC3",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1062,
+    "n": 2550,
+    "name": "n5-3",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 225,
+    "n": 2600,
+    "name": "pg5_34",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 125,
+    "n": 2700,
+    "name": "pg",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1920,
+    "n": 2985,
+    "name": "lotsize",
+    "reference": "",
+    "status": "easy",
+    "verdict": "too_large"
+   }
+  ],
+  "statuses": {
+   "easy": 234,
+   "hard": 5,
+   "open": 1
+  },
+  "timeout": 60.0,
+  "total": 240,
+  "version": "1.2.0"
+ },
+ "qplib": {
+  "commit": "b3c19ce",
+  "date": "2026-12-25T22:56:10+00:00",
+  "rows": [
+   {
+    "best_known": -25.69766163,
+    "highs": 0.00314,
+    "m": 5,
+    "n": 150,
+    "name": "QPLIB_10050",
+    "nppro": 0.002,
+    "objective": -27.382331672398113,
+    "reference": "OPTIMAL",
+    "type": "CBL",
+    "verdict": "solved"
+   },
+   {
+    "best_known": -33.85678866,
+    "highs": 0.00421,
+    "m": 5,
+    "n": 175,
+    "name": "QPLIB_10056",
+    "nppro": 0.00234,
+    "objective": -35.32452924471348,
+    "reference": "OPTIMAL",
+    "type": "CBL",
+    "verdict": "solved"
+   },
+   {
+    "best_known": -0.0,
+    "highs": 0.00235,
+    "m": 10,
+    "n": 200,
+    "name": "QPLIB_10069",
+    "nppro": 0.00226,
+    "objective": 0.0,
+    "reference": "OPTIMAL",
+    "type": "CBL",
+    "verdict": "solved"
+   },
+   {
+    "best_known": 6.325,
+    "highs": 0.0393,
+    "m": 48,
+    "n": 235,
+    "name": "QPLIB_3980",
+    "nppro": 0.00867,
+    "objective": -2.858711981477427,
+    "reference": "OPTIMAL",
+    "type": "CBL",
+    "verdict": "solved"
+   },
+   {
+    "best_known": 42.925,
+    "highs": 0.031,
+    "m": 61,
+    "n": 300,
+    "name": "QPLIB_3913",
+    "nppro": 0.014,
+    "objective": 32.54005893172102,
+    "reference": "OPTIMAL",
+    "type": "CBL",
+    "verdict": "solved"
+   },
+   {
+    "best_known": 197.3338812,
+    "highs": 0.383,
+    "m": 1040,
+    "n": 1025,
+    "name": "QPLIB_3871",
+    "nppro": 3.08,
+    "objective": 76.87035291674718,
+    "reference": "OPTIMAL",
+    "type": "DML",
+    "verdict": "solved"
+   },
+   {
+    "best_known": 10907992.49,
+    "highs": 180.0,
+    "m": 777,
+    "n": 1546,
+    "name": "QPLIB_8845",
+    "nppro": 7.53,
+    "objective": 10907992.493998803,
+    "reference": "TIME_LIMIT_REACHED",
+    "type": "CCL",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0551,
+    "m": 1603,
+    "n": 1600,
+    "name": "QPLIB_4270",
+    "nppro": 1.53,
+    "reference": "OPTIMAL",
+    "type": "CML",
+    "verdict": "numerical_error"
+   },
+   {
+    "best_known": -0.56000837,
+    "highs": 2.57,
+    "m": 3137,
+    "n": 1998,
+    "name": "QPLIB_3547",
+    "nppro": 7.92,
+    "objective": -0.8333333333299993,
+    "reference": "OPTIMAL",
+    "type": "DML",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0819,
+    "m": 1649,
+    "n": 2890,
+    "name": "QPLIB_9002",
+    "nppro": 183.0,
+    "reference": "SOLVE_ERROR",
+    "type": "DCL",
+    "verdict": "time_limit"
+   },
+   {
+    "best_known": 557.84865,
+    "highs": 7.75,
+    "m": 3150,
+    "n": 3020,
+    "name": "QPLIB_3792",
+    "nppro": 38.6,
+    "objective": 226.34409661388455,
+    "reference": "OPTIMAL",
+    "type": "DML",
+    "verdict": "solved"
+   },
+   {
+    "best_known": 363.0938483,
+    "highs": 4.16,
+    "m": 3100,
+    "n": 3030,
+    "name": "QPLIB_3698",
+    "nppro": 91.9,
+    "objective": 123.88983819169896,
+    "reference": "OPTIMAL",
+    "type": "DML",
+    "verdict": "solved"
+   },
+   {
+    "best_known": 263.8991613,
+    "highs": 5.14,
+    "m": 3280,
+    "n": 3240,
+    "name": "QPLIB_3694",
+    "nppro": 118.0,
+    "objective": 91.49210686678376,
+    "reference": "OPTIMAL",
+    "type": "DML",
+    "verdict": "solved"
+   },
+   {
+    "highs": 101.0,
+    "m": 11999,
+    "n": 4001,
+    "name": "QPLIB_8938",
+    "nppro": 197.0,
+    "reference": "OPTIMAL",
+    "type": "DCL",
+    "verdict": "time_limit"
+   },
+   {
+    "best_known": 430.5765521,
+    "highs": 22.1,
+    "m": 4650,
+    "n": 4530,
+    "name": "QPLIB_3861",
+    "nppro": 167.0,
+    "objective": 158.92647817086504,
+    "reference": "OPTIMAL",
+    "type": "DML",
+    "verdict": "solved"
+   },
+   {
+    "best_known": 2699111.513,
+    "highs": 0.249,
+    "m": 838,
+    "n": 5223,
+    "name": "QPLIB_8906",
+    "nppro": 22.2,
+    "objective": 2699111.513465713,
+    "reference": "OPTIMAL",
+    "type": "CCL",
+    "verdict": "solved"
+   },
+   {
+    "highs": 11.3,
+    "m": 15690,
+    "n": 6014,
+    "name": "QPLIB_5577",
+    "nppro": 185.0,
+    "reference": "SOLVE_ERROR",
+    "type": "DML",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 180.0,
+    "m": 5000,
+    "n": 10000,
+    "name": "QPLIB_8559",
+    "nppro": 226.0,
+    "reference": "TIME_LIMIT_REACHED",
+    "type": "CCL",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 180.0,
+    "m": 7500,
+    "n": 10000,
+    "name": "QPLIB_8567",
+    "nppro": 274.0,
+    "reference": "TIME_LIMIT_REACHED",
+    "type": "CCL",
+    "verdict": "time_limit"
+   },
+   {
+    "highs": 180.0,
+    "m": 11362,
+    "n": 10399,
+    "name": "QPLIB_8785",
+    "nppro": 219.0,
+    "reference": "TIME_LIMIT_REACHED",
+    "type": "DCL",
+    "verdict": "time_limit"
+   },
+   {
+    "m": 12917,
+    "n": 12930,
+    "name": "QPLIB_3708",
+    "reference": "",
+    "type": "DML",
+    "verdict": "too_large"
+   },
+   {
+    "m": 10404,
+    "n": 13870,
+    "name": "QPLIB_8616",
+    "reference": "",
+    "type": "DCL",
+    "verdict": "too_large"
+   },
+   {
+    "highs": 150.0,
+    "m": 0,
+    "n": 14400,
+    "name": "QPLIB_8991",
+    "reference": "SOLVE_ERROR",
+    "type": "CCB",
+    "verdict": "time_limit"
+   },
+   {
+    "best_known": 3593.516294,
+    "highs": 3.3,
+    "m": 0,
+    "n": 15129,
+    "name": "QPLIB_8792",
+    "nppro": 55.7,
+    "objective": 3593.5162939294055,
+    "reference": "OPTIMAL",
+    "type": "CCB",
+    "verdict": "solved"
+   },
+   {
+    "m": 36060,
+    "n": 15520,
+    "name": "QPLIB_5924",
+    "reference": "",
+    "type": "DML",
+    "verdict": "too_large"
+   },
+   {
+    "m": 8002,
+    "n": 16002,
+    "name": "QPLIB_8515",
+    "reference": "",
+    "type": "CCL",
+    "verdict": "too_large"
+   },
+   {
+    "m": 64348,
+    "n": 25609,
+    "name": "QPLIB_5527",
+    "reference": "",
+    "type": "DML",
+    "verdict": "too_large"
+   },
+   {
+    "m": 64096,
+    "n": 25700,
+    "name": "QPLIB_5543",
+    "reference": "",
+    "type": "DML",
+    "verdict": "too_large"
+   },
+   {
+    "m": 8000,
+    "n": 27543,
+    "name": "QPLIB_8495",
+    "reference": "",
+    "type": "DCL",
+    "verdict": "too_large"
+   },
+   {
+    "m": 52983,
+    "n": 34552,
+    "name": "QPLIB_8602",
+    "reference": "",
+    "type": "DCL",
+    "verdict": "too_large"
+   },
+   {
+    "m": 0,
+    "n": 39204,
+    "name": "QPLIB_8790",
+    "reference": "",
+    "type": "CCB",
+    "verdict": "too_large"
+   },
+   {
+    "m": 40200,
+    "n": 40400,
+    "name": "QPLIB_10034",
+    "reference": "",
+    "type": "DCL",
+    "verdict": "too_large"
+   },
+   {
+    "m": 160400,
+    "n": 160800,
+    "name": "QPLIB_10038",
+    "reference": "",
+    "type": "DCL",
+    "verdict": "too_large"
+   },
+   {
+    "m": 250498,
+    "n": 250997,
+    "name": "QPLIB_8500",
+    "reference": "",
+    "type": "DCL",
+    "verdict": "too_large"
+   },
+   {
+    "m": 1001000,
+    "n": 1003001,
+    "name": "QPLIB_8547",
+    "reference": "",
+    "type": "DCL",
+    "verdict": "too_large"
+   },
+   {
+    "m": 989604,
+    "n": 1009306,
+    "name": "QPLIB_9008",
+    "reference": "",
+    "type": "DCL",
+    "verdict": "too_large"
+   }
+  ],
+  "statuses": null,
+  "timeout": 180.0,
+  "total": 453,
+  "version": "1.2.0"
+ }
+}

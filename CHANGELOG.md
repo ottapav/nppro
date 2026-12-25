@@ -50,6 +50,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The state of the engine runs moved from `Solver` into an internal module (no change of
   results). A `Solver` pickled by 1.2.0 cannot be loaded.
 
+### CI
+- All benchmarks run once a week and report by themselves; a merge runs none. `docs/benchmarks.md`
+  now shows how many instances of QPLIB and MIPLIB 2017 are solved, by class and by the status
+  (easy, hard, open) that MIPLIB gives them.
+
 ## [1.2.0] - 2026-12-24
 
 A compatible release: soft constraints and soft fits, derivatives, new matrices with a warm
