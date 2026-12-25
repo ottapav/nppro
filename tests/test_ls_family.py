@@ -374,3 +374,43 @@ def test_svm_arguments() -> None:
     for args, match in (((X, [0.0, 1.0]), "labels"), ((X, y, -1.0), "rho"), ((y, y), "2-D")):
         with pytest.raises(ValueError, match=match):
             solve_svm(*args)
+
+
+def _gram_error(R: RowFactor, M: np.ndarray) -> float:
+    """Largest error of ``UᵀDU`` of the rows ``M = [C | d]``, scaled by columns, in eps."""
+    n1 = R.W.shape[0]
+    U = (np.triu(R.W, 1) + np.eye(n1)).astype(np.longdouble)
+    G = M.astype(np.longdouble).T @ M.astype(np.longdouble)
+    E = U.T @ (np.diagonal(R.W).astype(np.longdouble)[:, None] * U) - G
+    size = np.sqrt(np.diagonal(G))
+    return float(np.max(np.abs(E) / np.outer(size, size)) / np.finfo(float).eps)
+
+
+@pytest.mark.skipif(
+    float(np.finfo(np.longdouble).eps) > 1e-18, reason="needs an extended long double"
+)
+def test_the_error_of_a_fit_does_not_grow_with_its_rows() -> None:
+    # one row at a time the error is about 0.3·√rows eps: 40 here
+    rng = np.random.default_rng(0)
+    M = rng.standard_normal((20_000, 6))
+    R = RowFactor(np.ones(5), 1.0)
+    R.add(readonly_rows(M[:, :5]), M[:, 5])
+    assert _gram_error(R, M) < 6.0
+
+
+@pytest.mark.parametrize("m", [24, 25, 49, 73, 97, 170, 241])  # one leaf holds 24 rows
+def test_the_tree_holds_every_row_once(m: int) -> None:
+    rng = np.random.default_rng(m)
+    C, d = rng.standard_normal((m, 5)), rng.standard_normal(m)
+    C[:, 3] = 2.0 * C[:, 1]  # rank deficient: weights of zero
+    C[rng.random(m) < 0.2] = 0.0
+    scale = np.array([1.0, 2.0, 0.5, 1.0, 4.0])
+    before, extra = rng.standard_normal((3, 5)), rng.standard_normal(3)
+    R = RowFactor(scale, 0.5)
+    R.add(readonly_rows(before), extra)  # rows already in the factor stay
+    pick = rng.permutation(m)
+    R.add(readonly_rows(C), d, pick)
+    M = 0.5 * np.column_stack([np.vstack([before, C]) * scale, np.concatenate([extra, d])])
+    U = np.triu(R.W, 1) + np.eye(6)
+    assert np.all(np.diagonal(R.W) >= 0.0)
+    np.testing.assert_allclose(U.T @ (np.diagonal(R.W)[:, None] * U), M.T @ M, atol=1e-12)
