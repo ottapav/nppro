@@ -39,7 +39,7 @@ def test_signatures() -> None:
         nppro.solve_qp: (f"H {PROBLEM}", one_shot | weights),
         nppro.solve_lp: (PROBLEM, one_shot | weights),
         nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot | weights | {"lbC", "ubC"}),
-        nppro.solve_svm: ("X y rho lb ub", {"x0", "options", "dtype"}),
+        nppro.solve_svm: ("X y rho lb ub", {"loss", "x0", "options", "dtype"}),
         nppro.Solver: ("problem options", set()),
         nppro.Solver.solve: ("x0", set()),
         nppro.Solver.update: (

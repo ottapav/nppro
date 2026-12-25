@@ -5,6 +5,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- `solve_svm(..., loss="hinge")`: the standard support vector machine. The default stays the
+  squared hinge loss, which the README now names.
+
 ### Fixed
 - Some infeasible problems (about one in ten of small random ones with equality rows) were
   reported as `NUMERICAL_ERROR` without a certificate; they are now `INFEASIBLE` with one.

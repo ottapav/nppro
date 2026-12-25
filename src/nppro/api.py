@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from time import perf_counter
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -1205,15 +1205,25 @@ def solve_svm(
     lb: ArrayLike | None = None,
     ub: ArrayLike | None = None,
     *,
+    loss: Literal["squared_hinge", "hinge"] = "squared_hinge",
     x0: ArrayLike | None = None,
     options: Options | None = None,
     dtype: DType = np.float64,
 ) -> Result:
-    """Train a linear support vector machine with the squared hinge loss.
+    """Train a linear support vector machine, by default with the **squared** hinge loss.
 
-    ``min ½‖ρ∘w‖² + ½ Σ_i max(0, 1 − y_i X_iw)²  s.t.  lb ≤ w ≤ ub``. The class of a new
-    sample ``x`` is the sign of ``xᵀw``. A thin wrapper of :func:`solve_ls`: the rows ``y_i
-    X_i`` are soft with the range ``[1, ∞)``, and ``ρ`` adds the rows ``diag(ρ) w = 0``.
+    With the hinge ``h_i = max(0, 1 − y_i X_iw)`` of sample ``i`` and ``lb ≤ w ≤ ub``:
+
+    * ``loss="squared_hinge"``: ``min ½‖ρ∘w‖² + ½ Σ_i h_i²``, by :func:`solve_ls` with soft
+      rows. The time grows slowly with the number of samples.
+    * ``loss="hinge"``: ``min ½‖ρ∘w‖² + Σ_i h_i``, the standard machine, by :func:`solve_qp`
+      with penalized rows. The influence of a sample is limited (``−lam_A`` holds the dual
+      variables, from 0 to 1), so outliers weigh less. It takes about one iteration per
+      sample: for up to a few thousand samples.
+
+    The class of a new sample ``x`` is the sign of ``xᵀw``. The weight ``C`` of the losses in
+    ``½‖w‖² + C Σ_i loss_i``, as other libraries define it (``loss_i = h_i²`` or ``h_i``), is
+    ``C = 1/(2ρ²)`` for the squared hinge and ``C = 1/ρ²`` for the hinge.
 
     Parameters
     ----------
@@ -1225,6 +1235,8 @@ def solve_svm(
         Regularization of each weight; ``0`` for one that is not regularized (an intercept).
     lb, ub : array_like of shape (n,) or scalar, optional
         Bounds of the weights.
+    loss : {"squared_hinge", "hinge"}
+        The loss of a sample, see above.
     x0, options, dtype
         As in :func:`solve_qp`.
 
@@ -1240,6 +1252,8 @@ def solve_svm(
     >>> np.sign(np.asarray(X) @ w).tolist()
     [-1.0, -1.0, 1.0, 1.0]
     """
+    if loss not in ("squared_hinge", "hinge"):
+        raise ValueError(f"loss must be 'squared_hinge' or 'hinge', got {loss!r}")
     Xd: FloatArray = np.asarray(
         require_real(X.toarray() if hasattr(X, "toarray") else X, "X"), dtype=dtype
     )
@@ -1251,10 +1265,15 @@ def solve_svm(
     weights = np.broadcast_to(np.asarray(require_real(rho, "rho"), dtype=dtype), (Xd.shape[1],))
     if not np.all(weights >= 0.0):
         raise ValueError("rho must be non-negative")
+    rows = labels[:, None] * Xd
+    if loss == "hinge":
+        H = np.diag(weights**2) if np.any(weights) else None  # nothing regularized: an LP
+        problem = Problem(H, np.zeros(weights.size), rows, lb, ub, lbA=1.0, wA=1.0, dtype=dtype)
+        return Solver(problem, options).solve(x0).copy()
     ridge = np.diag(weights)[weights > 0.0]
     k = ridge.shape[0]
     return solve_ls(
-        np.vstack([labels[:, None] * Xd, ridge]),
+        np.vstack([rows, ridge]),
         lb=lb, ub=ub, x0=x0, options=options, dtype=dtype,
         lbC=np.concatenate([np.ones(labels.size), np.zeros(k)]),
         ubC=np.concatenate([np.full(labels.size, np.inf), np.zeros(k)]),

@@ -70,7 +70,8 @@ solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0], from the last solution
 | Least squares with constraints | `solve_ls(C, d, …)` |
 | Constraints that may be violated at a price | `solve_qp(H, f, A=A, ubA=1, wA=100)` |
 | Lasso, `½‖Cx − d‖² + μ‖x‖₁` | `solve_ls(C, d, lb=0, ub=0, wx=μ)` |
-| Linear support vector machine | `solve_svm(X, y, rho)` |
+| Linear support vector machine, squared hinge loss | `solve_svm(X, y, rho)` |
+| Linear support vector machine, standard hinge loss | `solve_svm(X, y, rho, loss="hinge")` |
 | Data that arrive over time (recursive least squares) | `solver.add_rows(c, y, forget=0.99)` |
 | New matrices, warm start | `solver.update(H=…, A=…)`, `solver.update_hessian(V, g)` |
 | Derivatives of the solution | `solver.gradient(v)` |
