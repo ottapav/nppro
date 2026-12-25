@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import nppro
+from inside import engine_run
 from nppro import Options, PresolvedProblem, Problem, Solver, Status, presolve, solve_ls, solve_qp
 from nppro._core import metric
 from nppro._core.setup import compressed_target, factor_metric, row_factor
@@ -200,10 +201,9 @@ def test_fork_and_presolve() -> None:
     p = Problem(None, np.zeros(5), A=rng.standard_normal((2, 5)), ubA=0.1, C=C, d=d, lb=-1.0)
     s = Solver(p)
     t = s.fork()
-    assert isinstance(s._eng.H, metric.Factor) and isinstance(t._eng.H, metric.Factor)
-    assert (
-        t._eng.H.Ct is s._eng.H.Ct and t._eng.H.r is not s._eng.H.r and t._eng.H.z is not s._eng.H.z
-    )
+    H, Ht = engine_run(s).H, engine_run(t).H
+    assert isinstance(H, metric.Factor) and isinstance(Ht, metric.Factor)
+    assert Ht.Ct is H.Ct and Ht.r is not H.r and Ht.z is not H.z
     x = s.solve().x.copy()
     np.testing.assert_allclose(t.solve().x, x, atol=1e-12)
     # presolve continues as the QP CᵀC (no factor), with the same solution
