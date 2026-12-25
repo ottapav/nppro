@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Fixed
+- Some infeasible problems (about one in ten of small random ones with equality rows) were
+  reported as `NUMERICAL_ERROR` without a certificate; they are now `INFEASIBLE` with one.
+- Complex input was silently cut to its real part (`H`, `A`, `C`, bounds and others); it is
+  now a `ValueError`.
+- A pickled or deep-copied `Solver` was broken: most later solves ended in `NUMERICAL_ERROR`,
+  and the arrays of its results were not updated.
+
 ## [1.2.0] - 2026-12-24
 
 A compatible release: soft constraints and soft fits, derivatives, new matrices with a warm

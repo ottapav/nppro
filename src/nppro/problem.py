@@ -17,7 +17,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from nppro._typing import DType, FloatArray
-from nppro.sparse import CsrMatrix, SupportsToCsr, as_csr, is_sparse
+from nppro.sparse import CsrMatrix, SupportsToCsr, as_csr, is_sparse, require_real
 
 Matrix = FloatArray | CsrMatrix  # a matrix of a problem: dense, or sparse by rows
 MatrixLike = ArrayLike | CsrMatrix | SupportsToCsr  # what a matrix may be given as
@@ -402,6 +402,7 @@ def _any(M: Matrix) -> bool:
 def _as_array(value: Any, name: str, dtype: DType) -> FloatArray:
     if hasattr(value, "toarray"):  # scipy.sparse and similar
         value = _densify(value, name, dtype)
+    value = require_real(value, name)
     try:
         arr: FloatArray = np.array(value, dtype=dtype, copy=True)
     except (TypeError, ValueError) as exc:

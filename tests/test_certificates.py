@@ -194,3 +194,52 @@ def test_inverted_bounds_are_their_own_proof_and_an_unproved_infeasible_is_not()
     assert not certificate_residuals(consistent, forged).is_valid()
     forged = replace(optimal, status=Status.INFEASIBLE, certificate=np.zeros(3))
     assert not certificate_residuals(consistent, forged).is_valid()
+
+
+@pytest.mark.parametrize(
+    ("f", "A", "lbA", "ubA", "lb", "ub"),
+    [
+        # a forced variable and a contradicting equality: the Phase I multipliers lacked
+        # the sign repair of the forcing rows
+        ([1.0], [[1.0], [2.0]], [2.0, 0.0], [2.0, 0.0], 0.0, 3.0),
+        # rounding noise (1e-17) on a row without a bound of that sign made σ infinite
+        (
+            [0.0, 1.0, 0.0],
+            [[1.0, 2.0, -1.0], [-2.0, -1.0, 0.0], [2.0, 1.0, 0.0], [0.0, 2.0, 2.0]],
+            [-np.inf, -1.0, -np.inf, -np.inf],
+            [-1.0, -1.0, 0.0, 0.0],
+            -np.inf,
+            [np.inf, np.inf, 3.0],
+        ),
+    ],
+)
+def test_infeasibility_is_reported_with_a_proof(
+    f: list[float], A: list[list[float]], lbA: list[float], ubA: list[float], lb: float, ub: object
+) -> None:
+    problem = Problem(None, f, A, lbA=lbA, ubA=ubA, lb=lb, ub=ub)  # type: ignore[arg-type]
+    r = Solver(problem).solve()
+    assert r.status is Status.INFEASIBLE, r.message
+    assert certificate_residuals(problem, r).is_valid(1e-9)
+
+
+def test_random_infeasible_integer_problems_are_all_proved() -> None:
+    """Small integer data give degenerate rows, implicit equalities and exact zeros."""
+    rng = np.random.default_rng(0)
+    proved = 0
+    for _ in range(1500):
+        n, m = int(rng.integers(1, 9)), int(rng.integers(1, 12))
+        A = rng.integers(-2, 3, (m, n)).astype(float)
+        ubA = rng.integers(-1, 3, m).astype(float)
+        lbA = np.where(rng.random(m) < 0.2, ubA, -np.inf)
+        lb = np.where(rng.random(n) < 0.5, 0.0, -np.inf)
+        ub = np.where(rng.random(n) < 0.5, 3.0, np.inf)
+        f = rng.integers(-2, 3, n).astype(float)
+        problem = Problem(None, f, A, lbA=lbA, ubA=ubA, lb=lb, ub=ub)
+        feasibility = Problem(None, np.zeros(n), A, lbA=lbA, ubA=ubA, lb=lb, ub=ub)
+        if highs(feasibility).status != 2:  # 2: infeasible; with f it may also mean unbounded
+            continue
+        r = Solver(problem).solve()
+        assert r.status is Status.INFEASIBLE, r.message
+        assert certificate_residuals(problem, r).is_valid(1e-7)
+        proved += 1
+    assert proved > 400

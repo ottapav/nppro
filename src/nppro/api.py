@@ -56,7 +56,7 @@ from nppro.presolve import PresolvedProblem
 from nppro.presolve import presolve as _presolve
 from nppro.problem import Matrix, MatrixLike, Problem, to_dense
 from nppro.result import Result, Status
-from nppro.sparse import CsrMatrix
+from nppro.sparse import CsrMatrix, require_real
 
 __all__ = ["NodeState", "Solver", "solve_lp", "solve_ls", "solve_qp", "solve_svm"]
 
@@ -265,16 +265,27 @@ class Solver:
         self._has_cert = False
         self._inaccuracy = ""  # message of Status.SUBOPTIMAL
         self._counts = (0, 0, 0, 0, 0)
-        # read-only views of the output buffers, made once (the buffers are static)
+        self._make_views()
+        self._run_params = self._params
+        self._checkpoints: list[tuple[NDArray[np.generic], ...]] = []  # reserve_checkpoints
+        self._checkpoint_metric: list[tuple[int, int]] = []
+
+    def _make_views(self) -> None:
+        """Make the read-only views of the output buffers, once (the buffers are static)."""
         self._x_view: FloatArray = _readonly(self._x_out)
         self._lam_x_view: FloatArray = _readonly(self._lam_x_out)
         self._lam_A_view: FloatArray = _readonly(self._lam_A_out)
         self._ws_view = _readonly(self._ws_out)
         self._cert_view: FloatArray = _readonly(self._cert_out)
-        self._stats_view = _readonly(w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
-        self._run_params = self._params
-        self._checkpoints: list[tuple[NDArray[np.generic], ...]] = []  # reserve_checkpoints
-        self._checkpoint_metric: list[tuple[int, int]] = []
+        self._stats_view = _readonly(self._w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
+
+    def __getstate__(self) -> dict[str, object]:
+        """Leave the views out: a loaded view would be a copy that no solve writes to."""
+        return {k: v for k, v in self.__dict__.items() if not k.endswith("_view")}
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        self.__dict__.update(state)
+        self._make_views()
 
     # ------------------------------------------------------------------ public
     @staticmethod
@@ -361,7 +372,7 @@ class Solver:
             if self._ls is None:
                 raise ValueError("d can only be updated for a least-squares problem")
             mc = self._ls[0].shape[0]
-            target = np.array(d, dtype=np.float64)
+            target = np.array(require_real(d, "d"), dtype=np.float64)
             if target.ndim == 0:
                 target = np.full(mc, target)
             if target.shape != (mc,):
@@ -409,7 +420,7 @@ class Solver:
             if value is None:
                 continue
             size = self._m if name in ("lbA", "ubA") else self._n
-            arr: FloatArray = np.asarray(value, dtype=self._dtype)
+            arr: FloatArray = np.asarray(require_real(value, name), dtype=self._dtype)
             if arr.ndim == 0:
                 arr = np.full(size, arr)
             if arr.shape != (size,):
@@ -433,7 +444,9 @@ class Solver:
             ("wx", wx, n, weights[:n] / (self._c * self._D)),
             ("wA", wA, m, weights[n + 1 :] * self._E / self._c),
         ):
-            arr: FloatArray = np.asarray(held if value is None else value, dtype=self._dtype)
+            arr: FloatArray = np.asarray(
+                held if value is None else require_real(value, name), dtype=self._dtype
+            )
             if arr.shape not in ((), (size,)) or not np.all(arr >= 0.0):
                 raise ValueError(f"{name} must be non-negative, of shape ({size},) or a scalar")
             given.append(np.array(np.broadcast_to(arr, (size,))))
@@ -526,7 +539,7 @@ class Solver:
         """
         if not isinstance(self._H, np.ndarray) or self._H is self._H0:
             raise ValueError("update_hessian needs a dense H (least squares: use add_rows)")
-        vectors = np.atleast_2d(np.asarray(V, dtype=np.float64))
+        vectors = np.atleast_2d(np.asarray(require_real(V, "V"), dtype=np.float64))
         if vectors.ndim != 2 or vectors.shape[1] != self._n:
             raise ValueError(f"V must have shape (k, {self._n}), got {vectors.shape}")
         weights = np.array(np.broadcast_to(self._change("g", g, vectors.shape[:1]), len(vectors)))
@@ -560,7 +573,7 @@ class Solver:
             raise ValueError("lbC and ubC can only be updated for soft least squares")
         out = []
         for name, value, old in (("lbC", lbC, self._soft.lo), ("ubC", ubC, self._soft.hi)):
-            arr = old if value is None else np.array(value, dtype=np.float64)
+            arr = old if value is None else np.array(require_real(value, name), dtype=np.float64)
             if arr.ndim == 0:
                 arr = np.full(old.size, arr)
             if arr.shape != old.shape:
@@ -634,10 +647,10 @@ class Solver:
             raise ValueError("rows cannot be added to or removed from soft least squares")
         if self._ls is None and self._rows is None:
             raise ValueError("rows can only be added to or removed from a least-squares problem")
-        rows = np.atleast_2d(np.asarray(C, dtype=np.float64))
+        rows = np.atleast_2d(np.asarray(require_real(C, "C"), dtype=np.float64))
         if rows.ndim != 2 or rows.shape[1] != self._n:
             raise ValueError(f"C must have shape (k, {self._n}), got {rows.shape}")
-        target = np.array(d, dtype=np.float64)
+        target = np.array(require_real(d, "d"), dtype=np.float64)
         if target.ndim == 0:
             target = np.full(rows.shape[0], target)
         if target.shape != (rows.shape[0],):
@@ -713,7 +726,7 @@ class Solver:
         for name, value in (("lb", lb), ("ub", ub)):
             if value is None:
                 continue
-            arr = np.broadcast_to(np.asarray(value, dtype=dt), ix.shape)
+            arr = np.broadcast_to(np.asarray(require_real(value, name), dtype=dt), ix.shape)
             if np.any(np.isnan(arr)):
                 raise ValueError(f"{name} must not contain NaN")
             if self._pm is None:
@@ -785,10 +798,7 @@ class Solver:
         new._cert_out = np.zeros(n + self._m, dtype=dt)
         new._lam_x_out = np.zeros(n, dtype=dt)
         new._lam_A_out = np.zeros(self._m, dtype=dt)
-        new._x_view, new._lam_x_view = _readonly(new._x_out), _readonly(new._lam_x_out)
-        new._lam_A_view, new._ws_view = _readonly(new._lam_A_out), _readonly(new._ws_out)
-        new._cert_view = _readonly(new._cert_out)
-        new._stats_view = _readonly(w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
+        new._make_views()
         new._residuals = (math.inf, math.inf, math.inf)
         new._obj = math.inf
         new._has_cert = False
@@ -876,7 +886,7 @@ class Solver:
         t0 = perf_counter()
         w, n, dt = self._w, self._n, self._dtype
         if x0 is not None:
-            start = np.asarray(x0, dtype=dt)
+            start = np.asarray(require_real(x0, "x0"), dtype=dt)
             if start.shape != (n,) or not np.all(np.isfinite(start)):
                 raise ValueError(f"x0 must be a finite array of shape ({n},)")
             np.divide(start, self._D, out=w.x[:n])
@@ -920,7 +930,7 @@ class Solver:
 
     def _change(self, name: str, value: ArrayLike | None, shape: tuple[int, ...]) -> FloatArray:
         """Return the array of a change of the data (zeros for ``None``, scalars broadcast)."""
-        arr = np.asarray(0.0 if value is None else value, dtype=np.float64)
+        arr = np.asarray(0.0 if value is None else require_real(value, name), dtype=np.float64)
         if arr.shape not in ((), shape):
             raise ValueError(f"{name} must have shape {shape}, got {arr.shape}")
         if not np.all(np.isfinite(arr)):
@@ -1740,13 +1750,15 @@ def solve_svm(
     >>> np.sign(np.asarray(X) @ w).tolist()
     [-1.0, -1.0, 1.0, 1.0]
     """
-    Xd: FloatArray = np.asarray(X.toarray() if hasattr(X, "toarray") else X, dtype=dtype)
+    Xd: FloatArray = np.asarray(
+        require_real(X.toarray() if hasattr(X, "toarray") else X, "X"), dtype=dtype
+    )
     if Xd.ndim != 2:
         raise ValueError(f"X must be a 2-D matrix, got shape {Xd.shape}")
-    labels: FloatArray = np.asarray(y, dtype=dtype)
+    labels: FloatArray = np.asarray(require_real(y, "y"), dtype=dtype)
     if labels.shape != (Xd.shape[0],) or not np.all(np.abs(labels) == 1.0):
         raise ValueError(f"y must hold {Xd.shape[0]} labels -1 or +1")
-    weights = np.broadcast_to(np.asarray(rho, dtype=dtype), (Xd.shape[1],))
+    weights = np.broadcast_to(np.asarray(require_real(rho, "rho"), dtype=dtype), (Xd.shape[1],))
     if not np.all(weights >= 0.0):
         raise ValueError("rho must be non-negative")
     ridge = np.diag(weights)[weights > 0.0]

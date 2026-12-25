@@ -117,8 +117,14 @@ def farkas_ok(w: Workspace, tol: float) -> bool:
 
 
 @jit
-def fill_multipliers(w: Workspace) -> None:
-    """Copy the multipliers ``(lam_x, lam_A)`` of the last run into ``w.cert``."""
+def fill_multipliers(w: Workspace, tol: float) -> None:
+    """Copy the multipliers ``(lam_x, lam_A)`` of the last run into ``w.cert``.
+
+    An entry whose sign points at an infinite bound and whose size is below
+    ``tol`` times the largest entry is rounding noise and is stored as zero:
+    a single ``1e-17`` there would make ``σ`` infinite. :func:`farkas_ok` still
+    checks stationarity of what is stored.
+    """
     n = n_vars(w) - 1
     n1 = n + 1
     for i in range(n):
@@ -126,6 +132,18 @@ def fill_multipliers(w: Workspace) -> None:
     w.cert[n] = 0.0
     for j in range(w.A.shape[0]):
         w.cert[n1 + j] = w.lam_A[j]
+    size = 0.0
+    for i in range(w.cert.shape[0]):
+        size = max(size, abs(w.cert[i]))
+    noise = tol * size
+    for i in range(n):
+        c = w.cert[i]
+        if abs(c) <= noise and ((c > 0.0 and w.ub[i] == INF) or (c < 0.0 and w.lb[i] == -INF)):
+            w.cert[i] = 0.0
+    for j in range(w.A.shape[0]):
+        c = w.cert[n1 + j]
+        if abs(c) <= noise and ((c > 0.0 and w.ubA[j] == INF) or (c < 0.0 and w.lbA[j] == -INF)):
+            w.cert[n1 + j] = 0.0
 
 
 @jit

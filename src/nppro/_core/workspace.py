@@ -282,6 +282,25 @@ class Workspace(NamedTuple):
             fbuf=fbuf, ibuf=ibuf, bbuf=bbuf,
         )  # fmt: skip
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickle the buffers, not the views: views loaded one by one would not share memory."""
+        dense_a = isinstance(self.A, np.ndarray)
+        return type(self)._restore, (
+            self.x.shape[0] - 1, self.y.shape[0], self.fbuf, self.ibuf, self.bbuf, self.cnt,
+            self.prof, None if dense_a else self.A,
+        )  # fmt: skip
+
+    @classmethod
+    def _restore(
+        cls, n: int, m: int, fbuf: FloatArray, ibuf: NDArray[np.int32], bbuf: NDArray[np.int8],
+        cnt: NDArray[np.int64], prof: FloatArray, A: Matrix | None,
+    ) -> Self:  # fmt: skip
+        """Undo :meth:`__reduce__`."""
+        saved = ibuf.copy()  # _carve initialises the position maps
+        w = cls._carve(n, m, fbuf, ibuf, bbuf, cnt, prof, A is None)
+        ibuf[:] = saved
+        return w if A is None else w._replace(A=A)
+
     @staticmethod
     def nbytes(n: int, m: int, dtype: DType = np.float64, *, dense_a: bool = True) -> int:
         """Total size in bytes of a workspace for ``(n, m, dtype)`` (ROADMAP §5.1)."""
