@@ -20,6 +20,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   and the arrays of its results were not updated.
 
 ### Changed
+- The residuals of a result are accurate to about the last digit (`primal_residual`,
+  `dual_residual`, `duality_gap`, and `kkt_residuals`): their sums carry the rounding errors along.
+  Plain float64 sums were off by more than a tolerance of `1e-9` on problems with a large objective,
+  and `OPTIMAL` or `SUBOPTIMAL` was then a matter of rounding (5 of the 62 dense Maros–Mészáros
+  problems at `tol_rel=0`). Solutions are unchanged unless the status check now asks for a refinement.
+  Warm solves of medium size take up to 10 % longer.
 - `Options.max_iter` limits the whole solve: all Newton solves, including the prediction, Phase I,
   restarts and refinements, which each got the limit anew before. The default (`None`) is
   unchanged. `Result.events["newton_solves"]` is the number used (`Result.stats` has six entries).

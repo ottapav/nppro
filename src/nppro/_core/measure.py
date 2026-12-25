@@ -2,9 +2,12 @@
 
 The engine decides with the residuals of the paper on the scaled problem; the
 caller wants them in the units of its own problem, as benchmarks measure them.
-:func:`residuals` computes them from the workspace after :func:`engine.finalize`
-(``g = H̃x̃ + f̃``, multipliers of the scaled problem) and the scaling of
-:mod:`nppro._core.scaling`, without allocating.
+:func:`residuals` computes them from the point and the multipliers, without allocating. The
+sums are carried in pairs (:mod:`nppro._core.pairs`), so the values are those of the point, not
+of the rounding of their evaluation, and the status can rest on them. The scaling is by powers
+of two: evaluated on the scaled data they are exactly those of the user's data
+(:func:`nppro.kkt_residuals` uses the same sums on the latter). For least squares ``H`` is the
+factor the engine works with, which has the rounding error of its factorization.
 """
 
 from __future__ import annotations
@@ -12,8 +15,9 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core import data, scaling
+from nppro._core import metric, pairs, scaling
 from nppro._core._jit import jit
+from nppro._core.metric import Metric
 from nppro._core.workspace import DEPENDENT, FREE, Workspace
 from nppro._typing import FloatArray
 
@@ -21,61 +25,70 @@ INF = float("inf")
 
 
 @jit
+def _slack_term(lam: float, v: float, low: float, lo: float, hi: float) -> float:
+    """``λ·((v + low) − b)`` with the bound ``b`` that ``λ`` belongs to (0 if it is infinite)."""
+    b = v - v  # zero in the precision of v
+    if lam > 0.0 and hi < INF:
+        b = hi
+    elif lam < 0.0 and lo > -INF:
+        b = lo
+    return lam * ((v - b) + low)
+
+
+@jit
 def residuals(
-    w: Workspace, D: FloatArray, E: FloatArray, c: float
+    H: Metric, w: Workspace, D: FloatArray, E: FloatArray, c: float
 ) -> tuple[float, float, float, float, float]:
     """Return ``(primal, dual, gap, dual_scale, gap_scale)`` of the unscaled problem.
 
     * ``primal``: largest violation of ``lb ≤ x ≤ ub`` and ``lbA ≤ A x ≤ ubA``;
-    * ``dual``: ``‖H x + f + lam_x + Aᵀ lam_A‖∞``;
-    * ``gap``: ``|xᵀHx + fᵀx + Σ bound·multiplier|`` over the finite bounds;
+    * ``dual``: ``‖r‖∞`` with ``r = H x + f + lam_x + Aᵀ lam_A``;
+    * ``gap``: ``|xᵀHx + fᵀx + Σ bound·multiplier|`` over the finite bounds, evaluated as
+      ``|xᵀr − Σ multiplier·(value − bound)|`` (:mod:`nppro._core.pairs`);
     * ``dual_scale = max(‖f‖∞, ‖H x + f‖∞)`` and ``gap_scale = max(|fᵀx|, |xᵀHx|)``, the
-      sizes the relative tolerance multiplies.
+      sizes the relative tolerance multiplies (from ``w.g = H x + f``).
     """
     n = D.shape[0]
     m = E.shape[0]
-    primal = 0.0
+    r, low = w.tmp, w.hd  # scratch
+    a, b = w.sb[0], w.sb[1]  # scratch
     for i in range(n):
-        v = max(w.lb[i] - w.x[i], w.x[i] - w.ub[i], 0.0) * D[i]
-        primal = max(primal, v)
+        r[i] = w.f[i]
+        low[i] = 0.0
+    pairs.add(w.lam_x, n, r, low)
+    metric.add_term(H, w.x, r, low, a, b)
+    pairs.mul_t_add(w.A, w.lam_A, n, r, low)
+    primal = 0.0
     dual = 0.0
+    gap = 0.0
     fnorm = 0.0
     gnorm = 0.0
     lin = 0.0
     quad = 0.0
-    bound_terms = 0.0
-    r = w.tmp  # scratch: g + lam_x + Aᵀ lam_A, the stationarity residual
     for i in range(n):
-        r[i] = w.g[i] + w.lam_x[i]
-    data.mul_t_add(w.A, w.lam_A, n, r)
-    y = w.dy  # scratch: A x
-    data.mul(w.A, w.x, n, y)
-    for i in range(n):
-        s = r[i]
+        v = max(w.lb[i] - w.x[i], w.x[i] - w.ub[i], 0.0) * D[i]
+        primal = max(primal, v)
+        s = r[i] + low[i]
         dual = max(dual, abs(s) / (c * D[i]))
+        gap += w.x[i] * s
+        if w.lam_x[i] != 0.0:
+            gap -= _slack_term(w.lam_x[i], w.x[i], 0.0, w.lb[i], w.ub[i])
         fnorm = max(fnorm, abs(w.f[i]) / (c * D[i]))
         gnorm = max(gnorm, abs(w.g[i]) / (c * D[i]))
         lin += w.f[i] * w.x[i]
         quad += (w.g[i] - w.f[i]) * w.x[i]
-        lam = w.lam_x[i]
-        if lam > 0.0 and w.ub[i] < INF:
-            bound_terms += lam * w.ub[i]
-        elif lam < 0.0 and w.lb[i] > -INF:
-            bound_terms += lam * w.lb[i]
     for j in range(m):
-        v = max(w.lbA[j] - y[j], y[j] - w.ubA[j], 0.0) / E[j]
+        y, e = pairs.row_dot(w.A, j, w.x, n, a, b)
+        v = max((w.lbA[j] - y) - e, (y - w.ubA[j]) + e, 0.0) / E[j]
         primal = max(primal, v)
-        lam = w.lam_A[j]
-        if lam > 0.0 and w.ubA[j] < INF:
-            bound_terms += lam * w.ubA[j]
-        elif lam < 0.0 and w.lbA[j] > -INF:
-            bound_terms += lam * w.lbA[j]
-    gap = abs(lin + quad + bound_terms) / c
-    return primal, dual, gap, max(fnorm, gnorm), max(abs(lin), abs(quad)) / c
+        if w.lam_A[j] != 0.0:
+            gap -= _slack_term(w.lam_A[j], y, e, w.lbA[j], w.ubA[j])
+    return primal, dual, abs(gap) / c, max(fnorm, gnorm), max(abs(lin), abs(quad)) / c
 
 
 @jit
 def write_outputs(
+    H: Metric,
     w: Workspace,
     D: FloatArray,
     E: FloatArray,
@@ -112,7 +125,7 @@ def write_outputs(
             code = w.ws[n + 1 + j]
             # an active row outside the factor is reported with the public code DEPENDENT
             out_ws[n + j] = DEPENDENT if code != FREE and w.rpos[j] < 0 else code
-    primal, dual, gap, dscale, gscale = residuals(w, D, E, c)
+    primal, dual, gap, dscale, gscale = residuals(H, w, D, E, c)
     lin = 0.0
     quad = 0.0
     for i in range(n):

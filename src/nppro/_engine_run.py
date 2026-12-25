@@ -214,8 +214,8 @@ class EngineRun:
         presolved = self.raw_cert is not self.cert_out
         out = (self.raw_lam_x, self.raw_lam_A, self.raw_cert)
         primal, dual, gap, dscale, gscale, obj, has_cert = measure.write_outputs(
-            w, self.D, self.E, self.c, code == engine.UNBOUNDED, self.x_out, out[0], out[1],
-            out[2], self.ws_out, not presolved,
+            self.H, w, self.D, self.E, self.c, code == engine.UNBOUNDED, self.x_out, out[0],
+            out[1], out[2], self.ws_out, not presolved,
         )  # fmt: skip
         self.residuals = (primal, dual, gap)
         self.obj = obj

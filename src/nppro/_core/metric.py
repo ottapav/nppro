@@ -46,7 +46,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from nppro._core import data
+from nppro._core import data, pairs
 from nppro._core import kernels as k
 from nppro._core._jit import by_storage, jit, jit_inline
 from nppro._core.data import Csr
@@ -105,6 +105,13 @@ def _entry_dense(H: FloatArray, i: int | np.integer, j: int | np.integer) -> flo
 @jit_inline
 def _gradient_term_dense(H: FloatArray, x: FloatArray, out: FloatArray) -> None:
     k.gemv(H, x, H.shape[0], out)
+
+
+@jit_inline
+def _add_term_dense(
+    H: FloatArray, x: FloatArray, hi: FloatArray, lo: FloatArray, a: FloatArray, b: FloatArray
+) -> None:
+    pairs.mul_t_add(H, x, H.shape[0], hi, lo)
 
 
 @jit_inline
@@ -356,6 +363,27 @@ def _gradient_term_factor(H: Factor, x: FloatArray, out: FloatArray) -> None:
 
 
 @jit_inline
+def _add_term_factor(
+    H: Factor, x: FloatArray, hi: FloatArray, lo: FloatArray, a: FloatArray, b: FloatArray
+) -> None:
+    r, u = H.r, H.u  # r + u = G (C x − d)
+    for q in range(r.shape[0]):
+        r[q] = 0.0
+        u[q] = 0.0
+    for i in range(H.Ct.shape[0]):
+        pairs.add_scaled(H.Ct[i], x[i], _height(H, i), r, u)
+    split = pairs.splitter(x)
+    for q in range(r.shape[0]):
+        s, e = pairs.two_sum(r[q], -H.d[q])
+        p, c = pairs.two_product(H.g[q], s, split)
+        r[q], u[q] = pairs.two_sum(p, c + H.g[q] * (e + u[q]))
+    for i in range(H.Ct.shape[0]):
+        s, e = pairs.row_dot(H.Ct, i, r, _height(H, i), a, b)
+        hi[i], c = pairs.two_sum(hi[i], s)
+        lo[i] += c + e + _column_dot(H, i, u)
+
+
+@jit_inline
 def _refines_by_step_factor(H: Factor) -> bool:
     return True
 
@@ -604,6 +632,13 @@ def _gradient_term_csr(H: Csr, x: FloatArray, out: FloatArray) -> None:
 
 
 @jit_inline
+def _add_term_csr(
+    H: Csr, x: FloatArray, hi: FloatArray, lo: FloatArray, a: FloatArray, b: FloatArray
+) -> None:
+    pairs.mul_t_add(H, x, H.shape[0], hi, lo)
+
+
+@jit_inline
 def _offset_norm_csr(H: Csr) -> float:
     return 0.0
 
@@ -754,6 +789,22 @@ def gradient_term(H: Metric, x: FloatArray, out: FloatArray) -> None:
     if isinstance(H, Factor):
         return _gradient_term_factor(H, x, out)
     return _gradient_term_dense(H, x, out)
+
+
+@by_storage(_add_term_dense, (Factor, _add_term_factor), (Csr, _add_term_csr))
+def add_term(
+    H: Metric, x: FloatArray, hi: FloatArray, lo: FloatArray, a: FloatArray, b: FloatArray
+) -> None:
+    """``hi + lo +=`` the :func:`gradient_term`, accurately (:mod:`nppro._core.pairs`).
+
+    ``a``, ``b`` are scratch (``pairs.LANES`` entries each).
+    """
+    if isinstance(H, Csr):
+        _add_term_csr(H, x, hi, lo, a, b)
+    elif isinstance(H, Factor):
+        _add_term_factor(H, x, hi, lo, a, b)
+    else:
+        _add_term_dense(H, x, hi, lo, a, b)
 
 
 @by_storage(_refines_by_step_dense, (Factor, _refines_by_step_factor), (Csr, _refines_by_step_csr))
