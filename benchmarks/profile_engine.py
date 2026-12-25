@@ -57,7 +57,7 @@ def run(path: str, profiled: bool) -> dict[str, Any]:
         t0 = time.perf_counter()
         result = s.solve()
         times.append(time.perf_counter() - t0)
-        profs.append(s._w.prof.copy())
+        profs.append(s._eng.w.prof.copy())
     assert result is not None
     prof = np.median(np.array(profs), axis=0)
     return {

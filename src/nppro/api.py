@@ -19,7 +19,6 @@ from nppro._core import (
     engine,
     face,
     kernels,
-    measure,
     metric,
     predict,
     presolve_map,
@@ -32,22 +31,17 @@ from nppro._core.penalty import Penalties
 from nppro._core.rows import RowFactor, readonly_rows
 from nppro._core.soft import SoftRows
 from nppro._core.workspace import (
-    ATTEMPTS,
     CYCLED,
     DEPENDENT,
     EV_RELEASES,
     INTERRUPT,
-    ITER,
     N_EVENTS,
     NF,
-    OUTER_ITER,
-    PHASE1_ITER,
-    RESTART_ITER,
     TOTAL_REFACTS,
     TOTAL_UPDATES,
-    Params,
     Workspace,
 )
+from nppro._engine_run import SUBOPTIMAL, EngineRun
 from nppro._interrupt import sigint_flag
 from nppro._typing import DType, FloatArray
 from nppro.derivative import Derivative, Gradient
@@ -75,23 +69,8 @@ class NodeState(NamedTuple):
     ws: NDArray[np.int8]
 
 
-# With a given prox_rho (and for a least-squares factor) H is solved directly if
-# H ⪰ PD_MARGIN·ρ·I; ρ is the proximal weight (ROADMAP §6.6).
-PD_MARGIN = 0.01
 # Solves of fewer than n + m = 40 unknowns are not interruptible by Ctrl-C (they take microseconds).
 INTERRUPTIBLE_MIN_SIZE = 40
-# Re-solves with tighter tolerances when the unscaled residuals miss (Solver._refine): at most
-# REFINE_TRIES, each with the dual tolerances divided by REFINE_MARGIN times the miss but at
-# least by REFINE_CUT, and only while each attempt divides the miss by REFINE_GAIN or more.
-REFINE_TRIES = 2
-REFINE_MARGIN = 4.0
-REFINE_CUT = 10.0
-REFINE_GAIN = 2.0
-
-# Status code of Solver only (the engine never returns it): an optimal solve whose unscaled
-# residuals still miss the tolerances after the refinement (Solver._refine).
-SUBOPTIMAL = -1
-
 _STATUS = {
     engine.OPTIMAL: (Status.OPTIMAL, "optimal"),
     SUBOPTIMAL: (Status.SUBOPTIMAL, ""),  # the message names the limiting term
@@ -151,7 +130,7 @@ class Solver:
         self._opts = options or Options()
         n, m, dt = problem.n, problem.m, problem.dtype
         self._n, self._m, self._dtype = n, m, dt
-        self._H0 = np.zeros((0, 0), dtype=dt)  # writeable: one array type for every H (one compile)
+        H0 = np.zeros((0, 0), dtype=dt)  # writeable: one array type for every H (one compile)
         self._pm: presolve_map.PresolveMap | None = None
         A: Matrix
         if isinstance(problem, PresolvedProblem):
@@ -167,9 +146,6 @@ class Solver:
             D, E, c = scaling.compute(Hs, As, problem.qp_f)
         else:
             D, E, c = np.ones(n), np.ones(m_red), 1.0
-        self._D: FloatArray = D.astype(dt)
-        self._E: FloatArray = E.astype(dt)
-        self._c = float(c)
         # H is copied (scaled), so the solver does not depend on the caller's array
         # (D, E and c are powers of two: the scaled entries are exact)
         C = problem.C  # least squares, H = CᵀC
@@ -179,48 +155,40 @@ class Solver:
         self._rows: RowFactor | None = None
         self._soft: SoftRows | None = None
         if problem.H is None:
-            self._H: metric.Metric = self._H0
+            H: metric.Metric = H0
         elif C is not None and problem.lbC is not None and problem.ubC is not None:
             Cd = to_dense(C, "C")
             self._soft = SoftRows(Cd, problem.lbC, problem.ubC, D, math.sqrt(c))
             self._soft.activate(*self._soft.nearest(np.zeros(problem.lbC.size)), rebuild=True)
-            self._H = setup.triangular_metric(self._soft.factor, dt)
+            H = setup.triangular_metric(self._soft.factor, dt)
         elif C is not None:
             d: FloatArray = problem.d  # type: ignore[assignment]
-            self._H = setup.factor_metric(to_dense(C, "C"), d, D, c, dt)  # the factor reads C dense
+            H = setup.factor_metric(to_dense(C, "C"), d, D, c, dt)  # the factor reads C dense
             self._ls = (C, d)
         elif isinstance(Hs, data.Csr):
             setup.scale_rows(Hs, D, D, c)
-            self._H = Hs
+            H = Hs
         elif Hs is not None:
-            self._H = np.empty((n, n), dtype=dt)
-            kernels.scale_into(Hs, D, D, c, self._H)
+            H = np.empty((n, n), dtype=dt)
+            kernels.scale_into(Hs, D, D, c, H)
         sparse_a = isinstance(As, data.Csr)
-        self._w = Workspace.allocate(n, m_red, dt, dense_a=not sparse_a)
-        w = self._w
+        w = Workspace.allocate(n, m_red, dt, dense_a=not sparse_a)
         w.f[:n] = c * D * problem.f
         if isinstance(As, data.Csr):
             setup.scale_rows(As, E, D, 1.0)
-            self._w = w = w._replace(A=As)
+            w = w._replace(A=As)
         else:
             kernels.scale_into(As, E, D, 1.0, w.A_dense)
-        self._tol_p = self._opts._internal_primal_tolerance(dt)
-        self._tol_d = self._opts._dual_tolerance(dt)
-        self._tau = engine.TAU_DEP[dt.__name__]
-        self._rho = 0.0
-        self._rho_retry = 0.0
-        self._rho_last = 0.0
-        # output buffers (the result holds read-only views of them)
-        self._x_out = np.zeros(n, dtype=dt)
-        self._ws_out = np.zeros(n + m, dtype=np.int8)
-        self._cert_out = np.zeros(n + m, dtype=dt)
-        self._lam_x_out = np.zeros(n, dtype=dt)
-        self._lam_A_out = np.zeros(m, dtype=dt)
+        self._eng = eng = EngineRun(
+            self._opts, w, H, H0, D.astype(dt), E.astype(dt), float(c),
+            presolved=self._pm is not None, m=m,
+        )  # fmt: skip
+        eng.ls = self._ls
         self._outcome = (presolve_map.OK, 0)  # of the data map; always OK without presolve
         if self._pm is None:
             w.lb[:n], w.ub[:n] = problem.lb, problem.ub
             w.lbA[:], w.ubA[:] = problem.lbA, problem.ubA
-            scaling.apply_bounds(self._D, self._E, w.lb[:n], w.ub[:n], w.lbA, w.ubA)
+            scaling.apply_bounds(eng.D, eng.E, w.lb[:n], w.ub[:n], w.lbA, w.ubA)
         else:  # the solver keeps the original bounds and maps them into the workspace
             self._data = (
                 problem.lb.copy(),
@@ -229,55 +197,27 @@ class Solver:
                 problem.ubA.copy(),
             )
             self._state = presolve_map.MapState.allocate(n, m_red)
-            # unscaled multipliers and certificate of the reduced problem (postsolve input)
-            self._lam_x_red = np.zeros(n, dtype=dt)
-            self._lam_A_red = np.zeros(m_red, dtype=dt)
-            self._cert_red = np.zeros(n + m_red, dtype=dt)
             self._remap()
         self._penalties: Penalties | None = None  # bounds that may be violated at a price
         if not isinstance(problem, PresolvedProblem) and problem.is_penalized:
             self._set_penalties(problem.wx, problem.wA)
-        self._scale = 0.0  # max|H|, the unit of the proximal weights
-        self._set_weights()
+        eng.set_weights()
         self._started = False  # w.x holds a solution or a given start
         self._optimal = False  # the outputs are the solution of the current data
         self._metric_version = 0  # changes of H, which a checkpoint does not hold
         self._rows_version = 0  # changes of A
-        o = self._opts
-        # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
-        # in the units of the problem, so the absolute tolerance is converted with the
-        # largest of these factors (Solver._refine checks the unscaled residuals)
-        to_scaled = min(1.0, float(self._c * np.min(self._D))) if n else 1.0
-        self._tol_user = (self._tol_d, o._relative_tolerance(dt))
-        self._params = Params(
-            tau_dep=self._tau,
-            tol_primal=self._tol_p,
-            tol_dual=self._tol_d * to_scaled,
-            tol_rel=o._relative_tolerance(dt),
-            gamma_x=float(o.gamma_x),
-            gamma_y=float(o.gamma_y),
-            refactor_every=2**62 if o.refactor_every is None else int(o.refactor_every),
-            predict=bool(o.predict),
-            prox_floor=o._shrink_floor(dt),
-        )
-        self._residuals = (math.inf, math.inf, math.inf)
-        self._obj = math.inf
-        self._has_cert = False
-        self._inaccuracy = ""  # message of Status.SUBOPTIMAL
-        self._counts = (0, 0, 0, 0, 0)
         self._make_views()
-        self._run_params = self._params
         self._checkpoints: list[tuple[NDArray[np.generic], ...]] = []  # reserve_checkpoints
         self._checkpoint_metric: list[tuple[int, int]] = []
 
     def _make_views(self) -> None:
         """Make the read-only views of the output buffers, once (the buffers are static)."""
-        self._x_view: FloatArray = _readonly(self._x_out)
-        self._lam_x_view: FloatArray = _readonly(self._lam_x_out)
-        self._lam_A_view: FloatArray = _readonly(self._lam_A_out)
-        self._ws_view = _readonly(self._ws_out)
-        self._cert_view: FloatArray = _readonly(self._cert_out)
-        self._stats_view = _readonly(self._w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
+        self._x_view: FloatArray = _readonly(self._eng.x_out)
+        self._lam_x_view: FloatArray = _readonly(self._eng.lam_x_out)
+        self._lam_A_view: FloatArray = _readonly(self._eng.lam_A_out)
+        self._ws_view = _readonly(self._eng.ws_out)
+        self._cert_view: FloatArray = _readonly(self._eng.cert_out)
+        self._stats_view = _readonly(self._eng.w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
 
     def __getstate__(self) -> dict[str, object]:
         """Leave the views out: a loaded view would be a copy that no solve writes to."""
@@ -314,19 +254,21 @@ class Solver:
         For a presolved problem this includes the buffers of the data map; the
         :class:`~nppro.PresolvedProblem` itself is shared and not counted.
         """
-        arrays = [self._D, self._E, self._x_out, self._ws_out, self._cert_out,
-                  self._lam_x_out, self._lam_A_out]  # fmt: skip
-        if isinstance(self._H, np.ndarray) and self._H is not self._H0:
-            arrays.append(self._H)
+        eng = self._eng
+        arrays = [eng.D, eng.E, eng.x_out, eng.ws_out, eng.cert_out,
+                  eng.lam_x_out, eng.lam_A_out]  # fmt: skip
+        if isinstance(eng.H, np.ndarray) and eng.H is not eng.H0:
+            arrays.append(eng.H)
         extra = sum(a.nbytes for a in arrays)
-        for S in (self._H, self._w.A):  # the factor of least squares, the matrices by rows
+        for S in (eng.H, eng.w.A):  # the factor of least squares, the matrices by rows
             if isinstance(S, (metric.Factor, data.Csr)):
                 extra += sum(a.nbytes for a in S if isinstance(a, np.ndarray))
         extra += sum(o.nbytes for o in (self._rows, self._soft) if o is not None)
         if self._pm is not None:
-            extra += presolve_map.state_nbytes(self._n, self._m, self._w.lbA.size, self._dtype)
-            extra += self._lam_x_red.nbytes + self._lam_A_red.nbytes + self._cert_red.nbytes
-        return self._w.total_bytes() + extra
+            extra += presolve_map.state_nbytes(self._n, self._m, eng.w.lbA.size, self._dtype)
+            extra += eng.raw_lam_x.nbytes + eng.raw_lam_A.nbytes + eng.raw_cert.nbytes
+        total: int = eng.w.total_bytes() + extra
+        return total
 
     def update(
         self,
@@ -364,7 +306,7 @@ class Solver:
         ``C`` use :meth:`add_rows` and :meth:`remove_rows`.
         """
         self._optimal = False
-        w, n = self._w, self._n
+        w, n = self._eng.w, self._n
         target = None
         if d is not None:  # checked before anything is changed
             if self._rows is not None:
@@ -394,16 +336,16 @@ class Solver:
         remap = False
         for name, arr in vectors:
             if name == "f":  # into the units of the scaled problem (exact: powers of two)
-                np.multiply(arr, self._D, out=w.f[:n])
-                w.f[:n] *= self._c
+                np.multiply(arr, self._eng.D, out=w.f[:n])
+                w.f[:n] *= self._eng.c
                 continue
             targets[name][: arr.size] = arr
             remap = True
             if self._pm is None:
                 if name in ("lb", "ub"):
-                    np.divide(targets[name][:n], self._D, out=targets[name][:n])
+                    np.divide(targets[name][:n], self._eng.D, out=targets[name][:n])
                 else:
-                    np.multiply(targets[name], self._E, out=targets[name])
+                    np.multiply(targets[name], self._eng.E, out=targets[name])
         if remap and self._pm is not None:
             self._remap()
         if target is not None:
@@ -437,12 +379,12 @@ class Solver:
         if self._pm is not None or self._soft is not None:
             raise ValueError("a presolved problem or soft rows cannot have penalized bounds")
         old = self._penalties
-        weights = np.full(self._w.val.size, np.inf) if old is None else old.weights
+        weights = np.full(self._eng.w.val.size, np.inf) if old is None else old.weights
         n, m = self._n, self._m
         given = []
         for name, value, size, held in (
-            ("wx", wx, n, weights[:n] / (self._c * self._D)),
-            ("wA", wA, m, weights[n + 1 :] * self._E / self._c),
+            ("wx", wx, n, weights[:n] / (self._eng.c * self._eng.D)),
+            ("wA", wA, m, weights[n + 1 :] * self._eng.E / self._eng.c),
         ):
             arr: FloatArray = np.asarray(
                 held if value is None else require_real(value, name), dtype=self._dtype
@@ -456,36 +398,38 @@ class Solver:
         """Take new ``H`` and ``A`` in the scaling of the solver; nothing changes if one is bad."""
         if self._pm is not None:
             raise ValueError("H and A cannot change in a presolved problem")
-        if H is not None and not isinstance(self._H, (np.ndarray, data.Csr)):
+        if H is not None and not isinstance(self._eng.H, (np.ndarray, data.Csr)):
             raise ValueError("a least-squares problem has no H: use add_rows and remove_rows")
-        if H is not None and self._H is self._H0:
+        if H is not None and self._eng.H is self._eng.H0:
             raise ValueError("the problem is an LP: H cannot be added")
-        n, m, dt, w = self._n, self._m, self._dtype, self._w
+        n, m, dt, w = self._n, self._m, self._dtype, self._eng.w
         new = Problem(H, np.zeros(n), A, dtype=dt)  # checks shape, symmetry and values
         if A is not None and new.m != m:
             raise ValueError(f"A must have {m} rows, got {new.m}")
-        for name, value, held in (("H", new.H, self._H), ("A", new.A, w.A)):
+        for name, value, held in (("H", new.H, self._eng.H), ("A", new.A, w.A)):
             given = H is not None if name == "H" else A is not None
             if given and isinstance(value, CsrMatrix) != isinstance(held, data.Csr):
                 raise ValueError(f"{name} must stay dense or sparse, as at the setup")
         if new.H is not None:
             Hs = _storage(new.H, kappa=False)
             if isinstance(Hs, data.Csr):
-                setup.scale_rows(Hs, self._D, self._D, self._c)
+                setup.scale_rows(Hs, self._eng.D, self._eng.D, self._eng.c)
             else:
-                kernels.scale_into(Hs, self._D, self._D, self._c, scaled := np.empty_like(Hs))
+                kernels.scale_into(
+                    Hs, self._eng.D, self._eng.D, self._eng.c, scaled := np.empty_like(Hs)
+                )
                 Hs = scaled
             self._take_hessian(Hs)
         if A is None:
             return
         As = _storage(new.A, kappa=True)
         if isinstance(As, data.Csr):
-            setup.scale_rows(As, self._E, self._D, 1.0)
-            self._w = w._replace(A=As)
+            setup.scale_rows(As, self._eng.E, self._eng.D, 1.0)
+            self._eng.w = w._replace(A=As)
         else:
-            kernels.scale_into(As, self._E, self._D, 1.0, w.A_dense)
+            kernels.scale_into(As, self._eng.E, self._eng.D, 1.0, w.A_dense)
         self._rows_version += 1
-        face.invalidate(self._w)
+        face.invalidate(self._eng.w)
 
     def _take_hessian(self, H: FloatArray | data.Csr, *, definite: bool = False) -> bool:
         """Make ``H`` (scaled) the Hessian and choose its weight; on ``ValueError`` nothing changes.
@@ -493,18 +437,18 @@ class Solver:
         ``definite``: known to be positive definite enough for a direct solve. Returns whether
         the weight in the factor is still the right one.
         """
-        old, weight = self._H, self._rho
-        self._H = H
+        old, weight = self._eng.H, self._eng.rho
+        self._eng.H = H
         try:
-            self._set_weights(definite=definite, scratch=True)
+            self._eng.set_weights(definite=definite, scratch=True)
         except ValueError:
-            self._H = old
-            self._set_weights(definite=weight == 0.0, scratch=True)
+            self._eng.H = old
+            self._eng.set_weights(definite=weight == 0.0, scratch=True)
             raise
         self._metric_version += 1
-        if self._rho != weight:
-            face.invalidate(self._w)
-        return self._rho == weight
+        if self._eng.rho != weight:
+            face.invalidate(self._eng.w)
+        return self._eng.rho == weight
 
     def update_hessian(self, V: ArrayLike, g: ArrayLike = 1.0) -> Solver:
         """Add ``Σ g_k v_k v_kᵀ`` to ``H`` and to the factor of the last solve.
@@ -537,7 +481,7 @@ class Solver:
         >>> solver.update_hessian([1.0, 0.0], 3.0).solve().x.tolist()  # H = diag(4, 1)
         [0.5, 2.0]
         """
-        if not isinstance(self._H, np.ndarray) or self._H is self._H0:
+        if not isinstance(self._eng.H, np.ndarray) or self._eng.H is self._eng.H0:
             raise ValueError("update_hessian needs a dense H (least squares: use add_rows)")
         vectors = np.atleast_2d(np.asarray(require_real(V, "V"), dtype=np.float64))
         if vectors.ndim != 2 or vectors.shape[1] != self._n:
@@ -547,18 +491,18 @@ class Solver:
             raise ValueError("V must be finite")
         vectors, weights = vectors[weights != 0.0], weights[weights != 0.0]
         order = np.argsort(weights < 0.0, kind="stable")  # what is added comes first
-        scaled = (vectors * self._D)[order].astype(self._dtype)
-        gs = weights[order] * self._c
-        H = self._H + ((scaled.T * gs) @ scaled).astype(self._dtype)
+        scaled = (vectors * self._eng.D)[order].astype(self._dtype)
+        gs = weights[order] * self._eng.c
+        H = self._eng.H + ((scaled.T * gs) @ scaled).astype(self._dtype)
         H = 0.5 * (H + H.T)
-        kept = self._take_hessian(H, definite=self._rho == 0.0 and bool(np.all(gs > 0.0)))
+        kept = self._take_hessian(H, definite=self._eng.rho == 0.0 and bool(np.all(gs > 0.0)))
         self._optimal = False
-        w = self._w
+        w = self._eng.w
         if kept and w.cnt[NF] > 0:
             row = np.zeros(self._n + 1, dtype=self._dtype)
             for v, weight in zip(scaled, gs, strict=True):
                 row[:-1] = v
-                if face.change_metric(w, row, float(weight), self._tau) != face.OK:
+                if face.change_metric(w, row, float(weight), self._eng.tau) != face.OK:
                     face.invalidate(w)
                     break
         return self
@@ -665,42 +609,35 @@ class Solver:
             return self._rows
         assert self._ls is not None
         C, d = self._ls
-        return setup.row_factor(to_dense(C, "C"), d, self._D, self._c)
+        return setup.row_factor(to_dense(C, "C"), d, self._eng.D, self._eng.c)
 
     def _set_metric(self, R: RowFactor) -> None:
         """Take the rows of ``R`` as the least-squares term; the data are dropped."""
         self._rows, self._ls = R, None
+        self._eng.rows, self._eng.ls = R, None
         self._replace_metric(R)
 
     def _replace_metric(self, R: RowFactor) -> None:
-        self._H = setup.triangular_metric(R, self._dtype)
+        self._eng.H = setup.triangular_metric(R, self._dtype)
         self._metric_version += 1
-        face.invalidate(self._w)
-        self._set_weights()
-
-    def _set_weights(self, *, definite: bool = False, scratch: bool = False) -> None:
-        """Set the proximal weights of ``H`` and the iteration limit that depends on them."""
-        if self._H is not self._H0:
-            self._rho, self._rho_retry, self._rho_last = self._proximal_weights(definite, scratch)
-        self._max_iter = self._opts._iteration_limit(
-            self._n, self._w.lbA.size, proximal=self._rho > 0.0
-        )
+        face.invalidate(self._eng.w)
+        self._eng.set_weights()
 
     def _set_target(self, d: FloatArray) -> None:
         """Replace ``d`` in the metric of least squares (:func:`setup.factor_metric`)."""
         assert self._ls is not None
-        F = self._H
+        F = self._eng.H
         assert isinstance(F, metric.Factor)
         C = self._ls[0]
         if C.shape[0] > self._n:  # the factor holds the QR of a tall C
-            e = setup.compressed_target(F.Ct.T, F.g, C, d, self._D, self._c)
+            e = setup.compressed_target(F.Ct.T, F.g, C, d, self._eng.D, self._eng.c)
             if e is None:  # C near rank deficient: the row factor of [C̃ | d̃], as at setup
-                e = setup.row_factor(to_dense(C, "C"), d, self._D, self._c).arrays()[2]
+                e = setup.row_factor(to_dense(C, "C"), d, self._eng.D, self._eng.c).arrays()[2]
             F.d[:] = e
         else:
-            F.d[:] = np.sqrt(self._c) * d
+            F.d[:] = np.sqrt(self._eng.c) * d
         F.e[:] = np.abs(F.Ct) @ (F.g * np.abs(F.d))
-        self._ls = (C, d)
+        self._ls = self._eng.ls = (C, d)
 
     # --------------------------------------------------------- node operations (MASTER_PLAN §4.1)
     def set_bounds(
@@ -722,7 +659,7 @@ class Solver:
             raise ValueError("idx must be an integer index or a 1-d array of integer indices")
         if ix.size and (int(ix.min()) < 0 or int(ix.max()) >= n):
             raise ValueError(f"idx out of range for {n} variables")
-        w = self._w
+        w = self._eng.w
         for name, value in (("lb", lb), ("ub", ub)):
             if value is None:
                 continue
@@ -730,7 +667,7 @@ class Solver:
             if np.any(np.isnan(arr)):
                 raise ValueError(f"{name} must not contain NaN")
             if self._pm is None:
-                (w.lb if name == "lb" else w.ub)[ix] = arr / self._D[ix]  # exact: powers of two
+                (w.lb if name == "lb" else w.ub)[ix] = arr / self._eng.D[ix]  # exact: powers of two
             else:
                 self._data[0 if name == "lb" else 1][ix] = arr
         if self._pm is not None and (lb is not None or ub is not None):
@@ -739,8 +676,8 @@ class Solver:
 
     def snapshot(self) -> NodeState:
         """Return the current iterate and working set (copies; ``O(n + m)``, no factor)."""
-        w, n = self._w, self._n
-        return NodeState(w.x[:n] * self._D, w.ws.copy())
+        w, n = self._eng.w, self._n
+        return NodeState(w.x[:n] * self._eng.D, w.ws.copy())
 
     def restore(self, state: NodeState) -> Solver:
         """Make ``state`` the starting point of the next :meth:`solve`.
@@ -754,7 +691,7 @@ class Solver:
         x = np.asarray(state.x, dtype=self._dtype)
         if x.shape != (self._n,) or not np.all(np.isfinite(x)):
             raise ValueError(f"state.x must be a finite array of shape ({self._n},)")
-        np.divide(x, self._D, out=self._w.x[: self._n])
+        np.divide(x, self._eng.D, out=self._eng.w.x[: self._n])
         self._started = True
         return self
 
@@ -770,7 +707,7 @@ class Solver:
         new = object.__new__(Solver)
         new.__dict__.update(self.__dict__)
         n, dt = self._n, self._dtype
-        w0 = self._w
+        w0 = self._eng.w
         w = Workspace.allocate(n, w0.lbA.size, dt, dense_a=not isinstance(w0.A, data.Csr))
         for dst, src in ((w.f, w0.f), (w.lo, w0.lo), (w.hi, w0.hi), (w.x, w0.x)):
             np.copyto(dst, src)
@@ -778,10 +715,10 @@ class Solver:
             w = w._replace(A=w0.A._replace(values=w0.A.values.copy(), row=np.zeros_like(w0.A.row)))
         else:
             np.copyto(w.A_dense, w0.A)
-        new._w = w
-        if isinstance(self._H, metric.Factor):  # shares Cᵀ and g; own d and scratch
-            F = self._H
-            new._H = F._replace(
+        H = self._eng.H
+        if isinstance(self._eng.H, metric.Factor):  # shares Cᵀ and g; own d and scratch
+            F = self._eng.H
+            H = F._replace(
                 d=F.d.copy(), e=F.e.copy(), r=np.zeros_like(F.r), u=np.zeros_like(F.u),
                 z=np.zeros_like(F.z), s=np.zeros_like(F.s),
             )  # fmt: skip
@@ -791,28 +728,16 @@ class Solver:
             new._soft = self._soft.copy()
         if self._penalties is not None:
             new._penalties = Penalties(w, self._penalties.weights)
-        if isinstance(self._H, data.Csr):  # shares the entries, not the scratch row
-            new._H = self._H._replace(row=np.zeros_like(self._H.row))
-        new._x_out = np.zeros(n, dtype=dt)
-        new._ws_out = np.zeros(n + self._m, dtype=np.int8)
-        new._cert_out = np.zeros(n + self._m, dtype=dt)
-        new._lam_x_out = np.zeros(n, dtype=dt)
-        new._lam_A_out = np.zeros(self._m, dtype=dt)
+        if isinstance(self._eng.H, data.Csr):  # shares the entries, not the scratch row
+            H = self._eng.H._replace(row=np.zeros_like(self._eng.H.row))
+        new._eng = self._eng.fork(w, H)
+        new._eng.rows = new._rows
         new._make_views()
-        new._residuals = (math.inf, math.inf, math.inf)
-        new._obj = math.inf
-        new._has_cert = False
-        new._inaccuracy = ""
-        new._counts = (0, 0, 0, 0, 0)
-        new._run_params = self._params
         new._checkpoints, new._checkpoint_metric = [], []
         new._optimal = False
         if self._pm is not None:
             new._data = tuple(a.copy() for a in self._data)  # type: ignore[assignment]
             new._state = presolve_map.MapState.allocate(n, w.lbA.size)
-            new._lam_x_red = np.zeros(n, dtype=dt)
-            new._lam_A_red = np.zeros(w.lbA.size, dtype=dt)
-            new._cert_red = np.zeros(n + w.lbA.size, dtype=dt)
             new._remap()
         return new
 
@@ -855,13 +780,13 @@ class Solver:
         for src, dst in zip(buffers, self._state_arrays(), strict=True):
             np.copyto(dst, src)
         if self._checkpoint_metric[slot][0] != self._metric_version:
-            face.invalidate(self._w)  # the saved factor is that of another H
+            face.invalidate(self._eng.w)  # the saved factor is that of another H
         if self._pm is not None:  # re-apply the restored original bounds (sets the outcome)
             self._remap()
 
     def _state_arrays(self) -> tuple[NDArray[np.generic], ...]:
         """Return the arrays that make up the state of this solver (what a checkpoint copies)."""
-        w = self._w
+        w = self._eng.w
         arrays: tuple[NDArray[np.generic], ...] = (w.fbuf, w.ibuf, w.bbuf, w.cnt)
         return arrays + (tuple(self._data) if self._pm is not None else ())
 
@@ -884,16 +809,16 @@ class Solver:
             the next ``solve()``; use :meth:`Result.copy` to keep them.
         """
         t0 = perf_counter()
-        w, n, dt = self._w, self._n, self._dtype
+        w, n, dt = self._eng.w, self._n, self._dtype
         if x0 is not None:
             start = np.asarray(require_real(x0, "x0"), dtype=dt)
             if start.shape != (n,) or not np.all(np.isfinite(start)):
                 raise ValueError(f"x0 must be a finite array of shape ({n},)")
-            np.divide(start, self._D, out=w.x[:n])
+            np.divide(start, self._eng.D, out=w.x[:n])
             self._started = True
         if self._outcome[0] != presolve_map.OK:
             return self._infeasible_data(perf_counter() - t0)
-        params = self._params
+        params = self._eng.params
         if self._opts.time_limit is not None:
             params = params._replace(deadline=t0 + self._opts.time_limit)
         w.cnt[INTERRUPT] = 0
@@ -905,7 +830,7 @@ class Solver:
             w.cnt, enabled=self._n + self._m >= INTERRUPTIBLE_MIN_SIZE
         ) as interruptible:
             params = params._replace(interruptible=interruptible)
-            self._run_params = params
+            self._eng.run_params = params
             code = self._run_problem()
         self._started = True
         result = self._result(code, perf_counter() - t0)
@@ -925,7 +850,13 @@ class Solver:
                 "least-squares problem after add_rows or remove_rows"
             )
         return sensitivity.FaceSystem(
-            self._H, self._w, self._rho, self._params, self._D, self._E, self._c
+            self._eng.H,
+            self._eng.w,
+            self._eng.rho,
+            self._eng.params,
+            self._eng.D,
+            self._eng.E,
+            self._eng.c,
         )
 
     def _change(self, name: str, value: ArrayLike | None, shape: tuple[int, ...]) -> FloatArray:
@@ -968,7 +899,7 @@ class Solver:
         """
         face_system = self._face_system()
         n, m = self._n, self._m
-        x, lam_A = self._x_out.astype(np.float64), self._lam_A_out.astype(np.float64)
+        x, lam_A = self._eng.x_out.astype(np.float64), self._eng.lam_A_out.astype(np.float64)
         slope = np.array(self._change("f", f, (n,)))
         moved_rows = np.zeros(m)
         if H is not None:
@@ -1028,44 +959,34 @@ class Solver:
         z, mu = face_system.solve(weight, np.zeros(self._m))
         moved = np.where(face_system.held, weight - face_system.apply(z, mu)[0], 0.0)
         low, up = face_system.lower, face_system.upper
-        x = self._x_out.astype(np.float64)
+        x = self._eng.x_out.astype(np.float64)
         d = residual = None
         if self._ls is not None:
             C, target = self._ls
             d, residual = C @ z, C @ x - target
         return Gradient(
             f=0.0 - z, lb=moved * low[:n], ub=moved * up[:n], lbA=mu * low[n:], ubA=mu * up[n:],
-            d=d, _x=x, _lam_A=self._lam_A_out.astype(np.float64), _row_force=mu,
+            d=d, _x=x, _lam_A=self._eng.lam_A_out.astype(np.float64), _row_force=mu,
             _residual=residual,
         )  # fmt: skip
 
     # ------------------------------------------------------------------ internals
-    def _run(self) -> int:
-        """Run the engine from ``w.x`` and check its result in the units of the problem."""
-        code = driver.minimize_with_restart(
-            self._H, self._H0, self._w, self._rho, self._rho_retry, self._rho_last,
-            self._run_params, self._max_iter,
-        )  # fmt: skip
-        self._counts = self._read_counts()
-        scales = self._finish(code)
-        return self._refine(scales) if code == engine.OPTIMAL else code
-
     def _run_problem(self) -> int:
         """Run the loop around the engine that the problem needs, if any."""
         if self._soft is not None:
             return self._run_soft(self._soft)
         if self._penalties is not None:
             return self._run_penalized(self._penalties)
-        return self._run()
+        return self._eng.run()
 
     def _set_penalties(self, wx: FloatArray | None, wA: FloatArray | None) -> None:
         """Scale the weights of the bounds (``None``: hard) and take them."""
-        n, w = self._n, self._w
+        n, w = self._n, self._eng.w
         weights = np.full(w.val.size, np.inf, dtype=self._dtype)
         if wx is not None:
-            weights[:n] = wx * self._c * self._D
+            weights[:n] = wx * self._eng.c * self._eng.D
         if wA is not None:
-            weights[n + 1 :] = wA * self._c / self._E
+            weights[n + 1 :] = wA * self._eng.c / self._eng.E
         self._penalties = Penalties(w, weights) if np.isfinite(weights).any() else None
 
     def _run_penalized(self, P: Penalties) -> int:
@@ -1075,8 +996,8 @@ class Solver:
         point lies. If the start violates a hard row, the first run leaves the penalized
         bounds out and serves as Phase I.
         """
-        w, n = self._w, self._n
-        counts = np.zeros(len(self._counts), dtype=np.int64)
+        w, n = self._eng.w, self._n
+        counts = np.zeros(len(self._eng.counts), dtype=np.int64)
         code, best, single = engine.OPTIMAL, math.inf, False
         P.enter(w)
         predicted = self._predict_penalized(P)
@@ -1084,30 +1005,30 @@ class Solver:
         np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
         data.mul(w.A, w.x, n + 1, w.y)
         feasible = True
-        if rules.row_violation(w) > self._tol_p:
-            code = self._run()
-            counts += self._counts
+        if rules.row_violation(w) > self._eng.tol_p:
+            code = self._eng.run()
+            counts += self._eng.counts
             feasible = code in (engine.OPTIMAL, SUBOPTIMAL, engine.UNBOUNDED)
         if feasible:
-            P.choose(self._tol_p)
+            P.choose(self._eng.tol_p)
             if predicted:
-                driver.settle(self._H, w, self._rho, self._run_params, True)
-            for _ in range(self._max_iter):
-                code = self._run()
-                counts += self._counts
+                driver.settle(self._eng.H, w, self._eng.rho, self._eng.run_params, True)
+            for _ in range(self._eng.max_iter):
+                code = self._eng.run()
+                counts += self._eng.counts
                 if code not in (engine.OPTIMAL, SUBOPTIMAL):
                     break
-                p = self._run_params
+                p = self._eng.run_params
                 scale = max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n))
                 if not P.cross(engine.dual_threshold(p, scale), single=single):
                     break
-                cost = self._obj * self._c + P.constant()
+                cost = self._eng.obj * self._eng.c + P.constant()
                 single = not cost < best - 1e-12 * abs(best)  # a degenerate point
                 best = min(best, cost)
                 P.apply()
             else:
                 code = engine.MAX_ITER
-        self._counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
+        self._eng.counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
         self._leave_penalties(P)
         return code
 
@@ -1117,35 +1038,35 @@ class Solver:
         Only for penalized rows of a QP; the sides of penalized variables change in blocks
         on the way of the runs.
         """
-        w, n, params = self._w, self._n, self._run_params
+        w, n, params = self._eng.w, self._n, self._eng.run_params
         rows = P.weights[n + 1 :]
-        if not params.predict or self._H is self._H0 or np.isfinite(P.weights[:n]).any():
+        if not params.predict or self._eng.H is self._eng.H0 or np.isfinite(P.weights[:n]).any():
             return False
         np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
         data.mul(w.A, w.x, n + 1, w.y)
         if predict.has_multipliers(w):  # a warm start: only if it violates a hard row
             miss = np.maximum(w.lbA - w.y, w.y - w.ubA)[np.isinf(rows)]
-            if float(np.max(miss, initial=0.0)) <= self._tol_p:
+            if float(np.max(miss, initial=0.0)) <= self._eng.tol_p:
                 return False
         w.cap[:] = rows
-        found = predict.working_set(self._H, w, self._rho, params, self._max_iter)
+        found = predict.working_set(self._eng.H, w, self._eng.rho, params, self._eng.max_iter)
         w.cap[:] = np.inf
-        self._run_params = params._replace(predict=False)
+        self._eng.run_params = params._replace(predict=False)
         return bool(found)
 
     def _leave_penalties(self, P: Penalties) -> None:
         """Put the data back; the outputs become those of the problem (multipliers, cost, set)."""
-        w, n = self._w, self._n
-        self._obj += P.constant() / self._c
+        w, n = self._eng.w, self._n
+        self._eng.obj += P.constant() / self._eng.c
         P.leave()
         force = np.zeros(w.val.size, dtype=self._dtype)
         force[P.soft] = P.force
         w.lam_x[:] += force[:n]
         w.lam_A[:] += force[n + 1 :]
-        self._lam_x_out += force[:n] / (self._c * self._D)
-        self._lam_A_out += force[n + 1 :] * self._E / self._c
+        self._eng.lam_x_out += force[:n] / (self._eng.c * self._eng.D)
+        self._eng.lam_A_out += force[n + 1 :] * self._eng.E / self._eng.c
         code = np.concatenate([w.ws[:n], w.ws[n + 1 :]])
-        self._ws_out[:] = np.where(self._ws_out == DEPENDENT, DEPENDENT, code)
+        self._eng.ws_out[:] = np.where(self._eng.ws_out == DEPENDENT, DEPENDENT, code)
 
     def _run_soft(self, S: SoftRows) -> int:
         """Solve soft least squares: Newton steps on the rows outside (:mod:`nppro._core.soft`).
@@ -1156,30 +1077,30 @@ class Solver:
         the rows outside, the factor has not drifted, and the multipliers are those of the
         soft problem.
         """
-        w, n = self._w, self._n
-        D = self._D.astype(np.float64)
-        f = w.f[:n].astype(np.float64) / (self._c * D)
+        w, n = self._eng.w, self._n
+        D = self._eng.D.astype(np.float64)
+        f = w.f[:n].astype(np.float64) / (self._eng.c * D)
         # the current point is a base for the line search only if it is feasible
         x: FloatArray = np.clip(w.x[:n].astype(np.float64), w.lb[:n], w.ub[:n]) * D
         y = S.C @ x
         S.activate(*(S.outside(y) if self._started else S.nearest(y)))
         hard = w.lbA.size > 0 or bool(np.any(np.isfinite(w.lb[:n]) | np.isfinite(w.ub[:n])))
         if not hard:
-            x = S.newton(x, f, self._max_iter, self._stopped)
+            x = S.newton(x, f, self._eng.max_iter, self._stopped)
             y = S.C @ x
             w.x[:n] = x / D
         based = not hard
-        counts = np.zeros(len(self._counts), dtype=np.int64)
+        counts = np.zeros(len(self._eng.counts), dtype=np.int64)
         code = engine.MAX_ITER
-        for _ in range(self._max_iter):
+        for _ in range(self._eng.max_iter):
             self._replace_metric(S.factor)
-            code = self._run()
-            counts += self._counts
+            code = self._eng.run()
+            counts += self._eng.counts
             if code == engine.UNBOUNDED:  # with the rows fitted now: follow the ray
-                cert = self._cert_out if self._pm is None else self._cert_red
+                cert = self._eng.cert_out if self._pm is None else self._eng.raw_cert
                 ray = cert[:n].astype(np.float64)
                 if not based:
-                    x = self._x_out.astype(np.float64)
+                    x = self._eng.x_out.astype(np.float64)
                     y = S.C @ x
                     based = True
                 t = S.search(y, ray, f, math.inf)
@@ -1189,7 +1110,7 @@ class Solver:
             elif code not in (engine.OPTIMAL, SUBOPTIMAL):
                 break
             else:
-                x_new = self._x_out.astype(np.float64)
+                x_new = self._eng.x_out.astype(np.float64)
                 y_new = S.C @ x_new
                 miss = self._soft_miss(S, y_new, D)
                 if miss <= 1.0:
@@ -1215,15 +1136,15 @@ class Solver:
             S.activate(*S.outside(y))
         else:
             code = engine.MAX_ITER
-        self._counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
-        x = self._x_out.astype(np.float64)
+        self._eng.counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
+        x = self._eng.x_out.astype(np.float64)
         r = S.residual(S.C @ x)
-        self._obj = 0.5 * float(r @ r) + float(f @ x)
+        self._eng.obj = 0.5 * float(r @ r) + float(f @ x)
         return code
 
     def _stopped(self) -> bool:
         """Whether the time limit has passed or the user pressed Ctrl-C."""
-        return bool(self._w.cnt[INTERRUPT]) or perf_counter() > self._run_params.deadline
+        return bool(self._eng.w.cnt[INTERRUPT]) or perf_counter() > self._eng.run_params.deadline
 
     def _soft_miss(self, S: SoftRows, y: FloatArray, D: FloatArray) -> float:
         """Add the error of the engine's gradient to the dual residual; how far it misses (≤ 1).
@@ -1232,23 +1153,23 @@ class Solver:
         true one is ``Cᵀ(y − clip(y))`` of all rows. Only what exceeds the rounding error of
         computing the latter counts, as least squares is measured on its factor too.
         """
-        w, n = self._w, self._n
-        g = w.g[:n].astype(np.float64) / (self._c * D)
-        f = w.f[:n].astype(np.float64) / (self._c * D)
+        w, n = self._eng.w, self._n
+        g = w.g[:n].astype(np.float64) / (self._eng.c * D)
+        f = w.f[:n].astype(np.float64) / (self._eng.c * D)
         true = S.C.T @ S.residual(y)
         diff = np.abs(true - (g - f))
-        primal, dual, gap = self._residuals
-        tol, rel = self._tol_user
+        primal, dual, gap = self._eng.residuals
+        tol, rel = self._eng.tol_user
         scale = max(float(np.max(np.abs(f), initial=0.0)), float(np.max(np.abs(g), initial=0.0)))
         if dual + float(np.max(diff, initial=0.0)) > tol + rel * scale:
-            diff = np.maximum(diff - S.rounding(self._x_out, y), 0.0)
+            diff = np.maximum(diff - S.rounding(self._eng.x_out, y), 0.0)
         error = float(np.max(diff, initial=0.0))
-        self._residuals = (primal, dual + error, gap)
+        self._eng.residuals = (primal, dual + error, gap)
         return (dual + error) / (tol + rel * scale)
 
     def _soft_suboptimal(self, code: int, miss: float) -> int:
         if code != SUBOPTIMAL:
-            self._inaccuracy = (
+            self._eng.inaccuracy = (
                 f"optimal for the working precision, but the stationarity of the soft rows "
                 f"misses its tolerance {miss:.1f} times"
             )
@@ -1257,30 +1178,40 @@ class Solver:
     def _remap(self) -> None:
         """Map the original bounds into the workspace (O(n + m), no allocation)."""
         assert self._pm is not None
-        w, n = self._w, self._n
+        w, n = self._eng.w, self._n
         lb, ub, lbA, ubA = self._data
         self._outcome = presolve_map.apply(
-            self._pm, self._state, lb, ub, lbA, ubA, w.lb[:n], w.ub[:n], w.lbA, w.ubA, self._tol_p
+            self._pm,
+            self._state,
+            lb,
+            ub,
+            lbA,
+            ubA,
+            w.lb[:n],
+            w.ub[:n],
+            w.lbA,
+            w.ubA,
+            self._eng.tol_p,
         )
-        scaling.apply_bounds(self._D, self._E, w.lb[:n], w.ub[:n], w.lbA, w.ubA)
+        scaling.apply_bounds(self._eng.D, self._eng.E, w.lb[:n], w.ub[:n], w.lbA, w.ubA)
 
     def _infeasible_data(self, seconds: float) -> Result:
         """Return the result for bounds the data map found contradictory (no engine run)."""
         assert self._pm is not None
-        n, w = self._n, self._w
+        n, w = self._n, self._eng.w
         outcome, index = self._outcome
-        self._lam_x_out[:] = 0.0
-        self._lam_A_out[:] = 0.0
-        self._ws_out[:] = 0
+        self._eng.lam_x_out[:] = 0.0
+        self._eng.lam_A_out[:] = 0.0
+        self._eng.ws_out[:] = 0
         proved = presolve_map.farkas(
-            self._pm, self._state, self._data[2], outcome, index, n, self._cert_out
+            self._pm, self._state, self._data[2], outcome, index, n, self._eng.cert_out
         )
         message = (
             "the affine constraints admit no point"
             if proved
             else "the bounds are inconsistent (lb > ub or lbA > ubA)"
         )
-        np.multiply(w.x[:n], self._D, out=self._x_out)
+        np.multiply(w.x[:n], self._eng.D, out=self._eng.x_out)
         return Result(
             status=Status.INFEASIBLE,
             x=self._x_view,
@@ -1293,209 +1224,16 @@ class Solver:
             message=message,
         )
 
-    def _proximal_weights(self, definite: bool, scratch: bool) -> tuple[float, float, float]:
-        """Return the proximal weights of the three attempts (:func:`driver.minimize_with_restart`).
-
-        ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, ρ_3)``; the weights are
-        ``Options._proximal_weights`` times ``max|H|``, ``ρ_1`` the small one, and
-        ``ρ_3 = Options._last_weight·max|H|`` (0: no third attempt). Two Cholesky
-        attempts on the workspace (ROADMAP D12): ``H + ρ_2 I`` decides whether ``H`` is convex
-        to within the tolerance (``ValueError`` if it is not), ``H − δ·max|H|·I`` whether it
-        is positive definite enough to be solved without a proximal term
-        (``Options._direct_margin``; a numerical error falls back to the proximal loop). A
-        given ``prox_rho`` asks for ``δ·max|H| = ρ/100``; a least-squares factor uses that too.
-
-        Called when the factor is empty (``NF = K = 0``: a fresh workspace, or after
-        ``face.invalidate``), so ``W`` and ``perm`` are scratch; or with ``scratch``, which
-        allocates its own. ``definite`` skips both attempts: ``H`` is solved directly.
-        """
-        w = self._w
-        if isinstance(self._H, metric.Factor):
-            scale = float(np.max(self._H.cn))  # max|CᵀC| is on the diagonal
-        else:
-            scale = data.max_abs(self._H)
-        # no row is left in the fit (H = 0): the proximal term keeps the size it had
-        scale = self._scale = scale or self._scale
-        first, rho = (r * scale for r in self._opts._proximal_weights(self._dtype))
-        rho = max(first, rho)
-        factor = isinstance(self._H, metric.Factor)
-        delta = None if factor else self._opts._direct_margin(self._dtype)
-        margin = PD_MARGIN * rho if delta is None else delta * scale
-        if definite:
-            kind = 0
-        elif scratch:
-            kind = metric.definiteness(
-                self._H,
-                np.empty_like(w.perm),
-                -margin,
-                rho,
-                np.empty((self._n + 1,) * 2, w.W.dtype),
-            )
-        else:
-            kind = metric.definiteness(self._H, w.perm, -margin, rho, w.W)
-        strict, convex = kind == 0, kind <= 1
-        if not convex:
-            raise ValueError(
-                "H is not positive semidefinite: it has an eigenvalue below "
-                f"-{rho:.3g} (prox_rho times the largest entry of H); only convex "
-                "problems are supported"
-            )
-        if not strict:
-            return first, rho, self._opts._last_weight(self._dtype) * scale
-        if factor:
-            return 0.0, rho, 0.0  # direct, the proximal weight for a restart (a dependent face)
-        if delta is None:
-            return 0.0, 0.0, 0.0
-        return 0.0, first, rho
-
-    def _read_counts(self) -> tuple[int, int, int, int, int]:
-        """Return the counters of the last engine run of the solve (its last attempt).
-
-        ``(iterations, passes, Phase I iterations, iterations of discarded attempts,
-        restarts)``. The factor updates and rebuilds are totals over all runs of the solve
-        (``TOTAL_*``, added by the engine).
-        """
-        c = self._w.cnt
-        return (int(c[ITER]), int(c[OUTER_ITER]), int(c[PHASE1_ITER]), int(c[RESTART_ITER]),
-                int(c[ATTEMPTS]) - 1)  # fmt: skip
-
-    def _add_counts(self) -> None:
-        """Add the counters of a refinement solve to those of the solve it refines."""
-        self._counts = tuple(  # type: ignore[assignment]
-            a + b for a, b in zip(self._counts, self._read_counts(), strict=True)
-        )
-
-    def _finish(self, code: int) -> tuple[float, float]:
-        """Unscale the solution into the output buffers and measure it (one compiled call).
-
-        Stores the residuals, the objective and whether the certificate is non-zero; returns
-        the scales ``(dual_scale, gap_scale)`` of the relative tolerance.
-        """
-        w = self._w
-        presolved = self._pm is not None
-        out = (
-            (self._lam_x_red, self._lam_A_red, self._cert_red)
-            if presolved
-            else (self._lam_x_out, self._lam_A_out, self._cert_out)
-        )
-        primal, dual, gap, dscale, gscale, obj, has_cert = measure.write_outputs(
-            w, self._D, self._E, self._c, code == engine.UNBOUNDED, self._x_out, out[0], out[1],
-            out[2], self._ws_out, not presolved,
-        )  # fmt: skip
-        self._residuals = (primal, dual, gap)
-        self._obj = obj
-        if self._ls is not None:  # the engine's objective omits the terms of d: use the data
-            C, d = self._ls[0].astype(np.float64), self._ls[1].astype(np.float64)
-            x = self._x_out.astype(np.float64)
-            # the current f (update may have changed it), unscaled exactly: powers of two
-            f = w.f[: self._n].astype(np.float64) / (self._c * self._D.astype(np.float64))
-            res = C @ x - d
-            self._obj = 0.5 * float(res @ res) + float(f @ x)
-        elif self._rows is not None:
-            x64: FloatArray = self._x_out.astype(np.float64)
-            f = w.f[: self._n].astype(np.float64) / (self._c * self._D.astype(np.float64))
-            self._obj = self._rows.cost(x64) + float(f @ x64)
-        self._has_cert = has_cert
-        return dscale, gscale
-
-    def _refine(self, scales: tuple[float, float]) -> int:
-        """Check an optimal result in the units of the problem; tighten and re-solve if needed.
-
-        The engine stops on the residuals of the scaled problem. Their unscaled values
-        (``measure.write_outputs``) are compared with the tolerances of :class:`Options`; if
-        the stationarity or the duality gap misses, the solve is repeated from the current
-        point and working set with the dual tolerances divided by ``REFINE_MARGIN`` times the
-        miss (at least by ``REFINE_CUT``), at most ``REFINE_TRIES`` times, and only while each
-        attempt divides the miss by ``REFINE_GAIN`` (it cannot go below the rounding floor of
-        the problem). A refinement that does not end optimal is undone by one more solve with
-        the original tolerances.
-
-        Returns ``engine.OPTIMAL`` if the unscaled residuals meet the tolerances, else
-        ``SUBOPTIMAL`` (the point is optimal for the working precision but the
-        tolerance is below the rounding floor of this problem) with the limiting term in
-        ``self._inaccuracy``. The primal residual is not part of this check: the engine
-        enforces it on the unscaled bounds.
-        """
-        p = self._run_params
-        tol, rel = self._tol_user
-        params = p
-        miss = math.inf
-        self._inaccuracy = ""
-        for attempt in range(REFINE_TRIES + 1):
-            dual_ratio, gap_ratio = self._misses(scales)
-            ratio = max(dual_ratio, gap_ratio)
-            if ratio <= 1.0:
-                return engine.OPTIMAL
-            if attempt == REFINE_TRIES or ratio > miss / REFINE_GAIN:
-                break  # out of attempts, or the last one did not help: the rounding floor
-            miss = ratio
-            # the scaled thresholds that would meet the unscaled ones, with a margin
-            factor = min(1.0 / REFINE_CUT, 1.0 / (REFINE_MARGIN * ratio))
-            params = params._replace(
-                tol_dual=params.tol_dual * factor, tol_rel=params.tol_rel * factor
-            )
-            # the full budget: a refinement that cycles is stopped by the exact cycle
-            # detection (cycle.py), not by a guessed iteration count
-            code = driver.minimize_with_restart(
-                self._H, self._H0, self._w, self._rho, self._rho_retry, self._rho_last,
-                params, self._max_iter,
-            )  # fmt: skip
-            self._add_counts()
-            if code in (engine.INTERRUPTED, engine.TIME_LIMIT):
-                # the user's stop applies to the refinement too: do not run another solve
-                # (it could end before it looks at the flag and hide the stop)
-                self._finish(code)
-                return code
-            if code != engine.OPTIMAL:
-                # undo the refinement with the original tolerances, then judge that result
-                code = driver.minimize_with_restart(
-                    self._H,
-                    self._H0,
-                    self._w,
-                    self._rho,
-                    self._rho_retry,
-                    self._rho_last,
-                    p,
-                    self._max_iter,
-                )
-                self._add_counts()
-                scales = self._finish(code)
-                if code != engine.OPTIMAL:
-                    return code
-                dual_ratio, gap_ratio = self._misses(scales)
-                if max(dual_ratio, gap_ratio) <= 1.0:
-                    return engine.OPTIMAL
-                break
-            scales = self._finish(code)
-        _, dual, gap = self._residuals
-        dscale, gscale = scales
-        if dual_ratio >= gap_ratio:
-            name, value, limit = "dual residual (stationarity)", dual, tol + rel * dscale
-        else:
-            name, value, limit = "duality gap", gap, tol + rel * gscale
-        self._inaccuracy = (
-            f"optimal for the working precision, but the {name} is {value:.2e} against the "
-            f"tolerance {limit:.2e}: the problem is too badly scaled for that tolerance"
-        )
-        return SUBOPTIMAL
-
-    def _misses(self, scales: tuple[float, float]) -> tuple[float, float]:
-        """How far the stationarity and the duality gap miss their tolerances (≤ 1: met)."""
-        tol, rel = self._tol_user
-        _, dual, gap = self._residuals
-        dscale, gscale = scales
-        return dual / (tol + rel * dscale), gap / (tol + rel * gscale)
-
     def _result(self, code: int, seconds: float) -> Result:
         status, message = _STATUS[code]
         if status is Status.SUBOPTIMAL:
-            message = self._inaccuracy
-        elif status is Status.NUMERICAL_ERROR and self._w.cnt[CYCLED]:
+            message = self._eng.inaccuracy
+        elif status is Status.NUMERICAL_ERROR and self._eng.w.cnt[CYCLED]:
             message = (
                 "cycling: the working set and the iterate repeated exactly, so the run would "
                 "never end (a degenerate vertex the anti-cycling rules did not resolve)"
             )
-        has_cert = self._has_cert and status in (
+        has_cert = self._eng.has_cert and status in (
             Status.INFEASIBLE, Status.UNBOUNDED, Status.OPTIMAL, Status.SUBOPTIMAL
         )  # fmt: skip
         if status is Status.INFEASIBLE and not has_cert:
@@ -1504,13 +1242,13 @@ class Solver:
         if self._pm is not None:
             self._postsolve(status, wants_cert)
         if status in (Status.INFEASIBLE, Status.UNBOUNDED):
-            self._residuals = (math.inf, math.inf, math.inf)
-        iterations, passes, phase1, discarded, restarts = self._counts
-        updates, refacts = int(self._w.cnt[TOTAL_UPDATES]), int(self._w.cnt[TOTAL_REFACTS])
+            self._eng.residuals = (math.inf, math.inf, math.inf)
+        iterations, passes, phase1, discarded, restarts = self._eng.counts
+        updates, refacts = int(self._eng.w.cnt[TOTAL_UPDATES]), int(self._eng.w.cnt[TOTAL_REFACTS])
         if status is Status.INFEASIBLE and phase1 > 0:
             iterations = 0
-        primal, dual, gap = self._residuals
-        obj = math.inf if status is Status.INFEASIBLE else self._obj
+        primal, dual, gap = self._eng.residuals
+        obj = math.inf if status is Status.INFEASIBLE else self._eng.obj
         if status is Status.UNBOUNDED:
             obj = -math.inf
         return Result(
@@ -1539,16 +1277,21 @@ class Solver:
     def _postsolve(self, status: Status, wants_cert: bool) -> None:
         """Map multipliers, working set and certificate back to the original problem."""
         assert self._pm is not None
-        pm, ms, w, n = self._pm, self._state, self._w, self._n
+        pm, ms, w, n = self._pm, self._state, self._eng.w, self._n
         lb, ub, lbA, ubA = self._data
-        presolve_map.postsolve_ws(pm, ms, lb, ub, lbA, ubA, w.ws, w.rpos, n + 1, self._ws_out)
+        presolve_map.postsolve_ws(pm, ms, lb, ub, lbA, ubA, w.ws, w.rpos, n + 1, self._eng.ws_out)
         presolve_map.postsolve_dual(
-            pm, ms, self._lam_x_red, self._lam_A_red, self._lam_x_out, self._lam_A_out
+            pm,
+            ms,
+            self._eng.raw_lam_x,
+            self._eng.raw_lam_A,
+            self._eng.lam_x_out,
+            self._eng.lam_A_out,
         )
         if not wants_cert:
             return
-        z, y = self._cert_red[:n], self._cert_red[n:]
-        out_z, out_y = self._cert_out[:n], self._cert_out[n:]
+        z, y = self._eng.raw_cert[:n], self._eng.raw_cert[n:]
+        out_z, out_y = self._eng.cert_out[:n], self._eng.cert_out[n:]
         if status is Status.UNBOUNDED:
             presolve_map.postsolve_ray(pm, z, y, out_z, out_y)
         else:

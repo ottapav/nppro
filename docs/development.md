@@ -34,6 +34,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
   certificates.py    Independent check of the certificates a Result carries
   _compile.py        Compile the solver ahead of the first solve (nppro.compile)
   derivative.py      Derivatives of the solution with respect to the data (Solver.derivative, .gradient)
+  _engine_run.py     The state of the engine runs of one Solver, and one run
   _interrupt.py      Ctrl-C support for Solver.solve (status INTERRUPTED)
   kkt.py             KKT residuals – the independent optimality oracle
   options.py         Solver options

@@ -181,8 +181,8 @@ def test_presolve_fork_and_update_agree_bitwise() -> None:
     d2.solve()
     s2.solve()
     _same(d2.fork().solve(), s2.fork().solve())
-    assert isinstance(s2.fork()._H, data.Csr)
-    assert isinstance(s2.fork()._w.A, data.Csr)
+    assert isinstance(s2.fork()._eng.H, data.Csr)
+    assert isinstance(s2.fork()._eng.w.A, data.Csr)
 
 
 def test_presolve_keeps_a_sparse(tmp_path: object) -> None:
@@ -191,7 +191,7 @@ def test_presolve_keeps_a_sparse(tmp_path: object) -> None:
     dense, sparse = presolve(p), presolve(q)
     assert isinstance(sparse.A_reduced, CsrMatrix) and isinstance(dense.A_reduced, np.ndarray)
     np.testing.assert_array_equal(sparse.A_reduced.toarray(), dense.A_reduced)
-    assert isinstance(Solver(sparse)._w.A, data.Csr)
+    assert isinstance(Solver(sparse)._eng.w.A, data.Csr)
     _same(Solver(dense).solve(), Solver(sparse).solve())
     assert isinstance(sparse.reduced.A, CsrMatrix)
     path = f"{tmp_path}/pre.npz"

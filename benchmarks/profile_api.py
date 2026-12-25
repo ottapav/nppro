@@ -45,8 +45,9 @@ def load(name: str) -> Problem:
 
 
 def call(s: Solver) -> int:
+    e = s._eng
     return driver.minimize_with_restart(
-        s._H, s._H0, s._w, s._rho, s._rho_retry, s._rho_last, s._params, s._max_iter
+        e.H, e.H0, e.w, e.rho, e.rho_retry, e.rho_last, e.params, e.max_iter
     )
 
 
@@ -87,7 +88,7 @@ def layers(name: str, problem: Problem) -> None:
     Solver(problem, opts).solve()  # compile
 
     def short(s: Solver, fn) -> int:
-        return fn(s._H0, s._w, s._params, s._max_iter)
+        return fn(s._eng.H0, s._eng.w, s._eng.params, s._eng.max_iter)
 
     for fn in (_start_only, _noop):
         short(Solver(problem, opts), fn)

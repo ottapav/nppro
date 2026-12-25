@@ -38,7 +38,7 @@ def _solve(data: dict[str, Any], **kw: Any) -> Solver:
 
 
 def _x(solver: Solver) -> dict[str, np.ndarray]:
-    return {k: getattr(solver, f"_{k}_out").copy() for k in ("x", "lam_x", "lam_A")}
+    return {k: getattr(solver._eng, f"{k}_out").copy() for k in ("x", "lam_x", "lam_A")}
 
 
 def _direction(data: dict[str, Any], seed: int) -> dict[str, Any]:

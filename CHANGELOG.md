@@ -13,6 +13,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - A pickled or deep-copied `Solver` was broken: most later solves ended in `NUMERICAL_ERROR`,
   and the arrays of its results were not updated.
 
+### Changed
+- The state of the engine runs moved from `Solver` into an internal module (no change of
+  results). A `Solver` pickled by 1.2.0 cannot be loaded.
+
 ## [1.2.0] - 2026-12-24
 
 A compatible release: soft constraints and soft fits, derivatives, new matrices with a warm
