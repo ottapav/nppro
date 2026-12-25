@@ -119,11 +119,13 @@ def _reject(w: Workspace, j: int) -> None:
 def forget_measured(w: Workspace) -> None:
     """Forget the measured dependencies: the face grew, those rows may be independent now.
 
-    Both ``DEP_MEASURED`` and ``DEP_UNRESOLVED`` go back to ``DEP_FLOOR``.
+    Both ``DEP_MEASURED`` and ``DEP_UNRESOLVED`` go back to ``DEP_FLOOR``, an equality to
+    ``DEP_BLOCKED`` (:func:`wset.set_code`).
     """
+    n1 = w.x.shape[0]
     for j in range(w.dep.shape[0]):
         if w.dep[j] in (DEP_MEASURED, DEP_UNRESOLVED):
-            w.dep[j] = DEP_FLOOR
+            w.dep[j] = DEP_BLOCKED if w.ws[n1 + j] == FIXED else DEP_FLOOR
 
 
 @jit

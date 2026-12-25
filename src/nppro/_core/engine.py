@@ -162,7 +162,7 @@ CONTINUE: int = -1  # _step: no exit
 
 @jit_inline
 def _step(
-    H: Metric, w: Workspace, rho: float, p: Params, noise: float, lp: bool, quiet: bool,
+    H: Metric, w: Workspace, rho: float, p: Params, lp: bool, quiet: bool,
     capacity: int, refining: bool,
 ) -> tuple[int, bool, bool, float]:  # fmt: skip
     """One step from the face's Newton direction: the projected path, or a ratio-test step.
@@ -188,14 +188,14 @@ def _step(
     if not lp and not quiet and not refining and (m == 0 or path.applies(w, capacity)):
         t0 = timer_start()
         progress, activated, length = path.search(
-            H, w, rho, tol_primal, p.tol_dual, p.tau_dep, noise, capacity
+            H, w, rho, tol_primal, p.tol_dual, p.tau_dep, capacity
         )
         timer_stop(w, P_PATH, t0)
         if TRACE:
             print("  path", length, "activated", activated, "stall", w.cnt[STALL])
         return CONTINUE, progress, activated > 0, length
     t0 = timer_start()
-    rules.directions(w, noise)
+    rules.directions(w)
     floor = rules.rate_floor(w, quiet)
     alpha, arg = rules.ratio_test(w, tol_primal, floor)
     timer_stop(w, P_RATIO, t0)
@@ -306,7 +306,7 @@ def iterate(
         # scalars: a Python constant would compile a literal-typed copy.
         if w.cnt[ITER] >= CYCLE_START and cycle.observe(
             w,
-            cycle.state_key(w.cnt[STALL], np.bool_(virtual)),
+            cycle.state_key(w.cnt[STALL], np.bool_(virtual)) + 1024 * cycle.membership(w),
         ):
             if TRACE:
                 print("  engine: the working set and the iterate repeat: cycling")
@@ -414,7 +414,7 @@ def iterate(
                 if least < size <= 0.5 * last_refine:
                     last_refine = size
                     refines += 1
-                    _, _, _, step = _step(H, w, rho, p, noise, lp, FALSE, capacity, TRUE)
+                    _, _, _, step = _step(H, w, rho, p, lp, FALSE, capacity, TRUE)
                     if step >= 0.0:  # taken (a step that would activate a constraint is not)
                         g_exact = False
                         restored = False
@@ -454,7 +454,7 @@ def iterate(
             # by its virtual slack. Otherwise the real step follows.
             t0 = timer_start()
             rules.join_virtual(w, tol_primal)
-            rules.directions(w, noise)
+            rules.directions(w)
             varg, tau = rules.virtual_ratio(w, rules.rate_floor(w, TRUE))
             timer_stop(w, P_VIRTUAL, t0)
             if varg >= 0:
@@ -470,7 +470,7 @@ def iterate(
                 g_exact = lp
                 restored = False
                 continue
-        code, progress, blocked, step = _step(H, w, rho, p, noise, lp, virtual, capacity, refining)
+        code, progress, blocked, step = _step(H, w, rho, p, lp, virtual, capacity, refining)
         if step < 0.0:  # a refinement that would activate a constraint: accept the residual
             at_min = True  # as the face minimizer (φ taken as 0); the direction and λ still hold
             continue

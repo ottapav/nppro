@@ -11,9 +11,11 @@ the first differing entry. A cycle is reported at the second return to the snaps
 refactorization that changes the rounding of the one stretch is not mistaken for a cycle.
 
 The compared state is the iterate ``x`` (including the slot ``κ``), the working set, and the
-discrete state that steers the engine: the stall count (capped) and whether the virtual
-perturbation is on (:func:`state_key`). Under that perturbation no working set can repeat
-(ROADMAP §6.4): the detector is a safety net against rounding.
+discrete state that steers the engine: the stall count (capped), whether the virtual
+perturbation is on (:func:`state_key`), and which active rows the factor holds and what was
+measured about the others (:func:`membership`; an equality that joins the factor changes
+neither ``x`` nor the working set, but it is progress). Under that perturbation no working set
+can repeat (ROADMAP §6.4): the detector is a safety net against rounding.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from nppro._core.workspace import (
     CYC_LEN,
     CYC_POWER,
     CYCLED,
+    FREE,
     Workspace,
 )
 
@@ -40,6 +43,19 @@ def state_key(stall: int, virtual: bool | np.bool_) -> int:
     """Encode the discrete state of the engine in one integer: stall count, virtual mode."""
     s = stall if stall < CYCLE_STALL_CAP else CYCLE_STALL_CAP
     return int(s * 2 + (1 if virtual else 0))
+
+
+@jit
+def membership(w: Workspace) -> int:
+    """Hash of the state of the active rows: in the factor, or their ``dep`` (31 bits)."""
+    n1 = w.x.shape[0]
+    h = 0
+    for j in range(w.dep.shape[0]):
+        if w.ws[n1 + j] != FREE:
+            h = (31 * h + (7 if w.rpos[j] >= 0 else int(w.dep[j])) + 1) % 2147483647
+        else:
+            h = (31 * h) % 2147483647
+    return h
 
 
 @jit

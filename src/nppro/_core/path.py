@@ -64,6 +64,7 @@ from nppro._core.rules import breakpoint_of, made_progress, objective
 from nppro._core.settings import (
     PATH_ROW_SHARE,
     PATH_VANISHED,
+    ROUNDING,
 )
 from nppro._core.workspace import (
     FREE,
@@ -73,6 +74,7 @@ from nppro._core.workspace import (
     UPPER,
     K,
     Workspace,
+    eps_of,
     n_vars,
 )
 from nppro._core.wset import set_code, toward
@@ -693,7 +695,6 @@ def search(
     tol_primal: float,
     tol_dual: float,
     tau: float,
-    noise: float,
     capacity: int,
 ) -> tuple[bool, int, float]:
     """Move ``x`` along the projected path of the Newton direction ``w.d``; activate what it meets.
@@ -701,9 +702,9 @@ def search(
     Needs ``w.d``, ``w.hd`` (``= H̃d`` on the free variables) of :func:`face.newton_direction` on
     a face where :func:`applies` holds. The variables and rows that reach a bound (and ties
     within ``tol_primal·max(1, |bound|)``) join the working set at it; the factor follows in
-    :func:`face.transition`. ``noise`` is the relative noise level of ``A d``
-    (:func:`face.noise_level`): a row whose rate is below it does not move, as in
-    :func:`rules.directions`. ``tau`` is the rank threshold of the face factor.
+    :func:`face.transition`. An inactive row does not move if its rate is below the rounding of
+    the product ``A_j d``, as in :func:`rules.directions`. ``tau`` is the rank threshold of the
+    face factor.
 
     The path starts in the lazy state (:func:`_lazy`); the first event that needs the
     projection makes the state explicit (:func:`_materialize`), and the loop below carries it.
@@ -750,6 +751,7 @@ def search(
         curv += di * hd[r]
         dd0 += di * di
         gs[r] = breakpoint_of(x[i], w.lb[i], w.ub[i], di, 0.0) if di != 0.0 else INF
+    own = ROUNDING * eps_of(w)
     for j in range(m):
         dy[j] = 0.0
         thr[j] = -1.0
@@ -757,7 +759,7 @@ def search(
             continue
         s, sabs = data.row_dot_gather_abs(A, np.int64(j), perm, d, nF)
         dy[j] = s
-        thr[j] = noise * sabs
+        thr[j] = own * sabs
     ev, a_cur, frozen, moving, events, slope, curv, decrease, length = _lazy(
         H, A, rho, n1, nF, k0, perm, w.pos, x, g, w.lb, w.ub, d, hd, gs, st, pb, dy, thr, y,
         lbA, ubA, col, slope, curv,

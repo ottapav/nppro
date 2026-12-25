@@ -28,7 +28,7 @@ def set_free(w: Workspace, free: list[int]) -> None:
 
 def ratio(w: Workspace) -> tuple[float, int]:
     """The engine's ratio test: directions of every constraint, then the test."""
-    rules.directions(w, 0.0)
+    rules.directions(w)
     return rules.ratio_test(w, 1e-9, -1.0)
 
 
@@ -139,7 +139,7 @@ def test_activate_fixes_the_argmin_and_ties_and_snaps() -> None:
     set_free(w, [0, 1, 2])
     w.d[:3] = [-1.0, 0.1, 0.1]  # var 0 at its lower bound blocks; vars 1, 2 move inward
     w.g[:n] = H @ w.x[:n]
-    rules.directions(w, 0.0)
+    rules.directions(w)
     count = rules.activate(H, w, 0.0, 0, 1e-9, -1.0)
     assert count == 1
     assert w.ws[:3].tolist() == [LOWER, FREE, FREE]
@@ -152,7 +152,7 @@ def test_activate_snap_corrects_the_gradient() -> None:
     set_free(w, [0, 1])
     w.d[:2] = [-1.0, 0.0]
     w.g[:n] = H @ w.x[:n]
-    rules.directions(w, 0.0)
+    rules.directions(w)
     rules.activate(H, w, 0.0, 0, 1e-9, -1.0)
     assert w.x[0] == 0.0
     np.testing.assert_allclose(w.g[:n], H @ w.x[:n], atol=1e-15)
@@ -221,7 +221,7 @@ def test_step_reports_only_a_real_decrease_of_the_objective_as_progress() -> Non
         w.g[:3] = w.fk[:3]  # identity metric: g = fk
         set_free(w, [0, 1])
         w.d[:2] = d
-        rules.directions(w, 0.0)
+        rules.directions(w)
         return rules.step(lp, w, length, 1e-9)
 
     assert lp_step([-1.0, -1.0], 1.0)  # a decrease of 2, objective 3
@@ -242,7 +242,7 @@ def test_step_progress_of_a_qp_includes_the_curvature() -> None:
         set_free(w, [0])
         w.d[0] = 2.0
         w.hd[0] = 2.0  # (H + ρI)d
-        rules.directions(w, 0.0)
+        rules.directions(w)
         ok = rules.step(H, w, length, 1e-9)
         assert w.x[0] == 2.0 * length
         assert w.g[0] == -2.0 + 2.0 * length
@@ -291,12 +291,12 @@ def test_virtual_ratio_takes_the_smallest_slack_over_rate_and_ignores_receding_o
     rules.enter_virtual(w, 1e-9)
     w.vslack[:3] = [1.0, 0.5, 0.2]
     w.d[:3] = [-1.0, -0.25, 0.5]  # toward 0 at rate 1 and 0.25; toward 1 at rate 0.5
-    rules.directions(w, 0.0)
+    rules.directions(w)
     arg, tau = rules.virtual_ratio(w, -1.0)
     assert arg == 2  # 0.2/0.5 < 1/1 < 0.5/0.25
     assert tau == pytest.approx(0.4)
     w.d[:3] = [1.0, 1.0, -1.0]  # every tied constraint moves away
-    rules.directions(w, 0.0)
+    rules.directions(w)
     assert rules.virtual_ratio(w, -1.0)[0] == -1
 
 
@@ -304,7 +304,7 @@ def test_virtual_ratio_skips_rates_at_the_noise_floor() -> None:
     w = tied_box([0.0, 0.0], [0, 1])
     rules.enter_virtual(w, 1e-9)
     w.d[:2] = [-1e-18, 1.0]  # the first moves toward its bound at a noise rate
-    rules.directions(w, 0.0)
+    rules.directions(w)
     floor = rules.rate_floor(w, True)
     assert 0.0 < floor < 1e-12
     assert rules.virtual_ratio(w, floor)[0] == -1
@@ -317,7 +317,7 @@ def test_virtual_step_moves_the_slacks_and_activates_the_blocker_at_its_bound() 
     rules.enter_virtual(w, 1e-9)
     w.vslack[:3] = [1.0, 0.5, 0.2]
     w.d[:3] = [-1.0, 0.25, 0.5]
-    rules.directions(w, 0.0)
+    rules.directions(w)
     rules.virtual_step(np.zeros((0, 0)), w, 0.0, 2, 0.4)
     assert w.vslack[0] == pytest.approx(0.6)  # 1 − 0.4·1
     assert w.vslack[1] == pytest.approx(0.6)  # 0.5 + 0.4·0.25: moving away, the slack grows
@@ -337,3 +337,30 @@ def test_join_virtual_ties_released_constraints_on_the_next_level() -> None:
     )  # below every slack of the first level
     rules.leave_virtual(w)
     assert not w.vside[:4].any()
+
+
+def test_a_row_moves_even_if_the_direction_is_inaccurate() -> None:
+    # x moves along the computed d, so a row moves by A_j d whatever the conditioning
+    w = Workspace.allocate(2, 2)
+    w.A_dense[:, :2] = [[1.0, -1.0], [1.0, -1.0]]
+    w.cnt[NF] = 2
+    w.perm[:2] = [0, 1]
+    w.d[:2] = [1.0, 0.995]
+    w.ws[:] = FREE
+    w.ws[3 + 1] = FIXED  # an equality outside the factor
+    w.rpos[:] = -1
+    rules.directions(w)
+    assert w.dv[3] == pytest.approx(0.005)
+    assert w.dv[4] == pytest.approx(0.005)  # an active one outside the factor too: it may block
+    w.d[:2] = [1.0, 1.0 - 1e-16]
+    rules.directions(w)
+    assert w.dv[3] == 0.0  # the rounding of the product
+
+
+def test_an_equality_outside_the_factor_blocks_the_virtual_step() -> None:
+    w = Workspace.allocate(2, 1)
+    w.ws[:] = FREE
+    w.vside[0], w.vslack[0], w.dv[0] = -1.0, 1.0, -1.0
+    assert rules.virtual_ratio(w, 0.0) == (0, 1.0)
+    w.ws[3], w.rpos[0], w.dv[3] = FIXED, -1, 1e-3
+    assert rules.virtual_ratio(w, 0.0) == (3, 0.0)

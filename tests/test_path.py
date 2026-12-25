@@ -158,7 +158,7 @@ def test_one_path_matches_the_reference(n: int, m: int, k: int, seed: int) -> No
     capacity = path_rows(n, m)
     if k + len(ref.hit_rows) > path.row_cap(len(data.free), capacity):
         pytest.skip("the reference meets more rows than the projection holds")
-    progress, activated, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, 1e-12, capacity)
+    progress, activated, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, capacity)
     assert progress
     assert activated == len(ref.fixed) + len(ref.hit_rows)
     n1 = n + 1
