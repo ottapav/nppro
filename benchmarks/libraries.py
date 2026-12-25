@@ -44,6 +44,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 SETS = {"qplib": "qplib", "miplib": "miplib", "miplib-mip": "miplib"}
+COMPILE = 1800.0  # seconds allowed for the first run, which compiles the solver
 AGREE = 1e-6  # relative difference of two objectives, and absolute violation of a constraint
 
 
@@ -143,11 +144,11 @@ def _nppro_relaxation(path: str, timeout: float) -> dict[str, Any]:
     return out
 
 
-def _nppro_mip(path: str, timeout: float) -> dict[str, Any]:
+def _nppro_mip(path: str, timeout: float, nodes: int = 10**9) -> dict[str, Any]:
     from nppro.discrete.tree import TreeRules, branch_and_bound
 
     _, problem, integer, sign, offset = read(path)
-    rules = TreeRules(branching="most_fractional", node_limit=10**9)
+    rules = TreeRules(branching="most_fractional", node_limit=nodes)
     t0 = time.perf_counter()
     r = branch_and_bound(problem, integer, rules)  # the time limit kills the process
     out: dict[str, Any] = {"time": time.perf_counter() - t0, "status": r.status.upper()}
@@ -179,7 +180,9 @@ def _highs(path: str, timeout: float, relax: bool) -> dict[str, Any]:
 def _child(job: str, path: str, timeout: float, conn: Any) -> None:
     try:
         run = {"relaxation": _nppro_relaxation, "mip": _nppro_mip}
-        if job in run:
+        if job == "mip-compile":
+            out = _nppro_mip(path, timeout, nodes=5)
+        elif job in run:
             out = run[job](path, timeout)
         else:
             out = _highs(path, timeout, job == "highs-relaxation")
@@ -291,6 +294,7 @@ def main() -> None:
     args = ap.parse_args()
     library = instances(SETS[args.suite])
     mip = args.suite == "miplib-mip"
+    compiled = False
     rows: list[dict[str, Any]] = []
     for item in library["instances"]:
         if args.only and item["name"] not in args.only:
@@ -308,6 +312,11 @@ def main() -> None:
             row |= {"verdict": "no_data", "message": str(e)[:200]}
             print(f"{item['name']:24s} no data: {e}", flush=True)
             continue
+        if not compiled:  # numba's cache is empty on a new machine: compile outside the clock
+            t0 = time.perf_counter()
+            run("mip-compile" if mip else "relaxation", path, min(args.timeout, 5.0), COMPILE)
+            print(f"compiled in {time.perf_counter() - t0:.0f} s", flush=True)
+            compiled = True
         # a MIP has no time limit inside the search: it is stopped after the compile time
         row["nppro"] = run("mip" if mip else "relaxation", path, args.timeout, 60 if mip else 120)
         row["highs"] = run("highs" if mip else "highs-relaxation", path, args.timeout, 60)
