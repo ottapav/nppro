@@ -60,6 +60,8 @@ def near_dependent_qp(seed: int, delta: float) -> tuple[Problem, float]:
 @pytest.mark.parametrize("seed", [23, 49])
 def test_a_row_the_factor_cannot_hold_does_not_stall_the_run(seed: int) -> None:
     problem, optimum = near_dependent_qp(seed, 1e-7)
-    r = Solver(problem, Options(tol_primal=1e-6, tol_dual=1e-6, tol_rel=0.0)).solve()
+    # the mechanism is the engine's: without the prediction, which leads around the row or not
+    options = Options(tol_primal=1e-6, tol_dual=1e-6, tol_rel=0.0, predict=False)
+    r = Solver(problem, options).solve()
     assert r.status is Status.OPTIMAL, r.message
     assert r.objective == pytest.approx(optimum, rel=1e-6, abs=1e-6)

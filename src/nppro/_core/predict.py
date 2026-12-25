@@ -7,11 +7,18 @@ It makes the rows penalties, so that they cost what bounds cost. A pass minimize
 
     ½xᵀ(H + ρI)x + fkᵀx + Σ_j ½σ_j dist(a_jᵀx + λ_j/σ_j, [lbA_j, ubA_j])²    over the box
 
-and then takes ``λ_j ← σ_j·(signed distance)``: the proximal method of multipliers (with
-``ρ = 0``, the augmented Lagrangian method; the centre of a proximal term moves with the passes).
-An LP has no curvature of its own: it is a QP with ``H = 0`` here and gets a proximal weight
-(``LP_WEIGHT``). Any weight is well conditioned, because ``ρI`` is all there is of the metric, and
-the engine then solves the LP itself, without the weight.
+and then takes ``λ_j ← σ_j·(signed distance)``: the proximal method of multipliers (Rockafellar
+1976; with ``ρ = 0``, the augmented Lagrangian method). The centre ``x_k`` of the proximal term,
+part of ``fk``, moves with the passes.
+
+**The weights.** A strictly convex ``H`` needs no ``ρ``. For the others, LPs (``H = 0``) and
+semidefinite QPs, the method converges for any positive weights, so they are chosen for the
+arithmetic. ``ρ`` starts large (``WEIGHT``), which makes a pass easy, falls after easy passes and
+rises after one that fails (:func:`_next_weight`). The passes end when the proximal term no longer
+moves the solution (``ρ‖x − x_k‖`` small), not at the first feasible point, which can be far from
+optimal. The penalties are bounded by ``ρ·ε^MAX_RATIO``: far beyond, ``H + ρI + Σσaaᵀ`` cannot be
+factored. And a pass ends at its rounding floor: ``σ_j`` multiplies the error of ``a_jᵀx``.
+The weights are those of the prediction; the engine keeps its own.
 
 A row with a finite weight ``w.cap`` (an exact penalty, :mod:`nppro._core.penalty`) has a
 multiplier of at most that size: farther out its cost goes on linearly.
@@ -62,22 +69,32 @@ INF = float("inf")
 # The first weights make the penalty of a row as curved as H along it. They grow tenfold per
 # pass, and a hundredfold when the pass left more than SLOW of the violation (a nearly linear
 # objective, where the curvature of H says little about the multipliers). Larger first weights
-# need fewer passes with many more Newton solves each.
+# need fewer passes with many more Newton solves each. All rows have the same σ_j‖a_j‖².
 GROWTH: float = 10.0
 FAST_GROWTH: float = 100.0
 SLOW: float = 0.3
-MAX_PASSES: int = 12
-MAX_SOLVES: int = 40  # per pass
+MAX_PASSES: int = 40
+MAX_SOLVES: int = 150  # per pass; a pass that needs more has failed
 PASS_TOL: float = 0.1  # each pass divides its first residual and the last tolerance by ten
 # Passes in a row that leave more than STUCK of the violation before the prediction gives up:
 # the rows are inconsistent, or the problem is too degenerate.
 STUCK: float = 0.5
-MAX_MISSES: int = 4
-# The proximal weight of an LP, in units of max|f| of the scaled problem. A small one finds the
-# solution in fewer passes, a large one is less sensitive to the size of x.
-LP_WEIGHT: float = 1e-2
+MAX_MISSES: int = 6
+# The proximal weight of a problem that is not strictly convex, in units of max|f| (scaled
+# problem): the first one; the least one is √ε. EASY and VERY_EASY are Newton solves of a pass.
+WEIGHT: float = 1e-3
+EASY: int = 15
+VERY_EASY: int = 3
+SHRINK: float = 0.1  # of the weight after an easy pass; twice that after a very easy one
+RAISE: float = 10.0  # of the weight after a failed pass
+MAX_FAILS: int = 3
+LOWER: float = 0.01  # of the penalties after a pass that broke down
+MAX_RATIO: float = -0.75  # σ_j‖a_j‖²/ρ is at most ε to this power (5.5e11; float32 1.6e5)
+SETTLED: float = 1e-6  # ρ‖x − x_k‖ of the last pass, in units of max|f|
+NOISE: float = 64.0  # rounding floor of the gradient of a pass, in units of ε·max σ_j|a_jᵀx|
 # The face factor of a prediction costs several Newton solves if it has many rows: it is built
-# when the rows are few or violated by less than this (in the scaled problem).
+# when the rows are few or violated by less than this (in the scaled problem). A last pass this
+# close to feasible is handed to the engine too.
 NEAR: float = 0.03
 UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
 NO_FACTOR, EMPTY = plain_int(-1), plain_int(0)  # counts, not literals (jit)
@@ -410,6 +427,7 @@ def _minimize_pass(
     m = w.A.shape[0]
     A, x, lb, ub, perm, pos = w.A, w.x, w.lb, w.ub, w.perm, w.pos
     q, g, d, hd, tx = w.g, w.tmp, w.dv[:n1], w.hd, w.w
+    eps = k.machine_eps(w.W)
     held, ty, _, _ = path.views(w)
     work = w.rb.reshape(n1 * ROW_BLOCK)
     metric.gradient_term(H, x, q)
@@ -424,6 +442,10 @@ def _minimize_pass(
             col[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
             side[j] = 0.0 if abs(col[j]) >= w.cap[j] else col[j]  # has curvature
         data.mul_t_add(A, col, n1, g)
+        noise = 0.0  # the rounding error of Ax, as the penalties amplify it
+        for j in range(m):
+            if side[j] != 0.0:
+                noise = max(noise, sig[j] * (abs(w.y[j]) + abs(shift[j])))
         phi = 0.0  # the largest gradient of a free variable, and of a wrongly held one
         beta = 0.0
         for i in range(n):
@@ -435,7 +457,7 @@ def _minimize_pass(
                 beta = max(beta, abs(g[i]))
         if solves == 0:
             tol = max(tol_min, min(tol, PASS_TOL * max(phi, beta)))
-        if max(phi, beta) <= tol:
+        if max(phi, beta) <= max(tol, NOISE * eps * noise):
             return solves
         if p.deadline < INF or p.interruptible:
             now = clock()  # also lets Python run a pending signal handler
@@ -539,76 +561,126 @@ def has_multipliers(w: Workspace) -> bool:
 
 
 @jit
+def _next_weight(rho: float, solves: int, least: float) -> float:
+    """Proximal weight after a pass of ``solves`` Newton solves (``MAX_SOLVES``: it failed)."""
+    if solves >= MAX_SOLVES:
+        return rho * RAISE
+    if solves > EASY:
+        return rho
+    return max(rho * (SHRINK if solves > VERY_EASY else SHRINK * SHRINK), least)
+
+
+@jit
 def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -> bool:
     """Predict the working set from ``w.x`` and the multipliers ``w.lam_A`` (0 at a cold start).
 
-    ``True``: ``w.x`` is feasible and ``w.ws`` the predicted working set. ``False``: ``w.x`` is
-    as it was, ``w.ws`` is undefined and the face factor empty. At most ``max_iter``
-    Newton solves. Needs ``H + ρI`` positive definite, or no ``H`` (an LP).
+    ``True``: ``w.ws`` is the predicted working set and ``w.x`` feasible, or within ``NEAR`` of it
+    (the driver moves it onto its active rows). ``False``: ``w.x`` is as it was, ``w.ws`` is
+    undefined and the face factor empty. At most ``max_iter``
+    Newton solves. ``rho`` is the engine's weight: 0 for a positive definite ``H`` and an LP.
     """
     n1 = n_vars(w)
     m = w.A.shape[0]
     nh = metric.rows(H)
     lam, sig, shift, side, col = w.lam_A, w.r, w.mu[n1:], w.vside[n1:], w.vslack[n1:]
     _, _, x0, x_pass = path.views(w)
+    eps = k.machine_eps(w.W)
     warm = has_multipliers(w)
     for i in range(n1):
         x0[i] = w.x[i]
-    curvature = 0.0  # the mean of diag(H + ρI)
+    proximal = rho > 0.0 or nh == 0
+    size = rules.norm_inf(w.f, n1)
+    if size == 0.0:
+        size = 1.0
+    weight = max(rho, WEIGHT * size) if proximal else 0.0
+    least = max(rho, np.sqrt(eps) * size)
+    settled_below = max(SETTLED * size, p.tol_dual)
+    curvature = weight  # the mean of diag(H + ρI)
     for i in range(nh):
-        curvature += (metric.entry(H, i, i) + rho) / nh
-    if nh == 0:
-        size = rules.norm_inf(w.f, n1)
-        rho = LP_WEIGHT * (size if size > 0.0 else 1.0)
-        curvature = rho
+        curvature += metric.entry(H, i, i) / nh
+    penalty = curvature  # σ_j‖a_j‖² of every row
     for j in range(m):
         s = 0.0
         for q in range(data.row_begin(w.A, j), data.row_end(w.A, j, n1)):
             s += data.row_val(w.A, j, q) ** 2
-        sig[j] = curvature / s if s > 0.0 else 0.0
+        sig[j] = penalty / s if s > 0.0 else 0.0
         if sig[j] == 0.0:
             lam[j] = 0.0
     tol = PASS_TOL * max(1.0, rules.norm_inf(w.f, n1))
-    tol_min = p.tol_dual
     found = False
+    feasible = False  # x_pass holds a feasible point of an earlier pass
     last = INF
     misses = 0
+    fails = 0
     budget = max_iter
     for number in range(MAX_PASSES):
         for i in range(n1):
             w.xk[i] = w.x[i]
-            w.fk[i] = w.f[i] - rho * w.xk[i]
+            w.fk[i] = w.f[i] - weight * w.xk[i]
         for j in range(m):
             shift[j] = lam[j] / sig[j] if sig[j] > 0.0 else 0.0
         solves = _minimize_pass(
-            H, w, rho, p, sig, shift, side, col, tol, tol_min, min(budget, MAX_SOLVES)
+            H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, min(budget, MAX_SOLVES)
         )
-        if solves < 0:
-            break
-        budget -= solves
+        broken = solves < 0
+        if broken:
+            solves = MAX_SOLVES
+        else:
+            budget -= solves
+        if solves >= MAX_SOLVES:
+            fails += 1
+            if fails > MAX_FAILS or budget <= 0:
+                break
+        used = weight
+        if proximal:
+            weight = _next_weight(weight, solves, least)
+            if solves >= MAX_SOLVES:
+                least = weight
+        if broken:  # take the pass back
+            for i in range(n1):
+                w.x[i] = w.xk[i]
+            change = max(LOWER, curvature / penalty)
+            penalty *= change
+            for j in range(m):
+                sig[j] *= change
+            continue
         for j in range(m):
             lam[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
-        tol = max(PASS_TOL * tol, tol_min)
+        tol = max(PASS_TOL * tol, p.tol_dual)
         violation = _violation(w)
-        grow = FAST_GROWTH if number > 0 and violation > SLOW * last else GROWTH
+        step = 0.0
+        for i in range(n1):
+            step = max(step, abs(w.x[i] - w.xk[i]))
+        settled = used * step <= settled_below  # always, without a proximal term
+        change = FAST_GROWTH if number > 0 and violation > SLOW * last else GROWTH
+        if proximal:
+            change = min(change, eps**MAX_RATIO * weight / penalty)
+        penalty *= change
         for j in range(m):
-            sig[j] *= grow
-        misses = misses + 1 if violation > STUCK * last else 0
+            sig[j] *= change
+        misses = misses + 1 if violation > max(STUCK * last, p.tol_primal) else 0
         free, rows = _codes(w)
         if TRACE:
             print("predict: pass", number, "solves", solves, "free", free, "rows", rows,
-                  "violation", violation)  # fmt: skip
-        if budget <= 0 or (misses >= MAX_MISSES and violation > p.tol_primal):
+                  "violation", violation, "weight", used, "step", step)  # fmt: skip
+        if budget <= 0 or misses >= MAX_MISSES:
             break
         last = violation
         if violation <= p.tol_primal and (number > 0 or warm):  # feasible as it is
-            face.invalidate(w)
-            found = True
-            break
-        if (number == 0 and not warm) or rows > free or (4 * rows > free and violation > NEAR):
+            if settled:
+                face.invalidate(w)
+                found = True
+                break
+            feasible = True
+            for i in range(n1):
+                x_pass[i] = w.x[i]
+        if (
+            not settled or (number == 0 and not warm) or rows > free
+            or (4 * rows > free and violation > NEAR)
+        ):  # fmt: skip
             continue
         for i in range(n1):
-            x_pass[i] = w.x[i]
+            w.xk[i] = w.x[i]
         face.invalidate(w)
         if face.reset(H, w.A, w, rho, p.tau_dep) == face.OK:
             face.restore(H, w.A, w)
@@ -617,13 +689,16 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
                 found = True
                 break
         for i in range(n1):
-            w.x[i] = x_pass[i]
+            w.x[i] = w.xk[i]
     for kk in range(w.vside.shape[0]):  # no constraint is tied (rules.enter_virtual)
         w.vside[kk] = 0.0
     for i in range(n1):
         w.fk[i] = w.f[i]
     if not found:
-        for i in range(n1):
-            w.x[i] = x0[i]
+        found = feasible or last <= NEAR  # nearly feasible: far better than starting over
+        if feasible or not found:
+            start = x_pass if feasible else x0
+            for i in range(n1):
+                w.x[i] = start[i]
         face.invalidate(w)
     return found

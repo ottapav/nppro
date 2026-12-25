@@ -15,6 +15,7 @@ from nppro._core.metric import Metric
 from nppro._core.profile import P_PREDICT, P_START, timer_start, timer_stop
 from nppro._core.workspace import (
     ATTEMPTS,
+    EV_PREDICTION,
     ITER,
     OUTER_ITER,
     PHASE1_ITER,
@@ -141,7 +142,8 @@ def minimize_with_restart(
     point on fresh numbers, which repairs the drift that long LP steps leave
     in rows the factor had judged dependent. The first attempt uses the weight
     ``rho`` (0: ``H`` is solved directly), the restart the proximal weight
-    ``rho_retry``; a second restart with ``rho_last`` follows if that is not 0.
+    ``rho_retry``; a second restart with ``rho_last`` follows if that is not 0. If the solve
+    began with a prediction, the last restart leaves it behind: it starts from the origin.
     The counters are those of the last attempt; ``RESTART_ITER`` holds the
     iterations of the discarded ones (Phase I included) and ``ATTEMPTS`` the
     number of attempts.
@@ -157,6 +159,11 @@ def minimize_with_restart(
         if status == engine.NUMERICAL_ERROR and rho_last > 0.0:
             _discard(w)
             status = _attempt(H, H0, w, rho_last, p, max_iter, FALSE)
+        if status == engine.NUMERICAL_ERROR and w.cnt[EV_PREDICTION] > 0:
+            _discard(w)  # the restarts continued from a predicted point: another start
+            for i in range(n_vars(w)):
+                w.x[i] = 0.0
+            status = _attempt(H, H0, w, rho, p, max_iter, FALSE)
         face.invalidate(w)  # the factor holds the weight of a restart, not the next solve's
     return status
 

@@ -80,7 +80,8 @@ repeat                            (search)
 
 release wrong bounds    (proportioning)
 at the minimum of φ:  λ_j ← σ_j·(signed distance)
-                      σ_j ← 10 σ_j  (or 100 σ_j)
+                      σ_j ← 10 σ_j  (or 100 σ_j),
+                      bounded if H is singular
 rows with λ_j ≠ 0 = predicted active rows
 ```
 
