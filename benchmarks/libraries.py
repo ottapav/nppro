@@ -80,7 +80,7 @@ def read(path: str) -> tuple[Any, Any, Any, float, float]:
 
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
-    if h.readModel(path) != highspy.HighsStatus.kOk:
+    if h.readModel(path) == highspy.HighsStatus.kError:  # a warning is no reason to stop
         raise ValueError(f"HiGHS cannot read {path}")
     model = h.getModel()
     lp, q = model.lp_, model.hessian_
