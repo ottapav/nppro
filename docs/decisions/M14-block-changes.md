@@ -61,16 +61,16 @@ Test sets (n ≤ 700, 143 problems, the same solver with the prediction on and o
 
 ## Open
 
-* Problems where the passes give up (QBANDM, QSCFXM1, QSCAGR25) still go through Phase I and one
-  row per iteration. **LPs** did too until 2026-12-25; see below.
+* QFORPLAN still goes through Phase I and one row per iteration. QBANDM, QSCFXM1, QSCAGR25 and
+  **LPs** did too until 2026-12-25; see below.
 * The prediction adds about 15 % to the time and memory of the first compilation.
 
 ## LPs (2026-12-25)
 
 An LP is a QP with `H = 0`. The prediction needs a positive definite matrix, so an LP gets the
-proximal weight `ρ = 0.01·max|f|` there (`predict.LP_WEIGHT`, scaled problem). `ρI` is all there is
-of the metric, so any weight is well conditioned and the choice only moves the number of passes
-(1e-4 to 1 all gave the right answers). The engine then solves the LP itself, without the weight:
+proximal weight there, first `ρ = 0.01·max|f|` (scaled problem), now the adaptive one of the next
+section. `ρI` is all there is of the metric, so any weight is well conditioned and the choice only
+moves the number of passes (1e-4 to 1 all gave the right answers). The engine then solves the LP itself, without the weight:
 the final checks, the unbounded rays and warm starts are what they were.
 
 Cold solves, milliseconds (iterations), one thread:
@@ -91,3 +91,64 @@ Cold solves, milliseconds (iterations), one thread:
 rejected: the proximal loop for the whole solve. It is as fast from a cold start, but up to 1.7×
 slower than before on the real LPs, and up to 7× slower after an update of `f`, because the passes
 move away from the vertex that the warm start already has.
+
+## Nearly linear QPs: the weights of the passes (2026-12-25)
+
+**Problem.** Seven Maros–Mészáros problems took most of the time of the set, with 700 to 5000
+iterations each. All are nearly linear: `H` has low rank and small entries. The prediction gave up
+on them, for three reasons that a trace of the passes shows:
+
+1. The proximal weight was the one of the engine, `1e-6·max|H|`. A pass then moves far away along
+   the directions without curvature.
+2. The penalties `σ` grew tenfold or more in every pass, without a limit, until
+   `H + ρI + Σσaaᵀ` could not be factored.
+3. Late passes ran to the limit of Newton solves for a residual below the rounding error: `σ_j`
+   multiplies the error of `a_jᵀx`.
+
+When a prediction did succeed, it stopped at the first feasible point, and the proximal term
+still held that point away from the optimum.
+
+**Decision.** The proximal method of multipliers converges for any bounded positive weights
+(Rockafellar 1976), so the weights are chosen for the arithmetic, in the prediction only:
+
+* `ρ` starts at `1e-3·max|f|`, falls after an easy pass and rises after one that fails;
+* `σ_j‖a_j‖²` stays below `ε^(−3/4)·ρ` (5.5e11, in float32 1.6e5);
+* a pass ends at its rounding floor `64·ε·max σ_j|a_jᵀx|`;
+* the passes end when the proximal term no longer moves `x`;
+* a last point within `NEAR` of feasible goes to the engine, not back to the start;
+* if the solve still fails numerically, the last restart leaves the prediction behind and starts
+  from the origin. On 1200 problems with nearly dependent rows (`tests/test_near_dependent.py`)
+  65 fail, 71 before this change and none with a wrong answer.
+
+Strictly convex problems have no proximal term; for them only the rounding floor, the limits and the
+last item are new. The engine still decides, with its own weights and checks.
+
+**Measured.** All 62 dense Maros–Mészáros problems, setup and solve, one thread, before and after:
+
+| | 1e-6 | 1e-9 |
+|---|---|---|
+| Solved | 61 → 61 | 49 → 51 |
+| Newton solves | 24 905 → 10 859 | 25 006 → 11 445 |
+| Total time | 10.4 → 3.0 s | 10.4 → 3.1 s |
+| Geometric mean | 3.9 → 2.9 ms | 3.9 → 3.0 ms |
+
+| 1e-6 | Iterations | ms |
+|---|---|---|
+| QBANDM | 2380 → 3 | 2063 → 120 |
+| QSCTAP1 | 2896 → 26 | 1223 → 120 |
+| QSCFXM1 | 2826 → 232 | 2121 → 419 |
+| QSCAGR25 | 1298 → 20 | 1435 → 176 |
+| QCAPRI | 1545 → 160 | 729 → 168 |
+| QBRANDY | 1870 → 54 | 541 → 58 |
+| QE226 | 1866 → 8 | 398 → 34 |
+
+The two problems gained at 1e-9 (QSCFXM1, QSHARE1B) are within the rounding error of the measures.
+Variables and rows rescaled by random `10^±3`, default tolerances, 8 s limit: 122 of 124 correct
+objectives (121 before) in 44 s (69 s before).
+
+Slower: QSHARE1B (15 → 26 ms), QISRAEL (4 → 7 ms), PRIMAL2 and PRIMAL3 (1.3×), QUADCMPC2 of the
+MPC set (93 → 137 ms) and random LPs by 1.4× against the fixed weight of the previous section. The MPC and
+free-for-all sets solve the same problems, small MPC problems take the same time (ratio 1.007).
+
+**Sensitivity.** `NEAR` from 1e-3 to 3e-2 gives the same results. Without handing over a nearly
+feasible point, the outcome of QISRAEL and QSCAGR25 changed with the last digits of the weights.

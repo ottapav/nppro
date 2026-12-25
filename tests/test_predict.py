@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -212,6 +213,45 @@ def test_a_feasibility_problem_is_predicted() -> None:
 def test_the_time_limit_holds_during_the_prediction() -> None:
     r = Solver(_dense_qp(200, 300, 0), Options(time_limit=1e-9)).solve()
     assert r.status is Status.TIME_LIMIT
+
+
+def _nearly_linear(seed: int, n: int = 40, m: int = 50) -> Problem:
+    """An LP with a small quadratic term of rank 3, in units that hide it (max|H| = 1e-4)."""
+    p, _ = random_lp(n, m, seed=seed)
+    v = np.random.default_rng(seed).normal(size=(3, n))
+    h = v.T @ v
+    return Problem(1e-4 * h / np.abs(h).max(), p.f, p.A, p.lb, p.ub, p.lbA, p.ubA)
+
+
+def test_nearly_linear_problems_end_near_the_solution() -> None:
+    few = many = 0
+    for seed in range(20):
+        problem = _nearly_linear(seed)
+        a, b = Solver(problem).solve(), Solver(problem, OFF).solve()
+        assert a.status is b.status is Status.OPTIMAL
+        assert a.objective == pytest.approx(b.objective, rel=1e-8, abs=1e-8)
+        few += a.iterations + a.phase1_iterations
+        many += b.iterations + b.phase1_iterations
+    assert 10 * few < many
+
+
+@compiled
+def test_a_degenerate_real_problem_is_predicted() -> None:
+    """QSCAGR7 (Maros–Mészáros), nearly linear: 365 iterations before the weights adapted."""
+    d = np.load(Path(__file__).parent / "data" / "benchmarks" / "QSCAGR7.npz")
+    problem = Problem(d["H"], d["f"], d["A"], d["lb"], d["ub"], d["lbA"], d["ubA"])
+    r = Solver(problem, Options(tol_primal=1e-6, tol_dual=1e-6, tol_rel=0.0)).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.objective == pytest.approx(float(d["obj"]), rel=1e-7)
+    assert r.phase1_iterations == 0 and r.iterations < 60
+
+
+def test_the_proximal_weight_follows_the_effort_of_a_pass() -> None:
+    assert predict._next_weight(1.0, predict.MAX_SOLVES, 0.0) == predict.RAISE
+    assert predict._next_weight(1.0, predict.EASY + 1, 0.0) == 1.0
+    assert predict._next_weight(1.0, predict.EASY, 0.0) == predict.SHRINK
+    assert predict._next_weight(1.0, predict.VERY_EASY, 0.0) == pytest.approx(predict.SHRINK**2)
+    assert predict._next_weight(1.0, 1, 0.5) == 0.5  # not below the least weight
 
 
 # ------------------------------------------------------------------ the parts
