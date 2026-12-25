@@ -99,7 +99,7 @@ The dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpbenchmark), 
 | MPC | 64 | 64 | 64 | – |
 | Free-for-all (dense) | 22 | 21 | 20 | ICULS1 |
 
-Measured on 2026-12-25 at `4fbdfa8` (nppro 1.2.0): each set is solved twice, with
+Measured on 2026-12-25 at `91e66c9` (nppro 1.2.0): each set is solved twice, with
 `tol_primal = tol_dual` equal to the level and `tol_rel = 0`, and judged by the
 benchmark's absolute primal, dual and gap measures. A problem solved once must
 stay solved: CI fails on a regression (`benchmarks/report.py`).
