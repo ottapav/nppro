@@ -13,12 +13,12 @@ part of ``fk``, moves with the passes.
 
 **The weights.** A strictly convex ``H`` needs no ``ρ``. For the others, LPs (``H = 0``) and
 semidefinite QPs, the method converges for any positive weights, so they are chosen for the
-arithmetic. ``ρ`` starts large (``WEIGHT``), which makes a pass easy, falls after easy passes and
-rises after one that fails (:func:`_next_weight`). The passes end when the proximal term no longer
-moves the solution (``ρ‖x − x_k‖`` small), not at the first feasible point, which can be far from
-optimal. The penalties are bounded by ``ρ·ε^MAX_RATIO``: far beyond, ``H + ρI + Σσaaᵀ`` cannot be
-factored. And a pass ends at its rounding floor: ``σ_j`` multiplies the error of ``a_jᵀx``.
-The weights are those of the prediction; the engine keeps its own.
+arithmetic. ``ρ`` starts large (``PREDICT_WEIGHT``), which makes a pass easy, falls after easy
+passes and rises after one that fails (:func:`_next_weight`). The passes end when the proximal
+term no longer moves the solution (``ρ‖x − x_k‖`` small), not at the first feasible point, which
+can be far from optimal. The penalties are bounded by ``ρ·ε^PREDICT_MAX_RATIO``: far beyond,
+``H + ρI + Σσaaᵀ`` cannot be factored. And a pass ends at its rounding floor: ``σ_j`` multiplies
+the error of ``a_jᵀx``. The weights are those of the prediction; the engine keeps its own.
 
 A row with a finite weight ``w.cap`` (an exact penalty, :mod:`nppro._core.penalty`) has a
 multiplier of at most that size: farther out its cost goes on linearly.
@@ -54,9 +54,35 @@ from nppro._core import kernels as k
 from nppro._core._jit import TRACE, clock, jit, plain_int
 from nppro._core.data import Matrix
 from nppro._core.metric import Metric
+from nppro._core.settings import (
+    PREDICT_EASY,
+    PREDICT_FAST_GROWTH,
+    PREDICT_GROWTH,
+    PREDICT_LOWER,
+    PREDICT_MAX_FAILS,
+    PREDICT_MAX_MISSES,
+    PREDICT_MAX_PASSES,
+    PREDICT_MAX_RATIO,
+    PREDICT_MAX_SOLVES,
+    PREDICT_NEAR,
+    PREDICT_NOISE,
+    PREDICT_PASS_TOL,
+    PREDICT_PIVOT,
+    PREDICT_RAISE,
+    PREDICT_SETTLED,
+    PREDICT_SHARE,
+    PREDICT_SHRINK,
+    PREDICT_SLOW,
+    PREDICT_STUCK,
+    PREDICT_UPDATE_COST,
+    PREDICT_VERY_EASY,
+    PREDICT_WEIGHT,
+)
 from nppro._core.workspace import (
     EV_PREDICTION,
+    EV_SOLVES,
     INTERRUPT,
+    NO_LIMIT,
     ROW_BLOCK,
     Params,
     Workspace,
@@ -66,39 +92,7 @@ from nppro._typing import FloatArray
 
 INF = float("inf")
 
-# The first weights make the penalty of a row as curved as H along it. They grow tenfold per
-# pass, and a hundredfold when the pass left more than SLOW of the violation (a nearly linear
-# objective, where the curvature of H says little about the multipliers). Larger first weights
-# need fewer passes with many more Newton solves each. All rows have the same σ_j‖a_j‖².
-GROWTH: float = 10.0
-FAST_GROWTH: float = 100.0
-SLOW: float = 0.3
-MAX_PASSES: int = 40
-MAX_SOLVES: int = 150  # per pass; a pass that needs more has failed
-PASS_TOL: float = 0.1  # each pass divides its first residual and the last tolerance by ten
-# Passes in a row that leave more than STUCK of the violation before the prediction gives up:
-# the rows are inconsistent, or the problem is too degenerate.
-STUCK: float = 0.5
-MAX_MISSES: int = 6
-# The proximal weight of a problem that is not strictly convex, in units of max|f| (scaled
-# problem): the first one; the least one is √ε. EASY and VERY_EASY are Newton solves of a pass.
-WEIGHT: float = 1e-3
-EASY: int = 15
-VERY_EASY: int = 3
-SHRINK: float = 0.1  # of the weight after an easy pass; twice that after a very easy one
-RAISE: float = 10.0  # of the weight after a failed pass
-MAX_FAILS: int = 3
-LOWER: float = 0.01  # of the penalties after a pass that broke down
-MAX_RATIO: float = -0.75  # σ_j‖a_j‖²/ρ is at most ε to this power (5.5e11; float32 1.6e5)
-SETTLED: float = 1e-6  # ρ‖x − x_k‖ of the last pass, in units of max|f|
-NOISE: float = 64.0  # rounding floor of the gradient of a pass, in units of ε·max σ_j|a_jᵀx|
-# The face factor of a prediction costs several Newton solves if it has many rows: it is built
-# when the rows are few or violated by less than this (in the scaled problem). A last pass this
-# close to feasible is handed to the engine too.
-NEAR: float = 0.03
-UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
 NO_FACTOR, EMPTY = plain_int(-1), plain_int(0)  # counts, not literals (jit)
-PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; below it: rebuild
 
 
 # --------------------------------------------------------------------------- the Newton matrix
@@ -195,9 +189,9 @@ def _update(
     for i in range(n1):
         if (free[i] != 0.0) != (pos[i] >= 0):
             changes += 1
-    if UPDATE_COST * changes > nF // 3 + count:
+    if PREDICT_UPDATE_COST * changes > nF // 3 + count:
         return -1
-    least = PIVOT * k.machine_eps(W)
+    least = PREDICT_PIVOT * k.machine_eps(W)
     nh = metric.rows(H)
     v, z = work[:n1], work[n1 : 2 * n1]
     for j in range(m):
@@ -456,8 +450,8 @@ def _minimize_pass(
             ):
                 beta = max(beta, abs(g[i]))
         if solves == 0:
-            tol = max(tol_min, min(tol, PASS_TOL * max(phi, beta)))
-        if max(phi, beta) <= max(tol, NOISE * eps * noise):
+            tol = max(tol_min, min(tol, PREDICT_PASS_TOL * max(phi, beta)))
+        if max(phi, beta) <= max(tol, PREDICT_NOISE * eps * noise):
             return solves
         if p.deadline < INF or p.interruptible:
             now = clock()  # also lets Python run a pending signal handler
@@ -498,6 +492,7 @@ def _minimize_pass(
         metric.mul_add(H, d, hd)
         data.mul(A, d, n1, w.dy)
         w.cnt[EV_PREDICTION] += 1
+        w.cnt[EV_SOLVES] += 1
         if not _search(H, w, rho, sig, shift, side, tx, ty, col, q, d, hd):
             return -1
     return budget
@@ -562,21 +557,24 @@ def has_multipliers(w: Workspace) -> bool:
 
 @jit
 def _next_weight(rho: float, solves: int, least: float) -> float:
-    """Proximal weight after a pass of ``solves`` Newton solves (``MAX_SOLVES``: it failed)."""
-    if solves >= MAX_SOLVES:
-        return rho * RAISE
-    if solves > EASY:
+    """Proximal weight after a pass of ``solves`` solves (``PREDICT_MAX_SOLVES``: it failed)."""
+    if solves >= PREDICT_MAX_SOLVES:
+        return rho * PREDICT_RAISE
+    if solves > PREDICT_EASY:
         return rho
-    return max(rho * (SHRINK if solves > VERY_EASY else SHRINK * SHRINK), least)
+    return max(
+        rho * (PREDICT_SHRINK if solves > PREDICT_VERY_EASY else PREDICT_SHRINK * PREDICT_SHRINK),
+        least,
+    )
 
 
 @jit
 def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -> bool:
     """Predict the working set from ``w.x`` and the multipliers ``w.lam_A`` (0 at a cold start).
 
-    ``True``: ``w.ws`` is the predicted working set and ``w.x`` feasible, or within ``NEAR`` of it
-    (the driver moves it onto its active rows). ``False``: ``w.x`` is as it was, ``w.ws`` is
-    undefined and the face factor empty. At most ``max_iter``
+    ``True``: ``w.ws`` is the predicted working set and ``w.x`` feasible, or within
+    ``PREDICT_NEAR`` of it (the driver moves it onto its active rows). ``False``: ``w.x`` is as
+    it was, ``w.ws`` is undefined and the face factor empty. At most ``max_iter``
     Newton solves. ``rho`` is the engine's weight: 0 for a positive definite ``H`` and an LP.
     """
     n1 = n_vars(w)
@@ -592,9 +590,9 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
     size = rules.norm_inf(w.f, n1)
     if size == 0.0:
         size = 1.0
-    weight = max(rho, WEIGHT * size) if proximal else 0.0
+    weight = max(rho, PREDICT_WEIGHT * size) if proximal else 0.0
     least = max(rho, np.sqrt(eps) * size)
-    settled_below = max(SETTLED * size, p.tol_dual)
+    settled_below = max(PREDICT_SETTLED * size, p.tol_dual)
     curvature = weight  # the mean of diag(H + ρI)
     for i in range(nh):
         curvature += metric.entry(H, i, i) / nh
@@ -606,64 +604,73 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         sig[j] = penalty / s if s > 0.0 else 0.0
         if sig[j] == 0.0:
             lam[j] = 0.0
-    tol = PASS_TOL * max(1.0, rules.norm_inf(w.f, n1))
+    tol = PREDICT_PASS_TOL * max(1.0, rules.norm_inf(w.f, n1))
     found = False
     feasible = False  # x_pass holds a feasible point of an earlier pass
     last = INF
     misses = 0
     fails = 0
     budget = max_iter
-    for number in range(MAX_PASSES):
+    if p.max_solves < NO_LIMIT:  # leave the engine a share of the limit
+        budget = min(budget, int(PREDICT_SHARE * (p.max_solves - w.cnt[EV_SOLVES])))
+        if budget < 1:
+            face.invalidate(w)
+            return False
+    for number in range(PREDICT_MAX_PASSES):
         for i in range(n1):
             w.xk[i] = w.x[i]
             w.fk[i] = w.f[i] - weight * w.xk[i]
         for j in range(m):
             shift[j] = lam[j] / sig[j] if sig[j] > 0.0 else 0.0
         solves = _minimize_pass(
-            H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, min(budget, MAX_SOLVES)
+            H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, min(budget, PREDICT_MAX_SOLVES)
         )
         broken = solves < 0
         if broken:
-            solves = MAX_SOLVES
+            solves = PREDICT_MAX_SOLVES
         else:
             budget -= solves
-        if solves >= MAX_SOLVES:
+        if solves >= PREDICT_MAX_SOLVES:
             fails += 1
-            if fails > MAX_FAILS or budget <= 0:
+            if fails > PREDICT_MAX_FAILS or budget <= 0:
                 break
         used = weight
         if proximal:
             weight = _next_weight(weight, solves, least)
-            if solves >= MAX_SOLVES:
+            if solves >= PREDICT_MAX_SOLVES:
                 least = weight
         if broken:  # take the pass back
             for i in range(n1):
                 w.x[i] = w.xk[i]
-            change = max(LOWER, curvature / penalty)
+            change = max(PREDICT_LOWER, curvature / penalty)
             penalty *= change
             for j in range(m):
                 sig[j] *= change
             continue
         for j in range(m):
             lam[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
-        tol = max(PASS_TOL * tol, p.tol_dual)
+        tol = max(PREDICT_PASS_TOL * tol, p.tol_dual)
         violation = _violation(w)
         step = 0.0
         for i in range(n1):
             step = max(step, abs(w.x[i] - w.xk[i]))
         settled = used * step <= settled_below  # always, without a proximal term
-        change = FAST_GROWTH if number > 0 and violation > SLOW * last else GROWTH
+        change = (
+            PREDICT_FAST_GROWTH
+            if number > 0 and violation > PREDICT_SLOW * last
+            else PREDICT_GROWTH
+        )
         if proximal:
-            change = min(change, eps**MAX_RATIO * weight / penalty)
+            change = min(change, eps**PREDICT_MAX_RATIO * weight / penalty)
         penalty *= change
         for j in range(m):
             sig[j] *= change
-        misses = misses + 1 if violation > max(STUCK * last, p.tol_primal) else 0
+        misses = misses + 1 if violation > max(PREDICT_STUCK * last, p.tol_primal) else 0
         free, rows = _codes(w)
         if TRACE:
             print("predict: pass", number, "solves", solves, "free", free, "rows", rows,
                   "violation", violation, "weight", used, "step", step)  # fmt: skip
-        if budget <= 0 or misses >= MAX_MISSES:
+        if budget <= 0 or misses >= PREDICT_MAX_MISSES:
             break
         last = violation
         if violation <= p.tol_primal and (number > 0 or warm):  # feasible as it is
@@ -676,7 +683,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
                 x_pass[i] = w.x[i]
         if (
             not settled or (number == 0 and not warm) or rows > free
-            or (4 * rows > free and violation > NEAR)
+            or (4 * rows > free and violation > PREDICT_NEAR)
         ):  # fmt: skip
             continue
         for i in range(n1):
@@ -695,7 +702,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
     for i in range(n1):
         w.fk[i] = w.f[i]
     if not found:
-        found = feasible or last <= NEAR  # nearly feasible: far better than starting over
+        found = feasible or last <= PREDICT_NEAR  # nearly feasible: far better than starting over
         if feasible or not found:
             start = x_pass if feasible else x0
             for i in range(n1):

@@ -11,7 +11,7 @@ import scipy.sparse as sp
 
 import nppro
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
-from nppro._core import predict
+from nppro._core import predict, settings
 from nppro._core.workspace import Workspace
 from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp
 from planted import add_redundant_rows
@@ -247,10 +247,12 @@ def test_a_degenerate_real_problem_is_predicted() -> None:
 
 
 def test_the_proximal_weight_follows_the_effort_of_a_pass() -> None:
-    assert predict._next_weight(1.0, predict.MAX_SOLVES, 0.0) == predict.RAISE
-    assert predict._next_weight(1.0, predict.EASY + 1, 0.0) == 1.0
-    assert predict._next_weight(1.0, predict.EASY, 0.0) == predict.SHRINK
-    assert predict._next_weight(1.0, predict.VERY_EASY, 0.0) == pytest.approx(predict.SHRINK**2)
+    assert predict._next_weight(1.0, settings.PREDICT_MAX_SOLVES, 0.0) == settings.PREDICT_RAISE
+    assert predict._next_weight(1.0, settings.PREDICT_EASY + 1, 0.0) == 1.0
+    assert predict._next_weight(1.0, settings.PREDICT_EASY, 0.0) == settings.PREDICT_SHRINK
+    assert predict._next_weight(1.0, settings.PREDICT_VERY_EASY, 0.0) == pytest.approx(
+        settings.PREDICT_SHRINK**2
+    )
     assert predict._next_weight(1.0, 1, 0.5) == 0.5  # not below the least weight
 
 

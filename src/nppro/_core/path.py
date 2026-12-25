@@ -61,6 +61,10 @@ from nppro._core.data import Matrix
 from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.rules import breakpoint_of, made_progress, objective
+from nppro._core.settings import (
+    PATH_ROW_SHARE,
+    PATH_VANISHED,
+)
 from nppro._core.workspace import (
     FREE,
     LOWER,
@@ -76,15 +80,6 @@ from nppro._typing import FloatArray
 
 INF = float("inf")
 
-# Free variables per row of the projection: the path takes a face only while K ≤ n_F / 8. The
-# cost model (ROADMAP §4.3) puts the break-even with the one-event-per-iteration route near
-# K/n_F ≈ 0.15; the rows met along the path count too.
-ROW_SHARE: int = 8
-
-# A projected direction with ‖d‖² below VANISHED·‖d₀‖² ends the path: below it the corrected
-# direction cannot be told from rounding (the same test as nppro.testing.pathref), and a tiny
-# direction still has a minimizer along it, so stopping costs only another outer iteration.
-VANISHED: float = 1e-12
 
 # State of a position: still moving (else LOWER or UPPER, the bound it froze at).
 MOVING: float = 0.0
@@ -93,7 +88,7 @@ MOVING: float = 0.0
 @jit
 def row_cap(nF: int, capacity: int) -> int:
     """Rows the projection of a path may hold on a face with ``nF`` free variables."""
-    c = nF // ROW_SHARE
+    c = nF // PATH_ROW_SHARE
     if c < 1:
         c = 1
     return capacity if c > capacity else c
@@ -664,7 +659,7 @@ def _explicit(
             if di != 0.0:  # (0 on the frozen positions, whose gs may still hold a breakpoint)
                 slope += gs[r] * di
                 dd += di * di
-        if slope >= 0.0 or dd <= VANISHED * dd0:
+        if slope >= 0.0 or dd <= PATH_VANISHED * dd0:
             break
         if kk > 0:
             while nz < kk:

@@ -44,6 +44,12 @@ from nppro._core.data import Matrix
 from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
+from nppro._core.settings import (
+    FACE_CANCEL,
+    FACE_REORTH,
+    FACE_RESTORE,
+    ROUNDING,
+)
 from nppro._core.workspace import (
     DEP_BLOCKED,
     DEP_FLOOR,
@@ -486,19 +492,6 @@ def _block_residual(
             res2[c] += dr * rr[c] * rr[c]
 
 
-# a pivot of the difference formula below this part of ``‖z‖²`` has cancelled: its relative
-# error, about ``2·eps·κ(R_S)/CANCEL``, may decide the rank test. A row it accepts on such a
-# pivot may be dependent (QCAPRI: rows with residual 1e-46 had pivots 5e-12 > τ²), so the
-# block is decided on residuals (_block_residual) instead. A row it rejects stays rejected:
-# a dependency verdict is checked against the direction (prove), and the dependent rows
-# re-tested at every transition would otherwise all take the residual path.
-CANCEL: float = 1e-4
-
-# a column that keeps less than this part of its squared norm after the projection on a row of
-# its own block is projected once more on every accepted row of the block ("twice is enough")
-REORTH: float = 1e-6
-
-
 @jit
 def _block_project(
     W: FloatArray, rb: FloatArray, sb: FloatArray, res2: FloatArray, mask: FloatArray,
@@ -551,7 +544,7 @@ def _block_pivot(
     conditioning, not by their index (as QR with column pivoting). An accepted column
     ``c`` is projected out of the columns left (``sb[c, x]`` its coefficient in column ``x``,
     the entry of ``U_S``; ``sb[c, c]`` its pivot, the weight of the new row of ``R_S``) and
-    their pivots are summed again, as squares; a column that lost all but ``REORTH`` of its
+    their pivots are summed again, as squares; a column that lost all but ``FACE_REORTH`` of its
     squared norm is projected once more on every accepted column of the block.
 
     Writes ``order[c]``: order of acceptance + 1, ``0`` dependent. At most ``budget`` columns
@@ -613,9 +606,9 @@ def _block_pivot(
             mask[x] = 1.0 if order[x] < 0.0 else 0.0
             before[x] = res2[x]
         _block_project(W, rb, sb, res2, mask, lx, c, b, nF, hm)
-        again = False  # columns that lost all but REORTH of their squared norm: once more
+        again = False  # columns that lost all but FACE_REORTH of their squared norm: once more
         for x in range(b):
-            mask[x] = 1.0 if order[x] < 0.0 and res2[x] < REORTH * before[x] else 0.0
+            mask[x] = 1.0 if order[x] < 0.0 and res2[x] < FACE_REORTH * before[x] else 0.0
             again = again or mask[x] != 0.0
         if again:
             for a in range(b):
@@ -726,7 +719,7 @@ def _add_rows(
         )  # fmt: skip
         sym = TRUE
         for c in range(b):
-            if w.v[c] >= 1.0 and w.sb[c, c] < CANCEL * w.u[c]:
+            if w.v[c] >= 1.0 and w.sb[c, c] < FACE_CANCEL * w.u[c]:
                 sym = FALSE  # an accepted pivot lost digits: decide the block on residuals
         if not sym:
             _block_residual(w.W, w.RS, w.zb, w.tb, w.rb, w.cb, w.u, w.t, K0, nb, nF, hm)
@@ -1227,13 +1220,6 @@ def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
             hd[r] = d[r]
 
 
-# restore() acts on a row residual above RESTORE_FLOOR·eps times the size of its terms, below
-# kernels.ROUNDING: a correction costs one solve and moves x by about the residual, so acting on
-# a residual of rounding size does no harm, while leaving a real one makes the residuals of the
-# solution miss (ROUNDING here loses QSHARE1B at 1e-9: SUBOPTIMAL instead of OPTIMAL).
-RESTORE_FLOOR: float = 4.0
-
-
 @jit
 def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
     """Move ``x`` back onto the bounds of the active rows of the factor (no allocation).
@@ -1259,7 +1245,7 @@ def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
         b = w.ubA[j] if w.ws[n1 + j] == UPPER else w.lbA[j]
         s, size = data.row_dot_abs(A, np.int64(j), w.x, n1, abs(b))
         t[q] = b - s
-        if abs(t[q]) > RESTORE_FLOOR * eps * size:
+        if abs(t[q]) > FACE_RESTORE * eps * size:
             off = True
     if not off:
         return False
@@ -1309,4 +1295,4 @@ def noise_level(H: Metric, w: Workspace) -> float:
     kr2 = k.diag_ratio(w.W, w.cnt[NF]) if metric.rows(H) > 0 else 1.0
     ks2 = k.diag_ratio(w.RS, w.cnt[K])
     c = max(1.0, kr2, ks2)
-    return k.ROUNDING * k.machine_eps(w.W) * c
+    return ROUNDING * k.machine_eps(w.W) * c

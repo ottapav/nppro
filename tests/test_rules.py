@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nppro._core import rules, start
+from nppro._core import rules, settings, start
 from nppro._core.workspace import FIXED, FREE, LOWER, NF, UPPER, Workspace
 
 INF = np.inf
@@ -332,6 +332,8 @@ def test_join_virtual_ties_released_constraints_on_the_next_level() -> None:
     w.vside[2] = 0.0  # variable 2 was active and has just been released at its upper bound
     rules.join_virtual(w, 1e-9)
     assert w.vside[2] == 1.0
-    assert 0.0 < w.vslack[2] < 2 * rules.LEVEL * 0.3  # below every slack of the first level
+    assert (
+        0.0 < w.vslack[2] < 2 * settings.VIRTUAL_LEVEL * 0.3
+    )  # below every slack of the first level
     rules.leave_virtual(w)
     assert not w.vside[:4].any()

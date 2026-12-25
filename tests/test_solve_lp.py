@@ -178,8 +178,8 @@ def test_float32_lp_matches_the_float64_objective() -> None:
 def test_the_virtual_perturbation_alone_solves_degenerate_lps(
     seed: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # with N_VIRTUAL = 0 the virtual perturbation is on at every point of the run
-    monkeypatch.setattr(engine, "N_VIRTUAL", 0)
+    # with ENGINE_N_VIRTUAL = 0 the virtual perturbation is on at every point of the run
+    monkeypatch.setattr(engine, "ENGINE_N_VIRTUAL", 0)
     problem = integer_lp(seed)
     r = Solver(problem).solve()
     ref = highs(problem)

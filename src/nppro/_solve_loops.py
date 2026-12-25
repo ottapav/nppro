@@ -128,7 +128,7 @@ def solve_soft(eng: EngineRun, S: SoftRows, *, warm: bool) -> int:
     S.activate(*(S.outside(y) if warm else S.nearest(y)))
     hard = w.lbA.size > 0 or bool(np.any(np.isfinite(w.lb[:n]) | np.isfinite(w.ub[:n])))
     if not hard:
-        x = S.newton(x, f, eng.max_iter, lambda: _stopped(eng))
+        x = S.newton(x, f, eng.max_iter, lambda: _stopped(eng, count=True))
         y = S.C @ x
         w.x[:n] = x / D
     based = not hard
@@ -184,9 +184,13 @@ def solve_soft(eng: EngineRun, S: SoftRows, *, warm: bool) -> int:
     return code
 
 
-def _stopped(eng: EngineRun) -> bool:
-    """Whether the time limit has passed or the user pressed Ctrl-C."""
-    return bool(eng.w.cnt[workspace.INTERRUPT]) or perf_counter() > eng.run_params.deadline
+def _stopped(eng: EngineRun, *, count: bool = False) -> bool:
+    """Whether a limit is reached or the user pressed Ctrl-C; ``count`` one Newton solve more."""
+    cnt = eng.w.cnt
+    if eng.exhausted() or cnt[workspace.INTERRUPT] or perf_counter() > eng.run_params.deadline:
+        return True
+    cnt[workspace.EV_SOLVES] += count
+    return False
 
 
 def _soft_miss(eng: EngineRun, S: SoftRows, y: FloatArray, D: FloatArray) -> float:

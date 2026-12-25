@@ -83,7 +83,8 @@ describe the path; no decision of the solver reads them.
 ## Options
 
 `tol_primal`, `tol_dual`, `tol_rel` (default `1e-9` for float64, `1e-4` for float32;
-`tol_rel` defaults to `tol_dual`), `max_iter`, `time_limit`, `scaling` (Ruiz scaling by powers of
+`tol_rel` defaults to `tol_dual`), `max_iter` (limit on the Newton solves of the whole solve,
+`Result.events["newton_solves"]` is the number used), `time_limit`, `scaling` (Ruiz scaling by powers of
 two, exact; default on), `predict` (find the working set of a problem with rows by a few Newton
 solves before the first iteration; default on), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
 `gamma_x`, `gamma_y` (proportioning parameters of the paper), `verbose`. All are validated in

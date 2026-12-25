@@ -12,12 +12,17 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ### Fixed
 - Some infeasible problems (about one in ten of small random ones with equality rows) were
   reported as `NUMERICAL_ERROR` without a certificate; they are now `INFEASIBLE` with one.
+- `Result.iterations` repeated the Phase I iterations when a solve ended in Phase I (`MAX_ITER`,
+  `TIME_LIMIT`, `NUMERICAL_ERROR`); it is now 0 there.
 - Complex input was silently cut to its real part (`H`, `A`, `C`, bounds and others); it is
   now a `ValueError`.
 - A pickled or deep-copied `Solver` was broken: most later solves ended in `NUMERICAL_ERROR`,
   and the arrays of its results were not updated.
 
 ### Changed
+- `Options.max_iter` limits the whole solve: all Newton solves, including the prediction, Phase I,
+  restarts and refinements, which each got the limit anew before. The default (`None`) is
+  unchanged. `Result.events["newton_solves"]` is the number used (`Result.stats` has six entries).
 - Nearly linear QPs (`H` of low rank with small entries) are predicted reliably: the proximal
   weight of the prediction adapts to its passes. The dense Maros–Mészáros set takes 3.4 times less
   time in total, with fewer than half the Newton solves. A solve that fails numerically after a

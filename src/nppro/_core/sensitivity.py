@@ -19,6 +19,9 @@ from nppro._core import data, face, metric
 from nppro._core import kernels as k
 from nppro._core._jit import jit
 from nppro._core.metric import Metric
+from nppro._core.settings import (
+    SENSITIVITY_REFINEMENTS,
+)
 from nppro._core.workspace import (
     FIXED,
     FREE,
@@ -32,8 +35,6 @@ from nppro._core.workspace import (
     n_vars,
 )
 from nppro._typing import FloatArray
-
-REFINEMENTS: int = 20  # at most
 
 
 @jit
@@ -93,7 +94,7 @@ def solve_face(
     last = float("inf")
     if size == 0.0:
         return 0.0
-    for _ in range(REFINEMENTS):
+    for _ in range(SENSITIVITY_REFINEMENTS):
         _correct(w, hm, rb, rr)
         for i in range(n1):
             best[i] = z[i]

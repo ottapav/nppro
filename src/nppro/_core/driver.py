@@ -13,6 +13,9 @@ from nppro._core import certificate, engine, face, predict, prox, rules, start
 from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.metric import Metric
 from nppro._core.profile import P_PREDICT, P_START, timer_start, timer_stop
+from nppro._core.settings import (
+    SETTLE_MOVES,
+)
 from nppro._core.workspace import (
     ATTEMPTS,
     EV_PREDICTION,
@@ -26,8 +29,6 @@ from nppro._core.workspace import (
 )
 from nppro._typing import FloatArray
 
-SETTLE: int = 4  # moves of a predicted point onto its active rows; each may meet more rows
-
 
 @jit
 def settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
@@ -39,7 +40,7 @@ def settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
     """
     n = n_vars(w) - 1
     rows = start.ROWS_OK
-    for _ in range(SETTLE):
+    for _ in range(SETTLE_MOVES):
         certificate.clear(w)
         start.box_start(w, n, p.tol_primal)
         rows = start.row_start(w, p.tol_primal)
@@ -64,6 +65,7 @@ def _attempt(
     tol_primal = p.tol_primal
     n = n_vars(w) - 1
     certificate.clear(w)
+    w.cnt[ITER] = 0
     w.cnt[PHASE1_ITER] = 0
     w.cnt[OUTER_ITER] = 0
     for i in range(w.fk.shape[0]):
@@ -97,6 +99,7 @@ def _attempt(
         face.invalidate(w)
         status = engine.iterate(H0, w, 0.0, p, max_iter, TRUE, TRUE)
         w.cnt[PHASE1_ITER] = w.cnt[ITER]
+        w.cnt[ITER] = 0  # those of the main run, which may not follow
         feasible = status == engine.OPTIMAL and start.phase1_feasible(w, tol_primal)
         if TRACE:
             print("phase I:", status, "feasible", feasible)

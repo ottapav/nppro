@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from nppro import Options, Problem, Solver, Status, certificate_residuals, kkt_residuals
-from nppro._core import scaling
+from nppro._core import scaling, settings
 from nppro.sparse import CsrMatrix
 from nppro.testing import (
     random_infeasible,
@@ -154,8 +154,8 @@ def test_scaling_limits_are_powers_of_two() -> None:
     # scaling inexact exactly when it binds (a cost of 1e14, ICULS1)
     from nppro._core import scaling
 
-    for limit in (*scaling.COST_LIMITS, *scaling.SCALE_LIMITS):
+    for limit in (*settings.COST_LIMITS, *settings.SCALE_LIMITS):
         mantissa, _ = np.frexp(limit)
         assert mantissa == 0.5, limit
     _, _, c = scaling.compute(None, np.zeros((0, 1)), np.array([1e14]))
-    assert c == scaling.COST_LIMITS[0]
+    assert c == settings.COST_LIMITS[0]

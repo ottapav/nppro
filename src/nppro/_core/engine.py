@@ -64,9 +64,19 @@ from nppro._core.profile import (
     timer_start,
     timer_stop,
 )
+from nppro._core.settings import (
+    CYCLE_START,
+    ENGINE_MAX_REFINE,
+    ENGINE_N_RESTORE,
+    ENGINE_N_SAME_FACE,
+    ENGINE_N_VIRTUAL,
+    ENGINE_ROW_VIOLATION,
+    ENGINE_TIME_CHECK,
+)
 from nppro._core.workspace import (
     EV_DEGENERATE,
     EV_RELEASES,
+    EV_SOLVES,
     EV_VIRTUAL_STEPS,
     EV_ZERO_STEPS,
     FREE,
@@ -96,17 +106,6 @@ INFEASIBLE: int = 3
 UNBOUNDED: int = 4
 TIME_LIMIT: int = 5
 INTERRUPTED: int = 6
-TIME_CHECK: int = 16  # iterations between two reads of the clock (when a deadline is set)
-MAX_REFINE: int = 10  # refining Newton steps at the optimum (metric.refines_by_step)
-CYCLE_START: int = 32  # iterations of a run before the cycle detector starts looking
-
-N_VIRTUAL: int = 1  # stalled steps before the virtual perturbation (rules.enter_virtual)
-N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up (stagnation)
-N_RESTORE: int = 2  # restorations of the active rows per run (each is followed by a verification)
-ROW_VIOLATION: float = 100.0  # accepted row violation at exit, in units of tol_primal
-
-# Rank-test thresholds τ_dep per dtype (ROADMAP §7.5).
-TAU_DEP = {"float64": 1e-6, "float32": 3e-3}
 
 
 VARS = rules.VARS
@@ -288,9 +287,11 @@ def iterate(
     refines = 0
     status = MAX_ITER
     for _ in range(max_iter):
-        # the first check of a run waits for iteration TIME_CHECK unless a deadline is set: a
+        if w.cnt[EV_SOLVES] >= p.max_solves:  # the limit of the whole solve
+            break
+        # the first check of a run waits for iteration ENGINE_TIME_CHECK unless a deadline is set: a
         # run that short is not worth the call into Python (about 0.3 µs, 1 % of a small solve)
-        if w.cnt[ITER] % TIME_CHECK == 0 and (
+        if w.cnt[ITER] % ENGINE_TIME_CHECK == 0 and (
             p.deadline < INF or (p.interruptible and w.cnt[ITER] > 0)
         ):
             now = clock()  # also lets Python run a pending signal handler (SIGINT)
@@ -335,6 +336,7 @@ def iterate(
             status = NUMERICAL_ERROR
             break
         w.cnt[ITER] += 1
+        w.cnt[EV_SOLVES] += 1
         if CHECK:
             invariants.check(w, tol_primal, w.cnt[ITER])
 
@@ -384,7 +386,7 @@ def iterate(
                 rules.leave_virtual(w)
                 virtual = FALSE
                 w.cnt[STALL] = 0
-            if not restored and restores < N_RESTORE:
+            if not restored and restores < ENGINE_N_RESTORE:
                 restored = True
                 t0 = timer_start()
                 shifted = face.restore(H, w.A, w)  # the active rows back onto their bounds
@@ -402,7 +404,7 @@ def iterate(
             if (
                 metric.refines_by_step(H)
                 and rho == 0.0  # a direct solve; a proximal pass is a regularized subproblem
-                and refines < MAX_REFINE
+                and refines < ENGINE_MAX_REFINE
                 and w.cnt[NF] > w.cnt[K]
             ):
                 # least squares: the Newton step from the fresh Cᵀ(Cx − d) corrects what φ
@@ -423,7 +425,7 @@ def iterate(
                 rules.row_activity(w)
                 violation = rules.row_violation(w)
                 timer_stop(w, P_ROWS, t0)
-                if violation > ROW_VIOLATION * tol_primal:
+                if violation > ENGINE_ROW_VIOLATION * tol_primal:
                     if TRACE:
                         print("  engine: row violation at exit", rules.row_violation(w))
                     status = NUMERICAL_ERROR
@@ -492,14 +494,14 @@ def iterate(
             last_zero = False
             at_min = True
             same_face += 1
-            if same_face > N_SAME_FACE:
+            if same_face > ENGINE_N_SAME_FACE:
                 # Newton steps on an unchanged face that do not end the run: the face solve
                 # fails to reach the rounding floor of the residuals (accepted above)
                 if TRACE:
                     print("  engine: stagnation")
                 status = NUMERICAL_ERROR
                 break
-        if w.cnt[STALL] >= N_VIRTUAL and not virtual:
+        if w.cnt[STALL] >= ENGINE_N_VIRTUAL and not virtual:
             # a degenerate point: the constraints tied at it get virtual slacks
             rules.enter_virtual(w, tol_primal)
             virtual = TRUE

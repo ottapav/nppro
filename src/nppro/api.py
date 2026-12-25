@@ -992,8 +992,6 @@ class Solver:
             self._eng.residuals = (math.inf, math.inf, math.inf)
         iterations, passes, phase1, discarded, restarts = self._eng.counts
         updates, refacts = int(self._eng.w.cnt[TOTAL_UPDATES]), int(self._eng.w.cnt[TOTAL_REFACTS])
-        if status is Status.INFEASIBLE and phase1 > 0:
-            iterations = 0
         primal, dual, gap = self._eng.residuals
         obj = math.inf if status is Status.INFEASIBLE else self._eng.obj
         if status is Status.UNBOUNDED:

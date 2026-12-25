@@ -21,6 +21,10 @@ from __future__ import annotations
 import numpy as np
 
 from nppro._core._jit import jit
+from nppro._core.settings import (
+    CYCLE_CONFIRM,
+    CYCLE_STALL_CAP,
+)
 from nppro._core.workspace import (
     CYC_HITS,
     CYC_KEY,
@@ -30,14 +34,11 @@ from nppro._core.workspace import (
     Workspace,
 )
 
-CONFIRM: int = 2  # returns to the snapshot that make a cycle
-KEY_STALL_CAP: int = 64  # stall counts above this are one state
-
 
 @jit
 def state_key(stall: int, virtual: bool | np.bool_) -> int:
     """Encode the discrete state of the engine in one integer: stall count, virtual mode."""
-    s = stall if stall < KEY_STALL_CAP else KEY_STALL_CAP
+    s = stall if stall < CYCLE_STALL_CAP else CYCLE_STALL_CAP
     return int(s * 2 + (1 if virtual else 0))
 
 
@@ -74,7 +75,7 @@ def observe(w: Workspace, key: int) -> bool:
     """Record the state at the start of an iteration; return ``True`` if the run cycles."""
     if w.cnt[CYC_POWER] > 0 and _equal(w, key):
         w.cnt[CYC_HITS] += 1
-        if w.cnt[CYC_HITS] >= CONFIRM:
+        if w.cnt[CYC_HITS] >= CYCLE_CONFIRM:
             w.cnt[CYCLED] = 1
             return True
     w.cnt[CYC_LEN] += 1
