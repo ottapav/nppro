@@ -335,6 +335,29 @@ def test_the_svm_matches_its_dual(m: int, n: int, noise: float, scale: float, rh
         assert r.objective == pytest.approx(-dual.objective, rel=1e-7, abs=1e-9)
 
 
+@pytest.mark.parametrize("rho", [0.03, 0.3, 3.0])
+@pytest.mark.parametrize(
+    ("m", "n", "noise", "scale"), [(20, 10, 0.1, 1), (30, 20, 0, 3), (200, 10, 3, 5)]
+)
+def test_the_hinge_svm_matches_its_dual(
+    m: int, n: int, noise: float, scale: float, rho: float
+) -> None:
+    for seed in range(5):
+        g = np.random.default_rng(seed)
+        X = np.c_[np.ones(m), scale * (g.standard_normal((m, n - 1)) + g.standard_normal(n - 1))]
+        y = np.where(X @ g.standard_normal(n) + noise * g.standard_normal(m) > 0, 1.0, -1.0)
+        r = solve_svm(X, y, rho, loss="hinge")
+        assert r.status is Status.OPTIMAL
+        B = y[:, None] * X
+        loss = 0.5 * rho**2 * r.x @ r.x + np.maximum(0.0, 1.0 - B @ r.x).sum()
+        assert r.objective == pytest.approx(loss, rel=1e-7, abs=1e-9)
+        dual = solve_qp(B @ B.T / rho**2, -np.ones(m), lb=0.0, ub=1.0)
+        assert r.objective == pytest.approx(-dual.objective, rel=1e-6, abs=1e-8)
+        alpha = -r.lam_A
+        assert alpha.min() >= -1e-7 and alpha.max() <= 1.0 + 1e-7
+        np.testing.assert_allclose(B.T @ alpha, rho**2 * r.x, atol=1e-6)
+
+
 def test_svm_arguments() -> None:
     X, y = np.array([[1.0, -1.0], [1.0, 2.0]]), np.array([-1.0, 1.0])
     w = solve_svm(X, y, [0.0, 1.0]).x  # the intercept is not regularized: a wide margin
@@ -342,6 +365,12 @@ def test_svm_arguments() -> None:
     assert solve_svm(X, y, ub=[0.0, 0.1]).x[1] <= 0.1
     np.testing.assert_allclose(solve_svm(sparse_copy(Problem(X.T @ X, y, X)).A, y).x,
                                solve_svm(X, y).x)  # fmt: skip
+    for rho in ([0.0, 1.0], 0.0):  # an intercept, and nothing regularized (an LP)
+        w = solve_svm(X, y, rho, loss="hinge").x
+        np.testing.assert_array_equal(np.sign(X @ w), y)
+    assert solve_svm(X, y, ub=[0.0, 0.1], loss="hinge").x[1] <= 0.1
+    with pytest.raises(ValueError, match="loss"):
+        solve_svm(X, y, loss="log")  # type: ignore[arg-type]
     for args, match in (((X, [0.0, 1.0]), "labels"), ((X, y, -1.0), "rho"), ((y, y), "2-D")):
         with pytest.raises(ValueError, match=match):
             solve_svm(*args)

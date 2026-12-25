@@ -24,7 +24,7 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 | `solve_qp(H, f, A=…, lb=…, ub=…, lbA=…, ubA=…, options=…, presolve=…)` | one-shot QP |
 | `solve_lp(f, …)` | one-shot LP |
 | `solve_ls(C, d, …, presolve=…)` | one-shot least squares `½‖Cx − d‖²`, accurate to `κ(C)` (not `κ(C)²`); `lbC=…, ubC=…` instead of `d` for soft rows |
-| `solve_svm(X, y, rho, …)` | linear support vector machine (squared hinge loss), on soft `solve_ls` |
+| `solve_svm(X, y, rho, …)` | linear support vector machine: squared hinge loss, on soft `solve_ls`; `loss="hinge"` for the standard hinge, on penalized rows |
 | `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` (or `lbC=…, ubC=…`) instead of `H` for least squares `+ fᵀx` |
 | `Solver(problem, options)` | static workspace for repeated solves |
 | `presolve(problem)` | structure of `A` analysed once (`Solver(presolved)`) |
@@ -125,7 +125,7 @@ Four problems share one interface, and all of them take the hard constraints of 
 | Targets | `solve_ls(C, d)`: `½‖Cx − d‖²` |
 | Soft ranges | `solve_ls(C, lbC=l, ubC=u)`: `½ Σ dist(C_i x, [l_i, u_i])²`; a row costs only outside its range, `l_i = u_i` is a target |
 | Rows arriving over time | `solver.add_rows(C, d, forget=1.0)`, `solver.remove_rows(C, d)`: recursive least squares |
-| Classification | `solve_svm(X, y, rho)`: soft rows `y_i X_i w ≥ 1` and the ridge term `½‖ρ∘w‖²` |
+| Classification | `solve_svm(X, y, rho)`, squared hinge loss: soft rows `y_i X_i w ≥ 1` and the ridge term `½‖ρ∘w‖²` |
 
 ```python
 # a target next to a soft limit and a hard one
@@ -170,7 +170,7 @@ w[outputs] = 100.0
 | Soft output limits (MPC) | `solve_qp(H, f, A=A, lbA=l, ubA=u, wA=w)` |
 | Lasso | `solve_ls(C, d, lb=0, ub=0, wx=mu)`: zeros are exact |
 | Least absolute deviations | `solve_lp(np.zeros(n), A=C, lbA=d, ubA=d, wA=1)` |
-| SVM with the hinge loss | `solve_qp(rho**2 * I, 0, A=y[:, None] * X, lbA=1, wA=1)` |
+| SVM with the hinge loss | `solve_svm(X, y, rho, loss="hinge")`, which is `solve_qp(rho**2 * I, 0, A=y[:, None] * X, lbA=1, wA=1)` |
 
 Soft rows `lbC`, `ubC` of least squares cost the *square* of the distance: they give way a
 little under any force. An exact penalty does not give way until the force reaches its weight.
