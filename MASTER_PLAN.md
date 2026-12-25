@@ -1,6 +1,7 @@
 # NPPro ecosystem — master plan
 
-> **Status:** draft for discussion · **Revised:** 2026-12-12 (fifth revision: owner decisions on
+> **Status:** draft for discussion · **Revised:** 2026-12-25 (sixth revision: state and gaps after
+> release 1.2.0, [§0](#0-state-and-gaps-2026-12-25); fifth revision, 2026-12-12: owner decisions on
 > the core façade, C++ as the only production language and sparse in Python after the dense path;
 > fourth revision: strengths of the method
 > and how to exploit them, §2.4, centered on hot start; third revision: delivery strategy is
@@ -22,12 +23,14 @@
 >
 > **Read as a record.** Written before 1.0, at the baseline above: "today", "exists" and the
 > figures of §2 refer to that date. The current state is in `README.md`, `ROADMAP.md` and
-> `CHANGELOG.md`.
+> `CHANGELOG.md`. **[§0](#0-state-and-gaps-2026-12-25) is newer than the rest and prevails
+> where they differ.**
 
 Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/no-go gate.
 
 ## Contents
 
+0. [State and gaps](#0-state-and-gaps-2026-12-25)
 1. [Vision, scope, segments and delivery strategy](#1-vision-scope-segments-and-delivery-strategy)
 2. [Starting point and competitive landscape](#2-starting-point-and-competitive-landscape)
 3. [Ecosystem architecture](#3-ecosystem-architecture)
@@ -40,6 +43,87 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 10. [Open decisions](#10-open-decisions)
 11. [References and provenance](#11-references-and-provenance)
 - [Appendix A: review log](#appendix-a-review-log) · [Appendix B: existing roadmap items and this plan](#appendix-b-existing-roadmap-items-and-this-plan)
+
+---
+
+## 0. State and gaps (2026-12-25)
+
+### 0.1 Where the plan stands
+
+| Plan item | State |
+|---|---|
+| E0 groundwork | done (§7.1) |
+| M13 finish `convex` | partly done. Items 1–2 and least squares are recorded as done in `ROADMAP.md`; items 3–6 are not recorded as closed |
+| Since M13 | released up to 1.2.0: least-squares family (soft and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14) |
+| E1 node-solve study | primal route measured; go/pivot decision open |
+| E2–E7 | not started |
+
+Two assumptions below are overtaken. The public API is at 1.x with semantic versioning, so 1.0
+did not wait for the C++ core (E7). And `convex` has grown in features that the translation
+(E6) now has to cover.
+
+### 0.2 What is missing
+
+**Adoption**
+
+| Gap | Evidence | Route |
+|---|---|---|
+| Fast first use | empty numba cache: first solve 117 s, 1.07 GB peak memory (measured 2026-12-24, 2-core VM) | E6; lazy compilation as a stopgap |
+| C interface, embedded use | none | E6 |
+| Modeling-layer interfaces | no CVXPY or cvxpylayers interface; the qpsolvers update is a pull request | can be built now |
+| Batch solving | none; `fork` with threads only | open |
+
+**Evidence**
+
+| Gap | Note |
+|---|---|
+| Independent benchmark results | own runs only (§2.1) |
+| Warm-started closed-loop comparison, more than one problem family | the method's main claim |
+| Kernel benchmark against LAPACK (GEQRF, GEQP3, GELS; ill-conditioned matrices) | requested by the owner, not built |
+| Written convergence argument for the working-set prediction | needed for publication |
+
+**Solver**
+
+| Gap | Note |
+|---|---|
+| Degenerate near-LP problems | iteration counts depend on rounding-level choices (M13 item 3) |
+| LPs | one constraint changes at a time; no block changes |
+| Sparse factorization | sparse input saves data memory only; the factor is dense (E3, M11) |
+| Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft rows exclude each other; derivatives are missing for soft, presolved and row-updated problems; `update_hessian` needs a dense `H` |
+| Mixed-integer layer | reference tree only; 3.5–4.1 times the iterations per node of BnB-DAQP (E1) |
+
+**Engineering**
+
+| Gap | Note |
+|---|---|
+| `Solver` is one large class | shared solve state to be separated first |
+| Solve logic in Python | refinement, proximal weights, penalty and soft loops; a C++ core without them gives other answers |
+| Implicit precision | `float(x)` keeps float32 in compiled code, although it reads as double (32 assignments to check) |
+| Golden artifacts | 7 dense float64 problems, all `OPTIMAL`, prediction off, and 4 face sequences; no kernel vectors, float32, sparse, least squares, soft, penalties or failure statuses |
+
+**Ownership**
+
+`ROADMAP.md` D14 asks to confirm ownership of the thesis algorithm with CTU before the first
+release. Releases are out and the repository records no confirmation (see also Q6).
+
+### 0.3 Proposed order (not yet decided)
+
+1. Separate the solve state of `Solver`, then move refinement and proximal weights into the
+   compiled core.
+2. Explicit types for accumulators; extend the golden artifacts.
+3. Warm-started closed-loop benchmark and a CVXPY interface, independent of 1–2.
+4. C++ translation of dense QP and LP (E6, T1–T5), **before** E2–E4.
+5. Resume E1.
+
+Step 4 changes the order of §7.2, where translation waits for the discrete and sparse
+prototypes (E5). The gain is that fast first use and embedded use come earlier. The cost is
+that later changes of the core for `discrete` or sparse are made twice (risk K13). This is
+open question Q20 (§10).
+
+A trial on 2026-12-25 ported three kernels (`trsv_unit`, `gemv`, `ldl_update`) to C++: results
+bitwise equal to numba in float64 and float32 with FMA contraction off, after the float32
+accumulator was typed; kernel speed with clang about that of numba. C++ is therefore not
+expected to speed up the kernels.
 
 ---
 
@@ -1072,6 +1156,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | Q17 | Checkpoint pool: on by default, and its size | on by default in the Python tree with `D_max` capped by memory; 0 for embedded builds unless E1 S4 and T7 show it fits; settled by E1 S4 |
 | Q18 | Is path-following (homotopy) pursued | no (§2.4.4); revisit only if Phase I nodes dominate the node cost in E1 S0 |
 | Q19 | Nonconvex extension | out of scope; keep §2.4.5 as the record and keep the data model open to single-row updates |
+| Q20 | Translate the dense convex solver to C++ before `discrete` and sparse (§0.3) | open; proposed: yes, `convex` is released and stable |
 
 ---
 
