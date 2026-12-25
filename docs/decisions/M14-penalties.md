@@ -46,4 +46,5 @@ formulation (`tests/test_penalty.py`).
 ## Open
 
 * Variables with a penalty and rows with one in the same QP: no prediction, only runs.
-* LPs change sides without a prediction, so they need the most runs.
+* LPs changed sides without a prediction until 2026-12-25 and needed the most runs; the table
+  above is from before.

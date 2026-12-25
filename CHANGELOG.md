@@ -18,6 +18,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   and the arrays of its results were not updated.
 
 ### Changed
+- LPs start from a predicted working set, as QPs do (`Options.predict`): cold solves of random LPs
+  are 4 to 35 times faster, least absolute deviations 6 to 17 times; warm starts are as before. An
+  LP that skips Phase I this way returns no `implicit_equalities` certificate.
 - The state of the engine runs moved from `Solver` into an internal module (no change of
   results). A `Solver` pickled by 1.2.0 cannot be loaded.
 

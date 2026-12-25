@@ -73,12 +73,12 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
 def _predict_penalized(eng: EngineRun, P: Penalties) -> bool:
     """Move ``w.x`` to the predicted solution, penalties included; whether there is one.
 
-    Only for penalized rows of a QP; the sides of penalized variables change in blocks
+    Only for penalized rows; the sides of penalized variables change in blocks
     on the way of the runs.
     """
     w, n, params = eng.w, eng.n, eng.run_params
     rows = P.weights[n + 1 :]
-    if not params.predict or eng.H is eng.H0 or np.isfinite(P.weights[:n]).any():
+    if not params.predict or np.isfinite(P.weights[:n]).any():
         return False
     np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
     data.mul(w.A, w.x, n + 1, w.y)

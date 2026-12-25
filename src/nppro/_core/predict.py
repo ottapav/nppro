@@ -2,13 +2,16 @@
 
 The engine changes many bounds per Newton solve, but with many active rows only about one row:
 a row that joins the projection costs as much as a factor update (ROADMAP §4.3). This module
-finds the working set of a QP with rows in few Newton solves, and the engine starts from it.
+finds the working set of a QP or LP with rows in few Newton solves, and the engine starts from it.
 It makes the rows penalties, so that they cost what bounds cost. A pass minimizes
 
     ½xᵀ(H + ρI)x + fkᵀx + Σ_j ½σ_j dist(a_jᵀx + λ_j/σ_j, [lbA_j, ubA_j])²    over the box
 
 and then takes ``λ_j ← σ_j·(signed distance)``: the proximal method of multipliers (with
 ``ρ = 0``, the augmented Lagrangian method; the centre of a proximal term moves with the passes).
+An LP has no curvature of its own: it is a QP with ``H = 0`` here and gets a proximal weight
+(``LP_WEIGHT``). Any weight is well conditioned, because ``ρI`` is all there is of the metric, and
+the engine then solves the LP itself, without the weight.
 
 A row with a finite weight ``w.cap`` (an exact penalty, :mod:`nppro._core.penalty`) has a
 multiplier of at most that size: farther out its cost goes on linearly.
@@ -70,6 +73,9 @@ PASS_TOL: float = 0.1  # each pass divides its first residual and the last toler
 # the rows are inconsistent, or the problem is too degenerate.
 STUCK: float = 0.5
 MAX_MISSES: int = 4
+# The proximal weight of an LP, in units of max|f| of the scaled problem. A small one finds the
+# solution in fewer passes, a large one is less sensitive to the size of x.
+LP_WEIGHT: float = 1e-2
 # The face factor of a prediction costs several Newton solves if it has many rows: it is built
 # when the rows are few or violated by less than this (in the scaled problem).
 NEAR: float = 0.03
@@ -538,7 +544,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
 
     ``True``: ``w.x`` is feasible and ``w.ws`` the predicted working set. ``False``: ``w.x`` is
     as it was, ``w.ws`` is undefined and the face factor empty. At most ``max_iter``
-    Newton solves. Needs ``H + ρI`` positive definite.
+    Newton solves. Needs ``H + ρI`` positive definite, or no ``H`` (an LP).
     """
     n1 = n_vars(w)
     m = w.A.shape[0]
@@ -551,6 +557,10 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
     curvature = 0.0  # the mean of diag(H + ρI)
     for i in range(nh):
         curvature += (metric.entry(H, i, i) + rho) / nh
+    if nh == 0:
+        size = rules.norm_inf(w.f, n1)
+        rho = LP_WEIGHT * (size if size > 0.0 else 1.0)
+        curvature = rho
     for j in range(m):
         s = 0.0
         for q in range(data.row_begin(w.A, j), data.row_end(w.A, j, n1)):

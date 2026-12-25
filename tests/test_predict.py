@@ -12,7 +12,7 @@ import nppro
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
 from nppro._core import predict
 from nppro._core.workspace import Workspace
-from nppro.testing import random_infeasible, random_psd_qp, random_qp
+from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp
 from planted import add_redundant_rows
 
 OFF = Options(predict=False)
@@ -163,11 +163,49 @@ def test_a_feasible_warm_start_goes_straight_to_the_engine() -> None:
     assert r.events["prediction_solves"] == 0
 
 
-def test_box_qps_and_lps_are_not_predicted() -> None:
+def test_problems_without_rows_are_not_predicted() -> None:
     rng = np.random.default_rng(0)
     box = nppro.solve_qp(np.eye(5), rng.normal(size=5), lb=-0.1, ub=0.1)
-    lp = nppro.solve_lp(rng.normal(size=5), A=rng.normal(size=(3, 5)), ubA=1.0, lb=-1.0, ub=1.0)
-    assert box.events["prediction_solves"] == lp.events["prediction_solves"] == 0
+    assert box.events["prediction_solves"] == 0
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_lps_are_predicted(dtype: type) -> None:
+    few = many = 0
+    for seed in range(10):
+        problem, planted = random_lp(60, 80, seed=seed, dtype=dtype)
+        r = Solver(problem).solve()
+        off = Solver(problem, OFF).solve()
+        assert r.status is off.status is Status.OPTIMAL
+        rel = 1e-3 if dtype is np.float32 else 1e-8
+        assert r.objective == pytest.approx(planted.objective, rel=rel)
+        assert r.events["prediction_solves"] > 0
+        few += r.iterations + r.phase1_iterations
+        many += off.iterations + off.phase1_iterations
+    assert 10 * few < many
+
+
+@pytest.mark.parametrize("scale", [1e-5, 1.0, 1e5])
+def test_the_prediction_of_an_lp_does_not_depend_on_units(scale: float) -> None:
+    for seed in range(10):
+        p, planted = random_lp(20, 25, seed=seed)
+        bounds = p.lb, p.ub, p.lbA, p.ubA
+        for q in (
+            Problem(None, p.f * scale, p.A, *bounds),
+            Problem(None, p.f, p.A, *(b * scale for b in bounds)),
+        ):
+            r = Solver(q).solve()
+            assert r.status is Status.OPTIMAL
+            assert r.objective == pytest.approx(scale * planted.objective, rel=1e-7)
+
+
+def test_a_feasibility_problem_is_predicted() -> None:
+    rng = np.random.default_rng(0)
+    A = rng.normal(size=(30, 20))
+    b = A @ rng.normal(size=20)
+    r = nppro.solve_lp(np.zeros(20), A=A, lbA=b - 0.1, ubA=b + 0.1)  # f = 0
+    assert r.status is Status.OPTIMAL and r.phase1_iterations == 0
+    assert np.all(np.abs(A @ r.x - b) <= 0.1 + 1e-9)
 
 
 @compiled

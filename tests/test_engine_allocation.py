@@ -113,10 +113,11 @@ def measured_solve(solver: Solver, x0: Any = None) -> tuple[int, Result]:
 
 def test_lp_solve_allocation_count_does_not_depend_on_the_work() -> None:
     n, m = 60, 40
-    measured_solve(Solver(random_lp(n, m, seed=0)[0]))  # compile
+    opts = Options(predict=False)  # a predicted LP takes about one iteration
+    measured_solve(Solver(random_lp(n, m, seed=0)[0], opts))  # compile
     counts, iterations = set(), []
     for seed in range(1, 8):
-        count, r = measured_solve(Solver(random_lp(n, m, seed=seed)[0]))
+        count, r = measured_solve(Solver(random_lp(n, m, seed=seed)[0], opts))
         assert r.status is Status.OPTIMAL
         counts.add(count)
         iterations.append(r.iterations)
@@ -127,9 +128,10 @@ def test_lp_solve_allocation_count_does_not_depend_on_the_work() -> None:
 def test_phase1_allocation_count_does_not_depend_on_the_work() -> None:
     n, m = 60, 40
     problem, planted = random_lp(n, m, seed=3)
-    measured_solve(Solver(problem))  # compile
-    without, r_without = measured_solve(Solver(problem), planted.x)  # feasible start: no Phase I
-    with_p1, r_with = measured_solve(Solver(problem))  # from the origin
+    opts = Options(predict=False)  # a prediction replaces Phase I
+    measured_solve(Solver(problem, opts))  # compile
+    without, r_without = measured_solve(Solver(problem, opts), planted.x)  # a feasible start
+    with_p1, r_with = measured_solve(Solver(problem, opts))  # from the origin
     assert r_without.phase1_iterations == 0
     assert r_with.phase1_iterations > 5
     assert r_without.status is r_with.status is Status.OPTIMAL

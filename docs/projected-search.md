@@ -158,7 +158,7 @@ at 1e-6; Maros–Mészáros problems take 2.1× less time (geometric mean). More
 | Bounds only | thesis search |
 | Rows, cold start, or a start that violates a row | new search first, then the engine |
 | Rows, feasible warm start (MPC) | engine: thesis search with few active rows, else one breakpoint at a time |
-| LP | engine: vertex to vertex |
+| LP | the same as a QP: new search on a cold or infeasible start (with `H = 0` and a proximal weight `ρ`), then the engine, vertex to vertex |
 
 ## What is known and what is ours
 

@@ -61,6 +61,33 @@ Test sets (n ≤ 700, 143 problems, the same solver with the prediction on and o
 
 ## Open
 
-* **LPs** (`H` absent) and problems where the passes give up (QBANDM, QSCFXM1, QSCAGR25) still
-  go through Phase I and one row per iteration.
+* Problems where the passes give up (QBANDM, QSCFXM1, QSCAGR25) still go through Phase I and one
+  row per iteration. **LPs** did too until 2026-12-25; see below.
 * The prediction adds about 15 % to the time and memory of the first compilation.
+
+## LPs (2026-12-25)
+
+An LP is a QP with `H = 0`. The prediction needs a positive definite matrix, so an LP gets the
+proximal weight `ρ = 0.01·max|f|` there (`predict.LP_WEIGHT`, scaled problem). `ρI` is all there is
+of the metric, so any weight is well conditioned and the choice only moves the number of passes
+(1e-4 to 1 all gave the right answers). The engine then solves the LP itself, without the weight:
+the final checks, the unbounded rays and warm starts are what they were.
+
+Cold solves, milliseconds (iterations), one thread:
+
+| LP | Before | With the prediction |
+|---|---|---|
+| random, 50 × 50 | 2.0 (148) | 0.44 (1) |
+| random, 100 × 200 | 42 (1129) | 2.5 (1) |
+| random, 200 × 600 | 575 (4092) | 16 (1) |
+| dense polytope, 100 × 300 | 12.6 (227) | 4.9 (3) |
+| QISRAEL without `H` | 9.7 (408) | 8.4 (218) |
+| QPCBOEI2 without `H` | 27 (654) | 15.5 (239) |
+| QSCAGR7 without `H` | 10.9 (210) | 6.7 (86) |
+| QSHARE2B without `H` | 5.9 (280) | 2.1 (35) |
+| least absolute deviations, 1000 × 10 | 135 (2626) | 7.7 (41) |
+
+640 random LPs (infeasible, unbounded, degenerate, badly scaled) agree with HiGHS. Tried and
+rejected: the proximal loop for the whole solve. It is as fast from a cold start, but up to 1.7×
+slower than before on the real LPs, and up to 7× slower after an update of `f`, because the passes
+move away from the vertex that the warm start already has.
