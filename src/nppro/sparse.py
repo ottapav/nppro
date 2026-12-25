@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from nppro._typing import DType, FloatArray
 
@@ -159,6 +159,16 @@ def require_real(value: Any, name: str) -> Any:
     if np.iscomplexobj(value):
         raise ValueError(f"{name} must be real, got complex values")
     return value
+
+
+def finite_array(name: str, value: ArrayLike | None, shape: tuple[int, ...]) -> FloatArray:
+    """Return ``value`` as finite doubles of ``shape`` (``None``: zeros; a scalar: broadcast)."""
+    arr = np.asarray(0.0 if value is None else require_real(value, name), dtype=np.float64)
+    if arr.shape not in ((), shape):
+        raise ValueError(f"{name} must have shape {shape}, got {arr.shape}")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be finite")
+    return np.broadcast_to(arr, shape)
 
 
 def is_sparse(value: Any) -> bool:

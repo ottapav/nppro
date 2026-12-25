@@ -41,6 +41,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
   presolve.py        Presolve as a separate, explicit step
   problem.py         Problem data for NPPro
   result.py          Solver result and status
+  _solve_loops.py    The solve loops around the engine: penalized bounds and soft least-squares rows
   sparse.py          Sparse matrices: CsrMatrix, the form in which a Problem keeps them
   _typing.py         Shared type aliases
   convex/            nppro.convex – convex QP and LP: the solver as users know it

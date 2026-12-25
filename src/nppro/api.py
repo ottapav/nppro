@@ -15,16 +15,12 @@ from numpy.typing import ArrayLike, NDArray
 
 from nppro._core import (
     data,
-    driver,
     engine,
     face,
     kernels,
     metric,
-    predict,
     presolve_map,
-    rules,
     scaling,
-    sensitivity,
     setup,
 )
 from nppro._core.penalty import Penalties
@@ -32,7 +28,6 @@ from nppro._core.rows import RowFactor, readonly_rows
 from nppro._core.soft import SoftRows
 from nppro._core.workspace import (
     CYCLED,
-    DEPENDENT,
     EV_RELEASES,
     INTERRUPT,
     N_EVENTS,
@@ -43,14 +38,15 @@ from nppro._core.workspace import (
 )
 from nppro._engine_run import SUBOPTIMAL, EngineRun
 from nppro._interrupt import sigint_flag
+from nppro._solve_loops import solve_penalized, solve_soft
 from nppro._typing import DType, FloatArray
-from nppro.derivative import Derivative, Gradient
+from nppro.derivative import Derivative, Gradient, loss_gradient, solution_change
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem
 from nppro.presolve import presolve as _presolve
 from nppro.problem import Matrix, MatrixLike, Problem, to_dense
 from nppro.result import Result, Status
-from nppro.sparse import CsrMatrix, require_real
+from nppro.sparse import CsrMatrix, finite_array, require_real
 
 __all__ = ["NodeState", "Solver", "solve_lp", "solve_ls", "solve_qp", "solve_svm"]
 
@@ -204,7 +200,6 @@ class Solver:
         eng.set_weights()
         self._started = False  # w.x holds a solution or a given start
         self._optimal = False  # the outputs are the solution of the current data
-        self._metric_version = 0  # changes of H, which a checkpoint does not hold
         self._rows_version = 0  # changes of A
         self._make_views()
         self._checkpoints: list[tuple[NDArray[np.generic], ...]] = []  # reserve_checkpoints
@@ -445,7 +440,7 @@ class Solver:
             self._eng.H = old
             self._eng.set_weights(definite=weight == 0.0, scratch=True)
             raise
-        self._metric_version += 1
+        self._eng.metric_version += 1
         if self._eng.rho != weight:
             face.invalidate(self._eng.w)
         return self._eng.rho == weight
@@ -486,7 +481,7 @@ class Solver:
         vectors = np.atleast_2d(np.asarray(require_real(V, "V"), dtype=np.float64))
         if vectors.ndim != 2 or vectors.shape[1] != self._n:
             raise ValueError(f"V must have shape (k, {self._n}), got {vectors.shape}")
-        weights = np.array(np.broadcast_to(self._change("g", g, vectors.shape[:1]), len(vectors)))
+        weights = np.array(np.broadcast_to(finite_array("g", g, vectors.shape[:1]), len(vectors)))
         if not np.all(np.isfinite(vectors)):
             raise ValueError("V must be finite")
         vectors, weights = vectors[weights != 0.0], weights[weights != 0.0]
@@ -615,13 +610,7 @@ class Solver:
         """Take the rows of ``R`` as the least-squares term; the data are dropped."""
         self._rows, self._ls = R, None
         self._eng.rows, self._eng.ls = R, None
-        self._replace_metric(R)
-
-    def _replace_metric(self, R: RowFactor) -> None:
-        self._eng.H = setup.triangular_metric(R, self._dtype)
-        self._metric_version += 1
-        face.invalidate(self._eng.w)
-        self._eng.set_weights()
+        self._eng.replace_metric(R)
 
     def _set_target(self, d: FloatArray) -> None:
         """Replace ``d`` in the metric of least squares (:func:`setup.factor_metric`)."""
@@ -763,7 +752,7 @@ class Solver:
         buffers = self._checkpoint_slot(slot)
         for dst, src in zip(buffers, self._state_arrays(), strict=True):
             np.copyto(dst, src)
-        self._checkpoint_metric[slot] = (self._metric_version, self._rows_version)
+        self._checkpoint_metric[slot] = (self._eng.metric_version, self._rows_version)
 
     def rollback(self, slot: int) -> None:
         """Restore the state saved by :meth:`checkpoint` into ``slot`` (a copy, no rebuild).
@@ -779,7 +768,7 @@ class Solver:
             raise ValueError("A changed after this checkpoint")
         for src, dst in zip(buffers, self._state_arrays(), strict=True):
             np.copyto(dst, src)
-        if self._checkpoint_metric[slot][0] != self._metric_version:
+        if self._checkpoint_metric[slot][0] != self._eng.metric_version:
             face.invalidate(self._eng.w)  # the saved factor is that of another H
         if self._pm is not None:  # re-apply the restored original bounds (sets the outcome)
             self._remap()
@@ -840,8 +829,8 @@ class Solver:
         return result
 
     # ------------------------------------------------------------------ derivatives
-    def _face_system(self) -> sensitivity.FaceSystem:
-        """Return the linear system of the final face, or raise if there is no derivative."""
+    def _check_derivative(self) -> None:
+        """Raise if the solution has no derivative."""
         if not self._optimal:
             raise ValueError("solve the problem first: there is no optimal solution of this data")
         if self._pm is not None or self._soft is not None or self._rows is not None:
@@ -849,24 +838,6 @@ class Solver:
                 "derivatives are not available for a presolved problem, soft rows or a "
                 "least-squares problem after add_rows or remove_rows"
             )
-        return sensitivity.FaceSystem(
-            self._eng.H,
-            self._eng.w,
-            self._eng.rho,
-            self._eng.params,
-            self._eng.D,
-            self._eng.E,
-            self._eng.c,
-        )
-
-    def _change(self, name: str, value: ArrayLike | None, shape: tuple[int, ...]) -> FloatArray:
-        """Return the array of a change of the data (zeros for ``None``, scalars broadcast)."""
-        arr = np.asarray(0.0 if value is None else require_real(value, name), dtype=np.float64)
-        if arr.shape not in ((), shape):
-            raise ValueError(f"{name} must have shape {shape}, got {arr.shape}")
-        if not np.all(np.isfinite(arr)):
-            raise ValueError(f"{name} must be finite")
-        return np.broadcast_to(arr, shape)
 
     def derivative(
         self,
@@ -897,32 +868,8 @@ class Solver:
         >>> solver.derivative(f=[0.1, 0.1], ub=[0.2, 0.2]).x.tolist()
         [0.2, -0.1]
         """
-        face_system = self._face_system()
-        n, m = self._n, self._m
-        x, lam_A = self._eng.x_out.astype(np.float64), self._eng.lam_A_out.astype(np.float64)
-        slope = np.array(self._change("f", f, (n,)))
-        moved_rows = np.zeros(m)
-        if H is not None:
-            if self._ls is not None:
-                raise ValueError("H is not data of a least-squares problem")
-            slope += self._change("H", H, (n, n)) @ x
-        if d is not None:
-            if self._ls is None:
-                raise ValueError("d is only data of a least-squares problem")
-            slope -= self._ls[0].T @ self._change("d", d, self._ls[1].shape)
-        if A is not None:
-            dA = self._change("A", A, (m, n))
-            slope += dA.T @ lam_A
-            moved_rows -= dA @ x
-        low, up = face_system.lower, face_system.upper
-        dx = low[:n] * self._change("lb", lb, (n,)) + up[:n] * self._change("ub", ub, (n,))
-        moved_rows += low[n:] * self._change("lbA", lbA, (m,))
-        moved_rows += up[n:] * self._change("ubA", ubA, (m,))
-        curved, carried = face_system.apply(dx, np.zeros(m))
-        z, mu = face_system.solve(-slope - curved, moved_rows - carried)
-        dx += z
-        dlam_x = np.where(face_system.held, -slope - face_system.apply(dx, mu)[0], 0.0)
-        return Derivative(dx, dlam_x, mu)
+        self._check_derivative()
+        return solution_change(self._eng, f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA, H=H, A=A, d=d)
 
     def gradient(self, v: ArrayLike) -> Gradient:
         """Gradient of a scalar ``L(x*)`` with respect to all data, from ``v = ∂L/∂x*``.
@@ -953,30 +900,16 @@ class Solver:
         >>> g.f.tolist(), g.ub.tolist()
         ([0.0, -1.0], [1.0, 0.0])
         """
-        face_system = self._face_system()
-        n = self._n
-        weight = self._change("v", v, (n,))
-        z, mu = face_system.solve(weight, np.zeros(self._m))
-        moved = np.where(face_system.held, weight - face_system.apply(z, mu)[0], 0.0)
-        low, up = face_system.lower, face_system.upper
-        x = self._eng.x_out.astype(np.float64)
-        d = residual = None
-        if self._ls is not None:
-            C, target = self._ls
-            d, residual = C @ z, C @ x - target
-        return Gradient(
-            f=0.0 - z, lb=moved * low[:n], ub=moved * up[:n], lbA=mu * low[n:], ubA=mu * up[n:],
-            d=d, _x=x, _lam_A=self._eng.lam_A_out.astype(np.float64), _row_force=mu,
-            _residual=residual,
-        )  # fmt: skip
+        self._check_derivative()
+        return loss_gradient(self._eng, v)
 
     # ------------------------------------------------------------------ internals
     def _run_problem(self) -> int:
         """Run the loop around the engine that the problem needs, if any."""
         if self._soft is not None:
-            return self._run_soft(self._soft)
+            return solve_soft(self._eng, self._soft, warm=self._started)
         if self._penalties is not None:
-            return self._run_penalized(self._penalties)
+            return solve_penalized(self._eng, self._penalties)
         return self._eng.run()
 
     def _set_penalties(self, wx: FloatArray | None, wA: FloatArray | None) -> None:
@@ -988,192 +921,6 @@ class Solver:
         if wA is not None:
             weights[n + 1 :] = wA * self._eng.c / self._eng.E
         self._penalties = Penalties(w, weights) if np.isfinite(weights).any() else None
-
-    def _run_penalized(self, P: Penalties) -> int:
-        """Solve with bounds that may be violated at a price (:mod:`nppro._core.penalty`).
-
-        Every run is an ordinary problem on the sides of the penalized bounds where the last
-        point lies. If the start violates a hard row, the first run leaves the penalized
-        bounds out and serves as Phase I.
-        """
-        w, n = self._eng.w, self._n
-        counts = np.zeros(len(self._eng.counts), dtype=np.int64)
-        code, best, single = engine.OPTIMAL, math.inf, False
-        P.enter(w)
-        predicted = self._predict_penalized(P)
-        P.relax()
-        np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
-        data.mul(w.A, w.x, n + 1, w.y)
-        feasible = True
-        if rules.row_violation(w) > self._eng.tol_p:
-            code = self._eng.run()
-            counts += self._eng.counts
-            feasible = code in (engine.OPTIMAL, SUBOPTIMAL, engine.UNBOUNDED)
-        if feasible:
-            P.choose(self._eng.tol_p)
-            if predicted:
-                driver.settle(self._eng.H, w, self._eng.rho, self._eng.run_params, True)
-            for _ in range(self._eng.max_iter):
-                code = self._eng.run()
-                counts += self._eng.counts
-                if code not in (engine.OPTIMAL, SUBOPTIMAL):
-                    break
-                p = self._eng.run_params
-                scale = max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n))
-                if not P.cross(engine.dual_threshold(p, scale), single=single):
-                    break
-                cost = self._eng.obj * self._eng.c + P.constant()
-                single = not cost < best - 1e-12 * abs(best)  # a degenerate point
-                best = min(best, cost)
-                P.apply()
-            else:
-                code = engine.MAX_ITER
-        self._eng.counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
-        self._leave_penalties(P)
-        return code
-
-    def _predict_penalized(self, P: Penalties) -> bool:
-        """Move ``w.x`` to the predicted solution, penalties included; whether there is one.
-
-        Only for penalized rows of a QP; the sides of penalized variables change in blocks
-        on the way of the runs.
-        """
-        w, n, params = self._eng.w, self._n, self._eng.run_params
-        rows = P.weights[n + 1 :]
-        if not params.predict or self._eng.H is self._eng.H0 or np.isfinite(P.weights[:n]).any():
-            return False
-        np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
-        data.mul(w.A, w.x, n + 1, w.y)
-        if predict.has_multipliers(w):  # a warm start: only if it violates a hard row
-            miss = np.maximum(w.lbA - w.y, w.y - w.ubA)[np.isinf(rows)]
-            if float(np.max(miss, initial=0.0)) <= self._eng.tol_p:
-                return False
-        w.cap[:] = rows
-        found = predict.working_set(self._eng.H, w, self._eng.rho, params, self._eng.max_iter)
-        w.cap[:] = np.inf
-        self._eng.run_params = params._replace(predict=False)
-        return bool(found)
-
-    def _leave_penalties(self, P: Penalties) -> None:
-        """Put the data back; the outputs become those of the problem (multipliers, cost, set)."""
-        w, n = self._eng.w, self._n
-        self._eng.obj += P.constant() / self._eng.c
-        P.leave()
-        force = np.zeros(w.val.size, dtype=self._dtype)
-        force[P.soft] = P.force
-        w.lam_x[:] += force[:n]
-        w.lam_A[:] += force[n + 1 :]
-        self._eng.lam_x_out += force[:n] / (self._eng.c * self._eng.D)
-        self._eng.lam_A_out += force[n + 1 :] * self._eng.E / self._eng.c
-        code = np.concatenate([w.ws[:n], w.ws[n + 1 :]])
-        self._eng.ws_out[:] = np.where(self._eng.ws_out == DEPENDENT, DEPENDENT, code)
-
-    def _run_soft(self, S: SoftRows) -> int:
-        """Solve soft least squares: Newton steps on the rows outside (:mod:`nppro._core.soft`).
-
-        Every step is a least-squares problem under the hard constraints, solved by the
-        engine from the last one. It is accepted as the solution if the gradient of the soft
-        rows, computed from ``C``, is the one the engine worked with: then the rows fitted are
-        the rows outside, the factor has not drifted, and the multipliers are those of the
-        soft problem.
-        """
-        w, n = self._eng.w, self._n
-        D = self._eng.D.astype(np.float64)
-        f = w.f[:n].astype(np.float64) / (self._eng.c * D)
-        # the current point is a base for the line search only if it is feasible
-        x: FloatArray = np.clip(w.x[:n].astype(np.float64), w.lb[:n], w.ub[:n]) * D
-        y = S.C @ x
-        S.activate(*(S.outside(y) if self._started else S.nearest(y)))
-        hard = w.lbA.size > 0 or bool(np.any(np.isfinite(w.lb[:n]) | np.isfinite(w.ub[:n])))
-        if not hard:
-            x = S.newton(x, f, self._eng.max_iter, self._stopped)
-            y = S.C @ x
-            w.x[:n] = x / D
-        based = not hard
-        counts = np.zeros(len(self._eng.counts), dtype=np.int64)
-        code = engine.MAX_ITER
-        for _ in range(self._eng.max_iter):
-            self._replace_metric(S.factor)
-            code = self._eng.run()
-            counts += self._eng.counts
-            if code == engine.UNBOUNDED:  # with the rows fitted now: follow the ray
-                cert = self._eng.cert_out if self._pm is None else self._eng.raw_cert
-                ray = cert[:n].astype(np.float64)
-                if not based:
-                    x = self._eng.x_out.astype(np.float64)
-                    y = S.C @ x
-                    based = True
-                t = S.search(y, ray, f, math.inf)
-                if t == math.inf:
-                    break
-                x = x + t * ray
-            elif code not in (engine.OPTIMAL, SUBOPTIMAL):
-                break
-            else:
-                x_new = self._eng.x_out.astype(np.float64)
-                y_new = S.C @ x_new
-                miss = self._soft_miss(S, y_new, D)
-                if miss <= 1.0:
-                    break
-                rows = S.outside(y_new)
-                if S.is_active(*rows):
-                    if not S.fresh:  # the right rows, a drifted factor
-                        S.activate(*rows, rebuild=True)
-                        continue
-                    code = self._soft_suboptimal(code, miss)
-                    break
-                t = S.search(y, x_new - x, f, 1.0) if based else 1.0
-                if t == 0.0:
-                    if not S.fresh:
-                        S.activate(S.active, S.target, rebuild=True)
-                        continue
-                    code = self._soft_suboptimal(code, miss)
-                    break
-                x = x + t * (x_new - x)
-                based = True
-            y = S.C @ x
-            w.x[:n] = x / D  # feasible: a point of the segment between feasible points
-            S.activate(*S.outside(y))
-        else:
-            code = engine.MAX_ITER
-        self._eng.counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
-        x = self._eng.x_out.astype(np.float64)
-        r = S.residual(S.C @ x)
-        self._eng.obj = 0.5 * float(r @ r) + float(f @ x)
-        return code
-
-    def _stopped(self) -> bool:
-        """Whether the time limit has passed or the user pressed Ctrl-C."""
-        return bool(self._eng.w.cnt[INTERRUPT]) or perf_counter() > self._eng.run_params.deadline
-
-    def _soft_miss(self, S: SoftRows, y: FloatArray, D: FloatArray) -> float:
-        """Add the error of the engine's gradient to the dual residual; how far it misses (≤ 1).
-
-        The engine's gradient term is that of the rows fitted, read from their factor; the
-        true one is ``Cᵀ(y − clip(y))`` of all rows. Only what exceeds the rounding error of
-        computing the latter counts, as least squares is measured on its factor too.
-        """
-        w, n = self._eng.w, self._n
-        g = w.g[:n].astype(np.float64) / (self._eng.c * D)
-        f = w.f[:n].astype(np.float64) / (self._eng.c * D)
-        true = S.C.T @ S.residual(y)
-        diff = np.abs(true - (g - f))
-        primal, dual, gap = self._eng.residuals
-        tol, rel = self._eng.tol_user
-        scale = max(float(np.max(np.abs(f), initial=0.0)), float(np.max(np.abs(g), initial=0.0)))
-        if dual + float(np.max(diff, initial=0.0)) > tol + rel * scale:
-            diff = np.maximum(diff - S.rounding(self._eng.x_out, y), 0.0)
-        error = float(np.max(diff, initial=0.0))
-        self._eng.residuals = (primal, dual + error, gap)
-        return (dual + error) / (tol + rel * scale)
-
-    def _soft_suboptimal(self, code: int, miss: float) -> int:
-        if code != SUBOPTIMAL:
-            self._eng.inaccuracy = (
-                f"optimal for the working precision, but the stationarity of the soft rows "
-                f"misses its tolerance {miss:.1f} times"
-            )
-        return SUBOPTIMAL
 
     def _remap(self) -> None:
         """Map the original bounds into the workspace (O(n + m), no allocation)."""
