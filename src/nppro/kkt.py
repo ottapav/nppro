@@ -18,16 +18,23 @@ bounds of ``x`` and ``A x``) is reported as well: it is the measure of qpbenchma
 vanishes at a KKT point, but it is an absolute number in the units of the objective, so
 it is not part of :attr:`KKTResiduals.max`.
 
-The oracle is deliberately written without sharing any code with the solver.
+The sums behind the primal residual, the stationarity and the gap run in extended precision
+(:func:`math.sumprod`), so that the values are those of the point and not of the rounding of
+their evaluation. The oracle is deliberately written without sharing any code with the solver,
+which carries the rounding errors of its own sums (``nppro._core.pairs``): the two check each
+other.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
+from math import sumprod
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from nppro._typing import FloatArray
-from nppro.problem import Problem
+from nppro.problem import Matrix, Problem
+from nppro.sparse import CsrMatrix
 
 __all__ = ["KKTResiduals", "kkt_residuals"]
 
@@ -86,7 +93,10 @@ def kkt_residuals(
     Returns
     -------
     KKTResiduals
-        The residuals, computed in float64 regardless of ``problem.dtype``.
+        The residuals in float64, regardless of ``problem.dtype``. ``primal``, ``stationarity``
+        and ``gap`` are accurate to about the last digit. Plain float64 sums are off by ``eps``
+        times the size of their terms: more than ``1e-9`` for the gap once the objective is
+        above about ``1e7``.
 
     Examples
     --------
@@ -100,34 +110,47 @@ def kkt_residuals(
     lx = _vec(lam_x, n, "lam_x")
     la = np.zeros(m) if lam_A is None and m == 0 else _vec(lam_A, m, "lam_A")
 
-    A = problem.A.astype(np.float64)
-    y = A @ x_
-
+    A = problem.A
+    y = _sums([(A, x_)], [], m)
     groups = [
         (x_, lx, problem.lb.astype(np.float64), problem.ub.astype(np.float64), problem.wx),
         (y, la, problem.lbA.astype(np.float64), problem.ubA.astype(np.float64), problem.wA),
     ]
+    # value − bound, for both bounds
+    off = [
+        (x_ - _finite(groups[0][2]), x_ - _finite(groups[0][3])),
+        (
+            _sums([(A, x_)], [-_finite(groups[1][2])], m),
+            _sums([(A, x_)], [-_finite(groups[1][3])], m),
+        ),
+    ]
     # a penalized bound may be violated, and its multiplier lies in [−w, w]
     hard = [np.ones(v.size, bool) if w is None else np.isinf(w) for v, _, _, _, w in groups]
     primal = max(
-        _violation(v[h], lo[h], hi[h]) for (v, _, lo, hi, _), h in zip(groups, hard, strict=True)
+        _violation(below[h], above[h], lo[h], hi[h])
+        for (_, _, lo, hi, _), (below, above), h in zip(groups, off, hard, strict=True)
     )
 
-    grad = problem.f.astype(np.float64) + lx + A.T @ la
+    terms: list[tuple[Matrix, FloatArray]] = [(A.T, la)]
     C = getattr(problem, "C", None)  # least squares: H x + f as Cᵀ(Cx − d) + f
-    res = None
     if C is not None:
-        C64 = C.astype(np.float64)
-        y_C = C64 @ x_
+        mc = C.shape[0]
         if problem.d is not None:
-            res = y_C - problem.d.astype(np.float64)
+            target = problem.d.astype(np.float64)
         else:  # soft rows: the derivative of ½·dist², zero inside the range
             assert problem.lbC is not None
             assert problem.ubC is not None
-            res = np.minimum(y_C - problem.lbC, 0.0) + np.maximum(y_C - problem.ubC, 0.0)
-        grad += C64.T @ res
+            y_C = _sums([(C, x_)], [], mc)
+            target = np.clip(y_C, problem.lbC, problem.ubC)
+        res = _sums([(C, x_)], [-target], mc)
+        rest = _sums([(C, x_)], [-target, -res], mc)  # what rounding res left out
+        if problem.d is None:
+            inside = target == y_C
+            res[inside] = rest[inside] = 0.0
+        terms += [(C.T, res), (C.T, rest)]
     elif problem.H is not None:
-        grad += problem.H.astype(np.float64) @ x_
+        terms.append((problem.H, x_))
+    grad = _sums(terms, [problem.f.astype(np.float64), lx], n)
     stationarity = _norm_inf(grad)
 
     dual_sign = max(
@@ -142,14 +165,11 @@ def kkt_residuals(
         for (v, lam, lo, hi, w), h in zip(groups, hard, strict=True)
     )
 
-    gap = float(x_ @ problem.f.astype(np.float64))
-    if res is not None:
-        gap += float(y_C @ res)  # xᵀ(Hx + f) − fᵀx = (Cx)ᵀ(Cx − d)
-    elif problem.H is not None:
-        gap += float(x_ @ (problem.H.astype(np.float64) @ x_))
-    gap += _finite_support(lx, problem.lb, problem.ub) + _finite_support(
-        la, problem.lbA, problem.ubA
-    )
+    # xᵀ(Hx + f) + Σ b·λ is xᵀ(stationarity residual) − Σ λ·(value − b): the same number, in
+    # terms that are small at a solution (b = 0 for a multiplier on an infinite bound)
+    gap = sumprod(x_.tolist(), grad.tolist())
+    for (_, lam, *_), (below, above) in zip(groups, off, strict=True):
+        gap -= sumprod(lam.tolist(), np.where(lam > 0.0, above, below).tolist())
 
     if problem.is_penalized:
         gap += problem.penalty(x_)
@@ -169,10 +189,40 @@ def _norm_inf(v: FloatArray) -> float:
     return float(np.max(np.abs(v))) if v.size else 0.0
 
 
-def _violation(v: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
-    if v.size == 0:
+def _finite(bound: FloatArray) -> FloatArray:
+    return np.where(np.isfinite(bound), bound, 0.0)
+
+
+def _rows(M: Matrix, v: FloatArray) -> Iterator[tuple[list[float], list[float]]]:
+    """Yield, for each row of ``M``, its entries and the entries of ``v`` they multiply."""
+    if isinstance(M, CsrMatrix):
+        for a, b in zip(M.indptr[:-1], M.indptr[1:], strict=True):
+            yield M.data[a:b].tolist(), v[M.indices[a:b]].tolist()
+    else:
+        values = v.tolist()
+        for row in M.tolist():
+            yield row, values
+
+
+def _sums(
+    products: list[tuple[Matrix, FloatArray]], vectors: list[FloatArray], size: int
+) -> FloatArray:
+    """``Σ M v + Σ vector``, each entry one sum in extended precision, rounded at the end."""
+    left: list[list[float]] = [[1.0] * len(vectors) for _ in range(size)]
+    right: list[list[float]] = [[float(v[i]) for v in vectors] for i in range(size)]
+    for M, v in products:
+        for a, b, (row, values) in zip(left, right, _rows(M, v), strict=True):
+            a += row
+            b += values
+    return np.array([sumprod(a, b) for a, b in zip(left, right, strict=True)], dtype=np.float64)
+
+
+def _violation(below: FloatArray, above: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
+    if below.size == 0:
         return 0.0
-    return float(max(np.max(lo - v), np.max(v - hi), 0.0))
+    under = np.where(np.isfinite(lo), -below, -np.inf)
+    over = np.where(np.isfinite(hi), above, -np.inf)
+    return float(max(np.max(under), np.max(over), 0.0))
 
 
 def _sign_violation(lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
@@ -182,14 +232,6 @@ def _sign_violation(lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
     bad_pos = np.where(np.isfinite(hi), 0.0, np.maximum(lam, 0.0))
     bad_neg = np.where(np.isfinite(lo), 0.0, np.maximum(-lam, 0.0))
     return float(max(np.max(bad_pos), np.max(bad_neg)))
-
-
-def _finite_support(lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:
-    # Σ lam⁺·hi + lam⁻·lo over the finite bounds: a multiplier on an infinite bound is
-    # measured by the dual sign residual, not here (certificates._support returns inf for it).
-    up = np.where(np.isfinite(hi), np.maximum(lam, 0.0) * np.where(np.isfinite(hi), hi, 0.0), 0.0)
-    low = np.where(np.isfinite(lo), np.minimum(lam, 0.0) * np.where(np.isfinite(lo), lo, 0.0), 0.0)
-    return float(np.sum(up) + np.sum(low))
 
 
 def _complementarity(v: FloatArray, lam: FloatArray, lo: FloatArray, hi: FloatArray) -> float:

@@ -29,7 +29,7 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 | `Solver(problem, options)` | static workspace for repeated solves |
 | `presolve(problem)` | structure of `A` analysed once (`Solver(presolved)`) |
 | `nppro.compile(dtypes)` | compile ahead of the [first solve](#first-solve) |
-| `kkt_residuals`, `certificate_residuals` | independent checks of a result |
+| `kkt_residuals`, `certificate_residuals` | independent checks of a result (the residuals in extended precision, with no code of the solver) |
 
 ## First solve
 

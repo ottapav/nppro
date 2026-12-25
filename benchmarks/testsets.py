@@ -7,10 +7,11 @@ qpsolvers (the measures of qpbenchmark) are all below ``tol``.
 
 nppro is called directly (``nppro.Problem`` from the qpbenchmark problem, ``Solver``, setup
 and solve timed together, as the benchmark times a solver call) and judged with
-:func:`nppro.kkt_residuals`, whose primal residual, stationarity and duality gap are the
-measures of qpsolvers. ``--qpsolvers`` goes through ``qpsolvers.solve_problem`` instead (with a
-qpsolvers that has the Python nppro interface). The wall-clock limit is also passed to the
-solver as ``Options.time_limit``.
+:func:`float64_measures`, the measures of qpsolvers in plain float64, which every solver of the
+benchmark is judged by. The JSON also holds the accurate values of :func:`nppro.kkt_residuals`.
+``--qpsolvers`` goes through ``qpsolvers.solve_problem`` instead (with a qpsolvers that has the
+Python nppro interface). The wall-clock limit is also passed to the solver as
+``Options.time_limit``.
 
 Usage::
 
@@ -105,10 +106,31 @@ def _child(path: str, kwargs: dict[str, Any], via_qpsolvers: bool, conn: Any) ->
            "work": r.iterations + r.phase1_iterations + r.restart_iterations}  # fmt: skip
     if out["found"] or r.status is nppro.Status.SUBOPTIMAL:  # a point to measure
         q = _to_nppro(problem)
-        k = nppro.kkt_residuals(q, r.x, r.lam_x, r.lam_A)  # qpbenchmark's measures
-        out |= {"primal": k.primal, "dual": k.stationarity, "gap": k.gap}
+        out |= float64_measures(q, r.x, r.lam_x, r.lam_A)
+        k = nppro.kkt_residuals(q, r.x, r.lam_x, r.lam_A)
+        out |= {"accurate": [k.primal, k.stationarity, k.gap]}
         out |= rounding_floors(q, r.x, r.lam_x, r.lam_A)
     conn.send(out)
+
+
+def float64_measures(q: Any, x: Any, lam_x: Any, lam_a: Any) -> dict[str, float]:
+    """The measures of qpbenchmark, in plain float64 as it computes them for every solver.
+
+    ``nppro.kkt_residuals`` evaluates the same quantities accurately. A comparison with the
+    published results of other solvers needs these, rounding errors included.
+    """
+    x, lam_x = np.asarray(x, dtype=float), np.asarray(lam_x, dtype=float)
+    lam_a = np.asarray(lam_a, dtype=float) if q.m else np.zeros(0)
+    A = np.asarray(q.A, dtype=float).reshape(q.m, q.n)
+    hx = np.asarray(q.H, dtype=float) @ x if q.H is not None else np.zeros(q.n)
+    f, y = np.asarray(q.f, dtype=float), A @ x
+    gap, primal = float(x @ hx) + float(f @ x), 0.0
+    for v, lam, lo, hi in ((x, lam_x, q.lb, q.ub), (y, lam_a, q.lbA, q.ubA)):
+        primal = max(primal, float(np.max(np.maximum(lo - v, v - hi), initial=0.0)))
+        low, up = np.isfinite(lo), np.isfinite(hi)
+        gap += float(lo[low] @ np.minimum(lam, 0.0)[low]) + float(hi[up] @ np.maximum(lam, 0.0)[up])
+    dual = float(np.max(np.abs(hx + f + lam_x + A.T @ lam_a), initial=0.0))
+    return {"primal": primal, "dual": dual, "gap": abs(gap)}
 
 
 def rounding_floors(q: Any, x: Any, lam_x: Any, lam_a: Any) -> dict[str, float]:

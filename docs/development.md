@@ -57,6 +57,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     kernels.py       In-place numba kernels for the face factor
     measure.py       Residuals of the original problem at the end of a solve
     metric.py        Metric access: every read of H by the core
+    pairs.py         Products and sums carried in pairs of numbers: the residuals of a solution
     path.py          Projected path search: many constraints per Newton direction
     penalty.py       Exact (L1) penalties: a bound that may be crossed at a price
     predict.py       Prediction of the working set: block changes of rows and bounds before the first face
