@@ -364,12 +364,16 @@ def directions(w: Workspace, noise: float) -> None:
 
     The constraints of the face do not move: fixed variables and the rows of the factor get
     0 (``A_j d = 0`` is what the direction solves for). A row outside the factor gets
-    ``A_j d`` if it exceeds ``noise`` times the size of its terms (``face.noise_level``);
-    below that it is rounding noise and the row gets 0. A constraint moves with the step
-    exactly when its ``dv`` is not 0.
+    ``A_j d`` unless that is rounding noise. For an inactive row this is the rounding of the
+    product alone (``ROUNDING·eps`` times the size of its terms): ``x`` moves along the computed
+    ``d``, so the row moves by ``A_j d`` however inaccurate ``d`` is, and a rate taken as 0 would
+    let it cross its bound unseen. For an active row, which should not move, a rate below
+    ``noise`` times that size (``face.noise_level``) is the error of the direction. A constraint
+    moves with the step exactly when its ``dv`` is not 0.
     """
     n1 = n_vars(w)
     nF = w.cnt[NF]
+    own = ROUNDING * eps_of(w)
     for i in range(n1):
         w.dv[i] = 0.0
     for r in range(nF):
@@ -379,7 +383,8 @@ def directions(w: Workspace, noise: float) -> None:
         if w.rpos[j] >= 0:
             continue
         s, sabs = data.row_dot_gather_abs(w.A, np.int64(j), w.perm, w.d, nF)
-        w.dy[j] = 0.0 if abs(s) <= noise * sabs else s
+        level = own if w.ws[n1 + j] == FREE else noise
+        w.dy[j] = 0.0 if abs(s) <= level * sabs else s
 
 
 @jit
@@ -708,11 +713,27 @@ def virtual_ratio(w: Workspace, floor: float) -> tuple[int, float]:
     A tied constraint moves toward its bound at the rate ``r = −dv`` (lower) or ``dv`` (upper);
     its virtual breakpoint is ``slack / r``. Ties (probability zero with the distinct slacks)
     go to the lowest index; rates up to ``floor`` (:func:`rate_floor`) are noise. ``(-1, inf)``
-    if no tied constraint moves toward its bound: the real step is positive unless a
-    constraint outside the tie (a dependent equality) blocks.
+    if no tied constraint moves toward its bound: the real step is then positive.
+
+    An equality row outside the factor that the direction moves has no slack on either side: it
+    blocks before any tied constraint, at 0, and joins the factor (the fastest one first).
+    Passed over, the virtual step would leave the cone of the tied constraints, and two nearly
+    dependent equalities could take turns in the factor forever (the LP perold).
     """
     arg = -1
     best = INF
+    n1 = n_vars(w)
+    fastest = 0.0
+    for k in range(n1, w.ws.shape[0]):
+        if (
+            w.ws[k] == FIXED and w.rpos[k - n1] < 0 and abs(w.dv[k]) > fastest
+            and not ignored(np.int64(w.dep[k - n1]))
+        ):  # fmt: skip
+            fastest = abs(w.dv[k])
+            arg = k
+            best = 0.0
+    if arg >= 0:
+        return arg, best
     for k in range(w.ws.shape[0]):
         side = w.vside[k]
         if side == 0.0 or w.ws[k] != FREE:
@@ -735,6 +756,9 @@ def virtual_step(H: Metric, w: Workspace, rho: float, arg: int, tau: float) -> N
             continue
         s = w.vslack[k] - tau * side * w.dv[k]
         w.vslack[k] = s if s > 0.0 else 0.0
+    if w.ws[arg] == FIXED:  # an equality row: tau = 0, nothing moves
+        w.dep[arg - n_vars(w)] = DEP_BLOCKED
+        return
     side = w.vside[arg]
     w.vside[arg] = 0.0
     w.vslack[arg] = 0.0

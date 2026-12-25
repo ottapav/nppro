@@ -133,8 +133,8 @@ PREDICT_SLOW: float = 0.3
 PREDICT_LOWER: float = 0.01  # of the penalties after a pass that broke down
 PREDICT_MAX_RATIO: float = -0.75  # σ_j‖a_j‖²/ρ ≤ ε to this power (5.5e11; float32 1.6e5)
 PREDICT_MAX_PASSES: int = 40
-PREDICT_MAX_SOLVES: int = 150  # per pass; a pass that needs more has failed
-PREDICT_MAX_FAILS: int = 3
+PREDICT_MAX_SOLVES: int = 150  # per pass; the next one goes on from an unfinished pass
+PREDICT_MAX_FAILS: int = 3  # passes that broke down (a factor, an unbounded pass)
 PREDICT_PASS_TOL: float = 0.1  # each pass divides its first residual and the last tolerance by 10
 #: Passes in a row that leave more than ``PREDICT_STUCK`` of the violation before the prediction
 #: gives up: the rows are inconsistent, or the problem is too degenerate.
@@ -146,7 +146,7 @@ PREDICT_WEIGHT: float = 1e-3
 PREDICT_EASY: int = 15
 PREDICT_VERY_EASY: int = 3
 PREDICT_SHRINK: float = 0.1  # of the weight after an easy pass; twice after a very easy one
-PREDICT_RAISE: float = 10.0  # of the weight after a failed pass
+PREDICT_RAISE: float = 10.0  # of the weight after a pass that broke down
 PREDICT_SETTLED: float = 1e-6  # ρ‖x − x_k‖ of the last pass, in units of max|f|
 PREDICT_NOISE: float = 64.0  # rounding floor of the gradient of a pass: ε·max σ_j|a_jᵀx|
 #: The face factor of a prediction costs several Newton solves if it has many rows: it is built

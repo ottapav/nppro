@@ -247,7 +247,6 @@ def test_a_degenerate_real_problem_is_predicted() -> None:
 
 
 def test_the_proximal_weight_follows_the_effort_of_a_pass() -> None:
-    assert predict._next_weight(1.0, settings.PREDICT_MAX_SOLVES, 0.0) == settings.PREDICT_RAISE
     assert predict._next_weight(1.0, settings.PREDICT_EASY + 1, 0.0) == 1.0
     assert predict._next_weight(1.0, settings.PREDICT_EASY, 0.0) == settings.PREDICT_SHRINK
     assert predict._next_weight(1.0, settings.PREDICT_VERY_EASY, 0.0) == pytest.approx(

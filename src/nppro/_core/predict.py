@@ -14,7 +14,9 @@ part of ``fk``, moves with the passes.
 **The weights.** A strictly convex ``H`` needs no ``ρ``. For the others, LPs (``H = 0``) and
 semidefinite QPs, the method converges for any positive weights, so they are chosen for the
 arithmetic. ``ρ`` starts large (``PREDICT_WEIGHT``), which makes a pass easy, falls after easy
-passes and rises after one that fails (:func:`_next_weight`). The passes end when the proximal
+passes (:func:`_next_weight`) and rises after one that breaks down. A pass that reaches its limit
+of Newton solves is an inexact one, which the method allows: the next goes on from there, as long
+as the violation falls (``PREDICT_MAX_MISSES``). The passes end when the proximal
 term no longer moves the solution (``ρ‖x − x_k‖`` small), not at the first feasible point, which
 can be far from optimal. The penalties are bounded by ``ρ·ε^PREDICT_MAX_RATIO``: far beyond,
 ``H + ρI + Σσaaᵀ`` cannot be factored. And a pass ends at its rounding floor: ``σ_j`` multiplies
@@ -557,15 +559,11 @@ def has_multipliers(w: Workspace) -> bool:
 
 @jit
 def _next_weight(rho: float, solves: int, least: float) -> float:
-    """Proximal weight after a pass of ``solves`` solves (``PREDICT_MAX_SOLVES``: it failed)."""
-    if solves >= PREDICT_MAX_SOLVES:
-        return rho * PREDICT_RAISE
+    """Proximal weight after a pass of ``solves`` Newton solves: smaller after an easy one."""
     if solves > PREDICT_EASY:
         return rho
-    return max(
-        rho * (PREDICT_SHRINK if solves > PREDICT_VERY_EASY else PREDICT_SHRINK * PREDICT_SHRINK),
-        least,
-    )
+    shrink = PREDICT_SHRINK if solves > PREDICT_VERY_EASY else PREDICT_SHRINK * PREDICT_SHRINK
+    return max(rho * shrink, least)
 
 
 @jit
@@ -626,19 +624,15 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
             H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, min(budget, PREDICT_MAX_SOLVES)
         )
         broken = solves < 0
-        if broken:
-            solves = PREDICT_MAX_SOLVES
-        else:
+        if not broken:  # stopped at the limit of a pass is fine: the method allows inexact passes
             budget -= solves
-        if solves >= PREDICT_MAX_SOLVES:
+        if broken:
             fails += 1
-            if fails > PREDICT_MAX_FAILS or budget <= 0:
-                break
+        if budget <= 0 or fails > PREDICT_MAX_FAILS:
+            break
         used = weight
         if proximal:
-            weight = _next_weight(weight, solves, least)
-            if solves >= PREDICT_MAX_SOLVES:
-                least = weight
+            weight = weight * PREDICT_RAISE if broken else _next_weight(weight, solves, least)
         if broken:  # take the pass back
             for i in range(n1):
                 w.x[i] = w.xk[i]

@@ -188,7 +188,7 @@ def _step(
     if not lp and not quiet and not refining and (m == 0 or path.applies(w, capacity)):
         t0 = timer_start()
         progress, activated, length = path.search(
-            H, w, rho, tol_primal, p.tol_dual, p.tau_dep, noise, capacity
+            H, w, rho, tol_primal, p.tol_dual, p.tau_dep, capacity
         )
         timer_stop(w, P_PATH, t0)
         if TRACE:
@@ -306,7 +306,7 @@ def iterate(
         # scalars: a Python constant would compile a literal-typed copy.
         if w.cnt[ITER] >= CYCLE_START and cycle.observe(
             w,
-            cycle.state_key(w.cnt[STALL], np.bool_(virtual)),
+            cycle.state_key(w.cnt[STALL], np.bool_(virtual)) + 1024 * cycle.membership(w),
         ):
             if TRACE:
                 print("  engine: the working set and the iterate repeat: cycling")

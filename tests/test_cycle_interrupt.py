@@ -174,3 +174,20 @@ def test_a_stop_during_the_refinement_is_not_hidden_by_the_undo_solve(
     assert len(calls) == 2  # no undo solve after the stop
     assert r.status is Status[stop]
     assert np.all(np.isfinite(r.x))
+
+
+def test_a_row_that_joins_the_factor_changes_the_state() -> None:
+    w = Workspace.allocate(2, 3)
+    w.ws[3:] = 2  # equalities
+    w.rpos[:] = -1
+    before = cycle.membership(w)
+    w.dep[1] = 3
+    assert cycle.membership(w) != before
+    w.rpos[1] = 0
+    joined = cycle.membership(w)
+    assert joined != before
+    w.ws[3 + 2] = 0
+    w.dep[2] = 1  # meaningless for an inactive row
+    inactive = cycle.membership(w)
+    w.dep[2] = 4
+    assert cycle.membership(w) == inactive != joined

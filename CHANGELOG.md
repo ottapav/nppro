@@ -10,6 +10,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   squared hinge loss, which the README now names.
 
 ### Fixed
+- On ill-conditioned faces the step could carry an inactive row past its bound: its rate was taken
+  for rounding noise. The solve then ended in `NUMERICAL_ERROR`.
+- Nearly dependent equality rows could take turns in the active set forever at a degenerate point
+  (`NUMERICAL_ERROR`, "cycling"), and an equality that joined the active set was itself mistaken for
+  a cycle.
 - Some infeasible problems (about one in ten of small random ones with equality rows) were
   reported as `NUMERICAL_ERROR` without a certificate; they are now `INFEASIBLE` with one.
 - `Result.iterations` repeated the Phase I iterations when a solve ended in Phase I (`MAX_ITER`,
@@ -20,6 +25,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   and the arrays of its results were not updated.
 
 ### Changed
+- The prediction of the working set gives up only when it stops making progress, not after three
+  long passes, and its proximal weight may fall again after a hard pass.
 - The residuals of a result are accurate to about the last digit (`primal_residual`,
   `dual_residual`, `duality_gap`, and `kkt_residuals`): their sums carry the rounding errors along.
   Plain float64 sums were off by more than a tolerance of `1e-9` on problems with a large objective,

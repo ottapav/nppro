@@ -152,3 +152,26 @@ free-for-all sets solve the same problems, small MPC problems take the same time
 
 **Sensitivity.** `NEAR` from 1e-3 to 3e-2 gives the same results. Without handing over a nearly
 feasible point, the outcome of QISRAEL and QSCAGR25 changed with the last digits of the weights.
+
+## Real LPs (2026-12-25)
+
+QPLIB, MIPLIB and the real LPs in the test data of HiGHS (Netlib and user problems) showed failures
+that the QP sets do not. Causes and changes:
+
+* **Rates taken for noise.** `rules.directions` set the rate of a row to 0 below
+  `face.noise_level`, which grows with the squared condition number of the face. For an inactive row
+  that is wrong: `x` moves along the computed `d`, so the row moves by `A_j d` whatever the error of
+  `d`. Now only the rounding of the product counts for inactive rows (also in the projected path).
+* **Equalities outside the factor.** The virtual step at a degenerate point looked at the tied
+  inequalities only, and could leave the cone along a moving equality. Such an equality now blocks at
+  0. And as an equality is active for good, it is tried for the factor under the rounding test alone
+  from the start: left out by the conditioning test, it only came back by blocking a step.
+* **False cycles.** The cycle detector compares the state of the active rows as well: an equality
+  that joins the factor changes neither `x` nor the working set.
+* **The prediction gave up too early.** A pass that reaches its limit of Newton solves is an inexact
+  pass, which the proximal method of multipliers allows. It counted as a failure, raised the weight
+  for good, and three of them threw the work away. Now the prediction goes on as long as the
+  violation falls.
+
+Still open: perold (Netlib) is not solved. The passes of the prediction stall at a violation of
+0.2, and the engine needs more than 20 000 iterations.

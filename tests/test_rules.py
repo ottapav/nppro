@@ -337,3 +337,27 @@ def test_join_virtual_ties_released_constraints_on_the_next_level() -> None:
     )  # below every slack of the first level
     rules.leave_virtual(w)
     assert not w.vside[:4].any()
+
+
+def test_an_inactive_row_moves_even_if_the_direction_is_inaccurate() -> None:
+    # x moves along the computed d, so an inactive row moves by A_j d whatever the conditioning
+    w = Workspace.allocate(2, 2)
+    w.A_dense[:, :2] = [[1.0, -1.0], [1.0, -1.0]]
+    w.cnt[NF] = 2
+    w.perm[:2] = [0, 1]
+    w.d[:2] = [1.0, 0.995]
+    w.ws[:] = FREE
+    w.ws[3 + 1] = FIXED  # an equality outside the factor
+    w.rpos[:] = -1
+    rules.directions(w, 0.1)  # the noise level of an ill-conditioned face
+    assert w.dv[3] == pytest.approx(0.005)
+    assert w.dv[4] == 0.0  # an active row: the error of the direction
+
+
+def test_an_equality_outside_the_factor_blocks_the_virtual_step() -> None:
+    w = Workspace.allocate(2, 1)
+    w.ws[:] = FREE
+    w.vside[0], w.vslack[0], w.dv[0] = -1.0, 1.0, -1.0
+    assert rules.virtual_ratio(w, 0.0) == (0, 1.0)
+    w.ws[3], w.rpos[0], w.dv[3] = FIXED, -1, 1e-3
+    assert rules.virtual_ratio(w, 0.0) == (3, 0.0)

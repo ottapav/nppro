@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numba
 import numpy as np
 import pytest
@@ -218,3 +220,14 @@ def test_beales_lp_with_a_semidefinite_quadratic_term_is_solved_without_a_restar
     from nppro import kkt_residuals
 
     assert kkt_residuals(p, r.x, r.lam_x, r.lam_A).max < 1e-9
+
+
+@pytest.mark.parametrize("predict", [True, False])
+@pytest.mark.parametrize("scaling", [True, False])
+def test_an_lp_with_tiny_coefficients(predict: bool, scaling: bool) -> None:
+    # coefficients from 3e-9 to 5e6: ill-conditioned faces, on which inactive rows were lost.
+    # check/instances/issue-3634.mps of HiGHS (MIT licence), integrality dropped; HiGHS's objective
+    d = np.load(Path(__file__).parent / "data" / "highs_issue_3634.npz")
+    r = solve_lp(**d, options=Options(predict=predict, scaling=scaling))
+    assert r.status is Status.OPTIMAL, r.message
+    assert r.objective == pytest.approx(5469465.816362924, rel=1e-7)

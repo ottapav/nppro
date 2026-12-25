@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from nppro._core._jit import jit, plain_int
 from nppro._core.workspace import (
+    DEP_BLOCKED,
     DEP_NONE,
     FIXED,
     FREE,
@@ -34,7 +35,8 @@ def set_code(w: Workspace, k: int, code: int) -> None:
     """Make constraint ``k`` active at the bound ``code`` (``LOWER``/``UPPER``/``FIXED``) or free.
 
     An equality (``lo == hi``) is always ``FIXED``. A row that changes starts as a candidate
-    for the factor (``DEP_NONE``).
+    for the factor: an equality under the rounding test alone (``DEP_BLOCKED``), an inequality
+    under the conditioning test (``DEP_NONE``).
     """
     if code == FREE:
         w.ws[k] = FREE
@@ -42,7 +44,7 @@ def set_code(w: Workspace, k: int, code: int) -> None:
         w.ws[k] = FIXED if w.lo[k] == w.hi[k] else code
     n1 = n_vars(w)
     if k >= n1:
-        w.dep[k - n1] = DEP_NONE
+        w.dep[k - n1] = DEP_BLOCKED if w.ws[k] == FIXED else DEP_NONE
 
 
 @jit
