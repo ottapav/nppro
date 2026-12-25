@@ -25,14 +25,13 @@ INF = float("inf")
 
 
 @jit
-def _slack_term(lam: float, v: float, low: float, lo: float, hi: float) -> float:
-    """``λ·((v + low) − b)`` with the bound ``b`` that ``λ`` belongs to (0 if it is infinite)."""
-    b = v - v  # zero in the precision of v
+def _bound(lam: float, lo: float, hi: float) -> float:
+    """Return the bound that the multiplier ``λ`` belongs to, 0 if it is infinite."""
     if lam > 0.0 and hi < INF:
-        b = hi
-    elif lam < 0.0 and lo > -INF:
-        b = lo
-    return lam * ((v - b) + low)
+        return hi
+    if lam < 0.0 and lo > -INF:
+        return lo
+    return lam - lam  # zero in the precision of the data
 
 
 @jit
@@ -72,7 +71,7 @@ def residuals(
         dual = max(dual, abs(s) / (c * D[i]))
         gap += w.x[i] * s
         if w.lam_x[i] != 0.0:
-            gap -= _slack_term(w.lam_x[i], w.x[i], 0.0, w.lb[i], w.ub[i])
+            gap -= w.lam_x[i] * (w.x[i] - _bound(w.lam_x[i], w.lb[i], w.ub[i]))
         fnorm = max(fnorm, abs(w.f[i]) / (c * D[i]))
         gnorm = max(gnorm, abs(w.g[i]) / (c * D[i]))
         lin += w.f[i] * w.x[i]
@@ -82,7 +81,7 @@ def residuals(
         v = max((w.lbA[j] - y) - e, (y - w.ubA[j]) + e, 0.0) / E[j]
         primal = max(primal, v)
         if w.lam_A[j] != 0.0:
-            gap -= _slack_term(w.lam_A[j], y, e, w.lbA[j], w.ubA[j])
+            gap -= w.lam_A[j] * ((y - _bound(w.lam_A[j], w.lbA[j], w.ubA[j])) + e)
     return primal, dual, abs(gap) / c, max(fnorm, gnorm), max(abs(lin), abs(quad)) / c
 
 
