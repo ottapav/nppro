@@ -1,32 +1,32 @@
 name: Benchmarks
 
-# The dense qpbenchmark test sets as regression tests (benchmarks/report.py).
-# Each set is solved at two accuracy levels, with absolute tolerances equal to the level, and
-# judged by the benchmark's own measures. A problem solved in benchmarks/results/baseline.json
-# that is not solved now fails the job.
-# Runs on a merge to main, when a release is published, on pull requests that change the
-# solver, the benchmarks or the dependencies, and by hand. On a pull request and a release: the
-# check against the baseline only (about 25 minutes; on a pull request a newer push cancels the
-# run; a tag cannot be pushed to main).
-# On main, two more jobs. `compare` solves the Maros-Meszaros set at 1e-9 with nppro and 15 other
-# solvers on one machine, one at a time (benchmarks/compare.py; about an hour). `record` then ratchets the baseline,
-# rewrites the results table when the solved sets changed, and redraws the time plot and the
-# performance profile (benchmarks/plot.py), in one commit by github-actions. Timings differ on
-# every run, so the figures change on every merge.
+# Every benchmark, once a week and by hand. A merge to main runs no benchmark.
+#   testsets   the dense qpbenchmark test sets as regression tests (benchmarks/report.py): solved
+#              at two accuracy levels, with absolute tolerances equal to the level, and judged by
+#              the benchmark's own measures. A problem solved in benchmarks/results/baseline.json
+#              that is not solved now fails the job (about 25 minutes).
+#   compare    the Maros-Meszaros set at 1e-9 with nppro and 15 other solvers on one machine, one at
+#              a time (benchmarks/compare.py; about an hour).
+#   libraries  QPLIB and MIPLIB 2017 (benchmarks/libraries.py): how far nppro reaches on problems
+#              that are not made for a dense convex solver. An unsolved problem is a result; only a
+#              wrong answer, or no data at all, fails a job.
+#   record     ratchets the baseline, rewrites the tables of README.md and docs/benchmarks.md and
+#              redraws the figures, in one commit by github-actions on main. A job that failed
+#              leaves its last results. On another branch it shows the changes and commits nothing.
+# A pull request that changes the solver runs `testsets` only: the check that nothing got lost.
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "23 1 * * 6"  # Saturday 01:23 UTC, off the busy full hour
+  workflow_dispatch:
   pull_request:
     paths:
       - "src/**"
-      - "benchmarks/**"
+      - "benchmarks/testsets.py"
+      - "benchmarks/report.py"
+      - "benchmarks/results/baseline.json"
       - "pyproject.toml"
       - "uv.lock"
-      - ".github/workflows/benchmarks.yml"
-  release:
-    types: [published]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -84,8 +84,7 @@ jobs:
         run: uv run python benchmarks/report.py results --summary "$GITHUB_STEP_SUMMARY"
 
   compare:
-    # on main, and on any branch by hand (to try it; only main records)
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -115,10 +114,45 @@ jobs:
           name: compare
           path: results/
 
+  libraries:
+    name: ${{ matrix.suite }}
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: qplib, options: "--timeout 180" }
+          - { suite: miplib, options: "--timeout 60" }
+          - { suite: miplib-mip, options: "--timeout 60 --max-n 1000" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - name: Install (from uv.lock)
+        run: uv sync --python 3.14 --group test
+      - name: Keep the downloaded problems
+        uses: actions/cache@v4
+        with:
+          path: /tmp/libraries
+          key: ${{ matrix.suite }}-${{ hashFiles('benchmarks/library_instances.json') }}
+      - name: Solve
+        run: |
+          uv run python benchmarks/libraries.py ${{ matrix.suite }} --data /tmp/libraries \
+            ${{ matrix.options }} --out "results/${{ matrix.suite }}.json" \
+            --summary "$GITHUB_STEP_SUMMARY"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.suite }}
+          path: results/
+
   record:
-    # after the check passed; without the comparison (a failed compare job) the profile is kept
-    needs: [testsets, compare]
-    if: always() && github.ref == 'refs/heads/main' && needs.testsets.result == 'success'
+    needs: [testsets, compare, libraries]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -135,18 +169,33 @@ jobs:
         with:
           path: results
           merge-multiple: true
-      - name: Record the results, draw the figures
+      - name: Record the test sets, draw the figures
+        if: needs.testsets.result == 'success'
         run: |
           uv run python benchmarks/report.py results --update --summary "$GITHUB_STEP_SUMMARY" \
             --commit "$GITHUB_SHA"
           uv run python benchmarks/plot.py results
-          if [ -z "$(git status --porcelain -- README.md benchmarks/results/baseline.json docs/assets)" ]; then
+      - name: Record QPLIB and MIPLIB
+        run: >-
+          uv run python benchmarks/library_report.py results --commit "$GITHUB_SHA"
+          --summary "$GITHUB_STEP_SUMMARY"
+      - name: Commit to main
+        run: |
+          paths="README.md docs/benchmarks.md benchmarks/results/baseline.json \
+            benchmarks/results/libraries.json docs/assets"
+          git add $paths
+          git diff --cached --stat
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            git diff --cached -- docs/benchmarks.md benchmarks/results/libraries.json
+            echo "Not on main: nothing is committed"
+            exit 0
+          fi
+          if git diff --cached --quiet; then
             echo "Nothing changed: nothing to commit"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md benchmarks/results/baseline.json docs/assets/maros_meszaros_*.svg
           git commit -m "Benchmarks: update the results and figures [skip ci]" \
             -m "Measured at $GITHUB_SHA by the Benchmarks workflow."
           for attempt in 1 2 3; do  # main may have moved during the run

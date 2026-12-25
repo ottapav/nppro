@@ -1,7 +1,7 @@
 # Benchmarks
 
-The table of solved problems is in the [README](../README.md#performance); CI writes it on every
-merge to `main`. Here is how it is measured, and what else we measure.
+CI runs every benchmark once a week (`.github/workflows/benchmarks.yml`) and writes the tables and
+figures here and in the [README](../README.md#performance). Here is what we measure, and how.
 
 ## Test sets
 
@@ -11,7 +11,8 @@ and 1e-9 (`tol_rel = 0`) and judged by the measures of the benchmark: primal res
 residual and duality gap.
 
 They are regression tests. Every problem in `benchmarks/results/baseline.json` must stay solved
-at its level, unless the miss is within the rounding error of the benchmark's own measures.
+at its level, unless the miss is within the rounding error of the benchmark's own measures. A pull
+request that changes the solver runs this check too.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/maros_meszaros_time-dark.svg">
@@ -27,8 +28,7 @@ of the fastest solver's time on that problem (a performance profile); the five s
 in colour. The others are called through qpsolvers with qpbenchmark's settings at this accuracy
 (the two JAX solvers in 64-bit floats), and every solver is judged by the benchmark's measures as
 above, with a time limit of 60 s (`benchmarks/compare.py`). NPPro counts as solving a problem
-only with status `OPTIMAL`; the others count when they report success. CI redraws the figure on
-every merge to `main`.
+only with status `OPTIMAL`; the others count when they report success.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/maros_meszaros_profile-dark.svg">
@@ -37,6 +37,24 @@ every merge to `main`.
 
 On the MPC set the geometric mean time of a solve, setup included, is about 1 ms. The
 unsolved problems and the open work are listed in the [roadmap](../ROADMAP.md).
+
+## QPLIB and MIPLIB 2017
+
+[QPLIB](https://qplib.zib.de) and [MIPLIB 2017](https://miplib.zib.de) are not made for a dense
+convex solver. They show how far NPPro reaches, and where it does not (`benchmarks/libraries.py`).
+
+- **Relaxation**: the problem without its integrality conditions. Solving it does not solve the
+  problem, so it is counted apart, also for an instance that MIPLIB calls open.
+- **Solved**: status `OPTIMAL`, no constraint violated by more than 1e-6, and the objective of HiGHS
+  to a relative 1e-6 (without a result of HiGHS, a duality gap of 1e-6). With integrality: the
+  optimum that MIPLIB publishes. A **wrong** answer would be counted as such, and fails the run.
+- **Attempted**: QPLIB as far as the dense factors fit in 3 GB; MIPLIB up to 3000 variables and 3000
+  constraints, with integrality up to 1000 variables.
+- **With integrality**: `nppro.discrete.branch_and_bound`, a plain tree search without cuts,
+  heuristics or presolve. NPPro is no MIP solver; this is the yardstick for one.
+
+<!-- libraries:start -->
+<!-- libraries:end -->
 
 ## Many active rows
 

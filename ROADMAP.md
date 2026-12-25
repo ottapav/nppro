@@ -1040,10 +1040,11 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
 
 - One branch and one pull request per milestone (`mN-<name>`). The PR
   description copies the milestone's *Done when* list. CI runs ruff, ruff
-  format, mypy `--strict` and both pytest runs (§9). A PR that changes `src/`, `benchmarks/` or
+  format, mypy `--strict` and both pytest runs (§9). A PR that changes `src/` or
   the dependencies also runs the test sets against `benchmarks/results/baseline.json`
   (`.github/workflows/benchmarks.yml`, about 25 minutes): a problem of the baseline that is no
-  longer solved fails it. On `main` the same job ratchets the baseline.
+  longer solved fails it. Once a week the same workflow runs every benchmark on `main`, ratchets
+  the baseline and commits the tables and figures; a merge runs none.
 - Conventional commit messages. `CHANGELOG.md` is updated in every PR.
 - The *Package layout* block of `docs/development.md` is generated from the first lines of the module
   docstrings (`python tools/package_layout.py --update`); `tests/test_docs.py` fails when it is

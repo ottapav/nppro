@@ -90,7 +90,7 @@ first-order solver is the better choice. A nonconvex `H` is refused.
 
 ## Performance
 
-The dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpbenchmark), run by CI:
+The dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpbenchmark), run by CI every week:
 
 <!-- benchmarks:start -->
 | Test set | Problems | Solved at 1e-6 | Solved at 1e-9 | Unsolved at 1e-6 |
@@ -117,7 +117,7 @@ better.
 These are single solves from a cold start, where PIQP and DAQP are often faster. NPPro is built for
 the closed loop: in model predictive control with 450 variables and 300 rows it takes 6.3 ms per
 step on average, against 17 ms for OSQP, 30 ms for quadprog and 44 ms for DAQP. How all this is
-measured: [benchmarks](docs/benchmarks.md).
+measured, and how many problems of QPLIB and MIPLIB 2017 it solves: [benchmarks](docs/benchmarks.md).
 
 ## How it works
 

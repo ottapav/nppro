@@ -18,6 +18,10 @@ objective agrees with the published optimum. *Wrong* is a claim of optimality or
 that the reference contradicts. Both solvers run on one thread; the time is setup plus solve,
 after a first solve that compiles. HiGHS also reads the files, for both solvers.
 
+MIPLIB calls an instance *easy*, *hard* or *open* (no proven optimum yet). QPLIB gives no status,
+only the objective of the best point it knows. Both are read from the sites at every run and
+recorded with the results; ``library_report.py`` writes the tables of ``docs/benchmarks.md``.
+
 Usage::
 
     python benchmarks/libraries.py qplib --data /tmp/libraries --out results/qplib.json
@@ -30,13 +34,16 @@ The files are downloaded from the official sites into ``--data`` if they are not
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import multiprocessing as mp
 import platform
+import re
 import time
 import urllib.request
 from datetime import UTC, datetime
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +52,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 SETS = {"qplib": "qplib", "miplib": "miplib", "miplib-mip": "miplib"}
 COMPILE = 1800.0  # seconds allowed for the first run, which compiles the solver
+STATUSES = ("easy", "hard", "open")  # of MIPLIB
 AGREE = 1e-6  # relative difference of two objectives, and absolute violation of a constraint
 
 
@@ -64,6 +72,44 @@ def fetch(url: str, folder: Path) -> Path:
             part.write_bytes(r.read())
         part.rename(path)
     return path
+
+
+def parse_statuses(page: str) -> dict[str, str]:
+    """``{instance: easy | hard | open}`` of a MIPLIB table: the first two cells of its rows."""
+    out = {}
+    for row in re.findall(r"<tr.*?</tr>", page, re.S | re.I):
+        cells = [
+            re.sub(r"<[^>]+>", "", c).strip()
+            for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S | re.I)
+        ]
+        if len(cells) > 1 and cells[1].lower() in STATUSES:
+            out[cells[0]] = cells[1].lower()
+    return out
+
+
+def parse_objectives(text: str) -> dict[str, float]:
+    """``{instance: objective}`` of a ``.solu`` file (``=best= name value``, by lines)."""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"\s*(?:=\w+=\s+)?(\S+)\s+(\S+)\s*$", line)
+        if m:
+            with contextlib.suppress(ValueError):
+                out[m[1]] = float(m[2])
+    return out
+
+
+def published(library: dict[str, Any], parse: Any) -> dict[str, Any]:
+    """What the site of ``library`` says about its instances today; empty if it cannot be read."""
+    try:
+        with urllib.request.urlopen(library["published"], timeout=120) as r:
+            text = r.read().decode("utf-8", "replace")
+    except OSError as e:
+        print(f"cannot read {library['published']}: {e}", flush=True)
+        return {}
+    out: dict[str, Any] = parse(text)
+    if not out:
+        print(f"nothing found in {library['published']}: {text[:300]!r}", flush=True)
+    return out
 
 
 def read(path: str) -> tuple[Any, Any, Any, float, float]:
@@ -296,12 +342,18 @@ def main() -> None:
     args = ap.parse_args()
     library = instances(SETS[args.suite])
     mip = args.suite == "miplib-mip"
+    now = published(library, parse_statuses if args.suite != "qplib" else parse_objectives)
+    statuses = library.get("statuses")
+    if statuses is not None and len(now) == library["total"]:  # else the recorded ones
+        statuses = {s: list(now.values()).count(s) for s in STATUSES}
     compiled = False
     rows: list[dict[str, Any]] = []
     for item in library["instances"]:
         if args.only and item["name"] not in args.only:
             continue
-        row = {k: item[k] for k in ("name", "n", "m")}
+        row = {k: item[k] for k in ("name", "n", "m", "type", "status") if k in item}
+        if item["name"] in now:
+            row["status" if statuses is not None else "best_known"] = now[item["name"]]
         rows.append(row)
         if workspace_gb(item["n"], item["m"]) > args.max_gb or (
             args.max_n is not None and item["n"] > args.max_n
@@ -338,8 +390,9 @@ def main() -> None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps({
             "suite": args.suite, "date": datetime.now(UTC).isoformat(timespec="seconds"),
-            "machine": platform.processor() or platform.machine(), "timeout": args.timeout,
-            "rows": rows}, indent=1))  # fmt: skip
+            "version": metadata.version("nppro"), "timeout": args.timeout,
+            "machine": platform.processor() or platform.machine(),
+            "total": library["total"], "statuses": statuses, "rows": rows}, indent=1))  # fmt: skip
     if any(r["verdict"] == "wrong" for r in rows):
         raise SystemExit(
             "wrong results: " + ", ".join(r["name"] for r in rows if r["verdict"] == "wrong")
