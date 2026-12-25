@@ -95,11 +95,11 @@ The dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpbenchmark), 
 <!-- benchmarks:start -->
 | Test set | Problems | Solved at 1e-6 | Solved at 1e-9 | Unsolved at 1e-6 |
 |---|---|---|---|---|
-| Maros–Mészáros (dense subset) | 62 | 61 | 51 | QFORPLAN |
+| Maros–Mészáros (dense subset) | 62 | 61 | 52 | QFORPLAN |
 | MPC | 64 | 64 | 64 | – |
 | Free-for-all (dense) | 22 | 21 | 20 | ICULS1 |
 
-Measured on 2026-12-25 at `d4a9f61` (nppro 1.2.0): each set is solved twice, with
+Measured on 2026-12-25 at `b6b325a` (nppro 1.2.0): each set is solved twice, with
 `tol_primal = tol_dual` equal to the level and `tol_rel = 0`, and judged by the
 benchmark's absolute primal, dual and gap measures. A problem solved once must
 stay solved: CI fails on a regression (`benchmarks/report.py`).
