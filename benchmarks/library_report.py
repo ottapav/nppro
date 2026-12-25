@@ -25,7 +25,7 @@ DOC = ROOT / "docs" / "benchmarks.md"
 START = "<!-- libraries:start -->"
 END = "<!-- libraries:end -->"
 SUITES = {
-    "qplib": "QPLIB",
+    "qplib": "QPLIB, relaxations included",
     "miplib": "MIPLIB relaxations",
     "miplib-mip": "MIPLIB with integrality",
 }

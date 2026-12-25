@@ -51,9 +51,32 @@ convex solver. They show how far NPPro reaches, and where it does not (`benchmar
 - **Attempted**: QPLIB as far as the dense factors fit in 3 GB; MIPLIB up to 3000 variables and 3000
   constraints, with integrality up to 1000 variables.
 - **With integrality**: `nppro.discrete.branch_and_bound`, a plain tree search without cuts,
-  heuristics or presolve. NPPro is no MIP solver; this is the yardstick for one.
+  heuristics or presolve. NPPro is no MIP solver; this is the yardstick for one. An instance with an
+  integer variable without finite bounds is refused and counts as an error.
 
 <!-- libraries:start -->
+**QPLIB** (all 453 instances)
+
+| Instances | In the library | Attempted | Solved |
+|---|---:|---:|---:|
+| Convex, linear constraints, continuous: solved as stated | 19 | 9 | 3 |
+| The same with integer variables: only the relaxation is solved | 17 | 13 | 11 |
+| Nonconvex, or with quadratic constraints: not a problem for NPPro | 417 | 0 | 0 |
+
+QPLIB does not say which instances are open; it gives the objective of the best point it knows. On the 3 continuous instances solved, NPPro's objective differs from it by at most 4e-10 (relative).
+
+**MIPLIB 2017** (benchmark set, by the status that MIPLIB gives an instance)
+
+| Status | In the library | Relaxation attempted | Relaxation solved | With integrality attempted | Solved to the known optimum |
+|---|---:|---:|---:|---:|---:|
+| easy | 234 | 51 | 51 | 26 | 1 |
+| hard | 5 | 1 | 1 | 1 | 0 |
+| open | 1 | 0 | 0 | 0 | 0 |
+| **Total** | 240 | 52 | 52 | 27 | 1 |
+
+- QPLIB, relaxations included: 14 of 22 attempted solved, 3.7 times the time of HiGHS on the 13 both solve. Not solved: numerical error: 4270; time limit: 9002, 8938, 5577, 8559, 8567, 8785, 8991; too large: 14. Time limit 180 s; 2026-12-25 at `b3c19ce` (nppro 1.2.0).
+- MIPLIB relaxations: 52 of 52 attempted solved, 20 times the time of HiGHS on the 52 both solve. Not solved: none. Time limit 60 s; 2026-12-25 at `b3c19ce` (nppro 1.2.0).
+- MIPLIB with integrality: 1 of 27 attempted solved. Not solved: error: gen-ip054, gen-ip002, enlight_hard, neos-3046615-murg; time limit: 22; too large: 25. Time limit 60 s; 2026-12-25 at `b3c19ce` (nppro 1.2.0).
 <!-- libraries:end -->
 
 ## Many active rows
