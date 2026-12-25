@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from inside import engine_run
 from nppro import Options, Problem, Solver, Status, presolve
 from nppro.testing import sparse_copy
 
@@ -38,7 +39,7 @@ def _solve(data: dict[str, Any], **kw: Any) -> Solver:
 
 
 def _x(solver: Solver) -> dict[str, np.ndarray]:
-    return {k: getattr(solver._eng, f"{k}_out").copy() for k in ("x", "lam_x", "lam_A")}
+    return {k: getattr(engine_run(solver), f"{k}_out").copy() for k in ("x", "lam_x", "lam_A")}
 
 
 def _direction(data: dict[str, Any], seed: int) -> dict[str, Any]:

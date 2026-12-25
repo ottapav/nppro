@@ -6,6 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from inside import engine_run
 from nppro import NodeState, Problem, Solver, Status, presolve, solve_qp
 from nppro.testing import random_qp
 
@@ -79,8 +80,10 @@ def test_fork_is_independent_and_equal(presolved: bool) -> None:
     solver, problem = _solver(presolved=presolved)
     a = solver.solve().x.copy()
     twin = solver.fork()
-    assert twin._eng.H is solver._eng.H and twin._eng.D is solver._eng.D  # shared, immutable
-    assert twin._eng.w.fbuf is not solver._eng.w.fbuf
+    assert (
+        engine_run(twin).H is engine_run(solver).H and engine_run(twin).D is engine_run(solver).D
+    )  # shared, immutable
+    assert engine_run(twin).w.fbuf is not engine_run(solver).w.fbuf
     np.testing.assert_allclose(twin.solve().x, a, atol=1e-9)
     twin.set_bounds([0], ub=problem.lb[0] + 1e-3 if np.isfinite(problem.lb[0]) else 0.0)
     twin.solve()

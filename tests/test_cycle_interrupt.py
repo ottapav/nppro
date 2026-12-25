@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from inside import engine_run
 from nppro import Options, Solver, Status
 from nppro._core import cycle
 from nppro._core.workspace import CYCLED, INTERRUPT, STALL, Workspace
@@ -80,7 +81,7 @@ def test_cycling_status_and_message() -> None:
     # a run that the detector stops reports a numerical error that says why
     problem, _ = random_qp(8, 4, seed=1)
     s = Solver(problem)
-    s._eng.w.cnt[CYCLED] = 1
+    engine_run(s).w.cnt[CYCLED] = 1
     r = s._result(2, 0.0)  # engine.NUMERICAL_ERROR
     assert r.status is Status.NUMERICAL_ERROR
     assert "cycling" in r.message
@@ -142,9 +143,9 @@ def test_a_handler_of_the_application_is_left_alone() -> None:
 def test_the_flag_is_cleared_for_the_next_solve() -> None:
     problem, _ = random_qp(10, 5, seed=1)
     s = Solver(problem)
-    s._eng.w.cnt[INTERRUPT] = 1
+    engine_run(s).w.cnt[INTERRUPT] = 1
     assert s.solve().status is Status.OPTIMAL
-    assert s._eng.w.cnt[STALL] >= 0
+    assert engine_run(s).w.cnt[STALL] >= 0
 
 
 @pytest.mark.parametrize("stop", ["INTERRUPTED", "TIME_LIMIT"])

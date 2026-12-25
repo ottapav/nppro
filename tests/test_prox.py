@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from inside import engine_run
 from nppro import (
     Options,
     Problem,
@@ -280,7 +281,7 @@ def test_the_weights_of_the_three_attempts(dtype: type[np.floating]) -> None:
     def weights(h: np.ndarray, **options: float) -> tuple[float, float, float]:
         problem = Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0, dtype=dtype)
         solver = Solver(problem, Options(scaling=False, **options))  # type: ignore[arg-type]
-        return solver._eng.rho, solver._eng.rho_retry, solver._eng.rho_last
+        return engine_run(solver).rho, engine_run(solver).rho_retry, engine_run(solver).rho_last
 
     definite, semidefinite = np.diag([2.0, 1.0]), np.diag([2.0, 0.0])
     direct, small, safe = weights(definite)  # a direct solve, then two proximal restarts

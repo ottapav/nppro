@@ -10,6 +10,7 @@ import numba
 import numpy as np
 import pytest
 
+from inside import engine_run
 from nppro import Options, Result, Solver, Status
 from nppro._core import driver, engine, start
 from nppro._core._jit import TRUE
@@ -165,20 +166,14 @@ def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
     for seed in range(1, 12):
         # the compiled solve alone: Solver.solve may add a refinement solve (a fixed cost)
         s = Solver(random_psd_qp(n, m, rank=n // 2, seed=seed)[0], opts)
+        e = engine_run(s)
         before = int(rtsys.get_allocation_stats().alloc)
         code = driver.minimize_with_restart(
-            s._eng.H,
-            s._eng.H0,
-            s._eng.w,
-            s._eng.rho,
-            s._eng.rho_retry,
-            s._eng.rho_last,
-            s._eng.params,
-            s._eng.max_iter,
+            e.H, e.H0, e.w, e.rho, e.rho_retry, e.rho_last, e.params, e.max_iter
         )
         counts.add(int(rtsys.get_allocation_stats().alloc) - before)
         assert code == engine.OPTIMAL
-        passes.append(int(s._eng.w.cnt[OUTER_ITER]))
+        passes.append(int(e.w.cnt[OUTER_ITER]))
     assert max(passes) > min(passes)  # a different number of proximal passes
     assert len(counts) == 1, counts
 
