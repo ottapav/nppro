@@ -32,7 +32,7 @@ passes to 45).
 
 Weight. The passes contract the error along a direction of curvature ``λ`` by ``ρ/(λ + ρ)``,
 so where ``λ ≪ ρ`` (a badly scaled or nearly singular ``H``) they barely move. A pass that
-leaves more than ``SLOW`` of the last residual divides the weight by ten, down to
+leaves more than ``PROX_SLOW`` of the last residual divides the weight by ten, down to
 ``Params.prox_floor`` times the first one; the face factor holds ``H + ρI`` and is rebuilt. A
 subproblem that then ends in a numerical error takes the weight back up and does not go that
 low again.
@@ -47,6 +47,11 @@ from nppro._core import certificate, data, engine, face, kernels, metric, rules
 from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.metric import Metric
 from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
+from nppro._core.settings import (
+    PROX_RAISE,
+    PROX_SHRINK,
+    PROX_SLOW,
+)
 from nppro._core.workspace import (
     FREE,
     ITER,
@@ -61,8 +66,6 @@ from nppro._core.workspace import (
 from nppro._typing import FloatArray
 
 INF = float("inf")
-# a pass that leaves more than this part of the last residual ρ‖x − x_k‖ converges slowly
-SLOW: float = 0.1
 
 
 @jit
@@ -96,7 +99,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
         passes += 1
         iters += w.cnt[ITER]
         if status == engine.NUMERICAL_ERROR and rho < rho_first:  # shrunk too far
-            rho = min(100.0 * rho, rho_first)
+            rho = min(PROX_RAISE * rho, rho_first)
             rho_floor = rho
             _reweight(w, rho)
             fresh = TRUE
@@ -165,10 +168,10 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
             fresh = TRUE  # g and y at the new x
             status = engine.MAX_ITER
             continue
-        slow = rho * step > SLOW * last
+        slow = rho * step > PROX_SLOW * last
         last = rho * step
         if slow and rho > rho_floor:
-            rho = max(0.1 * rho, rho_floor)
+            rho = max(PROX_SHRINK * rho, rho_floor)
             _reweight(w, rho)
             fresh = TRUE
             last = INF

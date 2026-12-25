@@ -24,22 +24,12 @@ from nppro.core import (
     face,
     measure,
     metric,
+    settings,
     setup,
     workspace,
 )
 from nppro.options import Options
 from nppro.problem import Matrix
-
-# With a given prox_rho (and for a least-squares factor) H is solved directly if
-# H ⪰ PD_MARGIN·ρ·I; ρ is the proximal weight (ROADMAP §6.6).
-PD_MARGIN = 0.01
-# Re-solves with tighter tolerances when the unscaled residuals miss (EngineRun.refine): at most
-# REFINE_TRIES, each with the dual tolerances divided by REFINE_MARGIN times the miss but at
-# least by REFINE_CUT, and only while each attempt divides the miss by REFINE_GAIN or more.
-REFINE_TRIES = 2
-REFINE_MARGIN = 4.0
-REFINE_CUT = 10.0
-REFINE_GAIN = 2.0
 
 # Status code of EngineRun only (the engine never returns it): an optimal solve whose unscaled
 # residuals still miss the tolerances after the refinement (EngineRun.refine).
@@ -66,7 +56,7 @@ class EngineRun:
         self.ls: tuple[Matrix, FloatArray] | None = None
         self.rows: RowFactor | None = None
         self.tol_p = opts._internal_primal_tolerance(dt)
-        self.tau = engine.TAU_DEP[dt.__name__]
+        self.tau = settings.FACE_TAU_DEP[dt.__name__]
         self.rho = 0.0
         self.rho_retry = 0.0
         self.rho_last = 0.0
@@ -87,6 +77,7 @@ class EngineRun:
             refactor_every=2**62 if opts.refactor_every is None else int(opts.refactor_every),
             predict=bool(opts.predict),
             prox_floor=opts._shrink_floor(dt),
+            max_solves=workspace.NO_LIMIT if opts.max_iter is None else opts.max_iter,
         )
         self.run_params = self.params
         # output buffers (the result holds read-only views of them)
@@ -174,7 +165,7 @@ class EngineRun:
         rho = max(first, rho)
         factor = isinstance(self.H, metric.Factor)
         delta = None if factor else self.opts._direct_margin(self.dtype)
-        margin = PD_MARGIN * rho if delta is None else delta * scale
+        margin = settings.DIRECT_MARGIN_GIVEN * rho if delta is None else delta * scale
         if definite:
             kind = 0
         elif scratch:
@@ -265,16 +256,16 @@ class EngineRun:
         params = p
         miss = math.inf
         self.inaccuracy = ""
-        for attempt in range(REFINE_TRIES + 1):
+        for attempt in range(settings.REFINE_TRIES + 1):
             dual_ratio, gap_ratio = self.misses(scales)
             ratio = max(dual_ratio, gap_ratio)
             if ratio <= 1.0:
                 return engine.OPTIMAL
-            if attempt == REFINE_TRIES or ratio > miss / REFINE_GAIN:
+            if attempt == settings.REFINE_TRIES or ratio > miss / settings.REFINE_GAIN:
                 break  # out of attempts, or the last one did not help: the rounding floor
             miss = ratio
             # the scaled thresholds that would meet the unscaled ones, with a margin
-            factor = min(1.0 / REFINE_CUT, 1.0 / (REFINE_MARGIN * ratio))
+            factor = min(1.0 / settings.REFINE_CUT, 1.0 / (settings.REFINE_MARGIN * ratio))
             params = params._replace(
                 tol_dual=params.tol_dual * factor, tol_rel=params.tol_rel * factor
             )
@@ -285,7 +276,9 @@ class EngineRun:
                 params, self.max_iter,
             )  # fmt: skip
             self.add_counts()
-            if code in (engine.INTERRUPTED, engine.TIME_LIMIT):
+            if code in (engine.INTERRUPTED, engine.TIME_LIMIT) or (
+                code == engine.MAX_ITER and self.exhausted()
+            ):
                 # the user's stop applies to the refinement too: do not run another solve
                 # (it could end before it looks at the flag and hide the stop)
                 self.finish(code)
@@ -322,6 +315,10 @@ class EngineRun:
             f"tolerance {limit:.2e}: the problem is too badly scaled for that tolerance"
         )
         return SUBOPTIMAL
+
+    def exhausted(self) -> bool:
+        """Whether the solve has used ``Options.max_iter``."""
+        return bool(self.w.cnt[workspace.EV_SOLVES] >= self.run_params.max_solves)
 
     def misses(self, scales: tuple[float, float]) -> tuple[float, float]:
         """How far the stationarity and the duality gap miss their tolerances (≤ 1: met)."""

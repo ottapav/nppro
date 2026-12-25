@@ -20,8 +20,13 @@ import numpy as np
 from nppro._core import data, metric
 from nppro._core._jit import TRACE, jit, jit_inline, plain_int
 from nppro._core.data import Matrix
-from nppro._core.kernels import ROUNDING, rounding_gamma
+from nppro._core.kernels import rounding_gamma
 from nppro._core.metric import Metric
+from nppro._core.settings import (
+    ROUNDING,
+    VIRTUAL_LEVEL,
+    VIRTUAL_NOISE,
+)
 from nppro._core.workspace import (
     DEP_BLOCKED,
     DEP_MEASURED,
@@ -626,9 +631,6 @@ def enter_virtual(w: Workspace, tol: float) -> int:
     return count
 
 
-LEVEL: float = 1e-6  # a tie inside the virtual problem: slacks below the smallest current one
-
-
 @jit
 def join_virtual(w: Workspace, tol: float) -> None:
     """Tie the constraints that came to sit at a bound inside the virtual problem.
@@ -636,7 +638,7 @@ def join_virtual(w: Workspace, tol: float) -> None:
     These are the constraints released at a face minimizer and the active rows that became
     dependent after an activation. They sit at the current virtual point, so with slack 0
     they would tie among themselves: they get slacks of the next level of the perturbation
-    (Wolfe's recursion; the ε² of the lexicographic rule), ``LEVEL`` times the smallest
+    (Wolfe's recursion; the ε² of the lexicographic rule), ``VIRTUAL_LEVEL`` times the smallest
     positive slack, distinct by index.
     """
     n1 = n_vars(w)
@@ -661,7 +663,7 @@ def join_virtual(w: Workspace, tol: float) -> None:
             set_code(w, k, TO_FREE)
         if side != 0.0:
             w.vside[k] = side
-            w.vslack[k] = LEVEL * smallest * _virtual_slack(k)
+            w.vslack[k] = VIRTUAL_LEVEL * smallest * _virtual_slack(k)
 
 
 @jit
@@ -671,12 +673,9 @@ def leave_virtual(w: Workspace) -> None:
         w.vside[k] = 0.0
 
 
-NOISE_RATE: float = 1024.0  # rates of tied constraints within this many eps of the largest
-
-
 @jit
 def rate_floor(w: Workspace, virtual: bool) -> float:
-    """Under the virtual perturbation, ``NOISE_RATE·eps`` times the largest ``|dv|``, else -1.
+    """Under the virtual perturbation, ``VIRTUAL_NOISE·eps`` times the largest ``|dv|``, else -1.
 
     The rate of a tied constraint below it is rounding noise of the direction (a row dependent
     on the face, a variable the direction barely moves): it neither blocks nor ties
@@ -689,7 +688,7 @@ def rate_floor(w: Workspace, virtual: bool) -> float:
     rmax = 0.0
     for k in range(w.ws.shape[0]):
         rmax = max(rmax, abs(w.dv[k]))
-    return NOISE_RATE * eps_of(w) * rmax
+    return VIRTUAL_NOISE * eps_of(w) * rmax
 
 
 @jit

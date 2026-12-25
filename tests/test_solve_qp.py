@@ -191,7 +191,7 @@ def test_the_virtual_perturbation_everywhere_reaches_the_same_solutions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With ``N_VIRTUAL = 0`` every point is treated as degenerate (single releases, no path)."""
-    monkeypatch.setattr(engine, "N_VIRTUAL", 0)
+    monkeypatch.setattr(engine, "ENGINE_N_VIRTUAL", 0)
     rng = np.random.default_rng(2)
     for seed in range(15):
         base, planted = random_qp(12, 14, seed=seed, active_fraction=0.7, equality_fraction=0.2)

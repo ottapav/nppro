@@ -51,6 +51,9 @@ from nppro._core import kernels as k
 from nppro._core._jit import by_storage, jit, jit_inline
 from nppro._core.data import Csr
 from nppro._core.kernels import IntArray
+from nppro._core.settings import (
+    FACTOR_DIRECT_MARGIN,
+)
 from nppro._typing import FloatArray
 
 
@@ -543,9 +546,6 @@ def _join_pivot_factor(
     return out
 
 
-DIRECT_MARGIN = 100.0  # a factor is solved directly if every pivot d_i > 100·ε·‖C[:, i]‖²
-
-
 @jit
 def _definiteness_factor(
     H: Factor, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
@@ -562,7 +562,7 @@ def _definiteness_factor(
     if H.tri:  # C = U is its own QR: the pivots are the weights
         eps = k.machine_eps(W)
         for i in range(n):
-            if not H.g[i] > DIRECT_MARGIN * eps * H.cn[i]:
+            if not H.g[i] > FACTOR_DIRECT_MARGIN * eps * H.cn[i]:
                 return 1
         return 0
     for i in range(n):
@@ -571,7 +571,7 @@ def _definiteness_factor(
         return 1
     eps = k.machine_eps(W)
     for i in range(n):
-        if not W[i, i] > DIRECT_MARGIN * eps * H.cn[i]:
+        if not W[i, i] > FACTOR_DIRECT_MARGIN * eps * H.cn[i]:
             return 1
     return 0
 

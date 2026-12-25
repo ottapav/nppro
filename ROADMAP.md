@@ -586,7 +586,7 @@ rule.
 - **Dependent rows in LP.** Long LP steps let rows that are in the span of the
   active ones (`DEPENDENT`) drift, because nothing in the ratio test sees them. Two
   defences: a tighter `τ_dep` (§7.5), and an exit check that accepts a row violation
-  of at most `100·tol_primal` (`engine.ROW_VIOLATION`; the rounding error of `y` is
+  of at most `100·tol_primal` (`settings.ENGINE_ROW_VIOLATION`; the rounding error of `y` is
   additive). A failed check restarts the solve from the current point (at most twice) with a
   fresh factor (`driver.minimize_with_restart`) before `NUMERICAL_ERROR` is returned.
 - **`DEPENDENT` rows stay active (M7).** A row in the span of the factor rows on the face is

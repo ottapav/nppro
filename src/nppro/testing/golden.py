@@ -131,7 +131,7 @@ def _solve(problem: Problem) -> Result:
     return result
 
 
-assert len(STAT_NAMES) == 5  # the manifest records Result.events by these names
+assert len(STAT_NAMES) == 6  # the manifest records Result.events by these names
 
 
 if __name__ == "__main__":

@@ -26,12 +26,13 @@ import numpy as np
 
 from nppro._core import data
 from nppro._core._jit import jit
+from nppro._core.settings import (
+    COST_LIMITS,
+    RUIZ_ITERATIONS,
+    RUIZ_TOL,
+    SCALE_LIMITS,
+)
 from nppro._typing import FloatArray
-
-RUIZ_ITERATIONS = 15
-RUIZ_TOL = 0.1  # stop when every row/column norm of the KKT matrix is within 10 % of one
-COST_LIMITS = (2.0**-20, 2.0**20)  # range of the cost scaling c (powers of two: exact)
-SCALE_LIMITS = (2.0**-40, 2.0**40)  # range of the entries of D and E
 
 
 def _readonly(a: FloatArray) -> FloatArray:

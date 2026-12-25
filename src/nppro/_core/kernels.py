@@ -24,20 +24,15 @@ import numpy as np
 from numpy.typing import NDArray
 
 from nppro._core._jit import jit, jit_inline
+from nppro._core.settings import (
+    ROUNDING,
+)
 from nppro._typing import FloatArray
 
 IntArray = NDArray[np.int32]
 
 _EPS64 = float(np.finfo(np.float64).eps)
 _EPS32 = float(np.finfo(np.float32).eps)
-
-# Two models of rounding. A tolerance that must not be missed (the stopping floors) uses the
-# worst case of a sum of k terms, rounding_gamma(k) = k·eps/(1 − k·eps). A test that tells a
-# computed value from zero (a residual, a violation, a pivot, the noise of a product) uses
-# ROUNDING·eps times the size of the terms: the error such values show, well below γ_k for long
-# sums. A larger floor there would hide real changes of the value; a smaller one would act on
-# rounding.
-ROUNDING: float = 16.0
 
 
 @jit

@@ -3,7 +3,7 @@
 Compiled code cannot be interrupted by Python's default SIGINT handler: no bytecode runs
 in it, so the handler would wait until the solve returns. While a solve runs in the main
 thread the default handler is therefore replaced by one that only sets a flag in the
-workspace, and the engine polls that flag every ``engine.TIME_CHECK`` iterations through a
+workspace, and the engine polls that flag every ``settings.ENGINE_TIME_CHECK`` iterations through a
 call into Python (which is also what lets the handler run). A handler installed by the
 application, ``SIG_IGN`` and any other thread are left alone: the solve is then not
 interruptible, as before.

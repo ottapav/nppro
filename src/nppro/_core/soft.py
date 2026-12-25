@@ -26,8 +26,8 @@ from numpy.typing import NDArray
 
 from nppro._core import kernels
 from nppro._core._jit import jit
-from nppro._core.metric import DIRECT_MARGIN
 from nppro._core.rows import RowFactor, readonly_rows
+from nppro._core.settings import FACTOR_DIRECT_MARGIN, ROUNDING
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -130,14 +130,14 @@ class SoftRows:
     def rounding(self, x: FloatArray, y: FloatArray) -> FloatArray:
         """Return the rounding error to expect in ``Cᵀ(y − clip(y))`` with ``y = Cx``.
 
-        ``ROUNDING·ε`` times the size of its terms (:data:`kernels.ROUNDING`); ``x`` counts
+        ``ROUNDING·ε`` times the size of its terms (:data:`settings.ROUNDING`); ``x`` counts
         with its own precision (the solver may work in float32).
         """
         size = np.abs(self.C)
         eps, eps_x = np.finfo(np.float64).eps, np.finfo(x.dtype).eps
         target = np.abs(y - self.residual(y))
         out: FloatArray = size.T @ (eps_x * (size @ np.abs(x)) + eps * target)
-        out *= kernels.ROUNDING
+        out *= ROUNDING
         return out
 
     # ------------------------------------------------------------------ which rows to fit
@@ -202,7 +202,7 @@ class SoftRows:
             g = np.diagonal(W)[:n]
             U = np.triu(W[:n, :n], 1)
             size = np.einsum("q,qi,qi->i", g, U, U) + g  # ‖C̃[:, i]‖²
-            if stop() or np.any(g <= DIRECT_MARGIN * np.finfo(float).eps * size):
+            if stop() or np.any(g <= FACTOR_DIRECT_MARGIN * np.finfo(float).eps * size):
                 return x
             z = f * scale * s * s  # x̃ = U⁻¹(e − D⁻¹U⁻ᵀf̃)
             kernels.trsv_unit_t(W, n, z)

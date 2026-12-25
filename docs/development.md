@@ -68,6 +68,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     rules.py         Pure decision rules of the active-set loop
     scaling.py       Ruiz equilibration of the problem data
     sensitivity.py   Linear solves with the KKT matrix of the final face, for derivatives of the solution
+    settings.py      Every numerical threshold and internal limit of the solver, in one place
     setup.py         Setup of the workspace matrices: scaling of sparse rows and the least-squares factor
     soft.py          Soft least squares: rows lo ≤ Cx ≤ hi that cost ½·dist² when they are violated
     start.py         Feasible start: clip, classify, forcing rows, Phase I setup
@@ -93,3 +94,11 @@ branch-and-bound prototype. The block above is generated from the module docstri
 
 The design and its rationale are in the [roadmap](../ROADMAP.md) and in the decision records in
 `docs/decisions`.
+
+## Numerical thresholds
+
+All tuned constants (tolerances, margins, pass limits) and the precision-dependent defaults of
+`Options` are in `src/nppro/_core/settings.py`, grouped by the module that uses them, with units
+and the reason for the value. They are compiled in: after an edit the next import compiles the
+core again. A test fails if another module defines a floating-point constant of its own. What a
+user should set per solve belongs in `Options`.

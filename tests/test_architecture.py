@@ -141,3 +141,29 @@ def test_facade_all_names_exist() -> None:
 
     for module in (core, convex):
         assert all(hasattr(module, name) for name in module.__all__), module.__name__
+
+
+# floating-point constants that are no thresholds: mathematics, codes, sizes and test tools
+NOT_SETTINGS = {"INF", "_GOLDEN", "BIG_INT", "MOVING", "_SYMMETRY_RTOL"}
+
+
+def _has_float(node: ast.AST) -> bool:
+    return any(isinstance(n, ast.Constant) and isinstance(n.value, float) for n in ast.walk(node))
+
+
+def test_thresholds_live_in_settings() -> None:
+    # one place for every tuned number: no other module of the solver defines a float constant
+    bad = []
+    for path in sorted(SRC.rglob("*.py")):
+        module = _module_name(path)
+        if module.startswith(("nppro.testing", "nppro.discrete")) or path.stem == "settings":
+            continue
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            targets = [node.target] if isinstance(node, ast.AnnAssign) else (
+                node.targets if isinstance(node, ast.Assign) else []
+            )  # fmt: skip
+            names = {t.id for t in targets if isinstance(t, ast.Name)} - NOT_SETTINGS
+            value = getattr(node, "value", None)
+            if names and value is not None and _has_float(value):
+                bad.append((module, names))
+    assert not bad, bad

@@ -81,14 +81,18 @@ ATTEMPTS: int = 16  # attempts of the last solve: 1, or 2 after a restart
 TOTAL_UPDATES: int = 17  # factor updates of every engine run of the solve (engine.iterate adds)
 TOTAL_REFACTS: int = 18  # factor rebuilds of every engine run of the solve (same)
 # Event counters of the whole solve (every engine run; zeroed by Solver.solve), the numbers behind
-# Result.stats (ROADMAP M12 item 3). They only count; no decision reads them.
+# Result.stats (ROADMAP M12 item 3). They only count; the one decision that reads them is the
+# limit Params.max_solves (EV_SOLVES).
 EV_RELEASES: int = 19  # iterations that released constraints
 EV_ZERO_STEPS: int = 20  # steps of length zero (blocked at once)
 EV_DEGENERATE: int = 21  # degenerate points: virtual perturbations entered (rules.enter_virtual)
 EV_VIRTUAL_STEPS: int = 22  # steps blocked by a virtual slack (real length 0)
 EV_PREDICTION: int = 23  # Newton solves of the prediction of the working set (predict.py)
-N_EVENTS: int = 5
-N_COUNTERS: int = 24
+EV_SOLVES: int = 24  # all Newton solves: prediction, Phase I, every run, pass and restart
+N_EVENTS: int = 6
+N_COUNTERS: int = 25
+
+NO_LIMIT: int = 2**62  # an integer limit that is never reached
 
 ROW_BLOCK: int = 32  # rows inserted together into the factor (face._add_rows)
 
@@ -152,6 +156,7 @@ class Params(NamedTuple):
     interruptible: bool = False  # poll Workspace.cnt[INTERRUPT] (Solver.solve on the main thread)
     predict: bool = True  # predict the working set before a run (predict.py)
     prox_floor: float = 1.0  # the proximal loop may shrink its weight to this fraction of it
+    max_solves: int = NO_LIMIT  # Newton solves of the whole solve (cnt[EV_SOLVES])
 
 
 class Workspace(NamedTuple):
