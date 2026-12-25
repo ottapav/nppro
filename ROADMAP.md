@@ -985,9 +985,10 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 - **Active set from a point:** `x_i ≤ lb_i + tol_primal·max(1, |lb_i|)` gives
   `LOWER`, the same for `UPPER`, and `lb = ub` gives `FIXED`. Affine rows use
   the same rule with `y_j`.
-- **Ratio test (as built in M3):** active rows outside the factor whose `|dy|` is below
-  `face.noise_level` times the size of its terms do not move and are skipped (inactive rows: below
-  the rounding of the product, `16·eps`). The level is
+- **Ratio test (as built in M3):** rows whose `|dy|` is below the rounding of the
+  product (`16·eps` times the size of its terms) do not move and are skipped. (Until 2026-12-25 below
+  `face.noise_level`, which hid real motion on ill-conditioned faces; it now serves
+  `face.prove` only.) That level is
   `16·eps·max(1, κ_R², κ_S²)` with `κ_R`, `κ_S` the diagonal ratios of `R` and
   `R_S` (measured noise of `A_j d` on active rows: median 1e-2 of it, 99.9 % of
   rows below it for cond ≤ 1e8). One two-pass Harris test over variables and rows (since

@@ -10,8 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   squared hinge loss, which the README now names.
 
 ### Fixed
-- On ill-conditioned faces the step could carry an inactive row past its bound: its rate was taken
-  for rounding noise. The solve then ended in `NUMERICAL_ERROR`.
+- On ill-conditioned faces the step could carry a row past its bound: its rate was taken for
+  rounding noise. The solve then ended in `NUMERICAL_ERROR`.
 - Nearly dependent equality rows could take turns in the active set forever at a degenerate point
   (`NUMERICAL_ERROR`, "cycling"), and an equality that joined the active set was itself mistaken for
   a cycle.

@@ -161,7 +161,8 @@ that the QP sets do not. Causes and changes:
 * **Rates taken for noise.** `rules.directions` set the rate of a row to 0 below
   `face.noise_level`, which grows with the squared condition number of the face. For an inactive row
   that is wrong: `x` moves along the computed `d`, so the row moves by `A_j d` whatever the error of
-  `d`. Now only the rounding of the product counts for inactive rows (also in the projected path).
+  `d`. Active rows outside the factor drifted away the same way. Now only the rounding of the product
+  counts, for every row (also in the projected path).
 * **Equalities outside the factor.** The virtual step at a degenerate point looked at the tied
   inequalities only, and could leave the cone along a moving equality. Such an equality now blocks at
   0. And as an equality is active for good, it is tried for the factor under the rounding test alone

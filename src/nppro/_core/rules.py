@@ -359,17 +359,16 @@ def row_violation(w: Workspace) -> float:
 
 
 @jit
-def directions(w: Workspace, noise: float) -> None:
+def directions(w: Workspace) -> None:
     """Write the direction of every constraint into ``dv``: ``d_i`` of a free variable, ``A_j d``.
 
     The constraints of the face do not move: fixed variables and the rows of the factor get
     0 (``A_j d = 0`` is what the direction solves for). A row outside the factor gets
-    ``A_j d`` unless that is rounding noise. For an inactive row this is the rounding of the
-    product alone (``ROUNDING·eps`` times the size of its terms): ``x`` moves along the computed
-    ``d``, so the row moves by ``A_j d`` however inaccurate ``d`` is, and a rate taken as 0 would
-    let it cross its bound unseen. For an active row, which should not move, a rate below
-    ``noise`` times that size (``face.noise_level``) is the error of the direction. A constraint
-    moves with the step exactly when its ``dv`` is not 0.
+    ``A_j d``, or 0 below the rounding of that product (``ROUNDING·eps`` times the size of its
+    terms). ``x`` moves along the computed ``d``, so the row moves by ``A_j d`` however inaccurate
+    ``d`` is: a rate taken for 0 would let it cross its bound unseen. Whether the motion of an
+    active row is its own or the error of ``d`` is decided once it blocks (``DEP_BLOCKED``, then
+    :func:`face.prove`). A constraint moves with the step exactly when its ``dv`` is not 0.
     """
     n1 = n_vars(w)
     nF = w.cnt[NF]
@@ -383,8 +382,7 @@ def directions(w: Workspace, noise: float) -> None:
         if w.rpos[j] >= 0:
             continue
         s, sabs = data.row_dot_gather_abs(w.A, np.int64(j), w.perm, w.d, nF)
-        level = own if w.ws[n1 + j] == FREE else noise
-        w.dy[j] = 0.0 if abs(s) <= level * sabs else s
+        w.dy[j] = 0.0 if abs(s) <= own * sabs else s
 
 
 @jit
