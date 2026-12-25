@@ -10,12 +10,23 @@ from __future__ import annotations
 
 import copy
 import math
-from typing import Protocol
 
 import numpy as np
 
 from nppro._typing import FloatArray
-from nppro.core import Params, Workspace, data, driver, engine, measure, metric, workspace
+from nppro.core import (
+    Params,
+    RowFactor,
+    Workspace,
+    data,
+    driver,
+    engine,
+    face,
+    measure,
+    metric,
+    setup,
+    workspace,
+)
 from nppro.options import Options
 from nppro.problem import Matrix
 
@@ -33,13 +44,6 @@ REFINE_GAIN = 2.0
 # Status code of EngineRun only (the engine never returns it): an optimal solve whose unscaled
 # residuals still miss the tolerances after the refinement (EngineRun.refine).
 SUBOPTIMAL = -1
-
-
-class RowCost(Protocol):
-    """The factor of least-squares rows, as far as the objective needs it."""
-
-    def cost(self, x: FloatArray) -> float:
-        """``½‖Cx − d‖²`` of the rows it holds."""
 
 
 class EngineRun:
@@ -60,7 +64,7 @@ class EngineRun:
         self.n, self.dtype = n, dt
         # least squares: the data (C, d) or the factor of its rows, for the objective
         self.ls: tuple[Matrix, FloatArray] | None = None
-        self.rows: RowCost | None = None
+        self.rows: RowFactor | None = None
         self.tol_p = opts._internal_primal_tolerance(dt)
         self.tau = engine.TAU_DEP[dt.__name__]
         self.rho = 0.0
@@ -92,6 +96,7 @@ class EngineRun:
         self.lam_x_out = np.zeros(n, dtype=dt)
         self.lam_A_out = np.zeros(m, dtype=dt)
         self._make_raw(presolved)
+        self.metric_version = 0  # changes of H, which a checkpoint does not hold
         self.clear()
 
     def _make_raw(self, presolved: bool) -> None:
@@ -129,6 +134,13 @@ class EngineRun:
         return new
 
     # ------------------------------------------------------------------ proximal weights
+    def replace_metric(self, R: RowFactor) -> None:
+        """Make the least-squares rows in ``R`` the Hessian."""
+        self.H = setup.triangular_metric(R, self.dtype)
+        self.metric_version += 1
+        face.invalidate(self.w)
+        self.set_weights()
+
     def set_weights(self, *, definite: bool = False, scratch: bool = False) -> None:
         """Set the proximal weights of ``H`` and the iteration limit that depends on them."""
         if self.H is not self.H0:
