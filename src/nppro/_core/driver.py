@@ -9,7 +9,7 @@ infeasibility or unboundedness carry a verified certificate (§6.7).
 
 from __future__ import annotations
 
-from nppro._core import certificate, engine, face, metric, predict, prox, rules, start
+from nppro._core import certificate, engine, face, predict, prox, rules, start
 from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.metric import Metric
 from nppro._core.profile import P_PREDICT, P_START, timer_start, timer_stop
@@ -57,8 +57,8 @@ def _attempt(
 ) -> int:
     """One pass of :func:`minimize_with_restart`.
 
-    The working set is predicted (:mod:`nppro._core.predict`) on the ``first`` pass of a QP with
-    rows, unless a feasible point and multipliers carry over from an earlier solve.
+    The working set is predicted (:mod:`nppro._core.predict`) on the ``first`` pass of a problem
+    with rows, unless a feasible point and multipliers carry over from an earlier solve.
     """
     tol_primal = p.tol_primal
     n = n_vars(w) - 1
@@ -77,7 +77,7 @@ def _attempt(
     if rows == start.ROWS_INFEASIBLE:
         return engine.INFEASIBLE if certificate.farkas_ok(w, tol_primal) else engine.NUMERICAL_ERROR
     if (
-        first and p.predict and metric.rows(H) > 0 and w.A.shape[0] > 0
+        first and p.predict and w.A.shape[0] > 0
         and (rows == start.ROWS_VIOLATED or not predict.has_multipliers(w))
     ):  # fmt: skip
         t0 = timer_start()

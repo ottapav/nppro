@@ -439,7 +439,7 @@ def test_solving_a_presolved_problem_allocates_a_fixed_amount() -> None:
     def count(seed: int) -> tuple[int, int]:
         problem, planted = random_lp(40, 25, seed=seed)
         problem, _ = add_reducible_rows(problem, planted, np.random.default_rng(seed))
-        solver = Solver(presolve(problem))
+        solver = Solver(presolve(problem), Options(predict=False))  # many iterations
         before = runtime_allocations()
         r = solver.solve()
         assert r.status is Status.OPTIMAL

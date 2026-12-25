@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from nppro import (
+    Options,
     Problem,
     Solver,
     Status,
@@ -137,7 +138,7 @@ def test_forcing_rows_are_found_where_planted() -> None:
     found = 0
     for seed in range(40):
         problem, _ = random_lp(12, 12, seed=seed, implicit_fraction=0.5)
-        r = Solver(problem).solve()
+        r = Solver(problem, Options(predict=False)).solve()  # Phase I finds them
         found += int(r.certificate is not None and bool(np.any(r.certificate)))
     assert found >= 30
 
@@ -151,6 +152,7 @@ def test_forcing_row_example() -> None:
         ub=1.0,
         lbA=[2.0, -10.0],
         ubA=[9.0, 10.0],
+        options=Options(predict=False),
     )
     assert r.status is Status.OPTIMAL
     np.testing.assert_allclose(r.x, [1.0, 1.0, 1.0])

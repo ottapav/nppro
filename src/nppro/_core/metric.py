@@ -182,10 +182,11 @@ CHOL_BLOCK = 8  # rows of the pivot block of the dense factor
 
 @jit
 def _gather_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray) -> None:
+    empty = H.shape[0] == 0  # an LP: H = 0
     for i in range(nF):
         pi = perm[i]
         for j in range(i, nF):
-            W[i, j] = H[pi, perm[j]]
+            W[i, j] = 0.0 if empty else H[pi, perm[j]]
         W[i, i] += rho
         for j in range(i):
             W[i, j] = 0.0
@@ -216,6 +217,7 @@ def eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> 
     pivot test reads the diagonal of ``H``).
     """
     eps = k.machine_eps(W)
+    nh = rows(H)
     b = CHOL_BLOCK
     i0 = 0
     while i0 < nF:
@@ -228,7 +230,7 @@ def eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> 
                 rowq = W[q, i:nF]
                 for j in range(rowi.shape[0]):
                     rowi[j] -= a * rowq[j]
-            d0 = entry(H, perm[i], perm[i]) + rho
+            d0 = (entry(H, perm[i], perm[i]) if perm[i] < nh else 0.0) + rho
             piv = W[i, i]
             if not (d0 > 0.0 and piv > eps * d0):
                 return i + 1

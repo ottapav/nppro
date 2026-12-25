@@ -59,7 +59,7 @@ class Options:
         at most twice. A given value is used as it is, for the solve and its one restart,
         and ``H`` is solved directly if ``H ⪰ ρ/100·I``.
     predict : bool
-        Predict the working set of a QP with affine rows before the first iteration, by a few
+        Predict the working set of a problem with affine rows before the first iteration, by a few
         Newton solves that treat the rows as penalties and change many of them at once. Used at
         a cold start and when the start point violates a row (instead of Phase I). The active-set
         iterations start from the prediction and decide the result; ``False`` starts them

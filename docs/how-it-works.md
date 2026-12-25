@@ -48,11 +48,12 @@ affine rows restrict how they can move. Each iteration does exactly one of three
 The same loop solves every problem class:
 
 - **Positive definite QP:** one run of the loop.
-- **LP:** the same loop in the identity metric. The direction is projected steepest descent,
-  there is no step cap, and one constraint is released at a time, so the iterates move from
-  vertex to vertex.
-- **Infeasible start:** the prediction above also gives a feasible point. If it fails, and for
-  an LP, a Phase I LP finds one. It runs on the same workspace, with one extra variable `κ` that
+- **LP:** the prediction treats it as a QP with `H = 0` and a small proximal term, so an LP
+  changes as many constraints per Newton solve as a QP does. It mostly ends at the solution. The
+  same loop then finishes without the term, in the identity metric: the direction is projected
+  steepest descent, there is no step cap, and one constraint is released at a time.
+- **Infeasible start:** the prediction above also gives a feasible point. If it fails, a Phase I
+  LP finds one. It runs on the same workspace, with one extra variable `κ` that
   measures the violation.
 - **Semidefinite QP:** a proximal loop solves a sequence of strictly convex problems
   `½xᵀ(H + ρI)x + (f − ρx_k)ᵀx`. Each pass is a warm start; the factor is kept as long as
@@ -79,7 +80,7 @@ are detected in the same start pass and held fixed.
 presolve()   once, optional   structure of A             → PresolvedProblem
 Solver(...)  setup            workspace, compiled kernels, data map
 solve()      every call       map data → start pass (certificates, forcing rows)
-                              → prediction of the working set (QP with rows, cold start)
+                              → prediction of the working set (rows, cold start)
                               → Phase I if x is still infeasible → proximal loop of engine.iterate
                               → exact verification, refinement → map back
 ```
