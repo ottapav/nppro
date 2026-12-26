@@ -205,8 +205,8 @@ def _offset_norm_dense(H: FloatArray) -> float:
 
 
 @jit_inline
-def _fit_target_dense(H: FloatArray, i: int | np.integer) -> float:
-    return 0.0
+def _fit_target_dense(H: FloatArray) -> FloatArray:
+    return H.reshape(H.size)[:0]
 
 
 @jit_inline
@@ -515,8 +515,8 @@ def _offset_norm_factor(H: Factor) -> float:
 
 
 @jit_inline
-def _fit_target_factor(H: Factor, i: int | np.integer) -> float:
-    return H.b[i] if i < H.b.shape[0] else 0.0
+def _fit_target_factor(H: Factor) -> FloatArray:
+    return H.b
 
 
 @jit_inline
@@ -791,8 +791,8 @@ def _offset_norm_csr(H: Csr) -> float:
 
 
 @jit_inline
-def _fit_target_csr(H: Csr, i: int | np.integer) -> float:
-    return 0.0
+def _fit_target_csr(H: Csr) -> FloatArray:
+    return H.values[:0]
 
 
 @jit_inline
@@ -1045,18 +1045,18 @@ def offset_norm(H: Metric) -> float:
 
 
 @by_storage(_fit_target_dense, (Factor, _fit_target_factor), (Csr, _fit_target_csr))
-def fit_target(H: Metric, i: int | np.integer) -> float:
-    """``(CᵀGd)_i``, what :func:`gradient_term` subtracts from ``(Hx)_i``; ``0`` without a fit.
+def fit_target(H: Metric) -> FloatArray:
+    """``CᵀGd``, what :func:`gradient_term` subtracts from ``Hx``; empty without a fit.
 
     The linear term of a least-squares problem written as a QP is ``f − CᵀGd``. The scales of the
     relative tolerances are taken from that form, so that they do not depend on how the problem
     was given (:func:`rules.linear_norm`, :func:`rules.objective_terms`).
     """
     if isinstance(H, Csr):
-        return _fit_target_csr(H, i)
+        return _fit_target_csr(H)
     if isinstance(H, Factor):
-        return _fit_target_factor(H, i)
-    return _fit_target_dense(H, i)
+        return _fit_target_factor(H)
+    return _fit_target_dense(H)
 
 
 @by_storage(_mul_add_dense, (Factor, _mul_add_factor), (Csr, _mul_add_csr))

@@ -86,6 +86,7 @@ def residuals(H: Metric, w: Workspace, scale: Scaling) -> Measures:
     gap = 0.0
     fnorm = 0.0
     gnorm = 0.0
+    target = metric.fit_target(H)
     for i in range(n):
         v = max(w.lb[i] - w.x[i], w.x[i] - w.ub[i], 0.0) * D[i]
         primal = max(primal, v)
@@ -94,7 +95,7 @@ def residuals(H: Metric, w: Workspace, scale: Scaling) -> Measures:
         gap += w.x[i] * s
         if w.lam_x[i] != 0.0:
             gap -= w.lam_x[i] * (w.x[i] - _bound(w.lam_x[i], w.lb[i], w.ub[i]))
-        fnorm = max(fnorm, abs(w.f[i] - metric.fit_target(H, i)) / (c * D[i]))
+        fnorm = max(fnorm, abs(w.f[i] - (target[i] if i < target.shape[0] else 0.0)) / (c * D[i]))
         gnorm = max(gnorm, abs(w.g[i]) / (c * D[i]))
     for j in range(m):
         y, e = pairs.row_dot(w.A, j, w.x, n, a, b)

@@ -179,8 +179,9 @@ def residual_floor_free(H: Metric, A: Matrix, w: Workspace, rho: float) -> float
 def linear_norm(H: Metric, f: FloatArray, n: int) -> float:
     """``‖f − CᵀGd‖∞`` over ``n`` entries: the linear term of the problem as a QP (``‖f‖∞``)."""
     out = 0.0
+    b = metric.fit_target(H)
     for i in range(n):
-        a = abs(f[i] - metric.fit_target(H, i))
+        a = abs(f[i] - (b[i] if i < b.shape[0] else 0.0))
         if a > out:
             out = a
     return out
@@ -195,8 +196,9 @@ def objective_terms(H: Metric, w: Workspace, f: FloatArray, n: int) -> tuple[flo
     """
     lin = 0.0
     quad = 0.0
+    b = metric.fit_target(H)
     for i in range(n):
-        fi = f[i] - metric.fit_target(H, i)
+        fi = f[i] - (b[i] if i < b.shape[0] else 0.0)
         lin += fi * w.x[i]
         quad += (w.g[i] - fi) * w.x[i]
     return lin, quad
