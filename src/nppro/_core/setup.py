@@ -78,10 +78,10 @@ def withdraw(R: RowFactor, C: FloatArray, d: FloatArray) -> bool:
 
 
 def triangular_metric(R: RowFactor, dt: DType) -> metric.Factor:
-    """Return a metric with the rows held in ``R`` (:func:`rows.load`)."""
+    """Return a metric with the rows held in ``R`` (:func:`metric.load_triangle`)."""
     n = R.scale.size
     H = _metric(np.zeros((n, n), dtype=dt), np.zeros(n, dtype=dt), np.zeros(n, dtype=dt), tri=True)
-    rows.load(R, H)
+    metric.load_triangle(H, R.W)
     return H
 
 

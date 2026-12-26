@@ -130,6 +130,24 @@ def describe_target(H: Factor) -> None:
         H.e[i] = size
 
 
+@jit
+def load_triangle(H: Factor, W: FloatArray) -> None:
+    """Make ``H``, a triangle, the fit whose rows ``[C | d]`` are reduced to ``W = UᵀDU``.
+
+    ``W`` is the matrix of a :class:`~nppro._core.rows.RowFactor`: the target is its last column,
+    and its last weight the residual sum of squares of the best fit, of which ``rest`` takes ``½``.
+    """
+    n = H.Ct.shape[0]
+    for i in range(n):
+        for q in range(n):
+            H.Ct[i, q] = W[q, i] if q < i else 0.0
+        H.Ct[i, i] = 1.0
+        H.g[i] = W[i, i]
+        H.d[i] = W[i, n]
+    H.rest[0] = 0.5 * W[n, n]
+    describe(H)
+
+
 def triangle(H: Factor) -> tuple[FloatArray, FloatArray] | None:
     """Return the triangle ``U`` and the weights of a tall fit, ``None`` for data ``C``."""
     return (H.Ct.T, H.g) if H.tri else None

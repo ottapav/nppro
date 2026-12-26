@@ -609,8 +609,9 @@ class Solver:
         new.__dict__.update(self.__dict__)
         new._eng = self._eng.fork()
         w = new._eng.w
-        if self._soft is not None:
+        if self._soft is not None:  # its solves write the metric: an own one
             new._soft = self._soft.copy()
+            new._eng.H = setup.triangular_metric(new._soft.R, self._dtype)
         if self._penalties is not None:
             new._penalties = self._penalties.copy()
         new._make_views()

@@ -11,7 +11,7 @@ forgetting scales ``D``. Many rows at once are reduced as a tree
 Every least-squares fit of the package goes through it: the QR of a tall ``C`` at setup
 (:mod:`nppro._core.setup`), recursive least squares (``Solver.add_rows``) and the rows of soft
 least squares that enter and leave the fit (:mod:`nppro._core.soft`). It is held in float64;
-:func:`load` writes the ``U, D, e`` that the solver's metric reads.
+:func:`metric.load_triangle` makes it the metric of the solver.
 
 ``C̃ = s·C·diag(D)`` and ``d̃ = s·d``: the rows are given in the units of the problem and
 scaled as they are read, without a copy.
@@ -25,7 +25,7 @@ from typing import NamedTuple, Self
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core import kernels, metric
+from nppro._core import kernels
 from nppro._core._jit import jit
 from nppro._core.settings import FIT_LEAF
 from nppro._typing import FloatArray
@@ -192,23 +192,6 @@ def add(R: RowFactor, C: FloatArray, d: FloatArray, rows: IndexArray, tree: Tree
 def remove(R: RowFactor, C: FloatArray, d: FloatArray, rows: IndexArray) -> bool:
     """Take ``rows`` out. ``False``: the factor broke down on the way and must be rebuilt."""
     return rotate_out(R.W, C, d, rows, R.scale, R.s, R.v, R.q, R.sig, MIN_ALPHA2)
-
-
-@jit
-def load(R: RowFactor, H: metric.Factor) -> None:
-    """Make the rows in ``R`` the fit of the metric ``H`` (its triangle, in its precision).
-
-    ``rest`` takes ``½`` of the residual sum of squares of the best fit, the last weight.
-    """
-    n = R.scale.shape[0]
-    for i in range(n):
-        for q in range(n):
-            H.Ct[i, q] = R.W[q, i] if q < i else 0.0
-        H.Ct[i, i] = 1.0
-        H.g[i] = R.W[i, i]
-        H.d[i] = R.W[i, n]
-    H.rest[0] = 0.5 * R.W[n, n]
-    metric.describe(H)
 
 
 def readonly_rows(C: FloatArray) -> FloatArray:

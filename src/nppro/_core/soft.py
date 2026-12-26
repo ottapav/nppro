@@ -492,7 +492,7 @@ def minimize(
     report = Report(code, refinement.no_measures(), False, counts)
     dual = INF
     for _ in range(policy.proximal_limit):
-        rows.load(S.R, H)
+        metric.load_triangle(H, S.R.W)
         face.invalidate(w)
         weights, unit, _ = prox.choose_weights(H, policy, unit, FALSE, w.perm, w.W)
         limit = policy.proximal_limit if weights.first > 0.0 else policy.limit

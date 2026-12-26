@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from inside import engine_run
-from nppro import Options, Result, Solver, Status
+from nppro import Options, Problem, Result, Solver, Status
 from nppro._core import engine, refinement, start
 from nppro._core._jit import TRUE
 from nppro._core.workspace import OUTER_ITER, Params, Workspace
@@ -177,6 +177,31 @@ def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
         assert code == engine.OPTIMAL
         passes.append(int(e.w.cnt[OUTER_ITER]))
     assert max(passes) > min(passes)  # a different number of proximal passes
+    assert len(counts) == 1, counts
+
+
+@pytest.mark.parametrize("kind", ["penalized", "soft"])
+def test_the_loops_around_the_engine_allocate_nothing_per_pass(kind: str) -> None:
+    n, m = 12, 8
+
+    def problem(seed: int) -> Problem:
+        rng = np.random.default_rng(seed)
+        C, y, A = rng.standard_normal((60, n)), 3 * rng.standard_normal(60), rng.random((m, n))
+        if kind == "soft":
+            return Problem(None, np.zeros(n), A, -1.0, ubA=0.3, C=C, lbC=y - 0.1, ubC=y + 0.1)
+        rows: dict[str, Any] = {"lbA": 0.5, "ubA": 0.6, "wA": 5.0 * rng.random(m)}
+        return Problem(C.T @ C, -C.T @ y, A, 0.0, wx=1.0, **rows)
+
+    opts = Options(predict=False)
+    measured_solve(Solver(problem(0), opts))  # compile
+    counts, passes = set(), []
+    for seed in range(1, 30):
+        s = Solver(problem(seed), opts)
+        count, r = measured_solve(s)
+        assert r.status is Status.OPTIMAL
+        counts.add(count)
+        passes.append(engine_run(s).counts.passes)
+    assert max(passes) > min(passes)
     assert len(counts) == 1, counts
 
 

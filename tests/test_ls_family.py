@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
@@ -254,6 +255,31 @@ def test_new_ranges_and_forks_start_warm() -> None:
         np.testing.assert_allclose(r.x, ref.x, atol=1e-9)
     np.testing.assert_allclose(fork.solve().x, Solver(p).solve().x, atol=1e-9)
     assert s.memory_footprint > C.nbytes
+
+
+@pytest.mark.parametrize("box", [{}, {"lb": -0.1, "ub": 0.1}])
+def test_forks_of_a_soft_problem_solve_in_threads(box: dict[str, Any]) -> None:
+    """The metric is written by every solve, so no two solvers may share it."""
+    rng, C, d = data(400, 40, 0)
+    f = 3.0 * rng.standard_normal((4, 30, 40))
+    s = Solver(Problem(None, np.zeros(40), C=C, lbC=d - 0.3, ubC=d + 0.3, **box))
+    s.solve()
+    forks = [s.fork() for _ in f]
+    for a, b in zip(metric_arrays(s), metric_arrays(forks[0]), strict=True):
+        assert not np.shares_memory(a, b)
+
+    def solutions(solver: Solver, terms: np.ndarray) -> list[np.ndarray]:
+        return [solver.update(f=g).solve().x.copy() for g in terms]
+
+    with ThreadPoolExecutor(len(forks)) as pool:
+        together = list(pool.map(solutions, forks, f))
+    for k, xs in enumerate(together):
+        np.testing.assert_allclose(xs, solutions(s, f[k]), atol=1e-8)
+
+
+def metric_arrays(s: Solver) -> list[np.ndarray]:
+    assert isinstance(s._eng.H, metric.Factor)
+    return [a for a in s._eng.H if isinstance(a, np.ndarray)]
 
 
 def test_a_soft_problem_without_minimum_is_unbounded_with_a_ray() -> None:
