@@ -106,6 +106,11 @@ def from_rows(
     )
 
 
+def fork(A: Csr) -> Csr:
+    """Return ``A`` for another solver: the structure is shared, values and scratch are its own."""
+    return A._replace(values=A.values.copy(), row=np.zeros_like(A.row))
+
+
 def csr(A: FloatArray) -> Csr:
     """Return the dense ``A`` (``m × n'``, the last column ``κ``) as a :class:`Csr`."""
     m, n1 = A.shape

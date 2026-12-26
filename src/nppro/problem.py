@@ -16,8 +16,9 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from nppro._checks import require_real
 from nppro._typing import DType, FloatArray
-from nppro.sparse import CsrMatrix, SupportsToCsr, as_csr, is_sparse, require_real
+from nppro.sparse import CsrMatrix, SupportsToCsr, as_csr, is_sparse
 
 Matrix = FloatArray | CsrMatrix  # a matrix of a problem: dense, or sparse by rows
 MatrixLike = ArrayLike | CsrMatrix | SupportsToCsr  # what a matrix may be given as

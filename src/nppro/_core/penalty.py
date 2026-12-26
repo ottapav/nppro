@@ -24,6 +24,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from nppro._core import data
+from nppro._core.settings import PENALTY_ROUNDING
 from nppro._core.workspace import FIXED, FREE, LOWER, UPPER, Workspace, eps_of, n_vars
 from nppro._typing import FloatArray
 
@@ -109,7 +110,7 @@ class Penalties:
         bottom = np.where(s > 0, 0.0, -limit)
         out = np.maximum(np.maximum(total - top, bottom - total), 0.0)
         out[w.ws[k] == FREE] = 0.0
-        wrong = out > np.maximum(tol, 8.0 * eps_of(w) * limit)
+        wrong = out > np.maximum(tol, PENALTY_ROUNDING * eps_of(w) * limit)
         if not wrong.any():
             return 0
         if single:

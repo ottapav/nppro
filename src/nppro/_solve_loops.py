@@ -22,6 +22,7 @@ from nppro.core import (
     engine,
     predict,
     rules,
+    settings,
     solve,
     workspace,
 )
@@ -61,7 +62,7 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
             if not P.cross(engine.dual_threshold(p, scale), single=single):
                 break
             cost = eng.obj * eng.c + P.constant()
-            single = not cost < best - 1e-12 * abs(best)  # a degenerate point
+            single = not cost < best - settings.PENALTY_PROGRESS * abs(best)  # a degenerate point
             best = min(best, cost)
             P.apply()
         else:

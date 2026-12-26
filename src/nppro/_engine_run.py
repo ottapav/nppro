@@ -18,6 +18,7 @@ from nppro.core import (
     Params,
     RowFactor,
     Workspace,
+    data,
     engine,
     face,
     ldl,
@@ -113,10 +114,12 @@ class EngineRun:
         self.inaccuracy = ""  # message of Status.SUBOPTIMAL
         self.counts = solve.Counts(0, 0, 0, 0, 0)
 
-    def fork(self, w: Workspace, H: metric.Metric) -> EngineRun:
-        """Return the state for another workspace ``w`` of the same problem, with own outputs."""
+    def fork(self) -> EngineRun:
+        """Return the state of another solver of the same problem: own workspace and outputs."""
         new = copy.copy(self)
-        new.w, new.H = w, H
+        new.w, new.H = self.w.fork(), metric.fork(self.H)
+        if self.rows is not None:
+            new.rows = self.rows.copy()
         new.x_out = np.zeros_like(self.x_out)
         new.ws_out = np.zeros_like(self.ws_out)
         new.cert_out = np.zeros_like(self.cert_out)
@@ -137,11 +140,42 @@ class EngineRun:
             self.w = w._replace(plan=plan)
 
     # ------------------------------------------------------------------ proximal weights
+    @property
+    def is_lp(self) -> bool:
+        """Whether the problem has no quadratic term."""
+        return self.H is self.H0
+
     def fit_rows(self, R: RowFactor) -> None:
         """Make the least-squares rows in ``R`` the Hessian."""
         self.metric_version += 1
         face.invalidate(self.w)
         self.set_metric(setup.triangular_metric(R, self.dtype))
+
+    def replace_rows(self, R: RowFactor) -> None:
+        """Take the rows of ``R`` as the least-squares problem; the data ``(C, d)`` are dropped."""
+        self.rows, self.ls = R, None
+        self.fit_rows(R)
+
+    def set_target(self, d: FloatArray) -> None:
+        """Replace the target ``d`` of least squares."""
+        assert self.ls is not None
+        assert isinstance(self.H, metric.Factor)
+        C = self.ls[0]
+        setup.set_target(self.H, C, d, self.D, self.c)
+        self.ls = (C, d)
+
+    def replace_hessian(self, H: FloatArray | data.Csr, *, definite: bool = False) -> bool:
+        """Make ``H`` (scaled) the Hessian; if it is not convex, ``ValueError`` and no change.
+
+        ``definite``: known to be positive definite enough for a direct solve. Returns whether
+        the weight in the factor is still the right one.
+        """
+        weight = self.weights.first
+        self.set_metric(H, definite=definite, scratch=True)
+        self.metric_version += 1
+        if self.weights.first != weight:
+            face.invalidate(self.w)
+        return self.weights.first == weight
 
     def set_metric(
         self, H: metric.Metric, *, definite: bool = False, scratch: bool = False
@@ -154,7 +188,7 @@ class EngineRun:
         ``definite``: ``H`` is known to be positive definite enough to be solved directly.
         """
         w, opts = self.w, self.opts
-        if H is not self.H0:
+        if H is not self.H0:  # not an LP
             perm, W = w.perm, w.W
             if scratch and not definite:
                 perm, W = np.empty_like(perm), np.empty((self.n + 1,) * 2, W.dtype)

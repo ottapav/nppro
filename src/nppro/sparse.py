@@ -11,8 +11,9 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 import numpy as np
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import NDArray
 
+from nppro._checks import require_real
 from nppro._typing import DType, FloatArray
 
 Int64Array = NDArray[np.int64]
@@ -152,23 +153,6 @@ class CsrMatrix:
 
     def __repr__(self) -> str:
         return f"CsrMatrix(shape={self.shape}, nnz={self.nnz}, dtype={self.dtype})"
-
-
-def require_real(value: Any, name: str) -> Any:
-    """Return ``value`` unchanged; raise if it is complex (a cast would drop the imaginary part)."""
-    if np.iscomplexobj(value):
-        raise ValueError(f"{name} must be real, got complex values")
-    return value
-
-
-def finite_array(name: str, value: ArrayLike | None, shape: tuple[int, ...]) -> FloatArray:
-    """Return ``value`` as finite doubles of ``shape`` (``None``: zeros; a scalar: broadcast)."""
-    arr = np.asarray(0.0 if value is None else require_real(value, name), dtype=np.float64)
-    if arr.shape not in ((), shape):
-        raise ValueError(f"{name} must have shape {shape}, got {arr.shape}")
-    if not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} must be finite")
-    return np.broadcast_to(arr, shape)
 
 
 def is_sparse(value: Any) -> bool:

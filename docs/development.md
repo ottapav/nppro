@@ -32,6 +32,7 @@ regression tests as well.
 src/nppro/           NPPro – Newton Projection with Proportioning for convex QP, LP and least squares
   api.py             Public entry points: Solver, solve_qp, solve_ls and solve_lp
   certificates.py    Independent check of the certificates a Result carries
+  _checks.py         Checks of the arrays a caller passes in: one rule for every entry point
   _compile.py        Compile the solver ahead of the first solve (nppro.compile)
   derivative.py      Derivatives of the solution with respect to the data (Solver.derivative, .gradient)
   _engine_run.py     The state of the engine runs of one Solver, and one run

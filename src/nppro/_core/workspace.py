@@ -34,6 +34,7 @@ from typing import Any, NamedTuple, Self
 import numpy as np
 from numpy.typing import NDArray
 
+from nppro._core import data
 from nppro._core._jit import jit_inline
 from nppro._core.data import Matrix
 from nppro._core.kernels import machine_eps
@@ -334,6 +335,20 @@ class Workspace(NamedTuple):
         """Sum of the actual buffer sizes (:meth:`nbytes`, and the plan of a sparse problem)."""
         buffers = (self.fbuf, self.ibuf, self.bbuf, self.cnt, self.prof, self.plan)
         return sum(int(a.nbytes) for a in buffers)
+
+    def fork(self) -> Self:
+        """Return a workspace of its own for the same data and iterate, with a cold factor."""
+        dense_a = isinstance(self.A, np.ndarray)
+        w = type(self).allocate(
+            self.x.shape[0] - 1, self.y.shape[0], self.f.dtype.type, dense_a=dense_a
+        )
+        for dst, src in ((w.f, self.f), (w.lo, self.lo), (w.hi, self.hi), (w.x, self.x)):
+            np.copyto(dst, src)
+        if isinstance(self.A, np.ndarray):
+            np.copyto(w.A_dense, self.A)
+        else:
+            w = w._replace(A=data.fork(self.A))
+        return w._replace(plan=self.plan.copy())  # it holds scratch too
 
     def copy(self) -> Self:
         """Return an independent copy with the same views (used by tests)."""

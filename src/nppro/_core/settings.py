@@ -36,13 +36,18 @@ PROX_LAST_WEIGHT = {"float64": 1e-2, "float32": 1e-1}
 #: A pass that converges slowly shrinks the weight, down to this part of the first weight of the
 #: attempt (1: never, which solves more in float32).
 PROX_FLOOR = {"float64": 1e-4, "float32": 1.0}
-#: ``H`` is solved directly if ``H − δ·max|H|·I`` factors; with a given ``prox_rho`` (and for a
-#: least-squares factor) if ``H ⪰ DIRECT_MARGIN_GIVEN·ρ·I`` (ROADMAP §6.6).
+#: ``H`` is solved directly if ``H − δ·max|H|·I`` factors; with a given ``prox_rho`` if
+#: ``H ⪰ DIRECT_MARGIN_GIVEN·ρ·I`` (ROADMAP §6.6). Least squares: ``FACTOR_DIRECT_MARGIN``.
 DIRECT_MARGIN = {"float64": 1e-11, "float32": 1e-5}
 DIRECT_MARGIN_GIVEN = 0.01
 
+#: ``PresolveOptions.parallel_tol`` in units of eps.
+PARALLEL_ROWS = 64.0
+#: Below this ``n + m`` a solve takes microseconds: Ctrl-C is not worth a signal handler (1.7 µs).
+INTERRUPTIBLE_SIZE = 40
+
 # ---------------------------------------------------------------- the solve in the user's units
-#: Re-solves with tighter tolerances when the unscaled residuals miss (``EngineRun.refine``): at
+#: Re-solves with tighter tolerances when the unscaled residuals miss (:func:`solve.solve`): at
 #: most ``REFINE_TRIES``, each with the dual tolerances divided by ``REFINE_MARGIN`` times the
 #: miss but at least by ``REFINE_CUT``, and only while each divides the miss by ``REFINE_GAIN``.
 REFINE_TRIES = 2
@@ -182,6 +187,12 @@ LDL_REFINE_GAIN: float = 2.0
 #: Rows of a leaf of the tree reduction, in units of the columns. A merge costs about a twelfth of
 #: such a leaf; smaller leaves gain less than one eps and cost more.
 FIT_LEAF: int = 4
+
+# ---------------------------------------------------------------- penalized bounds (penalty.py)
+PENALTY_ROUNDING: float = 8.0  # a multiplier exceeds its weight if by more than this many eps
+#: The cost of a point must fall by this part of itself, or the point is degenerate: one side of a
+#: bound at a time.
+PENALTY_PROGRESS: float = 1e-12
 
 # ---------------------------------------------------------------- derivatives (sensitivity.py)
 SENSITIVITY_REFINEMENTS: int = 20  # refinement steps, at most

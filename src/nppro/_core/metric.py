@@ -7,7 +7,7 @@ added to a vector, the dyadic factor ``UᵀDU`` of ``H[F,F] + ρI``, and the piv
 that joins it. ``rows(H)`` is the number of rows the metric has: ``0`` is the identity metric
 of a linear program, where every function here reads nothing.
 
-Two storages, chosen by the type of the argument when the caller compiles (and in plain
+Three storages, chosen by the type of the argument when the caller compiles (and in plain
 Python by ``isinstance``), so each compiled path holds the code of one storage only:
 
 * a dense symmetric ``H`` (an array). Each function keeps the summation order and the
@@ -16,7 +16,9 @@ Python by ``isinstance``), so each compiled path holds the code of one storage o
 * a :class:`Factor` of least squares, ``½‖G^½(Cx − d)‖²`` (``H = CᵀGC``, ``C`` has ``mc``
   rows). A tall fit is held as its dyadic QR (``C = U``, ``G = D``). ``H`` is never formed:
   every read goes through ``C``, stored as ``Cᵀ`` so that a column is contiguous. The
-  rounding bounds read ``|C|ᵀG|C|`` and ``|C|ᵀG|d|``.
+  rounding bounds read ``|C|ᵀG|C|`` and ``|C|ᵀG|d|``;
+* a sparse symmetric ``H`` by compressed rows (:class:`~nppro._core.data.Csr`), read in the order
+  of the dense one.
 
 A caller that reads many rows against one vector (``row_dot``, ``row_gather_dot``,
 ``row_abs_dot``) first calls the matching ``prepare_*`` with that vector: a factor forms its
@@ -88,6 +90,65 @@ class Factor(NamedTuple):
 
 
 Metric = FloatArray | Factor | Csr
+
+
+@jit
+def describe(H: Factor) -> None:
+    """Fill ``cn`` and ``bn``, which follow from ``C`` and ``g``, and the terms of ``d``."""
+    n, mc = H.Ct.shape
+    for q in range(mc):
+        s = 0.0
+        for i in range(n):
+            s += abs(H.Ct[i, q])
+        H.u[q] = H.g[q] * s
+    for i in range(n):
+        ci = H.Ct[i, : i + 1] if H.tri else H.Ct[i, :]
+        square = 0.0
+        size = 0.0
+        for q in range(ci.shape[0]):
+            square += H.g[q] * ci[q] * ci[q]
+            size += abs(ci[q]) * H.u[q]
+        H.cn[i] = square
+        H.bn[i] = size
+    describe_target(H)
+
+
+@jit
+def describe_target(H: Factor) -> None:
+    """Fill ``b`` and ``e``, which follow from the target ``d``."""
+    for i in range(H.Ct.shape[0]):
+        ci = H.Ct[i, : i + 1] if H.tri else H.Ct[i, :]
+        term = 0.0
+        size = 0.0
+        for q in range(ci.shape[0]):
+            t = ci[q] * (H.g[q] * H.d[q])
+            term += t
+            size += abs(t)
+        H.b[i] = term
+        H.e[i] = size
+
+
+def triangle(H: Factor) -> tuple[FloatArray, FloatArray] | None:
+    """Return the triangle ``U`` and the weights of a tall fit, ``None`` for data ``C``."""
+    return (H.Ct.T, H.g) if H.tri else None
+
+
+def set_target(H: Factor, d: FloatArray) -> None:
+    """Replace the target: scaled, and rotated as the rows of a tall fit are."""
+    H.d[:] = d
+    describe_target(H)
+
+
+def fork(H: Metric) -> Metric:
+    """Return ``H`` for another solver: the entries are shared, target and scratch are its own."""
+    if isinstance(H, Factor):
+        return H._replace(
+            d=H.d.copy(), e=H.e.copy(), b=H.b.copy(), r=np.zeros_like(H.r), u=np.zeros_like(H.u),
+            z=np.zeros_like(H.z), s=np.zeros_like(H.s),
+        )  # fmt: skip
+    if isinstance(H, Csr):
+        return H._replace(row=np.zeros_like(H.row))
+    return H
 
 
 # --------------------------------------------------------------------------- dense H

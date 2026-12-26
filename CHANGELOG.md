@@ -68,6 +68,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - All benchmarks run once a week and report by themselves; a merge runs none. `docs/benchmarks.md`
   now shows how many instances of QPLIB and MIPLIB 2017 are solved, by class and by the status
   (easy, hard, open) that MIPLIB gives them.
+- Error messages for wrong input name the argument and its shape the same way in every method
+  (`add_rows` said "C and d must be finite").
 
 ## [1.2.0] - 2026-12-24
 

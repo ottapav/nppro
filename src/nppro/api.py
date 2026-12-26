@@ -13,40 +13,33 @@ from typing import Literal, NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nppro._core import (
-    data,
-    engine,
-    face,
-    kernels,
-    metric,
-    presolve_map,
-    scaling,
-    setup,
-)
-from nppro._core.penalty import Penalties
-from nppro._core.rows import RowFactor, readonly_rows
-from nppro._core.soft import SoftRows
-from nppro._core.workspace import (
-    CYCLED,
-    EV_RELEASES,
-    INTERRUPT,
-    N_EVENTS,
-    NF,
-    TOTAL_REFACTS,
-    TOTAL_UPDATES,
-    Workspace,
-)
+from nppro import _checks
 from nppro._engine_run import NO_RESULT, EngineRun
 from nppro._interrupt import sigint_flag
 from nppro._solve_loops import solve_penalized, solve_soft
 from nppro._typing import DType, FloatArray
+from nppro.core import (
+    Penalties,
+    RowFactor,
+    SoftRows,
+    Workspace,
+    data,
+    engine,
+    face,
+    metric,
+    presolve_map,
+    scaling,
+    settings,
+    setup,
+    workspace,
+)
 from nppro.derivative import Derivative, Gradient, loss_gradient, solution_change
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem
 from nppro.presolve import presolve as _presolve
 from nppro.problem import Matrix, MatrixLike, Problem, to_dense
 from nppro.result import Result, Status
-from nppro.sparse import CsrMatrix, finite_array, require_real
+from nppro.sparse import CsrMatrix
 
 __all__ = ["NodeState", "Solver", "solve_lp", "solve_ls", "solve_qp", "solve_svm"]
 
@@ -65,8 +58,8 @@ class NodeState(NamedTuple):
     ws: NDArray[np.int8]
 
 
-# Solves of fewer than n + m = 40 unknowns are not interruptible by Ctrl-C (they take microseconds).
-INTERRUPTIBLE_MIN_SIZE = 40
+# the event counters of a solve (Result.stats)
+_EVENTS = slice(workspace.EV_RELEASES, workspace.EV_RELEASES + workspace.N_EVENTS)
 _STATUS = {
     engine.OPTIMAL: (Status.OPTIMAL, "optimal"),
     engine.SUBOPTIMAL: (Status.SUBOPTIMAL, ""),  # the message names the limiting term
@@ -146,41 +139,27 @@ class Solver:
         # H is copied (scaled), so the solver does not depend on the caller's array
         # (D, E and c are powers of two: the scaled entries are exact)
         C = problem.C  # least squares, H = CᵀC
-        # least squares: the data (C, d), or the factor of the rows after add_rows/remove_rows,
-        # or the rows with ranges (soft least squares)
-        self._ls: tuple[Matrix, FloatArray] | None = None
-        self._rows: RowFactor | None = None
-        self._soft: SoftRows | None = None
-        if problem.H is None:
-            H: metric.Metric = H0
-        elif C is not None and problem.lbC is not None and problem.ubC is not None:
+        ls: tuple[Matrix, FloatArray] | None = None
+        self._soft: SoftRows | None = None  # the rows of C, if they have ranges
+        if C is None:
+            H: metric.Metric = H0 if Hs is None else setup.scaled(Hs, D, D, c)
+        elif problem.lbC is not None and problem.ubC is not None:
             Cd = to_dense(C, "C")
             self._soft = SoftRows(Cd, problem.lbC, problem.ubC, D, math.sqrt(c))
             self._soft.activate(*self._soft.nearest(np.zeros(problem.lbC.size)), rebuild=True)
             H = setup.triangular_metric(self._soft.factor, dt)
-        elif C is not None:
-            d: FloatArray = problem.d  # type: ignore[assignment]
-            H = setup.factor_metric(to_dense(C, "C"), d, D, c, dt)  # the factor reads C dense
-            self._ls = (C, d)
-        elif isinstance(Hs, data.Csr):
-            setup.scale_rows(Hs, D, D, c)
-            H = Hs
-        elif Hs is not None:
-            H = np.empty((n, n), dtype=dt)
-            kernels.scale_into(Hs, D, D, c, H)
-        sparse_a = isinstance(As, data.Csr)
-        w = Workspace.allocate(n, m_red, dt, dense_a=not sparse_a)
-        w.f[:n] = c * D * problem.f
-        if isinstance(As, data.Csr):
-            setup.scale_rows(As, E, D, 1.0)
-            w = w._replace(A=As)
         else:
-            kernels.scale_into(As, E, D, 1.0, w.A_dense)
+            assert problem.d is not None
+            H = setup.factor_metric(to_dense(C, "C"), problem.d, D, c, dt)  # reads C dense
+            ls = (C, problem.d)
+        w = Workspace.allocate(n, m_red, dt, dense_a=not isinstance(As, data.Csr))
+        w.f[:n] = c * D * problem.f
+        w = w._replace(A=setup.scaled(As, E, D, 1.0, w.A_dense))
         self._eng = eng = EngineRun(
             self._opts, w, H, H0, scaling.astype(scale, dt),
             presolved=self._pm is not None, m=m,
         )  # fmt: skip
-        eng.ls = self._ls
+        eng.ls = ls
         self._outcome = (presolve_map.OK, 0)  # of the data map; always OK without presolve
         if self._pm is None:
             w.lb[:n], w.ub[:n] = problem.lb, problem.ub
@@ -214,7 +193,7 @@ class Solver:
         self._lam_A_view: FloatArray = _readonly(self._eng.lam_A_out)
         self._ws_view = _readonly(self._eng.ws_out)
         self._cert_view: FloatArray = _readonly(self._eng.cert_out)
-        self._stats_view = _readonly(self._eng.w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS])
+        self._stats_view = _readonly(self._eng.w.cnt[_EVENTS])
 
     def __getstate__(self) -> dict[str, object]:
         """Leave the views out: a loaded view would be a copy that no solve writes to."""
@@ -260,7 +239,7 @@ class Solver:
         for S in (eng.H, eng.w.A):  # the factor of least squares, the matrices by rows
             if isinstance(S, (metric.Factor, data.Csr)):
                 extra += sum(a.nbytes for a in S if isinstance(a, np.ndarray))
-        extra += sum(o.nbytes for o in (self._rows, self._soft) if o is not None)
+        extra += sum(o.nbytes for o in (eng.rows, self._soft) if o is not None)
         if self._pm is not None:
             extra += presolve_map.state_nbytes(self._n, self._m, eng.w.lbA.size, self._dtype)
             extra += eng.raw.lam_x.nbytes + eng.raw.lam_A.nbytes + eng.raw.cert.nbytes
@@ -304,20 +283,7 @@ class Solver:
         """
         self._optimal = False
         w, n = self._eng.w, self._n
-        target = None
-        if d is not None:  # checked before anything is changed
-            if self._rows is not None:
-                raise ValueError("after add_rows or remove_rows the rows are not kept: d is fixed")
-            if self._ls is None:
-                raise ValueError("d can only be updated for a least-squares problem")
-            mc = self._ls[0].shape[0]
-            target = np.array(require_real(d, "d"), dtype=np.float64)
-            if target.ndim == 0:
-                target = np.full(mc, target)
-            if target.shape != (mc,):
-                raise ValueError(f"d must have shape ({mc},), got {target.shape}")
-            if not np.all(np.isfinite(target)):
-                raise ValueError("d must be finite")
+        target = None if d is None else self._new_target(d)  # all checked before any change
         ranges = self._new_ranges(lbC, ubC)
         vectors = self._new_vectors(f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA)
         weights = None if wx is None and wA is None else self._new_weights(wx, wA)
@@ -346,7 +312,7 @@ class Solver:
         if remap and self._pm is not None:
             self._remap()
         if target is not None:
-            self._set_target(target)
+            self._eng.set_target(target)
         if ranges is not None:
             assert self._soft is not None
             self._soft.lo, self._soft.hi = ranges
@@ -354,94 +320,66 @@ class Solver:
 
     def _new_vectors(self, **values: ArrayLike | None) -> list[tuple[str, FloatArray]]:
         """Check the new ``f`` and bounds; return those given, at full size."""
-        out = []
-        for name, value in values.items():
-            if value is None:
-                continue
-            size = self._m if name in ("lbA", "ubA") else self._n
-            arr: FloatArray = np.asarray(require_real(value, name), dtype=self._dtype)
-            if arr.ndim == 0:
-                arr = np.full(size, arr)
-            if arr.shape != (size,):
-                raise ValueError(f"{name} must have shape ({size},), got {arr.shape}")
-            if name == "f" and not np.all(np.isfinite(arr)):
-                raise ValueError("f must be finite")
-            if np.any(np.isnan(arr)):
-                raise ValueError(f"{name} must not contain NaN")
-            out.append((name, arr))
-        return out
+        return [
+            (
+                name,
+                _checks.vector(
+                    value, name, self._m if name in ("lbA", "ubA") else self._n, self._dtype,
+                    finite=name == "f",
+                ),
+            )
+            for name, value in values.items() if value is not None
+        ]  # fmt: skip
+
+    def _new_target(self, d: ArrayLike) -> FloatArray:
+        """Check a new target of least squares."""
+        if self._eng.rows is not None:
+            raise ValueError("after add_rows or remove_rows the rows are not kept: d is fixed")
+        if self._eng.ls is None:
+            raise ValueError("d can only be updated for a least-squares problem")
+        return np.array(_checks.vector(d, "d", self._eng.ls[0].shape[0], finite=True))
 
     def _new_weights(self, wx: ArrayLike | None, wA: ArrayLike | None) -> list[FloatArray]:
         """Check new weights; the side not given keeps its values."""
         if self._pm is not None or self._soft is not None:
             raise ValueError("a presolved problem or soft rows cannot have penalized bounds")
-        old = self._penalties
-        weights = np.full(self._eng.w.val.size, np.inf) if old is None else old.weights
-        n, m = self._n, self._m
+        old, eng, n = self._penalties, self._eng, self._n
+        weights = np.full(eng.w.val.size, np.inf) if old is None else old.weights
         given = []
-        for name, value, size, held in (
-            ("wx", wx, n, weights[:n] / (self._eng.c * self._eng.D)),
-            ("wA", wA, m, weights[n + 1 :] * self._eng.E / self._eng.c),
+        for name, value, held in (
+            ("wx", wx, weights[:n] / (eng.c * eng.D)),
+            ("wA", wA, weights[n + 1 :] * eng.E / eng.c),
         ):
-            arr: FloatArray = np.asarray(
-                held if value is None else require_real(value, name), dtype=self._dtype
-            )
-            if arr.shape not in ((), (size,)) or not np.all(arr >= 0.0):
-                raise ValueError(f"{name} must be non-negative, of shape ({size},) or a scalar")
-            given.append(np.array(np.broadcast_to(arr, (size,))))
+            arr = _checks.vector(held if value is None else value, name, held.size, self._dtype)
+            if not np.all(arr >= 0.0):
+                raise ValueError(f"{name} must be non-negative")
+            given.append(arr)
         return given
 
     def _replace_matrices(self, H: MatrixLike | None, A: MatrixLike | None) -> None:
         """Take new ``H`` and ``A`` in the scaling of the solver; nothing changes if one is bad."""
         if self._pm is not None:
             raise ValueError("H and A cannot change in a presolved problem")
-        if H is not None and not isinstance(self._eng.H, (np.ndarray, data.Csr)):
+        eng = self._eng
+        if H is not None and isinstance(eng.H, metric.Factor):
             raise ValueError("a least-squares problem has no H: use add_rows and remove_rows")
-        if H is not None and self._eng.H is self._eng.H0:
+        if H is not None and eng.is_lp:
             raise ValueError("the problem is an LP: H cannot be added")
-        n, m, dt, w = self._n, self._m, self._dtype, self._eng.w
-        new = Problem(H, np.zeros(n), A, dtype=dt)  # checks shape, symmetry and values
-        if A is not None and new.m != m:
-            raise ValueError(f"A must have {m} rows, got {new.m}")
-        for name, value, held in (("H", new.H, self._eng.H), ("A", new.A, w.A)):
+        new = Problem(H, np.zeros(self._n), A, dtype=self._dtype)  # checks shape, symmetry, values
+        if A is not None and new.m != self._m:
+            raise ValueError(f"A must have {self._m} rows, got {new.m}")
+        for name, value, held in (("H", new.H, eng.H), ("A", new.A, eng.w.A)):
             given = H is not None if name == "H" else A is not None
             if given and isinstance(value, CsrMatrix) != isinstance(held, data.Csr):
                 raise ValueError(f"{name} must stay dense or sparse, as at the setup")
         if new.H is not None:
-            Hs = _storage(new.H, kappa=False)
-            if isinstance(Hs, data.Csr):
-                setup.scale_rows(Hs, self._eng.D, self._eng.D, self._eng.c)
-            else:
-                kernels.scale_into(
-                    Hs, self._eng.D, self._eng.D, self._eng.c, scaled := np.empty_like(Hs)
-                )
-                Hs = scaled
-            self._take_hessian(Hs)
-        if A is None:
-            self._eng.plan()
-            return
-        As = _storage(new.A, kappa=True)
-        if isinstance(As, data.Csr):
-            setup.scale_rows(As, self._eng.E, self._eng.D, 1.0)
-            self._eng.w = w._replace(A=As)
-        else:
-            kernels.scale_into(As, self._eng.E, self._eng.D, 1.0, w.A_dense)
-        self._rows_version += 1
-        face.invalidate(self._eng.w)
-        self._eng.plan()
-
-    def _take_hessian(self, H: FloatArray | data.Csr, *, definite: bool = False) -> bool:
-        """Make ``H`` (scaled) the Hessian and choose its weight; on ``ValueError`` nothing changes.
-
-        ``definite``: known to be positive definite enough for a direct solve. Returns whether
-        the weight in the factor is still the right one.
-        """
-        eng, weight = self._eng, self._eng.weights.first
-        eng.set_metric(H, definite=definite, scratch=True)
-        eng.metric_version += 1
-        if eng.weights.first != weight:
+            eng.replace_hessian(setup.scaled(_storage(new.H, kappa=False), eng.D, eng.D, eng.c))
+        if A is not None:
+            As = setup.scaled(_storage(new.A, kappa=True), eng.E, eng.D, 1.0, _array(eng.w.A))
+            eng.w = eng.w._replace(A=As)
+            self._rows_version += 1
             face.invalidate(eng.w)
-        return eng.weights.first == weight
+        eng.plan()
 
     def update_hessian(self, V: ArrayLike, g: ArrayLike = 1.0) -> Solver:
         """Add ``Σ g_k v_k v_kᵀ`` to ``H`` and to the factor of the last solve.
@@ -474,31 +412,27 @@ class Solver:
         >>> solver.update_hessian([1.0, 0.0], 3.0).solve().x.tolist()  # H = diag(4, 1)
         [0.5, 2.0]
         """
-        if not isinstance(self._eng.H, np.ndarray) or self._eng.H is self._eng.H0:
+        eng = self._eng
+        if not isinstance(eng.H, np.ndarray) or eng.is_lp:
             raise ValueError("update_hessian needs a dense H (least squares: use add_rows)")
-        vectors = np.atleast_2d(np.asarray(require_real(V, "V"), dtype=np.float64))
-        if vectors.ndim != 2 or vectors.shape[1] != self._n:
-            raise ValueError(f"V must have shape (k, {self._n}), got {vectors.shape}")
-        weights = np.array(np.broadcast_to(finite_array("g", g, vectors.shape[:1]), len(vectors)))
-        if not np.all(np.isfinite(vectors)):
-            raise ValueError("V must be finite")
+        vectors = _checks.rows(V, "V", self._n)
+        weights = _checks.vector(g, "g", len(vectors), finite=True)
         vectors, weights = vectors[weights != 0.0], weights[weights != 0.0]
         order = np.argsort(weights < 0.0, kind="stable")  # what is added comes first
-        scaled = (vectors * self._eng.D)[order].astype(self._dtype)
-        gs = weights[order] * self._eng.c
-        H = self._eng.H + ((scaled.T * gs) @ scaled).astype(self._dtype)
+        scaled = (vectors * eng.D)[order].astype(self._dtype)
+        gs = weights[order] * eng.c
+        H = eng.H + ((scaled.T * gs) @ scaled).astype(self._dtype)
         H = 0.5 * (H + H.T)
-        direct = self._eng.weights.first == 0.0
-        kept = self._take_hessian(H, definite=direct and bool(np.all(gs > 0.0)))
+        definite = eng.weights.first == 0.0 and bool(np.all(gs > 0.0))
+        kept = eng.replace_hessian(H, definite=definite)
         self._optimal = False
-        self._eng.plan()  # the terms may fill in a sparse pattern
-        w = self._eng.w
-        if kept and w.cnt[NF] > 0:
+        eng.plan()  # the terms may fill in a sparse pattern
+        if kept and eng.w.cnt[workspace.NF] > 0:
             row = np.zeros(self._n + 1, dtype=self._dtype)
             for v, weight in zip(scaled, gs, strict=True):
                 row[:-1] = v
-                if face.change_metric(w, row, float(weight), self._eng.tau) != face.OK:
-                    face.invalidate(w)
+                if face.change_metric(eng.w, row, float(weight), eng.tau) != face.OK:
+                    face.invalidate(eng.w)
                     break
         return self
 
@@ -512,14 +446,7 @@ class Solver:
             raise ValueError("lbC and ubC can only be updated for soft least squares")
         out = []
         for name, value, old in (("lbC", lbC, self._soft.lo), ("ubC", ubC, self._soft.hi)):
-            arr = old if value is None else np.array(require_real(value, name), dtype=np.float64)
-            if arr.ndim == 0:
-                arr = np.full(old.size, arr)
-            if arr.shape != old.shape:
-                raise ValueError(f"{name} must have shape {old.shape}, got {arr.shape}")
-            if np.any(np.isnan(arr)):
-                raise ValueError(f"{name} must not contain NaN")
-            out.append(arr)
+            out.append(old if value is None else np.array(_checks.vector(value, name, old.size)))
         lo, hi = out
         if np.any(lo > hi) or np.any(lo == np.inf) or np.any(hi == -np.inf):
             raise ValueError("lbC must not exceed ubC, nor be +inf (ubC: -inf)")
@@ -558,7 +485,7 @@ class Solver:
         if forget != 1.0:
             R.forget(forget)
         R.add(rows, target)
-        self._set_metric(R)
+        self._eng.replace_rows(R)
         return self
 
     def remove_rows(self, C: ArrayLike, d: ArrayLike) -> Solver:
@@ -578,56 +505,25 @@ class Solver:
         R = self._row_factor().copy()
         if not R.remove(rows, target):
             raise ValueError("without these rows C would be rank deficient; nothing was removed")
-        self._set_metric(R)
+        self._eng.replace_rows(R)
         return self
 
     def _check_rows(self, C: ArrayLike, d: ArrayLike) -> tuple[FloatArray, FloatArray]:
         if self._soft is not None:
             raise ValueError("rows cannot be added to or removed from soft least squares")
-        if self._ls is None and self._rows is None:
+        if self._eng.ls is None and self._eng.rows is None:
             raise ValueError("rows can only be added to or removed from a least-squares problem")
-        rows = np.atleast_2d(np.asarray(require_real(C, "C"), dtype=np.float64))
-        if rows.ndim != 2 or rows.shape[1] != self._n:
-            raise ValueError(f"C must have shape (k, {self._n}), got {rows.shape}")
-        target = np.array(require_real(d, "d"), dtype=np.float64)
-        if target.ndim == 0:
-            target = np.full(rows.shape[0], target)
-        if target.shape != (rows.shape[0],):
-            raise ValueError(f"d must have shape ({rows.shape[0]},), got {target.shape}")
-        if not (np.all(np.isfinite(rows)) and np.all(np.isfinite(target))):
-            raise ValueError("C and d must be finite")
-        return readonly_rows(rows), target
+        rows = _checks.rows(C, "C", self._n)
+        return rows, _checks.vector(d, "d", len(rows), finite=True)
 
     def _row_factor(self) -> RowFactor:
         """Return the factor of the rows; built from the data at the first change of rows."""
-        if self._rows is not None:
-            return self._rows
-        assert self._ls is not None
-        C, d = self._ls
-        return setup.row_factor(to_dense(C, "C"), d, self._eng.D, self._eng.c)
-
-    def _set_metric(self, R: RowFactor) -> None:
-        """Take the rows of ``R`` as the least-squares term; the data are dropped."""
-        self._rows, self._ls = R, None
-        self._eng.rows, self._eng.ls = R, None
-        self._eng.fit_rows(R)
-
-    def _set_target(self, d: FloatArray) -> None:
-        """Replace ``d`` in the metric of least squares (:func:`setup.factor_metric`)."""
-        assert self._ls is not None
-        F = self._eng.H
-        assert isinstance(F, metric.Factor)
-        C = self._ls[0]
-        if C.shape[0] > self._n:  # the factor holds the QR of a tall C
-            e = setup.compressed_target(F.Ct.T, F.g, C, d, self._eng.D, self._eng.c)
-            if e is None:  # C near rank deficient: the row factor of [C̃ | d̃], as at setup
-                e = setup.row_factor(to_dense(C, "C"), d, self._eng.D, self._eng.c).arrays()[2]
-            F.d[:] = e
-        else:
-            F.d[:] = np.sqrt(self._eng.c) * d
-        F.e[:] = np.abs(F.Ct) @ (F.g * np.abs(F.d))
-        F.b[:] = F.Ct @ (F.g * F.d)
-        self._ls = self._eng.ls = (C, d)
+        eng = self._eng
+        if eng.rows is not None:
+            return eng.rows
+        assert eng.ls is not None
+        C, d = eng.ls
+        return setup.row_factor(to_dense(C, "C"), d, eng.D, eng.c)
 
     # --------------------------------------------------------- node operations (MASTER_PLAN §4.1)
     def set_bounds(
@@ -641,7 +537,7 @@ class Solver:
         start. A variable with ``lb > ub`` makes the next solve ``INFEASIBLE``.
         """
         self._optimal = False
-        n, dt = self._n, self._dtype
+        n = self._n
         ix = np.atleast_1d(np.asarray(idx))
         if ix.size == 0:
             ix = ix.astype(np.intp)
@@ -653,9 +549,7 @@ class Solver:
         for name, value in (("lb", lb), ("ub", ub)):
             if value is None:
                 continue
-            arr = np.broadcast_to(np.asarray(require_real(value, name), dtype=dt), ix.shape)
-            if np.any(np.isnan(arr)):
-                raise ValueError(f"{name} must not contain NaN")
+            arr = _checks.vector(value, name, ix.size, self._dtype)
             if self._pm is None:
                 (w.lb if name == "lb" else w.ub)[ix] = arr / self._eng.D[ix]  # exact: powers of two
             else:
@@ -678,9 +572,7 @@ class Solver:
         the factor.
         """
         self._optimal = False
-        x = np.asarray(state.x, dtype=self._dtype)
-        if x.shape != (self._n,) or not np.all(np.isfinite(x)):
-            raise ValueError(f"state.x must be a finite array of shape ({self._n},)")
+        x = _checks.vector(state.x, "state.x", self._n, self._dtype, finite=True)
         np.divide(x, self._eng.D, out=self._eng.w.x[: self._n])
         self._started = True
         return self
@@ -696,39 +588,18 @@ class Solver:
         """
         new = object.__new__(Solver)
         new.__dict__.update(self.__dict__)
-        n, dt = self._n, self._dtype
-        w0 = self._eng.w
-        w = Workspace.allocate(n, w0.lbA.size, dt, dense_a=not isinstance(w0.A, data.Csr))
-        for dst, src in ((w.f, w0.f), (w.lo, w0.lo), (w.hi, w0.hi), (w.x, w0.x)):
-            np.copyto(dst, src)
-        if isinstance(w0.A, data.Csr):  # shares the structure; own values and scratch
-            w = w._replace(A=w0.A._replace(values=w0.A.values.copy(), row=np.zeros_like(w0.A.row)))
-        else:
-            np.copyto(w.A_dense, w0.A)
-        w = w._replace(plan=w0.plan.copy())  # it holds scratch too
-        H = self._eng.H
-        if isinstance(self._eng.H, metric.Factor):  # shares Cᵀ and g; own d and scratch
-            F = self._eng.H
-            H = F._replace(
-                d=F.d.copy(), e=F.e.copy(), b=F.b.copy(), r=np.zeros_like(F.r),
-                u=np.zeros_like(F.u), z=np.zeros_like(F.z), s=np.zeros_like(F.s),
-            )  # fmt: skip
-        if self._rows is not None:
-            new._rows = self._rows.copy()
+        new._eng = self._eng.fork()
+        w = new._eng.w
         if self._soft is not None:
             new._soft = self._soft.copy()
         if self._penalties is not None:
             new._penalties = Penalties(w, self._penalties.weights)
-        if isinstance(self._eng.H, data.Csr):  # shares the entries, not the scratch row
-            H = self._eng.H._replace(row=np.zeros_like(self._eng.H.row))
-        new._eng = self._eng.fork(w, H)
-        new._eng.rows = new._rows
         new._make_views()
         new._checkpoints, new._checkpoint_metric = [], []
         new._optimal = False
         if self._pm is not None:
             new._data = tuple(a.copy() for a in self._data)  # type: ignore[assignment]
-            new._state = presolve_map.MapState.allocate(n, w.lbA.size)
+            new._state = presolve_map.MapState.allocate(self._n, w.lbA.size)
             new._remap()
         return new
 
@@ -800,11 +671,9 @@ class Solver:
             the next ``solve()``; use :meth:`Result.copy` to keep them.
         """
         t0 = perf_counter()
-        w, n, dt = self._eng.w, self._n, self._dtype
+        w, n = self._eng.w, self._n
         if x0 is not None:
-            start = np.asarray(require_real(x0, "x0"), dtype=dt)
-            if start.shape != (n,) or not np.all(np.isfinite(start)):
-                raise ValueError(f"x0 must be a finite array of shape ({n},)")
+            start = _checks.vector(x0, "x0", n, self._dtype, finite=True)
             np.divide(start, self._eng.D, out=w.x[:n])
             self._started = True
         if self._outcome[0] != presolve_map.OK:
@@ -812,13 +681,13 @@ class Solver:
         params = self._eng.params
         if self._opts.time_limit is not None:
             params = params._replace(deadline=t0 + self._opts.time_limit)
-        w.cnt[INTERRUPT] = 0
-        w.cnt[TOTAL_UPDATES] = 0
-        w.cnt[TOTAL_REFACTS] = 0
-        w.cnt[EV_RELEASES : EV_RELEASES + N_EVENTS] = 0
+        w.cnt[workspace.INTERRUPT] = 0
+        w.cnt[workspace.TOTAL_UPDATES] = 0
+        w.cnt[workspace.TOTAL_REFACTS] = 0
+        w.cnt[_EVENTS] = 0
         # small problems finish in microseconds: not worth installing a handler (1.7 µs)
         with sigint_flag(
-            w.cnt, enabled=self._n + self._m >= INTERRUPTIBLE_MIN_SIZE
+            w.cnt, enabled=self._n + self._m >= settings.INTERRUPTIBLE_SIZE
         ) as interruptible:
             params = params._replace(interruptible=interruptible)
             self._eng.run_params = params
@@ -835,7 +704,7 @@ class Solver:
         """Raise if the solution has no derivative."""
         if not self._optimal:
             raise ValueError("solve the problem first: there is no optimal solution of this data")
-        if self._pm is not None or self._soft is not None or self._rows is not None:
+        if self._pm is not None or self._soft is not None or self._eng.rows is not None:
             raise ValueError(
                 "derivatives are not available for a presolved problem, soft rows or a "
                 "least-squares problem after add_rows or remove_rows"
@@ -977,7 +846,7 @@ class Solver:
         status, message = _STATUS[code]
         if status is Status.SUBOPTIMAL:
             message = self._eng.inaccuracy
-        elif status is Status.NUMERICAL_ERROR and self._eng.w.cnt[CYCLED]:
+        elif status is Status.NUMERICAL_ERROR and self._eng.w.cnt[workspace.CYCLED]:
             message = (
                 "cycling: the working set and the iterate repeated exactly, so the run would "
                 "never end (a degenerate vertex the anti-cycling rules did not resolve)"
@@ -994,7 +863,10 @@ class Solver:
         if status in (Status.INFEASIBLE, Status.UNBOUNDED):
             quality = NO_RESULT
         counts = self._eng.counts
-        updates, refacts = int(self._eng.w.cnt[TOTAL_UPDATES]), int(self._eng.w.cnt[TOTAL_REFACTS])
+        updates, refacts = (
+            int(self._eng.w.cnt[workspace.TOTAL_UPDATES]),
+            int(self._eng.w.cnt[workspace.TOTAL_REFACTS]),
+        )
         obj = math.inf if status is Status.INFEASIBLE else self._eng.obj
         if status is Status.UNBOUNDED:
             obj = -math.inf
@@ -1053,6 +925,11 @@ def _storage(M: Matrix, kappa: bool) -> FloatArray | data.Csr:
     if not isinstance(M, CsrMatrix):
         return M
     return data.from_rows(M.indptr, M.indices, M.data, M.shape[1], kappa)
+
+
+def _array(M: data.Matrix) -> FloatArray | None:
+    """Return a dense matrix, ``None`` for a sparse one."""
+    return M if isinstance(M, np.ndarray) else None
 
 
 def _readonly[T: np.ndarray](a: T) -> T:
@@ -1256,14 +1133,16 @@ def solve_svm(
     if loss not in ("squared_hinge", "hinge"):
         raise ValueError(f"loss must be 'squared_hinge' or 'hinge', got {loss!r}")
     Xd: FloatArray = np.asarray(
-        require_real(X.toarray() if hasattr(X, "toarray") else X, "X"), dtype=dtype
+        _checks.require_real(X.toarray() if hasattr(X, "toarray") else X, "X"), dtype=dtype
     )
     if Xd.ndim != 2:
         raise ValueError(f"X must be a 2-D matrix, got shape {Xd.shape}")
-    labels: FloatArray = np.asarray(require_real(y, "y"), dtype=dtype)
+    labels: FloatArray = np.asarray(_checks.require_real(y, "y"), dtype=dtype)
     if labels.shape != (Xd.shape[0],) or not np.all(np.abs(labels) == 1.0):
         raise ValueError(f"y must hold {Xd.shape[0]} labels -1 or +1")
-    weights = np.broadcast_to(np.asarray(require_real(rho, "rho"), dtype=dtype), (Xd.shape[1],))
+    weights = np.broadcast_to(
+        np.asarray(_checks.require_real(rho, "rho"), dtype=dtype), (Xd.shape[1],)
+    )
     if not np.all(weights >= 0.0):
         raise ValueError("rho must be non-negative")
     rows = labels[:, None] * Xd

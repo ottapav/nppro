@@ -20,12 +20,12 @@ SRC = Path(nppro.__file__).parent
 # modules of today's package that are shared types of the core layer (to move into it later)
 SHARED_TYPES = {
     "nppro.problem", "nppro.result", "nppro.kkt", "nppro.certificates", "nppro.sparse",
-    "nppro._typing",
+    "nppro._typing", "nppro._checks",
 }  # fmt: skip
 
-# R2, legacy: modules above the core that import its private modules (`nppro._core.*`).
-# The contract of nppro.core replaces these imports; the set must shrink, never grow.
-LEGACY_PRIVATE_IMPORTERS = {"nppro.api", "nppro.presolve", "nppro._interrupt", "nppro.core"}
+# R2: the façade is the one module above the core that imports its private modules
+# (`nppro._core.*`): what the package needs of the core is its contract, nppro.core.
+PRIVATE_IMPORTERS = {"nppro.core"}
 
 
 def _module_name(path: Path) -> str:
@@ -108,9 +108,7 @@ def test_convex_does_not_import_discrete() -> None:
             assert not any(t.startswith("nppro.discrete") for t in imports), module
 
 
-def test_private_core_modules_have_only_the_legacy_importers() -> None:
-    # R2: outside the core, only the listed legacy modules touch nppro._core. The list is
-    # exact, so removing an importer (good) requires editing it, and adding one (bad) fails.
+def test_only_the_facade_imports_the_private_core() -> None:
     importers = {
         module
         for module, imports in _graph().items()
@@ -120,7 +118,7 @@ def test_private_core_modules_have_only_the_legacy_importers() -> None:
         m for m, imports in _graph().items()
         if m == "nppro.core" and any(t.startswith("nppro._core") for t in imports)
     }  # fmt: skip
-    assert importers == LEGACY_PRIVATE_IMPORTERS, importers ^ LEGACY_PRIVATE_IMPORTERS
+    assert importers == PRIVATE_IMPORTERS, importers ^ PRIVATE_IMPORTERS
 
 
 def test_facades_expose_the_same_objects_as_the_top_level() -> None:
