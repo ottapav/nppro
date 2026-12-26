@@ -44,7 +44,7 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
     np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
     data.mul(w.A, w.x, n + 1, w.y)
     feasible = True
-    if rules.row_violation(w) > eng.tol_p:
+    if rules.row_violation(w, w.y) > eng.tol_p:
         code = eng.run()
         counts = refinement.add_counts(counts, eng.counts)
         feasible = code in (engine.OPTIMAL, engine.SUBOPTIMAL, engine.UNBOUNDED)

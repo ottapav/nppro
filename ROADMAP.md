@@ -1030,7 +1030,7 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
 | Semidefinite QP drifts along a ray | `UNBOUNDED` if the normalized `Δ` passes `ray_ok` (§6.6) |
 | A certificate fails its check | `NUMERICAL_ERROR`; the message names the check |
 | `NUMERICAL_ERROR` after a long LP (a `DEPENDENT` row drifted: the exit check of §6.4 fails) | a restart from the current point with a fresh factor and a larger proximal weight (at most two), then `NUMERICAL_ERROR`. The counters in `Result` are those of the last pass |
-| `max_iter` reached | `MAX_ITER`, with the last iterate. It is always feasible, because every step stays feasible |
+| `max_iter` reached | `MAX_ITER`, with the last iterate. Steps keep feasibility up to rounding, which very long steps on an ill-conditioned face can lift above the tolerance: the engine keeps the last point verified feasible (every 16 iterations, one product with `A`), and a stopped run goes back on the segment to it, without a Newton solve (`rules.pull_back`). A limit in Phase I has no feasible point to return; the message says so |
 | `time_limit` reached | `TIME_LIMIT`, with the last iterate (the clock is read every 16 iterations) |
 | The tolerance is below the rounding floor of the problem | `OPTIMAL` at the floor (§6.3, progress invariant); `Result` reports the true residuals |
 | Downdate breakdown | `reset` once, then continue |
@@ -1953,7 +1953,10 @@ QUADCMPC1 241 ms (target 100 ms).
      that it is infeasible (`driver._feasible`). The same check after an optimal run, with a
      restart, never fired on 4010 test solves; on the family it fired only for drifts between
      the solver's 1e-9 and the family's looser 1e-6 and lost 4 of 188 answers, so it is not
-     used. The drift itself waits for the exchange below. Both
+     used. The same day the drift of a stopped solve was removed: a dependent row that blocks
+     is judged by the measured error of `A_q d`, not a worst-case level (`face.prove`), and a
+     solve stopped by a limit goes back towards the last checked feasible point
+     (`rules.pull_back`, no Newton solve). The family's counts did not change. Both
      come from the squared conditioning of the Schur complement; the candidate design is
      DAQP's exchange (a blocking constraint dependent on the working set replaces one it
      depends on, chosen by sign) instead of active rows without a multiplier.

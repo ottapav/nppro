@@ -306,6 +306,8 @@ def iterate(
             if now > p.deadline:
                 status = TIME_LIMIT
                 break
+        if m > 0 and w.cnt[ITER] > 0 and w.cnt[ITER] % ENGINE_TIME_CHECK == 0:
+            rules.keep_feasible(w, tol_primal)
         # A cycle needs many iterations: short runs (most solves of small problems) are not
         # observed, which keeps the detector off the fast path. The arguments are numpy
         # scalars: a Python constant would compile a literal-typed copy.
@@ -357,7 +359,6 @@ def iterate(
         phi = 0.0 if at_min or w.cnt[NF] == w.cnt[K] else rules.free_residual_norm(w)
         beta_x = rules.chopped_residual(w, VARS, n1)
         beta_a = rules.chopped_residual(w, n1, n1 + m)
-        noise = face.noise_level(H, w)
         thresh = dual_threshold(p, max(fnorm, rules.norm_inf(w.g, n1)))
         floor = rules.residual_floor(
             w, n1, hnorm, anorm, metric.extra_terms(H), metric.offset_norm(H)
@@ -437,11 +438,11 @@ def iterate(
             if m > 0:
                 t0 = timer_start()
                 rules.row_activity(w)
-                violation = rules.row_violation(w)
+                violation = rules.row_violation(w, w.y)
                 timer_stop(w, P_ROWS, t0)
                 if violation > ENGINE_ROW_VIOLATION * tol_primal:
                     if TRACE:
-                        print("  engine: row violation at exit", rules.row_violation(w))
+                        print("  engine: row violation at exit", rules.row_violation(w, w.y))
                     status = NUMERICAL_ERROR
                     break
             status = OPTIMAL
@@ -461,7 +462,7 @@ def iterate(
 
         # Rows measured dependent that the direction moves are independent after all: they
         # join the factor before any step could carry them past their bounds
-        if face.any_measured(w.dep) and face.prove(H, w.A, w, noise) > 0:
+        if face.any_measured(w.dep) and face.prove(H, w.A, w) > 0:
             at_min = False
             continue
         if virtual and not refining:

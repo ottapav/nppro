@@ -82,10 +82,9 @@ def _klee_minty(n: int) -> Problem:
 
 @pytest.mark.parametrize("limit", [140, None])
 def test_a_stopped_solve_says_when_its_point_is_infeasible(limit: int | None) -> None:
-    """On the unscaled cube a row taken for dependent drifts 21 % past its bound (ROADMAP M13).
+    """On the unscaled cube a row taken for dependent drifted 21 % past its bound (ROADMAP M13).
 
-    The result says so: before 2026-12-26 it was ``MAX_ITER`` with the promise of a feasible
-    point.
+    Whatever the point, the message agrees with it.
     """
     p = _klee_minty(18)
     r = Solver(p, Options(scaling=False, tol_rel=0.0, max_iter=limit)).solve()
