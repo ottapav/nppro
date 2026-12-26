@@ -13,6 +13,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Exact penalties: a run was judged by its cost with the sides chosen after it, not those it was
   solved with, so the test for a degenerate point could fire wrongly. On 4010 test solves 88
   penalized ones change, none ends at a worse objective, and they take 12 % fewer iterations.
+- `MAX_ITER`, `TIME_LIMIT` and `INTERRUPTED` were documented to return a feasible point, but a
+  stop before Phase I has found one returns an infeasible point, and so could rounding drift (by
+  21 % on the unscaled Klee–Minty cube with 18 variables). The message now says when the point
+  violates a constraint.
 - On ill-conditioned faces the step could carry a row past its bound: its rate was taken for
   rounding noise. The solve then ended in `NUMERICAL_ERROR`.
 - Nearly dependent equality rows could take turns in the active set forever at a degenerate point

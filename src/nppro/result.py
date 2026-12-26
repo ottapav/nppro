@@ -33,9 +33,10 @@ class Status(enum.Enum):
     UNBOUNDED = "unbounded"
     """The objective is unbounded below (an LP or a semidefinite QP, never a strictly convex QP)."""
     MAX_ITER = "iteration limit reached"
-    """``Options.max_iter`` was hit; ``Result.x`` is the last feasible iterate."""
+    """``Options.max_iter`` was hit; ``Result.x`` is the last iterate, and ``Result.message``
+    says if it violates a constraint."""
     TIME_LIMIT = "time limit reached"
-    """``Options.time_limit`` was hit; ``Result.x`` is the last feasible iterate."""
+    """``Options.time_limit`` was hit; ``Result.x`` is the last iterate (as for ``MAX_ITER``)."""
     NUMERICAL_ERROR = "numerical error"
     """The linear algebra broke down, or the run cycled (the working set and the iterate
     repeated exactly); ``Result.x`` is the last good iterate and ``Result.message`` says which."""
