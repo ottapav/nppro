@@ -10,10 +10,6 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   squared hinge loss, which the README now names.
 
 ### Fixed
-- `MAX_ITER`, `TIME_LIMIT` and `INTERRUPTED` were documented to return a feasible point, but a
-  stop before Phase I has found one returns an infeasible point, and so could rounding drift (by
-  21 % on the unscaled Klee–Minty cube with 18 variables). The message now says when the point
-  violates a constraint.
 - On ill-conditioned faces the step could carry a row past its bound: its rate was taken for
   rounding noise. The solve then ended in `NUMERICAL_ERROR`.
 - Nearly dependent equality rows could take turns in the active set forever at a degenerate point
@@ -40,6 +36,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   `SUBOPTIMAL`. The scales are now those of the same problem given as a QP.
 - `Solver.update(H=...)` with a column-major (Fortran-ordered) dense matrix raised
   `NotImplementedError`.
+- `MAX_ITER`, `TIME_LIMIT` and `INTERRUPTED` could return a point that violates a row, by
+  21 % on the unscaled Klee–Minty cube with 18 variables and more on larger ones. The point is
+  now feasible, within the same limit. If the limit comes before any feasible point is found,
+  `Result.message` says so.
+- A row was carried past its bound on an ill-conditioned face when its motion was below a worst-case
+  estimate of the rounding; the measured error of the direction decides now.
 
 ### Changed
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros

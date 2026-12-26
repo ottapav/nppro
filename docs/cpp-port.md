@@ -95,6 +95,7 @@ Most vectors have a second life as scratch. Between two uses of the first meanin
 | `t`, `u`, `v` | – | the face updates |
 | `order` | rows of the factor before a rebuild | `face.remove_rows` |
 | `r`, `cap` | weights and caps of a prediction | – |
+| `safe` | last checked feasible point, for a stop at a limit (`rules.pull_back`) | – |
 | tails of `fbuf`, `ibuf` | the projected path (`path.views`, `state_views`, `explicit_views`) | `predict` |
 
 `x`, `ws`, `lam_A` and the factor (`W`, `RS`, `perm`, `pos`, `rows`, `rpos`, `cnt[NF]`, `cnt[K]`) carry over from
