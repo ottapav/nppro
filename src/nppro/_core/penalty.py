@@ -212,7 +212,7 @@ def cross(w: Workspace, P: Penalties, tol: float, single: bool) -> int:
     floor = PENALTY_ROUNDING * eps_of(w)
     count = 0
     most = 0.0
-    worst = -1
+    worst: int = np.int64(-1)  # type: ignore[assignment]  # not a literal (_new_side compiles once)
     for q in range(P.soft.shape[0]):
         k = P.soft[q]
         if w.ws[k] == FREE:
