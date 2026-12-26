@@ -111,3 +111,36 @@ def test_the_lint_detects_violations() -> None:
     in_scaling = _check(fn, "scaling.py")  # allocation is allowed in the setup modules
     assert len(in_scaling) == 5
     assert not any("np.zeros" in v for v in in_scaling)
+
+
+# An inlined helper that takes the workspace may be called in a loop of these modules, which turn
+# once per iteration of the engine or less; elsewhere only this one, once per activated constraint.
+OUTER_LOOPS = {"engine.py", "prox.py", "driver.py", "refinement.py"}
+WORKSPACE_IN_LOOPS = {"_snap_active"}
+
+
+def test_no_inlined_helper_copies_the_workspace_in_a_loop() -> None:
+    """numba copies a struct argument at an inlined call, about 60 reference counts.
+
+    In the ratio test, one call per constraint, that doubled the time of a solve.
+    """
+    trees = {p.name: ast.parse(p.read_text(encoding="utf-8")) for p in CORE.glob("*.py")}
+    takes_workspace = {
+        fn.name
+        for tree in trees.values()
+        for fn in ast.walk(tree)
+        if isinstance(fn, ast.FunctionDef)
+        and any(ast.unparse(d) == "jit_inline" for d in fn.decorator_list)
+        and any(a.annotation and ast.unparse(a.annotation) == "Workspace" for a in fn.args.args)
+    }
+    assert "_snap_active" in takes_workspace  # the check sees something
+    found = set()
+    for name, tree in trees.items():
+        loops = [n for n in ast.walk(tree) if isinstance(n, (ast.For, ast.While))]
+        for loop in loops if name not in OUTER_LOOPS else ():
+            for call in (c for line in loop.body for c in ast.walk(line)):
+                if isinstance(call, ast.Call):
+                    callee = ast.unparse(call.func).rsplit(".", 1)[-1]
+                    if callee in takes_workspace - WORKSPACE_IN_LOOPS:
+                        found.add((name, loop.lineno, callee))
+    assert not found

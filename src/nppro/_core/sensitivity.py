@@ -94,6 +94,7 @@ def solve_face(
     last = float("inf")
     if size == 0.0:
         return 0.0
+    enough = 4.0 * eps_of(w)
     for _ in range(SENSITIVITY_REFINEMENTS):
         _correct(w, hm, rb, rr)
         for i in range(n1):
@@ -128,7 +129,7 @@ def solve_face(
                 mu[j] = best[n1 + j]
             return last
         last = worst
-        if worst <= 4.0 * eps_of(w):
+        if worst <= enough:
             break
     return last
 

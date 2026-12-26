@@ -448,11 +448,13 @@ def breakpoint_of(value: float, lo: float, hi: float, s: float, relax: float) ->
     return a if a > 0.0 else 0.0
 
 
-@jit_inline
-def _in_ratio_test(w: Workspace, k: int, n1: int, s: float, floor: float) -> bool:
-    """Whether constraint ``k``, moving at rate ``s``, can limit the step (:func:`ratio_test`)."""
-    dep = w.dep[k - n1] if k >= n1 else DEP_NONE
-    return _blocks(w.ws[k], dep) and not _quiet(w.vside[k], s, floor)
+@jit
+def _limits(code: int, dep: int, side: float, s: float, floor: float) -> bool:
+    """Whether a constraint that moves at rate ``s`` can limit the step (:func:`ratio_test`).
+
+    Scalars, not the workspace, as :func:`_quiet`.
+    """
+    return _blocks(code, dep) and not _quiet(side, s, floor)
 
 
 @jit
@@ -482,7 +484,8 @@ def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
         c = w.ws[k]
         if (c == LOWER and s > 0.0) or (c == UPPER and s < 0.0):
             set_code(w, k, TO_FREE)  # a dependent row leaves its bound into the feasible side
-        if not _in_ratio_test(w, k, n1, s, floor):
+        dep = w.dep[k - n1] if k >= n1 else DEP_NONE
+        if not _limits(w.ws[k], dep, w.vside[k], s, floor):
             continue
         relax = tol if k >= n1 else 0.0
         a = breakpoint_of(w.val[k], w.lo[k], w.hi[k], s, relax)
@@ -497,7 +500,8 @@ def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
         s = w.dv[k]
         if s == 0.0:
             continue
-        if not _in_ratio_test(w, k, n1, s, floor):
+        dep = w.dep[k - n1] if k >= n1 else DEP_NONE
+        if not _limits(w.ws[k], dep, w.vside[k], s, floor):
             continue
         a = breakpoint_of(w.val[k], w.lo[k], w.hi[k], s, 0.0)
         if a <= alpha_max and abs(s) > best:
@@ -623,35 +627,30 @@ def _virtual_slack(k: int) -> float:
     return 1.0 + (k * _GOLDEN) % 1.0
 
 
-@jit_inline
-def _tie(w: Workspace, k: int, n1: int, tol: float) -> float:
-    """Return the side at which constraint ``k`` is tied at the current point (−1, +1; 0: not).
+@jit
+def _tied_side(code: int, dep: int, value: float, lo: float, hi: float, tol: float) -> float:
+    """Return the side at which a constraint is tied at the current point (−1, +1; 0: not tied).
 
     Tied are the inactive constraints at a bound (within ``tol``) and the dependent active
     rows (in the working set but not in the factor: they have no multiplier, and a working
-    set that holds them is not a basis of the point). The latter leave the working set at the
-    bound they sit at, except rows measured dependent after they blocked a step
-    (``DEP_MEASURED``: their rate is the error of the direction, and they never block).
+    set that holds them is not a basis of the point; the caller takes them out of it). Not those
+    measured dependent after they blocked a step (``DEP_MEASURED``: their rate is the error of
+    the direction, and they never block). ``dep`` is the state of a row outside the factor, and
+    ``DEP_MEASURED`` for every other constraint. Scalars, not the workspace, as :func:`_quiet`.
     """
-    c = w.ws[k]
-    side = 0.0
-    if c == FREE:
-        b = at_bound(w.val[k], w.lo[k], w.hi[k], tol)
-        side = -1.0 if b == LOWER else (1.0 if b == UPPER else 0.0)
-    elif (
-        k >= n1 and w.rpos[k - n1] < 0 and c in (LOWER, UPPER)
-        and not ignored(np.int64(w.dep[k - n1]))
-    ):  # fmt: skip
-        side = -1.0 if c == LOWER else 1.0
-        set_code(w, k, TO_FREE)
-    return side
+    if code == FREE:
+        code = at_bound(value, lo, hi, tol)
+    elif ignored(dep):
+        return 0.0
+    return -1.0 if code == LOWER else (1.0 if code == UPPER else 0.0)
 
 
 @jit
 def enter_virtual(w: Workspace, tol: float) -> int:
     """Give every constraint tied at the current point a virtual slack; return their number.
 
-    The ties are those of :func:`_tie`; equalities and κ are never tied.
+    The ties are those of :func:`_tied_side`; equalities and κ are never tied. A dependent row
+    leaves the working set at the bound it sits at.
     """
     n1 = n_vars(w)
     kappa = n1 - 1
@@ -660,8 +659,11 @@ def enter_virtual(w: Workspace, tol: float) -> int:
         w.vside[k] = 0.0
         if k == kappa or w.lo[k] == w.hi[k]:
             continue
-        side = _tie(w, k, n1, tol)
+        dep = w.dep[k - n1] if k >= n1 and w.rpos[k - n1] < 0 else DEP_MEASURED
+        side = _tied_side(w.ws[k], dep, w.val[k], w.lo[k], w.hi[k], tol)
         if side != 0.0:
+            if w.ws[k] != FREE:
+                set_code(w, k, TO_FREE)
             w.vside[k] = side
             w.vslack[k] = _virtual_slack(k)
             count += 1
@@ -687,8 +689,11 @@ def join_virtual(w: Workspace, tol: float) -> None:
     for k in range(w.ws.shape[0]):
         if w.vside[k] != 0.0 or k == kappa or w.lo[k] == w.hi[k]:
             continue
-        side = _tie(w, k, n1, tol)
+        dep = w.dep[k - n1] if k >= n1 and w.rpos[k - n1] < 0 else DEP_MEASURED
+        side = _tied_side(w.ws[k], dep, w.val[k], w.lo[k], w.hi[k], tol)
         if side != 0.0:
+            if w.ws[k] != FREE:
+                set_code(w, k, TO_FREE)
             w.vside[k] = side
             w.vslack[k] = VIRTUAL_LEVEL * smallest * _virtual_slack(k)
 
