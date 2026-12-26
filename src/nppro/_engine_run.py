@@ -25,10 +25,10 @@ from nppro.core import (
     measure,
     metric,
     prox,
+    refinement,
     scaling,
     settings,
     setup,
-    solve,
     workspace,
 )
 from nppro.options import Options
@@ -64,7 +64,7 @@ class EngineRun:
         self.unit = 0.0  # max|H|, the unit of the proximal weights
         # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
         # in the units of the problem, so the absolute tolerance is converted with the
-        # largest of these factors (solve.solve checks the unscaled residuals)
+        # largest of these factors (the refinement checks the unscaled residuals)
         tol_d = opts._dual_tolerance(dt)
         to_scaled = min(1.0, float(self.c * np.min(self.D))) if n else 1.0
         self.tol_user = (tol_d, opts._relative_tolerance(dt))
@@ -112,7 +112,7 @@ class EngineRun:
         self.obj = math.inf  # of the problem (self.quality.objective: of the engine's)
         self.has_cert = False
         self.inaccuracy = ""  # message of Status.SUBOPTIMAL
-        self.counts = solve.Counts(0, 0, 0, 0, 0)
+        self.counts = refinement.Counts(0, 0, 0, 0, 0)
 
     def fork(self) -> EngineRun:
         """Return the state of another solver of the same problem: own workspace and outputs."""
@@ -208,8 +208,8 @@ class EngineRun:
 
     # ------------------------------------------------------------------ one run
     def run(self) -> int:
-        """Solve from ``w.x`` in one compiled call (:func:`solve.solve`); return its code."""
-        code, self.quality, self.has_cert, self.counts = solve.solve(
+        """Solve from ``w.x`` in one compiled call and take its report; return the code."""
+        code, self.quality, self.has_cert, self.counts = refinement.minimize_refined(
             self.H, self.H0, self.w, self.weights, self.run_params, self.max_iter, self.scaling,
             self.raw, *self.tol_user,
         )  # fmt: skip
@@ -235,7 +235,7 @@ class EngineRun:
         """Return the message of ``Status.SUBOPTIMAL``: which term limits, and by how much."""
         q = self.quality
         tol, rel = self.tol_user
-        dual_miss, gap_miss = solve.misses(q, tol, rel)
+        dual_miss, gap_miss = refinement.misses(q, tol, rel)
         if dual_miss >= gap_miss:
             name, value, limit = "dual residual (stationarity)", q.dual, tol + rel * q.dual_scale
         else:

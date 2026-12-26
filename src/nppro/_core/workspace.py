@@ -11,8 +11,9 @@ Conventions
 * The vectors ``d, hd, w, tmp, lam, t, u, v`` are indexed by *factor position*
   (``d[r]`` belongs to variable ``perm[r]``, ``lam[q]`` to row ``rows[q]``),
   not by variable.
-* The face factor ``[R | X]`` lives in ``W``: ``R = W[:nF, :nF]`` and
-  ``X = W[:nF, n':n'+K]``.
+* The face factor ``[U | X]`` lives in ``W``: ``U = W[:nF, :nF]`` (its weights on the diagonal)
+  and ``X = W[:nF, n':n'+K]``. Which vectors serve as scratch, and of what, is in
+  docs/cpp-port.md.
 * The projected path (``path.py``) keeps its data between two face transitions only: in the
   row-block scratch of the factor (``zb`` holds ``N = H̃Āᵀ`` by factor position, ``sb`` the
   Gram factor of ``ĀĀᵀ``) and in the **tails** of ``fbuf`` and ``ibuf``, which no field
@@ -199,14 +200,14 @@ class Workspace(NamedTuple):
     r: FloatArray  # (m,) weights of the rows in a prediction
     cap: FloatArray  # (m,) largest multiplier of a row in a prediction (inf: a hard row)
     # face factor
-    W: FloatArray  # (n', n'+p): [R | X]
+    W: FloatArray  # (n', n'+p): [U | X]
     RS: FloatArray  # (p, p): Schur factor
     lam: FloatArray  # (p,) multipliers of the factor rows
     t: FloatArray  # (p,) scratch
     u: FloatArray  # (p,) scratch
     v: FloatArray  # (p,) scratch
-    zb: FloatArray  # (n', ROW_BLOCK) contiguous block Z = R⁻ᵀĀᵀ of rows being inserted
-    tb: FloatArray  # (p, ROW_BLOCK) contiguous block T = R_S⁻ᵀXᵀZ
+    zb: FloatArray  # (n', ROW_BLOCK) contiguous block Y = U⁻ᵀĀᵀ of rows being inserted
+    tb: FloatArray  # (p, ROW_BLOCK) contiguous block S = U_S⁻ᵀXᵀY
     sb: FloatArray  # (ROW_BLOCK, ROW_BLOCK) coefficients and pivots of the block's rows
     rb: FloatArray  # (n', ROW_BLOCK) residuals of the block's columns against X (face._add_rows)
     cb: FloatArray  # (p, ROW_BLOCK) their coefficients in X, then the correction of T

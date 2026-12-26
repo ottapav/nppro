@@ -67,6 +67,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     profile.py       Timers around the parts of the engine, compiled in with NPPRO_PROFILE=1 (else nothing)
     propagate.py     Bound propagation from row activities
     prox.py          Proximal loop for a semidefinite Hessian
+    refinement.py    A solve to the tolerances in the units of the problem: run, measure, refine
     rows.py          The row factor of least squares: [C | d] as UᵀDU, rows rotated in and out
     rules.py         Pure decision rules of the active-set loop
     scaling.py       Ruiz equilibration of the problem data
@@ -74,7 +75,6 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     settings.py      Every numerical threshold and internal limit of the solver, in one place
     setup.py         Setup of the workspace matrices: scaling of sparse rows and the least-squares factor
     soft.py          Soft least squares: rows lo ≤ Cx ≤ hi that cost ½·dist² when they are violated
-    solve.py         One solve in the units of the problem: the engine run, its residuals and its refinement
     start.py         Feasible start: clip, classify, forcing rows, Phase I setup
     workspace.py     Static workspace: every buffer the solver touches, allocated once
     wset.py          Changes of the working set, in one place
@@ -83,6 +83,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     tree.py          Reference branch and bound over the node operations of nppro.Solver
   testing/           Random test problems with known ("planted") solutions; golden artifacts and references below
     golden.py        Golden artifacts: problems with recorded results, in a format a C++ test can read
+    golden_calls.py  Golden calls: recorded calls of the compiled core, for a C++ version of the same functions
     golden_face.py   Golden artifacts of the face factor: recorded operation sequences
     golden_trace.py  Golden engine traces: the structure of every iteration of a corpus solve
     miqp.py          Mixed-integer test families and a brute-force oracle
@@ -95,6 +96,9 @@ are the layers of [MASTER_PLAN.md](../MASTER_PLAN.md): `core` and `convex` re-ex
 layer may rely on, and `_core` becomes `core` once that contract has held through the
 branch-and-bound prototype. The block above is generated from the module docstrings
 (`python tools/package_layout.py --update`); a test fails when it is stale.
+
+What a C++ version of `_core` has to reproduce, and how it is tested, is in
+[Porting the core to C++](cpp-port.md).
 
 The design and its rationale are in the [roadmap](../ROADMAP.md) and in the decision records in
 `docs/decisions`.

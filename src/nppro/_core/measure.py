@@ -2,7 +2,7 @@
 
 The engine decides with the residuals of the paper on the scaled problem; the
 caller wants them in the units of its own problem, as benchmarks measure them.
-:func:`measure` computes them from the point and the multipliers, without allocating. The
+:func:`residuals` computes them from the point and the multipliers, without allocating. The
 sums are carried in pairs (:mod:`nppro._core.pairs`), so the values are those of the point, not
 of the rounding of their evaluation, and the status can rest on them. The scaling is by powers
 of two: evaluated on the scaled data they are exactly those of the user's data
@@ -42,7 +42,7 @@ class Output(NamedTuple):
 
 
 class Measures(NamedTuple):
-    """The quality of a point in the units of the problem (:func:`measure`)."""
+    """The quality of a point in the units of the problem (:func:`residuals`)."""
 
     primal: float  # largest violation of lb ≤ x ≤ ub and lbA ≤ A x ≤ ubA
     dual: float  # ‖r‖∞, r = H x + f + lam_x + Aᵀ lam_A
@@ -63,7 +63,7 @@ def _bound(lam: float, lo: float, hi: float) -> float:
 
 
 @jit
-def measure(H: Metric, w: Workspace, scale: Scaling) -> Measures:
+def residuals(H: Metric, w: Workspace, scale: Scaling) -> Measures:
     """Return the residuals, their scales and the objective of the unscaled problem.
 
     The gap is evaluated as ``|xᵀr − Σ multiplier·(value − bound)|`` (:mod:`nppro._core.pairs`), the

@@ -21,9 +21,9 @@ from nppro.core import (
     driver,
     engine,
     predict,
+    refinement,
     rules,
     settings,
-    solve,
     workspace,
 )
 
@@ -36,7 +36,7 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
     bounds out and serves as Phase I.
     """
     w, n = eng.w, eng.n
-    counts = solve.Counts(0, 0, 0, 0, 0)
+    counts = refinement.Counts(0, 0, 0, 0, 0)
     code, best, single = engine.OPTIMAL, math.inf, False
     P.enter(w)
     predicted = _predict_penalized(eng, P)
@@ -46,7 +46,7 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
     feasible = True
     if rules.row_violation(w) > eng.tol_p:
         code = eng.run()
-        counts = solve.add_counts(counts, eng.counts)
+        counts = refinement.add_counts(counts, eng.counts)
         feasible = code in (engine.OPTIMAL, engine.SUBOPTIMAL, engine.UNBOUNDED)
     if feasible:
         P.choose(eng.tol_p)
@@ -54,7 +54,7 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
             driver.settle(eng.H, w, eng.weights.first, eng.run_params, True)
         for _ in range(eng.max_iter):
             code = eng.run()
-            counts = solve.add_counts(counts, eng.counts)
+            counts = refinement.add_counts(counts, eng.counts)
             if code not in (engine.OPTIMAL, engine.SUBOPTIMAL):
                 break
             p = eng.run_params
@@ -134,12 +134,12 @@ def solve_soft(eng: EngineRun, S: SoftRows, *, warm: bool) -> int:
         y = S.C @ x
         w.x[:n] = x / D
     based = not hard
-    counts = solve.Counts(0, 0, 0, 0, 0)
+    counts = refinement.Counts(0, 0, 0, 0, 0)
     code = engine.MAX_ITER
     for _ in range(eng.max_iter):
         eng.fit_rows(S.factor)
         code = eng.run()
-        counts = solve.add_counts(counts, eng.counts)
+        counts = refinement.add_counts(counts, eng.counts)
         if code == engine.UNBOUNDED:  # with the rows fitted now: follow the ray
             ray = eng.raw.cert[:n].astype(np.float64)
             if not based:

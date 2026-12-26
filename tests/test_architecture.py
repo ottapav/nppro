@@ -4,8 +4,7 @@ Layers, lowest first: ``core`` (``nppro._core``, ``nppro._typing`` and the faça
 ``nppro.core``), ``convex`` (everything else of today's package, façade ``nppro.convex``),
 ``discrete`` (``nppro.discrete``, not written yet). Imports point downward only.
 
-The two allow-lists below describe the code as it is. They may only shrink: when ``_core``
-becomes ``core`` (MASTER_PLAN §3.4) the legacy importers disappear from them.
+The allow-lists below describe the code as it is. They may only shrink.
 """
 
 from __future__ import annotations

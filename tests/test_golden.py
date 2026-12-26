@@ -8,6 +8,7 @@ decision (regenerate the corpus with ``python -m nppro.testing.golden tests/gold
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -16,8 +17,12 @@ import numpy as np
 import pytest
 
 from nppro import Problem, Result, Solver, Status
+from nppro.core import engine
 from nppro.testing import random_qp
 from nppro.testing.golden import ENGINE_ONLY, FORMAT, make_corpus, read_problem, write_problem
+from nppro.testing.golden_calls import Call, decode
+from nppro.testing.golden_calls import read as read_calls
+from nppro.testing.golden_calls import replay as replay_call
 
 CORPUS = Path(__file__).parent / "golden" / "problems"
 NAMES = sorted(p.name for p in CORPUS.iterdir() if p.is_dir()) if CORPUS.exists() else []
@@ -72,7 +77,8 @@ def test_make_corpus_is_deterministic(tmp_path: Path) -> None:
 
 
 def test_the_corpus_exists() -> None:
-    assert len(NAMES) >= 7
+    assert len(NAMES) >= 10
+    assert {"fit_20x8", "soft_20x8", "penalties_8_4"} <= set(NAMES)  # the loops around the engine
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -122,11 +128,14 @@ def test_generated_sequences_are_deterministic(tmp_path: Path) -> None:
     assert generate(5, 8, 5, True, 30) == generate(5, 8, 5, True, 30)
 
 
-@pytest.mark.parametrize("name", NAMES)
+TRACED = [name for name in NAMES if (CORPUS / name / "trace.json").exists()]
+
+
+@pytest.mark.parametrize("name", TRACED)
 def test_recorded_trace_is_consistent_with_the_manifest(name: str) -> None:
     manifest = json.loads((CORPUS / name / "manifest.json").read_text(encoding="utf-8"))
     trace = json.loads((CORPUS / name / "trace.json").read_text(encoding="utf-8"))["trace"]
-    assert trace
+    assert trace and len(TRACED) >= 7
     for it, nf, kk in trace:
         assert 0 <= it <= manifest["iterations"]
         assert 0 <= nf <= manifest["n"] + 1 and 0 <= kk <= manifest["m"]
@@ -137,8 +146,81 @@ def test_recorded_trace_is_consistent_with_the_manifest(name: str) -> None:
     reason="compiles the reference with the trace in (about a minute per problem): "
     "set NPPRO_GOLDEN_TRACE=1",
 )
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", TRACED)
 def test_trace_replays(name: str) -> None:
     from nppro.testing.golden_trace import check_trace
 
     check_trace(CORPUS / name)
+
+
+# ------------------------------------------------------------------ calls: kernels and solves
+CALLS = Path(__file__).parent / "golden" / "calls"
+KERNELS = [c for t in ("float64", "float32") for c in read_calls(CALLS / f"kernels_{t}.json")]
+SOLVES = read_calls(CALLS / "solve.json")
+
+
+def _name(call: Call) -> str:
+    return str(call["name"])
+
+
+def test_every_kernel_is_recorded() -> None:
+    from nppro.core import kernels
+
+    source = ast.parse(Path(str(kernels.__file__)).read_text(encoding="utf-8"))
+    functions = {f.name for f in source.body if isinstance(f, ast.FunctionDef)}
+    assert {c["function"].split(".")[1] for c in KERNELS} == functions
+
+
+@pytest.mark.parametrize("call", KERNELS, ids=_name)
+def test_a_kernel_gives_the_recorded_bits(call: Call) -> None:
+    """Acceptance class A: the same arithmetic in the same order."""
+    assert replay_call(call) == call
+
+
+def test_the_solves_cover_the_storages_the_precisions_and_the_ends() -> None:
+    def metric(c: Call) -> str:
+        H = c["args"]["H"]
+        return str(H.get("struct", "none" if H["shape"][0] == 0 else "array"))
+
+    assert {metric(c) for c in SOLVES} == {"none", "array", "Csr", "Factor"}
+    assert {c["args"]["w"]["fields"]["A"].get("struct", "array") for c in SOLVES} == {
+        "array",
+        "Csr",
+    }
+    assert {c["args"]["w"]["fields"]["f"]["dtype"] for c in SOLVES} == {"float64", "float32"}
+    codes = {c["returns"]["fields"]["code"] for c in SOLVES}
+    assert codes >= {engine.OPTIMAL, engine.SUBOPTIMAL, engine.MAX_ITER, engine.INFEASIBLE,
+                     engine.UNBOUNDED}  # fmt: skip
+
+
+@pytest.mark.parametrize("call", SOLVES, ids=_name)
+def test_a_solve_takes_the_recorded_path(call: Call) -> None:
+    """Acceptance class C: the same verdict, working set and counts, the numbers to rounding."""
+    got = replay_call(call)
+    want, have = call["returns"]["fields"], got["returns"]["fields"]
+    assert (have["code"], have["has_cert"]) == (want["code"], want["has_cert"])
+    assert have["counts"] == want["counts"]
+    assert got["after"]["w"] == call["after"]["w"]
+    digits = 1e-9 if call["args"]["w"]["fields"]["f"]["dtype"] == "float64" else 1e-3
+    out, expected = decode(got["after"]["out"]), decode(call["after"]["out"])
+    for name in ("x", "lam_x", "lam_A", "cert"):
+        a, b = getattr(out, name), getattr(expected, name)
+        size = max(1.0, float(np.max(np.abs(b), initial=0.0)))
+        np.testing.assert_allclose(a, b, atol=digits * size, rtol=0.0, err_msg=name)
+
+
+def test_the_format_of_the_calls_holds_every_value() -> None:
+    from nppro.testing.golden_calls import encode
+
+    x = np.array([[0.1, np.inf], [-np.inf, 5e-324]])
+    back = decode(json.loads(json.dumps(encode(x))))
+    assert back.dtype == x.dtype
+    np.testing.assert_array_equal(back, x)
+    w = np.array([1, -(2**31)], dtype=np.int32)
+    np.testing.assert_array_equal(decode(encode(w)), w)
+
+
+def test_an_unknown_format_of_calls_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "c.json").write_text('{"format": 99, "calls": []}')
+    with pytest.raises(ValueError, match="format"):
+        read_calls(tmp_path / "c.json")

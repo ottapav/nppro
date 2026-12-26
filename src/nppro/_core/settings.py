@@ -47,7 +47,7 @@ PARALLEL_ROWS = 64.0
 INTERRUPTIBLE_SIZE = 40
 
 # ---------------------------------------------------------------- the solve in the user's units
-#: Re-solves with tighter tolerances when the unscaled residuals miss (:func:`solve.solve`): at
+#: Re-solves with tighter tolerances when the unscaled residuals miss (``refinement.py``): at
 #: most ``REFINE_TRIES``, each with the dual tolerances divided by ``REFINE_MARGIN`` times the
 #: miss but at least by ``REFINE_CUT``, and only while each divides the miss by ``REFINE_GAIN``.
 REFINE_TRIES = 2

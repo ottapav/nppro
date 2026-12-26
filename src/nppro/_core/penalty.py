@@ -102,8 +102,8 @@ class Penalties:
 
         ``single``: only the one that is farthest out.
         """
-        w, k, s, n1 = self._w, self.soft, self.sides, n_vars(self._w)
-        lam = np.concatenate([w.lam_x, [0.0], w.lam_A])[k] if n1 else w.lam_A[k]
+        w, k, s = self._w, self.soft, self.sides
+        lam = np.concatenate([w.lam_x, [0.0], w.lam_A])[k]  # (κ has none)
         total = lam + self.force
         limit = self.weights[k]
         top = np.where(s < 0, 0.0, limit)  # the interval of the multipliers of this side

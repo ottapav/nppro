@@ -1,0 +1,115 @@
+# Porting the core to C++
+
+What a C++ version of `nppro._core` has to reproduce, where the border is, and how it is tested.
+The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F) are in
+[MASTER_PLAN.md](../MASTER_PLAN.md) §7.4; the measurements that led to them are in
+[ROADMAP.md](../ROADMAP.md) §11.2.
+
+## The border
+
+One call solves a QP, an LP or a least-squares problem completely:
+
+```
+code, measures, has_cert, counts = refinement.minimize_refined(
+    H, H0, w, weights, params, max_iter, scaling, out, tol, rel)
+```
+
+Every argument is plain data and maps to a struct of pointers and numbers:
+
+| Argument | Struct | Made by |
+|---|---|---|
+| `H` | an array, `metric.Factor` (least squares) or `data.Csr` | `setup.scaled`, `setup.factor_metric` |
+| `H0` | an empty array: the identity metric of Phase I | – |
+| `w` | `Workspace`: views of three flat buffers and the counters | `Workspace.allocate`, sizes from `_counts` |
+| `weights` | `prox.Weights` | `prox.choose_weights` (compiled) |
+| `params` | `Params` | `EngineRun.__init__` from `Options` |
+| `scaling` | `scaling.Scaling` | `scaling.compute` |
+| `out` | `measure.Output`, the caller's buffers | the caller |
+| result | `refinement.Report` with `Measures` and `Counts` | – |
+
+The codes are those of `engine.py` (`OPTIMAL` … `SUBOPTIMAL`). `CONTINUE = -1` never leaves the engine.
+
+Nothing in it allocates memory for data or raises. The clock and the
+interrupt flag are the only contact with the outside (`_jit.clock`, `cnt[INTERRUPT]`): a callback in C++.
+
+## What is compiled, and what is not
+
+| Part | State | Port |
+|---|---|---|
+| `kernels`, `pairs`, `data`, `metric`, `face`, `ldl` (but `make_plan`) | compiled | T1, T2 |
+| `rules`, `path`, `cycle`, `certificate`, `start`, `engine`, `predict`, `prox`, `driver`, `measure`, `refinement` | compiled | T3, T4 |
+| `presolve_map`, `propagate`, `sensitivity` | compiled, called from Python | T3 |
+| `workspace` (sizes, layout), `setup`, `ldl.make_plan` | Python around compiled loops, outside a solve | T4 |
+| `rows.RowFactor`, `soft.SoftRows`, `penalty.Penalties`, `_solve_loops` | Python loops around the call above, NumPy by element | T4, last |
+| `api`, `problem`, `options`, `result`, `presolve`, `derivative` | Python | stays |
+
+NumPy products of undefined order are left in four places, all outside the compiled call:
+`setup.compressed_target` (a new target `d` of a tall fit), `soft.SoftRows` (`Cx`, `Cᵀr`),
+`RowFactor.cost` and the objective of a fit. A port matches them to rounding (class D), not bitwise.
+
+## Arithmetic
+
+* No fast-math and no contraction (`-ffp-contract=off`). Every sum is a loop; its order is part of
+  the specification.
+* **A literal is a double.** A sum that starts at `0.0` is a `double` also for `float` data; one that
+  starts at an array entry has the type of the array. A product of two array entries has
+  their type before it is added. In `gemv`: `double s = 0.0; s += M[i*ld + j] * x[j];`. In
+  `trsv_unit`: `T s = b[i];`.
+* `np.float64(x)` widens and is the only way it is written. A bare `float(x)` is a lint error
+  (`tests/test_translation_lint.py`): numba ignores it for a `float32`.
+* Pure Python (`NUMBA_DISABLE_JIT=1`) gives the bits of the compiled code for `float64`. For `float32` it
+  does not (NumPy keeps `float32` where numba widens), so the reference is the compiled code.
+* Divisions are safe by the invariants of ROADMAP §11.3.
+* `//` and `%` have non-negative operands.
+
+## Types
+
+| Data | Type |
+|---|---|
+| codes: working set, `dep` | `int8` |
+| positions, variables, rows, orders of acceptance | `int32` (`IntArray`) |
+| row pointers and positions of `data.Csr`, counters | `int64` |
+| all else | `T` (`float` or `double`) |
+
+No integer travels in a float buffer. `np.int64(...)` around a constant argument only keeps numba
+from compiling a second copy; it has no meaning for a port.
+
+## The workspace
+
+Row-major. `W` is `n' × (n'+p)`, `[U | X]`; `n' = n + 1` (the last variable is Phase I's `κ`),
+`p = min(m, n')`. Constraints share one index, variables first; `x, lb, ub` and `y, lbA, ubA, dy` are the
+two parts of `val, lo, hi, dv`. **Aliasing is part of the design**: `kernels.dyadic_delete` gets `W`
+both as the factor and as the rows that follow, so its pointers must not be `restrict`.
+
+Most vectors have a second life as scratch. Between two uses of the first meaning:
+
+| Buffer | Meaning | Also scratch of |
+|---|---|---|
+| `tmp` | reduced gradient `ĝ` by variable | `face.free_var`, `prox` (step), `measure` |
+| `w` | – | the face solve, `path` (breakpoints, gradient on the path), `predict` |
+| `hd` | `(H + ρI)d` by position | `path`, `measure` |
+| `mu`, `vslack`, `vside` | multipliers, virtual perturbation | `predict`, `face.change_metric` (between solves) |
+| `dv`, `dy` | rates of the constraints | `path` (displacement), `face.restore`, `predict` |
+| `zb`, `sb` | block of rows that join the factor | `path` (`N`, Gram factor), `predict` (`zb`), `measure` (`sb`) |
+| `rb`, `cb` | residuals of that block | `predict` (`rb`) |
+| `t`, `u`, `v` | – | the face updates |
+| `order` | rows of the factor before a rebuild | `face.remove_rows` |
+| `r`, `cap` | weights and caps of a prediction | – |
+| tails of `fbuf`, `ibuf` | the projected path (`path.views`, `state_views`, `explicit_views`) | `predict` |
+
+`x`, `ws`, `lam_A` and the factor (`W`, `RS`, `perm`, `pos`, `rows`, `rpos`, `cnt[NF]`, `cnt[K]`) carry over from
+one solve to the next: that is the warm start.
+
+## Tests a port reads without Python
+
+`tests/golden`, written by `nppro.testing.golden*`, JSON and raw little-endian arrays:
+
+| Directory | Content | Class |
+|---|---|---|
+| `calls/kernels_*.json` | every kernel, both precisions: arguments, arrays written, result | A, bitwise |
+| `face` | sequences of factor updates with every direction | B |
+| `calls/solve.json` | the call above for each storage, both precisions and each way a solve ends, with prediction on and off | C |
+| `problems` | problems with their solution, also a fit, soft rows and penalized bounds; for some the path of the engine | C, D |
+
+`python -m nppro.testing.golden_calls tests/golden/calls` records the calls again. A new record is a decision:
+it changes the specification.

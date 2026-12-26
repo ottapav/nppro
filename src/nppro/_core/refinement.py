@@ -1,13 +1,13 @@
-"""One solve in the units of the problem: the engine run, its residuals and its refinement.
+"""A solve to the tolerances in the units of the problem: run, measure, refine.
 
-:func:`solve` is the one compiled call that solves a QP, an LP or a least-squares problem
+:func:`minimize_refined` is the one compiled call that solves a QP, an LP or a least-squares problem
 completely. Its arguments are plain data (the metric, the workspace, the proximal weights, the
 parameters, the scaling and the output buffers), its result a :class:`Report` of numbers. A
 binding from another language needs no more than this call and the setup of its arguments
 (docs/cpp-port.md).
 
 The engine stops on the residuals of the scaled problem. Here they are measured in the units of the
-problem (:func:`measure.measure`) and compared with the tolerances of the caller; an optimal
+problem (:func:`measure.residuals`) and compared with the tolerances of the caller; an optimal
 run that misses them is repeated from its point with tighter ones.
 """
 
@@ -91,7 +91,7 @@ def misses(q: Measures, tol: float, rel: float) -> tuple[float, float]:
 
 
 @jit
-def solve(
+def minimize_refined(
     H: Metric, H0: FloatArray, w: Workspace, weights: Weights, p: Params, max_iter: int,
     scaling: Scaling, out: Output, tol: float, rel: float,
 ) -> Report:  # fmt: skip
@@ -114,7 +114,7 @@ def solve(
     code = driver.minimize_with_restart(H, H0, w, weights, p, max_iter)
     counts = _last_counts(w)
     has_cert = measure.write_outputs(w, scaling, code == engine.UNBOUNDED, out)
-    quality = measure.measure(H, w, scaling)
+    quality = measure.residuals(H, w, scaling)
     if code == engine.OPTIMAL:
         tighter = p
         last = INF
@@ -144,7 +144,7 @@ def solve(
                 run = driver.minimize_with_restart(H, H0, w, weights, p, max_iter)
                 counts = add_counts(counts, _last_counts(w))
             has_cert = measure.write_outputs(w, scaling, run == engine.UNBOUNDED, out)
-            quality = measure.measure(H, w, scaling)
+            quality = measure.residuals(H, w, scaling)
             if run != engine.OPTIMAL:  # also the user's stop: no other solve may hide it
                 code = run
                 break

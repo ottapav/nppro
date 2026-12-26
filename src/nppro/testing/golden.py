@@ -6,7 +6,9 @@ An artifact is a directory with raw little-endian arrays, row-major, one file ea
 needs no numpy: the manifest gives the sizes and the dtype, the files are plain arrays.
 
 Files: ``H.bin`` (n×n, absent for an LP), ``f.bin``, ``A.bin`` (m×n), ``lb.bin``, ``ub.bin``,
-``lbA.bin``, ``ubA.bin`` (the data), and ``x.bin``, ``lam_x.bin``, ``lam_A.bin``,
+``lbA.bin``, ``ubA.bin`` (the data); instead of ``H`` for least squares ``C.bin`` (mc×n) with
+``d.bin`` or the ranges ``lbC.bin``, ``ubC.bin``; for penalized bounds the weights ``wx.bin``,
+``wA.bin``; and ``x.bin``, ``lam_x.bin``, ``lam_A.bin``,
 ``ws.bin`` (int8) (the result). ``manifest.json``: ``format``, ``name``, ``n``, ``m``,
 ``dtype``, ``status``, ``objective``, ``iterations``, ``phase1_iterations``, ``updates``,
 ``refactorizations``, ``stats`` and the ``nppro`` version.
@@ -33,6 +35,7 @@ FORMAT = 1
 ENGINE_ONLY = Options(predict=False)
 
 _DATA = ("H", "f", "A", "lb", "ub", "lbA", "ubA")
+_OPTIONAL = ("C", "d", "lbC", "ubC", "wx", "wA")
 
 
 def write_problem(directory: str | Path, name: str, problem: Problem, result: Result) -> Path:
@@ -48,9 +51,9 @@ def write_problem(directory: str | Path, name: str, problem: Problem, result: Re
         )
         files[key] = f"{key}.bin"
 
-    for key in _DATA:
+    for key in _DATA + _OPTIONAL:
         value = getattr(problem, key)
-        if value is not None:
+        if value is not None and not (key == "H" and problem.C is not None):  # CᵀC is no data
             dump(key, value, dt)
     dump("x", result.x, dt)
     dump("lam_x", result.lam_x, dt)
@@ -91,10 +94,13 @@ def read_problem(path: str | Path) -> tuple[Problem, dict[str, Any], dict[str, n
         raw = np.fromfile(root / files[key], dtype=np.dtype(dtype).newbyteorder("<"))
         return raw.astype(dtype).reshape(shape)
 
-    H = load("H", (n, n)) if "H" in files else None
+    shapes: dict[str, tuple[int, ...]] = {
+        "H": (n, n), "C": (-1, n), "d": (-1,), "lbC": (-1,), "ubC": (-1,), "wx": (n,), "wA": (m,)
+    }  # fmt: skip
+    given = {key: load(key, shape) for key, shape in shapes.items() if key in files}
     problem = Problem(
-        H, load("f", (n,)), load("A", (m, n)), load("lb", (n,)), load("ub", (n,)),
-        load("lbA", (m,)), load("ubA", (m,)), dtype=dt.type,
+        given.pop("H", None), load("f", (n,)), load("A", (m, n)), load("lb", (n,)),
+        load("ub", (n,)), load("lbA", (m,)), load("ubA", (m,)), dtype=dt.type, **given,
     )  # fmt: skip
     expected = {
         "x": load("x", (n,)),
@@ -117,11 +123,28 @@ def make_corpus(directory: str | Path) -> list[Path]:
         "lp_15_9": random_lp(15, 9, seed=16),
         "lp_25_18": random_lp(25, 18, seed=17),
     }
+    problems = {name: problem for name, (problem, _) in cases.items()} | _families()
     paths = []
-    for name, (problem, _) in cases.items():
+    for name, problem in problems.items():
         result = _solve(problem)
         paths.append(write_problem(directory, name, problem, result))
     return paths
+
+
+def _families() -> dict[str, Problem]:
+    """Return a least-squares fit, soft rows and penalized bounds: the loops around the engine."""
+    rng = np.random.default_rng(18)
+    n, mc = 8, 20
+    C, d, f = rng.standard_normal((mc, n)), 2.0 * rng.standard_normal(mc), rng.standard_normal(n)
+    A = rng.standard_normal((4, n))
+    box = 0.3 + rng.random(n)
+    H = C.T @ C / mc
+    return {
+        "fit_20x8": Problem(None, f, A, -box, box, lbA=-0.5, ubA=0.5, C=C, d=d),
+        "soft_20x8": Problem(None, f, A, -box, box, lbA=-0.5, ubA=0.5, C=C, lbC=d - 0.5, ubC=d + 1),
+        "penalties_8_4": Problem(H, 2.0 * f, A, -box, box, lbA=-0.1, ubA=0.1,
+                                 wx=np.where(np.arange(n) % 2 == 0, 0.5, np.inf), wA=0.2),
+    }  # fmt: skip
 
 
 def _solve(problem: Problem) -> Result:
