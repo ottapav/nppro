@@ -27,7 +27,8 @@ The gradient term of a :class:`Factor` subtracts ``d`` in the space of the fit: 
 error ``δr`` reaches the step only as ``(CᵀC)⁻¹Cᵀδr = C⁺δr``, of norm ``κ(C)/‖C‖``, while
 the error of ``CᵀCx − Cᵀd`` (a difference in the space of ``x``) is amplified by ``κ(C)²``.
 With the QR factor, the Newton steps of the engine are then corrected seminormal steps
-(Björck), and the solution is accurate to about ``κ(C)·ε``.
+(Björck), and the solution is accurate to about ``κ(C)·ε``: they contract by about that factor
+in the norm of the fit (:func:`fit_norm`), so also where ``κ(C)²ε`` is far above one.
 
 The face factor of a :class:`Factor` is the dyadic QR of ``[C[:, F]; √ρ I]``, built row by
 row with positive weights (:func:`kernels.dyadic_add_row`): no pivot can turn negative, and its
@@ -53,6 +54,7 @@ from nppro._core.data import Csr
 from nppro._core.kernels import IntArray
 from nppro._core.settings import (
     FACTOR_DIRECT_MARGIN,
+    FACTOR_RANK,
 )
 from nppro._typing import FloatArray
 
@@ -122,6 +124,16 @@ def _add_term_dense(
     H: FloatArray, x: FloatArray, hi: FloatArray, lo: FloatArray, a: FloatArray, b: FloatArray
 ) -> None:
     pairs.mul_t_add(H, x, H.shape[0], hi, lo)
+
+
+@jit_inline
+def _fit_norm_dense(H: FloatArray, v: FloatArray) -> float:
+    return 0.0
+
+
+@jit_inline
+def _rank_floor_dense(H: FloatArray, eps: float) -> float:
+    return eps
 
 
 @jit_inline
@@ -411,6 +423,21 @@ def _refines_by_step_factor(H: Factor) -> bool:
     return True
 
 
+@jit
+def _fit_norm_factor(H: Factor, v: FloatArray) -> float:
+    r = H.r
+    _apply(H, v[: H.Ct.shape[0]], r)
+    s = 0.0
+    for q in range(r.shape[0]):
+        s += H.g[q] * r[q] * r[q]
+    return float(np.sqrt(s))
+
+
+@jit_inline
+def _rank_floor_factor(H: Factor, eps: float) -> float:
+    return (FACTOR_RANK * eps) * (FACTOR_RANK * eps)
+
+
 @jit_inline
 def _offset_norm_factor(H: Factor) -> float:
     out = 0.0
@@ -527,9 +554,11 @@ def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -
     (:func:`kernels.dyadic_add_row`). Every weight stays non-negative; with ``ρ = 0`` a
     pivot starts at zero and takes the first row that reaches it. Returns ``0``, or
     ``i + 1`` if pivot ``i`` is not positive relative to ``H[F_i, F_i] + ρ`` (the columns
-    are dependent to working precision), as the dense factor does.
+    are dependent to working precision, :func:`rank_floor`), as the dense factor does.
     """
-    eps = k.machine_eps(W)
+    floor = _rank_floor_factor(H, k.machine_eps(W))
+    if rho == 0.0 and nF > H.Ct.shape[1]:
+        return int(H.Ct.shape[1]) + 1  # more columns than rows
     for i in range(nF):
         for j in range(nF):
             W[i, j] = 0.0
@@ -544,7 +573,7 @@ def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -
         k.dyadic_add_row(W, nF, t, H.g[q])
     for i in range(nF):
         d0 = H.cn[perm[i]] + rho
-        if not (d0 > 0.0 and W[i, i] > eps * d0):
+        if not (d0 > 0.0 and W[i, i] > floor * d0):
             return i + 1
     return 0
 
@@ -605,8 +634,10 @@ def _definiteness_factor(
 
     ``CᵀC`` is positive semidefinite by construction (never ``2``). The pivots ``d_i = R_ii²``
     of the column order ``1..n`` compare with ``‖c_i‖²`` as ``1/κ(C)²`` does, so the test
-    asks for about ``κ(C)² ε < 1/100``: where the engine's Newton steps from ``Cᵀ(Cx − d)``
-    (corrected seminormal steps) converge to the accuracy of the QR factor. The dense test
+    asks for about ``κ(C)² ε < 1/100``. That is not where the engine's Newton steps from
+    ``Cᵀ(Cx − d)`` lose the accuracy of the QR factor (``κ(C) ε < 1/100``, :func:`fit_norm`),
+    but where they get long enough to zigzag between bounds: beyond, the proximal loop finds
+    the face and ends with a direct solve (:func:`prox.finish_fit`). The dense test
     (``H − ρ/100·I`` positive definite) stops at ``κ(C)² < 10⁸``, much earlier.
     """
     n = H.Ct.shape[0]
@@ -669,6 +700,16 @@ def _add_term_csr(
     H: Csr, x: FloatArray, hi: FloatArray, lo: FloatArray, a: FloatArray, b: FloatArray
 ) -> None:
     pairs.mul_t_add(H, x, H.shape[0], hi, lo)
+
+
+@jit_inline
+def _fit_norm_csr(H: Csr, v: FloatArray) -> float:
+    return 0.0
+
+
+@jit_inline
+def _rank_floor_csr(H: Csr, eps: float) -> float:
+    return eps
 
 
 @jit_inline
@@ -871,13 +912,45 @@ def refines_by_step(H: Metric) -> bool:
     For least squares the gradient's rounding (``Cᵀδr``) hides an error ``e`` of ``x`` along
     a direction of small singular value ``σ``: its signal ``σ²e`` is far below ``φ``'s noise,
     while the Newton step from ``Cᵀ(Cx − d)`` still corrects ``e`` (a corrected seminormal
-    step). The engine takes such steps at the optimum while they at least halve.
+    step). The engine takes such steps at the optimum while they at least halve in
+    :func:`fit_norm`.
     """
     if isinstance(H, Csr):
         return _refines_by_step_csr(H)
     if isinstance(H, Factor):
         return _refines_by_step_factor(H)
     return _refines_by_step_dense(H)
+
+
+@by_storage(_fit_norm_dense, (Factor, _fit_norm_factor), (Csr, _fit_norm_csr))
+def fit_norm(H: Metric, v: FloatArray) -> float:
+    """Return ``‖G^½Cv‖ = √(vᵀHv)`` for a step ``v`` (by variable), formed from ``C``.
+
+    The size of a refining step (:func:`refines_by_step`; other storages do not refine: 0). A
+    corrected seminormal step divides the error by about ``1/(κ(C)·ε)`` in this norm (Björck),
+    however large ``κ(C)²`` is. In ``x`` its first steps may grow: the rounding of ``Cᵀr`` reaches
+    ``x`` as ``κ(C)²ε``.
+    """
+    if isinstance(H, Csr):
+        return _fit_norm_csr(H, v)
+    if isinstance(H, Factor):
+        return _fit_norm_factor(H, v)
+    return _fit_norm_dense(H, v)
+
+
+@by_storage(_rank_floor_dense, (Factor, _rank_floor_factor), (Csr, _rank_floor_csr))
+def rank_floor(H: Metric, eps: float) -> float:
+    """Relative pivot ``d_i/H̄_ii`` of the face factor up to which column ``i`` is dependent.
+
+    ``eps`` for a formed ``H``, whose entries carry that error. The pivots of a
+    :class:`Factor` are sums of squares of what is left of a column of ``C``, known to about
+    ``eps`` before they are squared: ``(FACTOR_RANK·eps)²``.
+    """
+    if isinstance(H, Csr):
+        return _rank_floor_csr(H, eps)
+    if isinstance(H, Factor):
+        return _rank_floor_factor(H, eps)
+    return _rank_floor_dense(H, eps)
 
 
 @by_storage(_offset_norm_dense, (Factor, _offset_norm_factor), (Csr, _offset_norm_csr))

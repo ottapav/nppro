@@ -23,6 +23,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   now a `ValueError`.
 - A pickled or deep-copied `Solver` was broken: most later solves ended in `NUMERICAL_ERROR`,
   and the arrays of its results were not updated.
+- Least squares (`solve_ls`, soft rows, the squared hinge of `solve_svm`) with ill-conditioned or
+  dependent columns could end `OPTIMAL` far from the solution: from `κ(C)` of about `1e8`, or `1e4`
+  with dependent columns, `x` could be wrong in every digit along the weak directions, which the
+  stopping test on the gradient cannot see. Such fits now end with a direct solve on the factor
+  of `C`, and the error of `x` stays within the bound of a backward stable method up to `κ(C)` of
+  about `1e13` (`1e10` with several active rows). Tall fits take about the same time, fits with more columns than rows somewhat longer.
+- On ill-conditioned faces of a fit the motion of a row could be taken for noise, and the row was
+  crossed.
 
 ### Changed
 - The choice of the proximal weights and the refinement of a result that misses its tolerance are part
