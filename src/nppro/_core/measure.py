@@ -107,7 +107,7 @@ def write_outputs(
     ``(primal, dual, gap, dual_scale, gap_scale, objective, has_certificate)``. The
     objective is ``(½ x̃ᵀH̃x̃ + f̃ᵀx̃)/c`` from the gradient that the residuals use; with
     scaling by powers of two it equals ``½xᵀHx + fᵀx`` of the problem (no product with
-    ``H`` here).
+    ``H`` here). For least squares it is right up to a constant (:func:`metric.target_cost`).
     """
     n = D.shape[0]
     scaling.unscale(D, E, c, w.x, w.lam_x, w.lam_A, out_x, out_lam_x, out_lam_A)
@@ -130,4 +130,7 @@ def write_outputs(
     for i in range(n):
         lin += w.f[i] * w.x[i]
         quad += (w.g[i] - w.f[i]) * w.x[i]
-    return primal, dual, gap, dscale, gscale, (0.5 * quad + lin) / c, has_cert
+    value = 0.5 * quad + lin
+    if metric.refines_by_step(H):
+        value += metric.target_cost(H, w.x)
+    return primal, dual, gap, dscale, gscale, value / c, has_cert

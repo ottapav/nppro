@@ -17,11 +17,13 @@ import numpy as np
 from nppro._typing import FloatArray
 from nppro.core import (
     Params,
+    Penalties,
     RowFactor,
     Workspace,
     face,
     ldl,
     metric,
+    penalty,
     settings,
     setup,
     solve,
@@ -172,21 +174,35 @@ class EngineRun:
     # ------------------------------------------------------------------ one run
     def run(self) -> int:
         """Solve from ``w.x`` and measure the result in the units of the problem."""
+        self._counts.fill(0)
         code, measures = solve.solve(
             self.H, self.H0, self.w, (self.rho, self.rho_retry, self.rho_last), self.run_params,
             self.max_iter, *self.tol_user, self._output, self._counts,
         )  # fmt: skip
+        return self._take(code, measures, 0.0)
+
+    def run_penalized(self, P: Penalties) -> int:
+        """As :meth:`run`, with bounds that may be violated at a price."""
+        self._counts.fill(0)
+        code, measures, cost = penalty.minimize(
+            self.H, self.H0, self.w, P, (self.rho, self.rho_retry, self.rho_last), self.run_params,
+            self.max_iter, *self.tol_user, self._output, self._counts,
+        )  # fmt: skip
+        return self._take(code, measures, cost)
+
+    def _take(self, code: int, measures: solve.Measures, cost: float) -> int:
+        """Keep the measures of a result; ``cost`` is the part of the penalties."""
         primal, dual, gap, dual_scale, gap_scale, self.obj, self.has_cert = measures
         self.residuals = (primal, dual, gap)
         self._scales = (dual_scale, gap_scale)
         self.counts = tuple(self._counts.tolist())  # type: ignore[assignment]
         if self.ls is not None or self.rows is not None:
-            self.obj = self._fit_objective()
+            self.obj = self._fit_objective() + cost
         self.inaccuracy = self._inaccuracy() if code == SUBOPTIMAL else ""
         return code
 
     def _fit_objective(self) -> float:
-        """Objective of least squares from its data: the engine's omits the terms of ``d``."""
+        """Objective of least squares from its data: the core knows it up to a constant."""
         x: FloatArray = self.x_out.astype(np.float64)
         # the current f (update may have changed it), unscaled exactly: powers of two
         f = self.w.f[: self.n].astype(np.float64) / (self.c * self.D.astype(np.float64))

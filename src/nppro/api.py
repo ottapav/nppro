@@ -38,7 +38,7 @@ from nppro._core.workspace import (
 )
 from nppro._engine_run import SUBOPTIMAL, EngineRun
 from nppro._interrupt import sigint_flag
-from nppro._solve_loops import solve_penalized, solve_soft
+from nppro._solve_loops import solve_soft
 from nppro._typing import DType, FloatArray
 from nppro.derivative import Derivative, Gradient, loss_gradient, solution_change
 from nppro.options import Options
@@ -721,7 +721,7 @@ class Solver:
         if self._soft is not None:
             new._soft = self._soft.copy()
         if self._penalties is not None:
-            new._penalties = Penalties(w, self._penalties.weights)
+            new._penalties = Penalties.allocate(self._penalties.weights, n + 1)
         if isinstance(self._eng.H, data.Csr):  # shares the entries, not the scratch row
             H = self._eng.H._replace(row=np.zeros_like(self._eng.H.row))
         new._eng = self._eng.fork(w, H)
@@ -914,7 +914,7 @@ class Solver:
         if self._soft is not None:
             return solve_soft(self._eng, self._soft, warm=self._started)
         if self._penalties is not None:
-            return solve_penalized(self._eng, self._penalties)
+            return self._eng.run_penalized(self._penalties)
         return self._eng.run()
 
     def _set_penalties(self, wx: FloatArray | None, wA: FloatArray | None) -> None:
@@ -925,7 +925,8 @@ class Solver:
             weights[:n] = wx * self._eng.c * self._eng.D
         if wA is not None:
             weights[n + 1 :] = wA * self._eng.c / self._eng.E
-        self._penalties = Penalties(w, weights) if np.isfinite(weights).any() else None
+        soft = bool(np.isfinite(weights).any())
+        self._penalties = Penalties.allocate(weights, n + 1) if soft else None
 
     def _remap(self) -> None:
         """Map the original bounds into the workspace (O(n + m), no allocation)."""

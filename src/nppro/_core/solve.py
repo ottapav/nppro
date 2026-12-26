@@ -163,10 +163,8 @@ def solve(
     unscaled bounds.
 
     Returns the status (an engine code or ``SUBOPTIMAL``) and the measures of the point in
-    ``out``. ``counts`` (``N_COUNTS``) holds the counters, summed over all attempts.
+    ``out``. The counters of all attempts are added to ``counts`` (``N_COUNTS``).
     """
-    for k in range(N_COUNTS):
-        counts[k] = 0
     code, result = _attempt(H, H0, w, rho, p, max_iter, out, counts)
     if code != engine.OPTIMAL:
         return code, result

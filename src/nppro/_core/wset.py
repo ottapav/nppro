@@ -4,9 +4,9 @@
 is active and at which bound (``LOWER``, ``UPPER``, ``FIXED`` for an equality or a pinned
 constraint; ``FREE`` = inactive). For an active row, ``w.dep`` records what was measured about
 it on the current face (``workspace.DEP_*``); whether it is in the factor is ``w.rpos[j] >= 0``
-(``face.py``). Every change of a code goes through :func:`set_code`, so ``ws`` and ``dep`` stay
-in step, and the code of an active constraint is always the bound it sits at: callers pass
-the side, equalities become ``FIXED`` here.
+(``face.py``). Every change of a code goes through :func:`set_code`, so ``ws`` and ``dep`` stay in
+step (:func:`relabel` only names the bound anew), and the code of an active constraint is always
+the bound it sits at: callers pass the side, equalities become ``FIXED`` here.
 """
 
 from __future__ import annotations
@@ -45,6 +45,15 @@ def set_code(w: Workspace, k: int, code: int) -> None:
     n1 = n_vars(w)
     if k >= n1:
         w.dep[k - n1] = DEP_BLOCKED if w.ws[k] == FIXED else DEP_NONE
+
+
+@jit
+def relabel(w: Workspace, k: int, code: int) -> None:
+    """Name the bound of the active constraint ``k`` anew, after its range changed around it.
+
+    It stays active, so what was measured about it stays true (``dep`` is kept).
+    """
+    w.ws[k] = code
 
 
 @jit

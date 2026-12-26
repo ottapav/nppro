@@ -98,6 +98,11 @@ def _largest_dense(H: FloatArray) -> float:
 
 
 @jit_inline
+def _target_cost_dense(H: FloatArray, x: FloatArray) -> float:
+    return 0.0
+
+
+@jit_inline
 def _entries_dense(H: FloatArray) -> FloatArray:
     return H
 
@@ -320,6 +325,16 @@ def _largest_factor(H: Factor) -> float:
     for i in range(H.cn.shape[0]):
         out = max(out, H.cn[i])
     return out
+
+
+@jit
+def _target_cost_factor(H: Factor, x: FloatArray) -> float:
+    r = H.r
+    _apply(H, x[: H.Ct.shape[0]], r)
+    s = 0.0
+    for q in range(r.shape[0]):
+        s += np.float64(H.g[q]) * H.d[q] * (np.float64(r[q]) - H.d[q])
+    return -0.5 * s
 
 
 @jit_inline
@@ -645,6 +660,11 @@ def _largest_csr(H: Csr) -> float:
 
 
 @jit_inline
+def _target_cost_csr(H: Csr, x: FloatArray) -> float:
+    return 0.0
+
+
+@jit_inline
 def _entries_csr(H: Csr) -> Csr:
     return H
 
@@ -798,6 +818,20 @@ def largest(H: Metric) -> float:
     if isinstance(H, Factor):
         return _largest_factor(H)
     return _largest_dense(H)
+
+
+@by_storage(_target_cost_dense, (Factor, _target_cost_factor), (Csr, _target_cost_csr))
+def target_cost(H: Metric, x: FloatArray) -> float:
+    """Return what ``½ xᵀ·gradient_term`` lacks of the cost of a fit: ``−½ dᵀG(Cx − d)``.
+
+    Zero for a matrix ``H``. With it the cost of a tall fit is right up to a constant, the part of
+    the target that no ``x`` fits.
+    """
+    if isinstance(H, Csr):
+        return _target_cost_csr(H, x)
+    if isinstance(H, Factor):
+        return _target_cost_factor(H, x)
+    return _target_cost_dense(H, x)
 
 
 @by_storage(_entries_dense, (Factor, _entries_factor), (Csr, _entries_csr))

@@ -156,6 +156,12 @@ PREDICT_NEAR: float = 0.03
 PREDICT_UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
 PREDICT_PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; else rebuild
 
+# ---------------------------------------------------------------- exact penalties (penalty.py)
+#: The objective has to fall by this part of it from one choice of sides to the next, else the
+#: point is degenerate and the sides change one at a time.
+PENALTY_DESCENT: float = 1e-12
+PENALTY_ROUNDING: float = 8.0  # a multiplier exceeds its weight w beyond this·ε·w
+
 # ---------------------------------------------------------------- sparse Newton systems (ldl.py)
 #: A sparse factor is used if its work, times this, is below the multiplications of a dense
 #: factorization from scratch. Most of it is that the dense matrix is mostly updated and not built

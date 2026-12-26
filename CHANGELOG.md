@@ -27,6 +27,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ### Changed
 - The choice of the proximal weights and the refinement of a result that misses its tolerance are part
   of the compiled core. Results are unchanged; a warm solve of a small problem takes about 10 % less.
+- The loop of exact penalties (`wx`, `wA`) is compiled too, and `nppro.compile()` covers it. It
+  judges a step by the cost of the sides it was solved with; before, by those of the next step, which
+  could change the path on degenerate problems (the objectives agree to the tolerance).
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
   (also as dense arrays): on real LPs of more than 1000 variables a solve is up to three times
   faster. The solver chooses by the operation counts. Face factor and presolve are still dense.

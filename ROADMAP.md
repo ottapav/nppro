@@ -1077,7 +1077,7 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
   Aᵀlam_A‖∞` and the duality gap `|xᵀHx + fᵀx + Σ bound·multiplier|`, computed from the
   workspace without allocating, reported by `Result.primal_residual`, `dual_residual`,
   `duality_gap`; the KKT oracle (`kkt_residuals`) also reports the gap.
-- **Refinement** (`EngineRun.refine`): an `OPTIMAL` result whose residuals miss the tolerances is
+- **Refinement** (`_core/solve.py`): an `OPTIMAL` result whose residuals miss the tolerances is
   re-solved from its point and working set with the dual tolerances divided by four times the
   miss (at least ten), at most twice, only while each attempt halves the miss, with the full
   iteration budget (a cycling one is stopped by the cycle detection); a refinement that does
@@ -1391,9 +1391,8 @@ coverage run, static memory tested. The findings:
 - *No progress invariant in `engine.iterate`.* An iteration may leave `ws`, `x` and the residuals
   unchanged (class 2) and the loop runs to the budget. Every iteration must change the working
   set, decrease the objective, or end the run.
-- *Classification lives in the API layer.* `EngineRun.proximal_weights` does numerical work
-  (two Cholesky factorizations on the workspace) in `api.py` and discards it. It belongs in
-  `_core`, next to `face.reset`, which can reuse the factor.
+- *The classification of `H` is discarded.* `solve.choose_weights` makes two Cholesky
+  factorizations on the workspace, which `face.reset` could reuse.
 - *Tolerances are undocumented as relative.* `Options` says "tolerance on the optimality
   residuals"; users (and the qpsolvers mapping `tol_dual = eps`) read it as absolute.
 - *`benchmarks/profile_engine.py` duplicates `engine.iterate`.* It checks its counters against the
@@ -2143,14 +2142,15 @@ solve. The C ABI follows from it:
 | `nppro_init(buf, n, m, ...)` | caller's buffer | `Workspace.allocate` |
 | `nppro_set_data(ws, H, f, A)` | arrays (copied, scaled) | `Solver.__init__` (scaling, definiteness) |
 | `nppro_set_bounds(ws, lb, ub, lbA, ubA)` | arrays | `Solver.update` |
-| `nppro_solve(ws, params, x0?)` | `Params` struct | `core.solve` + `EngineRun.refine` |
+| `nppro_solve(ws, params, x0?)` | `Params` struct | `solve.solve`, `penalty.minimize` |
 | `nppro_result(ws, out...)` | output arrays | `measure.write_outputs` |
 | `nppro_snapshot` / `nppro_restore` | `x` and working set | planned (master plan §4.1) |
 | `nppro_checkpoint` / `nppro_rollback` | pool slot with the used factor | planned (master plan §2.4.1) |
 | `nppro_tree_*` | node store and search | `nppro.discrete` (master plan T6) |
 
 `Problem` validation, `Options`, `Result`, presolve and `kkt_residuals` stay in Python.
-Refinement (`EngineRun.refine`) moves below the boundary with the solve. Decision: keep numba
+Refinement, the choice of the proximal weights and the loop for penalties are below the boundary
+(`_core/solve.py`, `_core/penalty.py`); the loop for soft rows is still Python. Decision: keep numba
 and Python as the implementation while the algorithms still change (M8 dependent rows, M11,
 M12, `nppro.discrete`); translate when the master plan's E5 gate is met, bottom-up along the
 import direction of §3 (kernels, face, rules and engine, driver and C ABI, bindings, tree).
@@ -2165,7 +2165,7 @@ Every division in `_core` is safe by an invariant, checked where the invariant i
 | `ldl_downdate` `σ_k`, `σ_{k+1}` | > 0 | sums of positive terms from `α²/g > 0`, the singularity test before them |
 | scaling `D`, `E`, `c` | powers of two in `[2⁻⁴⁰, 2⁴⁰]` (`SCALE_LIMITS`) and `[2⁻²⁰, 2²⁰]` (`COST_LIMITS`) | `scaling._pow2` (argument > 0: zero norms keep factor 1) |
 | ratio-test slopes `dv_k` (`d_i`, `A_j d`) | ≠ 0 (`|A_j d|` above the noise level) | `rules.directions`, `rules.ratio_test` |
-| tolerances in `EngineRun.refine` | > 0 | `Options.__post_init__` |
+| tolerances in `solve.solve` | > 0 | `Options.__post_init__` |
 | `gamma(k, eps)` | `k·eps < 1` | holds for k < 4.5e15 (float64), 8.4e6 (float32): any dense problem that fits in memory |
 
 Python-side divisions (presolve, certificates, KKT residuals) guard with `max(·, 1)`,
