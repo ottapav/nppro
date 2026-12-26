@@ -12,8 +12,8 @@ from typing import Any
 
 import numpy as np
 
-from nppro._core import data, kernels, metric
-from nppro._core.rows import RowFactor
+from nppro._core import data, kernels, metric, rows
+from nppro._core.rows import RowFactor, Tree
 from nppro._typing import DType, FloatArray
 
 
@@ -52,34 +52,47 @@ def factor_metric(
         return triangular_metric(row_factor(C, d, D, c), dt)
     Cs = (np.sqrt(c) * C.astype(np.float64) * D.astype(np.float64)).astype(dt)
     ds = (np.sqrt(c) * d.astype(np.float64)).astype(dt)
-    return _metric(Cs, np.ones(Cs.shape[0], dtype=dt), ds, tri=False)
+    H = _metric(np.ascontiguousarray(Cs.T), np.ones(Cs.shape[0], dtype=dt), ds, tri=False)
+    metric.describe(H)
+    return H
 
 
 def row_factor(C: FloatArray, d: FloatArray, D: FloatArray, c: float) -> RowFactor:
     """Return the row factor of ``[C̃ | d̃]``, in float64."""
-    R = RowFactor(D, math.sqrt(c))
-    R.add(C, d.astype(np.float64))
+    R = RowFactor.allocate(D, math.sqrt(c))
+    insert(R, C, d)
     return R
 
 
+def insert(R: RowFactor, C: FloatArray, d: FloatArray) -> None:
+    """Rotate all rows of ``[C | d]``, in the units of the problem, into ``R``."""
+    count, n = C.shape
+    target = np.array(d, dtype=np.float64)  # (one type of array for the compiled call)
+    rows.add(R, rows.readonly_rows(C), target, np.arange(count), Tree.allocate(count, n))
+
+
+def withdraw(R: RowFactor, C: FloatArray, d: FloatArray) -> bool:
+    """Take all rows of ``[C | d]`` out of ``R``; if it is singular then, ``False`` (``R`` lost)."""
+    target = np.array(d, dtype=np.float64)
+    return rows.remove(R, rows.readonly_rows(C), target, np.arange(C.shape[0]))
+
+
 def triangular_metric(R: RowFactor, dt: DType) -> metric.Factor:
-    """Return the metric of the rows held in ``R``."""
-    U, g, e = R.arrays()
-    return _metric(U.astype(dt), g.astype(dt), e.astype(dt), tri=True, rest=R.rest)
-
-
-def _metric(
-    C: FloatArray, g: FloatArray, d: FloatArray, tri: bool, rest: float = 0.0
-) -> metric.Factor:
-    mc, n = C.shape
-    zeros = [np.zeros(size, dtype=C.dtype) for size in (n, n, n, n, mc, mc, n, n)]
-    e, b, cn, bn, r, u, z, s = zeros
-    H = metric.Factor(
-        Ct=np.ascontiguousarray(C.T), g=g, d=d, e=e, b=b, cn=cn, bn=bn,
-        rest=np.full(1, rest, dtype=C.dtype), r=r, u=u, z=z, s=s, tri=tri,
-    )  # fmt: skip
-    metric.describe(H)
+    """Return a metric with the rows held in ``R`` (:func:`metric.load_triangle`)."""
+    n = R.scale.size
+    H = _metric(np.zeros((n, n), dtype=dt), np.zeros(n, dtype=dt), np.zeros(n, dtype=dt), tri=True)
+    metric.load_triangle(H, R.W)
     return H
+
+
+def _metric(Ct: FloatArray, g: FloatArray, d: FloatArray, tri: bool) -> metric.Factor:
+    """Return the metric of ``Cᵀ``, the weights and the target; ``describe`` fills the rest."""
+    n, mc = Ct.shape
+    zeros = [np.zeros(size, dtype=Ct.dtype) for size in (n, n, n, n, 1, mc, mc, n, n)]
+    e, b, cn, bn, rest, r, u, z, s = zeros
+    return metric.Factor(
+        Ct=Ct, g=g, d=d, e=e, b=b, cn=cn, bn=bn, rest=rest, r=r, u=u, z=z, s=s, tri=tri
+    )
 
 
 def set_target(H: metric.Factor, C: Any, d: FloatArray, D: FloatArray, c: float) -> None:
@@ -90,8 +103,8 @@ def set_target(H: metric.Factor, C: Any, d: FloatArray, D: FloatArray, c: float)
         return
     target = compressed_target(*held, C, d, D, c)  # the metric holds the QR of a tall C
     if target is None:  # C near rank deficient: the row factor of [C̃ | d̃], as at setup
-        R = row_factor(C if isinstance(C, np.ndarray) else C.toarray(), d, D, c)
-        target = R.arrays()[2], R.rest
+        W = row_factor(C if isinstance(C, np.ndarray) else C.toarray(), d, D, c).W
+        target = W[:-1, -1], 0.5 * W[-1, -1]
     metric.set_target(H, *target)
 
 

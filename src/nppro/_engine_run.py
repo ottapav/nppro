@@ -1,9 +1,8 @@
 """The state of the engine runs of one :class:`~nppro.Solver`, and one run.
 
-:class:`EngineRun` holds what every solve loop needs: the workspace, the scaled Hessian, the
+:class:`EngineRun` holds what every solve needs: the workspace, the scaled Hessian, the
 scaling, the proximal weights, the tolerances and the output buffers. :meth:`EngineRun.run`
-makes one engine run, checks its result in the units of the problem and refines it if needed.
-The loops for penalized bounds and soft rows call it repeatedly.
+and its variants for penalized bounds and soft rows make one compiled call and take its report.
 """
 
 from __future__ import annotations
@@ -30,6 +29,7 @@ from nppro.core import (
     scaling,
     settings,
     setup,
+    soft,
     workspace,
 )
 from nppro.options import Options
@@ -82,6 +82,13 @@ class EngineRun:
             max_solves=workspace.NO_LIMIT if opts.max_iter is None else opts.max_iter,
         )
         self.run_params = self.params
+        self.policy = prox.Policy(
+            relative=opts._proximal_weights(dt),
+            margin=opts._direct_margin(dt),
+            given=opts.prox_rho is not None,
+            limit=opts._iteration_limit(n, w.lbA.size),
+            proximal_limit=opts._iteration_limit(n, w.lbA.size, proximal=True),
+        )
         # output buffers (the result holds read-only views of them)
         self.x_out = np.zeros(n, dtype=dt)
         self.ws_out = np.zeros(n + m, dtype=np.int8)
@@ -189,15 +196,14 @@ class EngineRun:
         ``face.invalidate``), so that ``W`` and ``perm`` are scratch; ``scratch`` allocates others.
         ``definite``: ``H`` is known to be positive definite enough to be solved directly.
         """
-        w, opts = self.w, self.opts
+        w = self.w
         if H is not self.H0:  # not an LP
             perm, W = w.perm, w.W
             if scratch and not definite:
                 perm, W = np.empty_like(perm), np.empty((self.n + 1,) * 2, W.dtype)
             weights, unit, convex = prox.choose_weights(
-                H, opts._proximal_weights(self.dtype), opts._direct_margin(self.dtype),
-                opts.prox_rho is not None, self.unit, definite, perm, W,
-            )  # fmt: skip
+                H, self.policy, self.unit, definite, perm, W
+            )
             if not convex:
                 raise ValueError(
                     "H is not positive semidefinite: it has an eigenvalue below "
@@ -206,18 +212,17 @@ class EngineRun:
                 )
             self.weights, self.unit = weights, unit
         self.H = H
-        self.max_iter = opts._iteration_limit(self.n, w.lbA.size, proximal=self.weights.first > 0.0)
+        proximal = self.weights.first > 0.0
+        self.max_iter = self.policy.proximal_limit if proximal else self.policy.limit
 
     # ------------------------------------------------------------------ one run
     def run(self) -> int:
         """Solve from ``w.x`` in one compiled call and take its report; return the code."""
-        code, self.quality, self.has_cert, self.counts = refinement.minimize_refined(
+        report = refinement.minimize_refined(
             self.H, self.H0, self.w, self.weights, self.run_params, self.max_iter, self.scaling,
             self.raw, *self.tol_user,
         )  # fmt: skip
-        self.obj = self.quality.objective
-        self.inaccuracy = self._describe_miss() if code == engine.SUBOPTIMAL else ""
-        return code
+        return self._take(report)
 
     def run_penalized(self, P: penalty.Penalties) -> int:
         """As :meth:`run`, with bounds that may be crossed at a price (:func:`penalty.minimize`)."""
@@ -225,6 +230,23 @@ class EngineRun:
             self.H, self.H0, self.w, P, self.weights, self.run_params, self.max_iter,
             self.scaling, self.raw, *self.tol_user,
         )  # fmt: skip
+        return self._take(report, shift)
+
+    def run_soft(self, S: soft.SoftRows, *, warm: bool) -> int:
+        """As :meth:`run`, with the soft rows ``S`` for a fit (:func:`soft.minimize`).
+
+        ``warm``: ``w.x`` is a solution or a given start.
+        """
+        assert isinstance(self.H, metric.Factor)
+        self.metric_version += 1  # H is loaded anew
+        report = soft.minimize(
+            self.H, self.H0, self.w, S, self.policy, self.run_params, self.scaling, self.raw,
+            *self.tol_user, warm,
+        )  # fmt: skip
+        return self._take(report)
+
+    def _take(self, report: refinement.Report, shift: float = 0.0) -> int:
+        """Take the report of a solve; ``shift`` is what its objective lacks. Return the code."""
         code, self.quality, self.has_cert, self.counts = report
         self.obj = self.quality.objective + shift
         self.inaccuracy = self._describe_miss() if code == engine.SUBOPTIMAL else ""
@@ -243,7 +265,3 @@ class EngineRun:
             f"optimal for the working precision, but the {name} is {value:.2e} against the "
             f"tolerance {limit:.2e}: the problem is too badly scaled for that tolerance"
         )
-
-    def exhausted(self) -> bool:
-        """Whether the solve has used ``Options.max_iter``."""
-        return bool(self.w.cnt[workspace.EV_SOLVES] >= self.run_params.max_solves)

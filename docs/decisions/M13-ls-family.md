@@ -21,7 +21,7 @@ object of its own, `RowFactor` (`_core/rows.py`), and the engine reads it as `H`
   factor) and its inverse `kernels.dyadic_remove_row`, the general form of `ldl_downdate`. The
   last pivot is the residual sum of squares, so the objective needs no data. A row leaves only
   if `α² > √ε`; otherwise the factor is built again (soft) or the call refused (`remove_rows`).
-* **Soft rows are a Newton loop around the engine** (`_core/soft.py`, `_solve_loops.solve_soft`). The
+* **Soft rows are a Newton loop around the engine** (`_core/soft.py`). The
   objective is convex and piecewise quadratic. Fit the rows outside under all hard constraints,
   then go to that point, or to the exact minimizer on the segment if rows changed sides. The
   segment is feasible, so the hard constraints never enter the line search.
@@ -34,6 +34,34 @@ Soft rows inside the engine: breakpoints of soft rows in the projected path and 
 of the face factor `[U | X]` when a row changes sides. It would save the rebuild of the face per
 Newton step (1 to 5 seen under hard constraints), at the price of a downdate of the whole face factor, the
 numerically weakest operation, and of a second kind of breakpoint in the path search.
+
+Keeping the face factor when a solve starts with the rows of the last one (not built; estimated
+from the times of the parts, 2026-12-26): it would save 17 % (`n = 200`) to 24 % (`n = 400`) of a solve
+that changes nothing, for a second state to keep in step with the factor, and nothing once a row
+changes sides.
+
+## The loop is compiled (2026-12-26)
+
+`soft.minimize` is one compiled call, as `refinement.minimize_refined`, which it calls for each set
+of rows. The method is that of the Python loop it replaced. Two things differ:
+
+* The line search finds the breakpoints around the minimizer by bisection over them, with the
+  derivative at one (a median of three) deciding on which side to go on. The Python loop sorted
+  them. No memory is needed but the list, and the result is the same exact minimizer.
+* `Solver` no longer factors the rows at setup, only to do it again if the first ranges change: the
+  first solve does it.
+
+13 104 solves of random problems (`n ≤ 12`, half in `float32`; cold, new `f`, new ranges, a given
+start, few iterations) against the Python loop: in `float64` every status is the same and `x` agrees to
+`4·10⁻⁹`; in `float32` three statuses differ, of fits that are too ill-conditioned for that precision
+and that neither loop solved.
+
+| µs, before → after | new `f` | new `lbC` |
+|---|---|---|
+| 10 × 50 | 249 → 67 | 229 → 70 |
+| 50 × 1000, with 25 rows and a box | 716 → 358 | 1554 → 1241 |
+| 50 × 100 000 | 23 300 → 11 500 | 117 000 → 105 000 |
+| 200 × 5000 | 4310 → 3040 | 46 500 → 43 000 |
 
 ## Results
 

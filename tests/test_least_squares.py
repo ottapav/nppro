@@ -9,7 +9,12 @@ import nppro
 from inside import engine_run
 from nppro import Options, PresolvedProblem, Problem, Solver, Status, presolve, solve_ls, solve_qp
 from nppro._core import metric
-from nppro._core.setup import compressed_target, factor_metric, row_factor
+from nppro._core.setup import (
+    compressed_target,
+    factor_metric,
+    row_factor,
+    triangular_metric,
+)
 from nppro.testing import sparse_copy
 
 
@@ -336,7 +341,8 @@ def test_the_compressed_target_is_that_of_the_qr(case: str) -> None:
         C[:, 3] = 0.0 if case == "zero column" else C[:, 1]
     d = rng.standard_normal(m)
     ref = np.linalg.qr(np.column_stack([C, d]), mode="r")
-    T, g, e = row_factor(C, d, np.ones(n), 1.0).arrays()
+    M = triangular_metric(row_factor(C, d, np.ones(n), 1.0), np.float64)
+    T, g, e = M.Ct.T, M.g, M.d
     np.testing.assert_allclose(T.T @ (g[:, None] * T), ref[:, :n].T @ ref[:, :n], atol=1e-12)
     z = compressed_target(T, g, C, d, np.ones(n), 1.0)
     if z is None:  # not trusted: the caller takes the QR

@@ -11,7 +11,7 @@ forgetting scales ``D``. Many rows at once are reduced as a tree
 Every least-squares fit of the package goes through it: the QR of a tall ``C`` at setup
 (:mod:`nppro._core.setup`), recursive least squares (``Solver.add_rows``) and the rows of soft
 least squares that enter and leave the fit (:mod:`nppro._core.soft`). It is held in float64;
-:meth:`RowFactor.arrays` are the ``U, D, e`` that the solver's metric reads.
+:func:`metric.load_triangle` makes it the metric of the solver.
 
 ``C̃ = s·C·diag(D)`` and ``d̃ = s·d``: the rows are given in the units of the problem and
 scaled as they are read, without a copy.
@@ -20,7 +20,7 @@ scaled as they are read, without a copy.
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import NamedTuple, Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -35,6 +35,49 @@ from nppro._typing import FloatArray
 MIN_ALPHA2 = math.sqrt(np.finfo(np.float64).eps)
 
 IndexArray = NDArray[np.int64]
+
+
+class RowFactor(NamedTuple):
+    """The factor ``W`` of the rows ``s·[C·diag(scale) | d]`` that are in it (:meth:`allocate`)."""
+
+    W: FloatArray  # (n+1, n+1), float64 whatever the solver works in
+    scale: FloatArray  # (n,)
+    s: float
+    v: FloatArray  # (n+1,) scratch: the row on its way in or out
+    q: FloatArray  # (n+1,) scratch
+    sig: FloatArray  # (n,) scratch
+
+    @classmethod
+    def allocate(cls, scale: FloatArray, s: float) -> Self:
+        """Return the factor of no row."""
+        n1 = scale.size + 1
+        return cls(
+            np.zeros((n1, n1)), np.array(scale, dtype=np.float64), float(s), np.zeros(n1),
+            np.zeros(n1), np.zeros(n1 - 1),
+        )  # fmt: skip
+
+    def copy(self) -> RowFactor:
+        """Return an independent copy."""
+        return RowFactor.allocate(self.scale, self.s)._replace(W=self.W.copy())
+
+    @property
+    def nbytes(self) -> int:
+        """Bytes held."""
+        return sum(int(a.nbytes) for a in self if isinstance(a, np.ndarray))
+
+
+class Tree(NamedTuple):
+    """Scratch of :func:`rotate_in_tree` for a known number of rows (:meth:`allocate`)."""
+
+    stack: FloatArray  # triangles that wait for a partner
+    level: IndexArray  # how many leaves (2^level) each stands for
+
+    @classmethod
+    def allocate(cls, rows: int, n: int) -> Self:
+        """Return what ``rows`` rows of ``n`` variables need: nothing, if they are few."""
+        leaves = -(-rows // (FIT_LEAF * (n + 1)))
+        depth = leaves.bit_length() + 1 if leaves > 1 else 0  # triangles that can wait at once
+        return cls(np.empty((depth, n + 1, n + 1)), np.empty(depth, dtype=np.int64))
 
 
 @jit
@@ -116,79 +159,43 @@ def rotate_out(
     return True
 
 
-def readonly_rows(C: Any) -> FloatArray:
+@jit
+def clear(R: RowFactor) -> None:
+    """Forget all rows."""
+    for i in range(R.W.shape[0]):
+        for j in range(R.W.shape[1]):
+            R.W[i, j] = 0.0
+
+
+@jit
+def forget(R: RowFactor, factor: float) -> None:
+    """Multiply the weight of every row by ``factor``."""
+    for i in range(R.W.shape[0]):
+        R.W[i, i] *= factor
+
+
+@jit
+def add(R: RowFactor, C: FloatArray, d: FloatArray, rows: IndexArray, tree: Tree) -> None:
+    """Rotate the ``rows`` of ``[C | d]`` in.
+
+    More than ``FIT_LEAF·(n + 1)`` rows go in as a tree (:func:`rotate_in_tree`), for which
+    ``tree`` must have been allocated.
+    """
+    leaf = FIT_LEAF * R.W.shape[0]
+    if rows.shape[0] <= leaf:
+        rotate_in(R.W, C, d, rows, R.scale, R.s, R.v)
+    else:
+        rotate_in_tree(R.W, C, d, rows, R.scale, R.s, R.v, leaf, tree.stack, tree.level)
+
+
+@jit
+def remove(R: RowFactor, C: FloatArray, d: FloatArray, rows: IndexArray) -> bool:
+    """Take ``rows`` out. ``False``: the factor broke down on the way and must be rebuilt."""
+    return rotate_out(R.W, C, d, rows, R.scale, R.s, R.v, R.q, R.sig, MIN_ALPHA2)
+
+
+def readonly_rows(C: FloatArray) -> FloatArray:
     """``C`` as the read-only, C-contiguous float64 array the kernels are compiled for."""
     out: FloatArray = np.ascontiguousarray(C, dtype=np.float64).view()
     out.flags.writeable = False
     return out
-
-
-class RowFactor:
-    """The factor ``W`` of the rows ``s·[C·diag(scale) | d]`` that are in it."""
-
-    __slots__ = ("W", "_q", "_sig", "_v", "s", "scale")
-
-    def __init__(self, scale: FloatArray, s: float) -> None:
-        n = scale.size
-        self.W: FloatArray = np.zeros((n + 1, n + 1))
-        self.scale: FloatArray = np.array(scale, dtype=np.float64)
-        self.s = float(s)
-        self._v, self._q, self._sig = np.zeros(n + 1), np.zeros(n + 1), np.zeros(n)
-
-    def copy(self) -> RowFactor:
-        """Return an independent copy."""
-        new = RowFactor(self.scale, self.s)
-        new.W[:] = self.W
-        return new
-
-    @property
-    def nbytes(self) -> int:
-        """Bytes held."""
-        return int(self.W.nbytes + self.scale.nbytes + 2 * self._v.nbytes + self._sig.nbytes)
-
-    def clear(self) -> None:
-        """Forget all rows."""
-        self.W[:] = 0.0
-
-    def forget(self, factor: float) -> None:
-        """Multiply the weight of every row by ``factor``."""
-        n = self.W.shape[0]
-        self.W[np.arange(n), np.arange(n)] *= factor
-
-    def add(self, C: FloatArray, d: FloatArray, rows: IndexArray | None = None) -> None:
-        """Rotate rows of ``[C | d]`` in (default: all).
-
-        More than ``FIT_LEAF·(n + 1)`` rows go in as a tree (:func:`rotate_in_tree`).
-        """
-        C, rows = readonly_rows(C), np.arange(C.shape[0]) if rows is None else rows
-        n1 = self.W.shape[0]
-        leaf = FIT_LEAF * n1
-        if rows.size <= leaf:
-            rotate_in(self.W, C, d, rows, self.scale, self.s, self._v)
-            return
-        depth = (-(-rows.size // leaf)).bit_length() + 1  # triangles that can wait at once
-        rotate_in_tree(
-            self.W, C, d, rows, self.scale, self.s, self._v, leaf,
-            np.empty((depth, n1, n1)), np.empty(depth, dtype=np.int64),
-        )  # fmt: skip
-
-    def remove(self, C: FloatArray, d: FloatArray, rows: IndexArray | None = None) -> bool:
-        """Take rows out. ``False``: the factor broke down on the way and must be rebuilt."""
-        C, rows = readonly_rows(C), np.arange(C.shape[0]) if rows is None else rows
-        return bool(
-            rotate_out(
-                self.W, C, d, rows, self.scale, self.s, self._v, self._q, self._sig, MIN_ALPHA2
-            )
-        )
-
-    def arrays(self) -> tuple[FloatArray, FloatArray, FloatArray]:
-        """Return copies of ``U``, the weights ``D`` and the rotated target ``e``."""
-        n = self.scale.size
-        U: FloatArray = np.triu(self.W[:n, :n], 1)
-        np.fill_diagonal(U, 1.0)
-        return U, np.diagonal(self.W)[:n].copy(), self.W[:n, n].copy()
-
-    @property
-    def rest(self) -> float:
-        """``½`` of the residual sum of squares of the best fit: ``½‖C̃x − d̃‖²`` is never less."""
-        return 0.5 * float(self.W[-1, -1])
