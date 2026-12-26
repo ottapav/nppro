@@ -740,7 +740,7 @@ def _add_rows(
         )  # fmt: skip
         for c in range(b):
             if acc[c] <= 0:
-                _reject(w, cand[c])
+                _reject(w, np.int64(cand[c]))  # type: ignore[arg-type]
         w.cnt[K] = K0 + accepted
     return joined
 

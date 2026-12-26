@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 
 from nppro._core import data, kernels, metric
-from nppro._core.rows import RowFactor, readonly_rows
+from nppro._core.rows import RowFactor
 from nppro._typing import DType, FloatArray
 
 
@@ -58,7 +58,7 @@ def factor_metric(
 def row_factor(C: FloatArray, d: FloatArray, D: FloatArray, c: float) -> RowFactor:
     """Return the row factor of ``[C̃ | d̃]``, in float64."""
     R = RowFactor(D, math.sqrt(c))
-    R.add(readonly_rows(C), d.astype(np.float64))
+    R.add(C, d.astype(np.float64))
     return R
 
 

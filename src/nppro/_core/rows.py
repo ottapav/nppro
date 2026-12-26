@@ -156,11 +156,11 @@ class RowFactor:
         self.W[np.arange(n), np.arange(n)] *= factor
 
     def add(self, C: FloatArray, d: FloatArray, rows: IndexArray | None = None) -> None:
-        """Rotate rows of ``[C | d]`` in (``C`` from :func:`readonly_rows`; default: all).
+        """Rotate rows of ``[C | d]`` in (default: all).
 
         More than ``FIT_LEAF·(n + 1)`` rows go in as a tree (:func:`rotate_in_tree`).
         """
-        rows = np.arange(C.shape[0]) if rows is None else rows
+        C, rows = readonly_rows(C), np.arange(C.shape[0]) if rows is None else rows
         n1 = self.W.shape[0]
         leaf = FIT_LEAF * n1
         if rows.size <= leaf:
@@ -174,7 +174,7 @@ class RowFactor:
 
     def remove(self, C: FloatArray, d: FloatArray, rows: IndexArray | None = None) -> bool:
         """Take rows out. ``False``: the factor broke down on the way and must be rebuilt."""
-        rows = np.arange(C.shape[0]) if rows is None else rows
+        C, rows = readonly_rows(C), np.arange(C.shape[0]) if rows is None else rows
         return bool(
             rotate_out(
                 self.W, C, d, rows, self.scale, self.s, self._v, self._q, self._sig, MIN_ALPHA2
