@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from nppro._typing import DType
-from nppro.core import settings
+from nppro.core import settings, solve
 
 __all__ = ["Options"]
 
@@ -145,17 +145,21 @@ class Options:
             return float(self.prox_rho), float(self.prox_rho)
         return settings.PROX_WEIGHTS[dtype.__name__]
 
-    def _direct_margin(self, dtype: DType) -> float | None:
-        """Return δ of the direct solve (``None`` with a given ``prox_rho``: ``ρ/100``)."""
-        return None if self.prox_rho is not None else settings.DIRECT_MARGIN[dtype.__name__]
-
     def _shrink_floor(self, dtype: DType) -> float:
         """Return the fraction of the proximal weight it may shrink to (1: a given weight)."""
         return 1.0 if self.prox_rho is not None else settings.PROX_FLOOR[dtype.__name__]
 
-    def _last_weight(self, dtype: DType) -> float:
-        """Return the weight of the last restart (0 with a given ``prox_rho``: no third one)."""
-        return 0.0 if self.prox_rho is not None else settings.PROX_LAST_WEIGHT[dtype.__name__]
+    def _weight_rule(self, dtype: DType) -> solve.WeightRule:
+        """Return the proximal weights of the attempts and the margin of the direct solve.
+
+        A given ``prox_rho`` is used for all: a margin of ``ρ/100``, no third attempt.
+        """
+        first, retry = self._proximal_weights(dtype)
+        if self.prox_rho is not None:
+            return solve.WeightRule(first, retry, 0.0, 0.0, given=True)
+        name = dtype.__name__
+        last, margin = settings.PROX_LAST_WEIGHT[name], settings.DIRECT_MARGIN[name]
+        return solve.WeightRule(first, retry, last, margin, given=False)
 
     def _iteration_limit(self, n: int, m: int, proximal: bool = False) -> int:
         """Return ``max_iter`` or the size-based default (four times larger if ``proximal``)."""

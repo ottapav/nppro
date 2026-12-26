@@ -25,6 +25,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   and the arrays of its results were not updated.
 
 ### Changed
+- The choice of the proximal weights and the refinement of a result that misses its tolerance are part
+  of the compiled core. Results are unchanged; a warm solve of a small problem takes about 10 % less.
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
   (also as dense arrays): on real LPs of more than 1000 variables a solve is up to three times
   faster. The solver chooses by the operation counts. Face factor and presolve are still dense.

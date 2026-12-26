@@ -42,7 +42,7 @@ DIRECT_MARGIN = {"float64": 1e-11, "float32": 1e-5}
 DIRECT_MARGIN_GIVEN = 0.01
 
 # ---------------------------------------------------------------- the solve in the user's units
-#: Re-solves with tighter tolerances when the unscaled residuals miss (``EngineRun.refine``): at
+#: Re-solves with tighter tolerances when the unscaled residuals miss (``solve.py``): at
 #: most ``REFINE_TRIES``, each with the dual tolerances divided by ``REFINE_MARGIN`` times the
 #: miss but at least by ``REFINE_CUT``, and only while each divides the miss by ``REFINE_GAIN``.
 REFINE_TRIES = 2

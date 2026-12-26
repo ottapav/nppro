@@ -153,7 +153,7 @@ def test_a_stop_during_the_refinement_is_not_hidden_by_the_undo_solve(
     monkeypatch: pytest.MonkeyPatch, stop: str
 ) -> None:
     """A refinement that ends by Ctrl-C or the time limit ends the solve with that status."""
-    from nppro._core import driver, engine
+    from nppro._core import driver, engine, solve
 
     solver = Solver(random_qp(12, 6, seed=3)[0], Options(tol_dual=1e-14, tol_rel=0.0))
     real = driver.minimize_with_restart
@@ -165,12 +165,15 @@ def test_a_stop_during_the_refinement_is_not_hidden_by_the_undo_solve(
             return int(real(*args))  # the main run
         return int(getattr(engine, stop))  # the refinement is stopped
 
+    def tiny_tolerance(*args: Any) -> Any:  # forces the refinement
+        return plain(*args[:6], 1e-300, 0.0, *args[8:])
+
+    # the plain Python of the loop: compiled code would not see the fake
+    plain: Any = getattr(solve.solve, "py_func", solve.solve)
+    monkeypatch.setattr(solve, "_attempt", getattr(solve._attempt, "py_func", solve._attempt))
+    monkeypatch.setattr(solve, "solve", tiny_tolerance)
     monkeypatch.setattr(driver, "minimize_with_restart", fake)
-    # force the refinement: the main run is optimal for the scaled problem, the unscaled
-    # residuals miss the (unreachable) tolerance
     r = solver.solve()
-    if len(calls) < 2:
-        pytest.skip("no refinement was needed for this problem")
     assert len(calls) == 2  # no undo solve after the stop
     assert r.status is Status[stop]
     assert np.all(np.isfinite(r.x))

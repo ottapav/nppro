@@ -2,8 +2,9 @@
 
 :class:`EngineRun` holds what every solve loop needs: the workspace, the scaled Hessian, the
 scaling, the proximal weights, the tolerances and the output buffers. :meth:`EngineRun.run`
-makes one engine run, checks its result in the units of the problem and refines it if needed.
-The loops for penalized bounds and soft rows call it repeatedly.
+solves the problem that the workspace holds now and measures the result in the units of the user's
+problem (:func:`nppro._core.solve.solve`). The loops for penalized bounds and soft rows call it
+repeatedly.
 """
 
 from __future__ import annotations
@@ -18,23 +19,18 @@ from nppro.core import (
     Params,
     RowFactor,
     Workspace,
-    data,
-    driver,
-    engine,
     face,
     ldl,
-    measure,
     metric,
     settings,
     setup,
+    solve,
     workspace,
 )
 from nppro.options import Options
 from nppro.problem import Matrix
 
-# Status code of EngineRun only (the engine never returns it): an optimal solve whose unscaled
-# residuals still miss the tolerances after the refinement (EngineRun.refine).
-SUBOPTIMAL = -1
+SUBOPTIMAL = solve.SUBOPTIMAL  # the status code that no engine run has
 
 
 class EngineRun:
@@ -64,7 +60,7 @@ class EngineRun:
         self.scale = 0.0  # max|H|, the unit of the proximal weights
         # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
         # in the units of the problem, so the absolute tolerance is converted with the
-        # largest of these factors (EngineRun.refine checks the unscaled residuals)
+        # largest of these factors (solve.solve checks the unscaled residuals)
         tol_d = opts._dual_tolerance(dt)
         to_scaled = min(1.0, float(c * np.min(D))) if n else 1.0
         self.tol_user = (tol_d, opts._relative_tolerance(dt))
@@ -88,24 +84,30 @@ class EngineRun:
         self.lam_x_out = np.zeros(n, dtype=dt)
         self.lam_A_out = np.zeros(m, dtype=dt)
         self._make_raw(presolved)
+        self._counts = np.zeros(solve.N_COUNTS, dtype=np.int64)
         self.metric_version = 0  # changes of H, which a checkpoint does not hold
         self.clear()
 
     def _make_raw(self, presolved: bool) -> None:
         """Set the buffers the engine writes: the outputs, or those of the reduced problem."""
-        if not presolved:
+        if presolved:
+            n, mr, dt = self.n, self.w.lbA.size, self.dtype
+            self.raw_lam_x = np.zeros(n, dtype=dt)
+            self.raw_lam_A = np.zeros(mr, dtype=dt)
+            self.raw_cert = np.zeros(n + mr, dtype=dt)
+        else:
             self.raw_lam_x, self.raw_lam_A, self.raw_cert = (
                 self.lam_x_out, self.lam_A_out, self.cert_out
             )  # fmt: skip
-            return
-        n, mr, dt = self.n, self.w.lbA.size, self.dtype
-        self.raw_lam_x = np.zeros(n, dtype=dt)
-        self.raw_lam_A = np.zeros(mr, dtype=dt)
-        self.raw_cert = np.zeros(n + mr, dtype=dt)
+        self._output = solve.Output(
+            self.D, self.E, self.c, self.x_out, self.raw_lam_x, self.raw_lam_A, self.raw_cert,
+            self.ws_out, not presolved,
+        )  # fmt: skip
 
     def clear(self) -> None:
         """Forget the results of earlier runs."""
         self.residuals = (math.inf, math.inf, math.inf)
+        self._scales = (math.inf, math.inf)
         self.obj = math.inf
         self.has_cert = False
         self.inaccuracy = ""  # message of Status.SUBOPTIMAL
@@ -120,6 +122,7 @@ class EngineRun:
         new.cert_out = np.zeros_like(self.cert_out)
         new.lam_x_out = np.zeros_like(self.lam_x_out)
         new.lam_A_out = np.zeros_like(self.lam_A_out)
+        new._counts = np.zeros_like(self._counts)
         new._make_raw(self.raw_cert is not self.cert_out)
         new.clear()
         new.run_params = self.params
@@ -143,213 +146,69 @@ class EngineRun:
         self.set_weights()
 
     def set_weights(self, *, definite: bool = False, scratch: bool = False) -> None:
-        """Set the proximal weights of ``H`` and the iteration limit that depends on them."""
-        if self.H is not self.H0:
-            self.rho, self.rho_retry, self.rho_last = self.proximal_weights(definite, scratch)
-        self.max_iter = self.opts._iteration_limit(self.n, self.w.lbA.size, proximal=self.rho > 0.0)
-
-    def proximal_weights(self, definite: bool, scratch: bool) -> tuple[float, float, float]:
-        """Return the proximal weights of the three attempts (:func:`driver.minimize_with_restart`).
-
-        ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, ρ_3)``; the weights are
-        ``Options._proximal_weights`` times ``max|H|``, ``ρ_1`` the small one, and
-        ``ρ_3 = Options._last_weight·max|H|`` (0: no third attempt). Two Cholesky
-        attempts on the workspace (ROADMAP D12): ``H + ρ_2 I`` decides whether ``H`` is convex
-        to within the tolerance (``ValueError`` if it is not), ``H − δ·max|H|·I`` whether it
-        is positive definite enough to be solved without a proximal term
-        (``Options._direct_margin``; a numerical error falls back to the proximal loop). A
-        given ``prox_rho`` asks for ``δ·max|H| = ρ/100``; a least-squares factor uses that too.
+        """Choose the proximal weights for ``H`` and the iteration limit that depends on them.
 
         Called when the factor is empty (``NF = K = 0``: a fresh workspace, or after
         ``face.invalidate``), so ``W`` and ``perm`` are scratch; or with ``scratch``, which
-        allocates its own. ``definite`` skips both attempts: ``H`` is solved directly.
+        allocates its own. ``definite``: ``H`` is known to be solved directly.
         """
-        w = self.w
-        if isinstance(self.H, metric.Factor):
-            scale = float(np.max(self.H.cn))  # max|CᵀC| is on the diagonal
-        else:
-            scale = data.max_abs(self.H)
-        # no row is left in the fit (H = 0): the proximal term keeps the size it had
-        scale = self.scale = scale or self.scale
-        first, rho = (r * scale for r in self.opts._proximal_weights(self.dtype))
-        rho = max(first, rho)
-        factor = isinstance(self.H, metric.Factor)
-        delta = None if factor else self.opts._direct_margin(self.dtype)
-        margin = settings.DIRECT_MARGIN_GIVEN * rho if delta is None else delta * scale
-        if definite:
-            kind = 0
-        elif scratch:
-            kind = metric.definiteness(
-                self.H,
-                np.empty_like(w.perm),
-                -margin,
-                rho,
-                np.empty((self.n + 1,) * 2, w.W.dtype),
+        if self.H is not self.H0:
+            perm, W = self.w.perm, self.w.W
+            if scratch:
+                perm = np.empty_like(perm)
+                W = np.empty((0, 0) if definite else (self.n + 1,) * 2, W.dtype)
+            kind, self.scale, first, retry, last = solve.choose_weights(
+                self.H, perm, W, self.opts._weight_rule(self.dtype), self.scale, definite
             )
-        else:
-            kind = metric.definiteness(self.H, w.perm, -margin, rho, w.W)
-        strict, convex = kind == 0, kind <= 1
-        if not convex:
-            raise ValueError(
-                "H is not positive semidefinite: it has an eigenvalue below "
-                f"-{rho:.3g} (prox_rho times the largest entry of H); only convex "
-                "problems are supported"
-            )
-        if not strict:
-            return first, rho, self.opts._last_weight(self.dtype) * scale
-        if factor:
-            return 0.0, rho, 0.0  # direct, the proximal weight for a restart (a dependent face)
-        if delta is None:
-            return 0.0, 0.0, 0.0
-        return 0.0, first, rho
+            if kind == solve.NONCONVEX:
+                raise ValueError(
+                    "H is not positive semidefinite: it has an eigenvalue below "
+                    f"-{retry:.3g} (prox_rho times the largest entry of H); only convex "
+                    "problems are supported"
+                )
+            self.rho, self.rho_retry, self.rho_last = first, retry, last
+        self.max_iter = self.opts._iteration_limit(self.n, self.w.lbA.size, proximal=self.rho > 0.0)
 
     # ------------------------------------------------------------------ one run
     def run(self) -> int:
-        """Run the engine from ``w.x`` and check its result in the units of the problem."""
-        code = driver.minimize_with_restart(
-            self.H, self.H0, self.w, self.rho, self.rho_retry, self.rho_last,
-            self.run_params, self.max_iter,
+        """Solve from ``w.x`` and measure the result in the units of the problem."""
+        code, measures = solve.solve(
+            self.H, self.H0, self.w, (self.rho, self.rho_retry, self.rho_last), self.run_params,
+            self.max_iter, *self.tol_user, self._output, self._counts,
         )  # fmt: skip
-        self.counts = self.read_counts()
-        scales = self.finish(code)
-        return self.refine(scales) if code == engine.OPTIMAL else code
-
-    def finish(self, code: int) -> tuple[float, float]:
-        """Unscale the solution into the output buffers and measure it (one compiled call).
-
-        Stores the residuals, the objective and whether the certificate is non-zero; returns
-        the scales ``(dual_scale, gap_scale)`` of the relative tolerance.
-        """
-        w = self.w
-        presolved = self.raw_cert is not self.cert_out
-        out = (self.raw_lam_x, self.raw_lam_A, self.raw_cert)
-        primal, dual, gap, dscale, gscale, obj, has_cert = measure.write_outputs(
-            self.H, w, self.D, self.E, self.c, code == engine.UNBOUNDED, self.x_out, out[0],
-            out[1], out[2], self.ws_out, not presolved,
-        )  # fmt: skip
+        primal, dual, gap, dual_scale, gap_scale, self.obj, self.has_cert = measures
         self.residuals = (primal, dual, gap)
-        self.obj = obj
-        if self.ls is not None:  # the engine's objective omits the terms of d: use the data
-            C, d = self.ls[0].astype(np.float64), self.ls[1].astype(np.float64)
-            x = self.x_out.astype(np.float64)
-            # the current f (update may have changed it), unscaled exactly: powers of two
-            f = w.f[: self.n].astype(np.float64) / (self.c * self.D.astype(np.float64))
-            res = C @ x - d
-            self.obj = 0.5 * float(res @ res) + float(f @ x)
-        elif self.rows is not None:
-            x64: FloatArray = self.x_out.astype(np.float64)
-            f = w.f[: self.n].astype(np.float64) / (self.c * self.D.astype(np.float64))
-            self.obj = self.rows.cost(x64) + float(f @ x64)
-        self.has_cert = has_cert
-        return dscale, gscale
+        self._scales = (dual_scale, gap_scale)
+        self.counts = tuple(self._counts.tolist())  # type: ignore[assignment]
+        if self.ls is not None or self.rows is not None:
+            self.obj = self._fit_objective()
+        self.inaccuracy = self._inaccuracy() if code == SUBOPTIMAL else ""
+        return code
 
-    def refine(self, scales: tuple[float, float]) -> int:
-        """Check an optimal result in the units of the problem; tighten and re-solve if needed.
+    def _fit_objective(self) -> float:
+        """Objective of least squares from its data: the engine's omits the terms of ``d``."""
+        x: FloatArray = self.x_out.astype(np.float64)
+        # the current f (update may have changed it), unscaled exactly: powers of two
+        f = self.w.f[: self.n].astype(np.float64) / (self.c * self.D.astype(np.float64))
+        if self.ls is not None:
+            res = self.ls[0].astype(np.float64) @ x - self.ls[1].astype(np.float64)
+            return 0.5 * float(res @ res) + float(f @ x)
+        assert self.rows is not None
+        return self.rows.cost(x) + float(f @ x)
 
-        The engine stops on the residuals of the scaled problem. Their unscaled values
-        (``measure.write_outputs``) are compared with the tolerances of :class:`Options`; if
-        the stationarity or the duality gap misses, the solve is repeated from the current
-        point and working set with the dual tolerances divided by ``REFINE_MARGIN`` times the
-        miss (at least by ``REFINE_CUT``), at most ``REFINE_TRIES`` times, and only while each
-        attempt divides the miss by ``REFINE_GAIN`` (it cannot go below the rounding floor of
-        the problem). A refinement that does not end optimal is undone by one more solve with
-        the original tolerances.
-
-        Returns ``engine.OPTIMAL`` if the unscaled residuals meet the tolerances, else
-        ``SUBOPTIMAL`` (the point is optimal for the working precision but the
-        tolerance is below the rounding floor of this problem) with the limiting term in
-        ``self.inaccuracy``. The primal residual is not part of this check: the engine
-        enforces it on the unscaled bounds.
-        """
-        p = self.run_params
-        tol, rel = self.tol_user
-        params = p
-        miss = math.inf
-        self.inaccuracy = ""
-        for attempt in range(settings.REFINE_TRIES + 1):
-            dual_ratio, gap_ratio = self.misses(scales)
-            ratio = max(dual_ratio, gap_ratio)
-            if ratio <= 1.0:
-                return engine.OPTIMAL
-            if attempt == settings.REFINE_TRIES or ratio > miss / settings.REFINE_GAIN:
-                break  # out of attempts, or the last one did not help: the rounding floor
-            miss = ratio
-            # the scaled thresholds that would meet the unscaled ones, with a margin
-            factor = min(1.0 / settings.REFINE_CUT, 1.0 / (settings.REFINE_MARGIN * ratio))
-            params = params._replace(
-                tol_dual=params.tol_dual * factor, tol_rel=params.tol_rel * factor
-            )
-            # the full budget: a refinement that cycles is stopped by the exact cycle
-            # detection (cycle.py), not by a guessed iteration count
-            code = driver.minimize_with_restart(
-                self.H, self.H0, self.w, self.rho, self.rho_retry, self.rho_last,
-                params, self.max_iter,
-            )  # fmt: skip
-            self.add_counts()
-            if code in (engine.INTERRUPTED, engine.TIME_LIMIT) or (
-                code == engine.MAX_ITER and self.exhausted()
-            ):
-                # the user's stop applies to the refinement too: do not run another solve
-                # (it could end before it looks at the flag and hide the stop)
-                self.finish(code)
-                return code
-            if code != engine.OPTIMAL:
-                # undo the refinement with the original tolerances, then judge that result
-                code = driver.minimize_with_restart(
-                    self.H,
-                    self.H0,
-                    self.w,
-                    self.rho,
-                    self.rho_retry,
-                    self.rho_last,
-                    p,
-                    self.max_iter,
-                )
-                self.add_counts()
-                scales = self.finish(code)
-                if code != engine.OPTIMAL:
-                    return code
-                dual_ratio, gap_ratio = self.misses(scales)
-                if max(dual_ratio, gap_ratio) <= 1.0:
-                    return engine.OPTIMAL
-                break
-            scales = self.finish(code)
-        _, dual, gap = self.residuals
-        dscale, gscale = scales
-        if dual_ratio >= gap_ratio:
-            name, value, limit = "dual residual (stationarity)", dual, tol + rel * dscale
+    def _inaccuracy(self) -> str:
+        """Say which residual misses its tolerance."""
+        (tol, rel), (_, dual, gap) = self.tol_user, self.residuals
+        limits = [tol + rel * scale for scale in self._scales]
+        if dual / limits[0] >= gap / limits[1]:
+            name, value, limit = "dual residual (stationarity)", dual, limits[0]
         else:
-            name, value, limit = "duality gap", gap, tol + rel * gscale
-        self.inaccuracy = (
+            name, value, limit = "duality gap", gap, limits[1]
+        return (
             f"optimal for the working precision, but the {name} is {value:.2e} against the "
             f"tolerance {limit:.2e}: the problem is too badly scaled for that tolerance"
         )
-        return SUBOPTIMAL
 
     def exhausted(self) -> bool:
         """Whether the solve has used ``Options.max_iter``."""
         return bool(self.w.cnt[workspace.EV_SOLVES] >= self.run_params.max_solves)
-
-    def misses(self, scales: tuple[float, float]) -> tuple[float, float]:
-        """How far the stationarity and the duality gap miss their tolerances (≤ 1: met)."""
-        tol, rel = self.tol_user
-        _, dual, gap = self.residuals
-        dscale, gscale = scales
-        return dual / (tol + rel * dscale), gap / (tol + rel * gscale)
-
-    def read_counts(self) -> tuple[int, int, int, int, int]:
-        """Return the counters of the last engine run of the solve (its last attempt).
-
-        ``(iterations, passes, Phase I iterations, iterations of discarded attempts,
-        restarts)``. The factor updates and rebuilds are totals over all runs of the solve
-        (``TOTAL_*``, added by the engine).
-        """
-        c, at = self.w.cnt, workspace
-        return (int(c[at.ITER]), int(c[at.OUTER_ITER]), int(c[at.PHASE1_ITER]),
-                int(c[at.RESTART_ITER]), int(c[at.ATTEMPTS]) - 1)  # fmt: skip
-
-    def add_counts(self) -> None:
-        """Add the counters of a refinement solve to those of the solve it refines."""
-        self.counts = tuple(  # type: ignore[assignment]
-            a + b for a, b in zip(self.counts, self.read_counts(), strict=True)
-        )

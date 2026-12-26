@@ -73,6 +73,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     settings.py      Every numerical threshold and internal limit of the solver, in one place
     setup.py         Setup of the workspace matrices: scaling of sparse rows and the least-squares factor
     soft.py          Soft least squares: rows lo ≤ Cx ≤ hi that cost ½·dist² when they are violated
+    solve.py         One solve in the units of the problem: proximal weights, solve, unscaling, refinement
     start.py         Feasible start: clip, classify, forcing rows, Phase I setup
     workspace.py     Static workspace: every buffer the solver touches, allocated once
     wset.py          Changes of the working set, in one place

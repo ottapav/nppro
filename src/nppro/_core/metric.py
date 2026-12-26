@@ -93,6 +93,11 @@ def _rows_dense(H: FloatArray) -> int:
 
 
 @jit_inline
+def _largest_dense(H: FloatArray) -> float:
+    return data.max_abs(H)
+
+
+@jit_inline
 def _entries_dense(H: FloatArray) -> FloatArray:
     return H
 
@@ -307,6 +312,14 @@ def _definiteness_dense(
 @jit_inline
 def _rows_factor(H: Factor) -> int:
     return int(H.Ct.shape[0])
+
+
+@jit
+def _largest_factor(H: Factor) -> float:
+    out = 0.0
+    for i in range(H.cn.shape[0]):
+        out = max(out, H.cn[i])
+    return out
 
 
 @jit_inline
@@ -627,6 +640,11 @@ def _rows_csr(H: Csr) -> int:
 
 
 @jit_inline
+def _largest_csr(H: Csr) -> float:
+    return data.max_abs(H)
+
+
+@jit_inline
 def _entries_csr(H: Csr) -> Csr:
     return H
 
@@ -770,6 +788,16 @@ def rows(H: Metric) -> int:
     if isinstance(H, Factor):
         return _rows_factor(H)
     return _rows_dense(H)
+
+
+@by_storage(_largest_dense, (Factor, _largest_factor), (Csr, _largest_csr))
+def largest(H: Metric) -> float:
+    """Return ``max|H_ij|``, the unit of the proximal weights (of ``CᵀC`` it is on the diagonal)."""
+    if isinstance(H, Csr):
+        return _largest_csr(H)
+    if isinstance(H, Factor):
+        return _largest_factor(H)
+    return _largest_dense(H)
 
 
 @by_storage(_entries_dense, (Factor, _entries_factor), (Csr, _entries_csr))
