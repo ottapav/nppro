@@ -374,7 +374,7 @@ def row_violation(w: Workspace, y: FloatArray) -> float:
             v = y[j] - hi
             scale = max(scale, abs(hi))
         if v > 0.0:
-            _, size = data.row_dot_abs(w.A, np.int64(j), w.x, n1, 0.0)
+            _, size = data.row_dot_abs0(w.A, np.int64(j), w.x, n1)
             v = max(0.0, v - ROUNDING * eps * size) / scale
             if v > out:
                 out = v
