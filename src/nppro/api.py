@@ -32,6 +32,7 @@ from nppro._core.workspace import (
     INTERRUPT,
     N_EVENTS,
     NF,
+    STOPPED_INFEASIBLE,
     TOTAL_REFACTS,
     TOTAL_UPDATES,
     Workspace,
@@ -980,6 +981,11 @@ class Solver:
         status, message = _STATUS[code]
         if status is Status.SUBOPTIMAL:
             message = self._eng.inaccuracy
+        elif self._eng.w.cnt[STOPPED_INFEASIBLE]:  # a stop: the limit, the clock or Ctrl-C
+            message += (
+                ", before a feasible point was found: x violates a constraint beyond the "
+                "tolerance (primal_residual)"
+            )
         elif status is Status.NUMERICAL_ERROR and self._eng.w.cnt[CYCLED]:
             message = (
                 "cycling: the working set and the iterate repeated exactly, so the run would "

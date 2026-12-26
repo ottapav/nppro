@@ -23,6 +23,7 @@ from nppro._core.workspace import (
     OUTER_ITER,
     PHASE1_ITER,
     RESTART_ITER,
+    STOPPED_INFEASIBLE,
     Params,
     Workspace,
     n_vars,
@@ -147,9 +148,11 @@ def minimize_with_restart(
     ``rho`` (0: ``H`` is solved directly), the restart the proximal weight
     ``rho_retry``; a second restart with ``rho_last`` follows if that is not 0. If the solve
     began with a prediction, the last restart leaves it behind: it starts from the origin.
-    The counters are those of the last attempt; ``RESTART_ITER`` holds the
-    iterations of the discarded ones (Phase I included) and ``ATTEMPTS`` the
-    number of attempts.
+    A solve stopped by the iteration limit, the time limit or Ctrl-C keeps its status;
+    ``STOPPED_INFEASIBLE`` says whether its point violates a row: before Phase I has found a
+    feasible point, or after a row taken for dependent drifted off (ROADMAP M13 item 1). The
+    counters are those of the last attempt; ``RESTART_ITER`` holds the iterations of the
+    discarded ones (Phase I included) and ``ATTEMPTS`` the number of attempts.
     """
     w.cnt[RESTART_ITER] = 0
     w.cnt[ATTEMPTS] = 1
@@ -168,7 +171,21 @@ def minimize_with_restart(
                 w.x[i] = 0.0
             status = _attempt(H, H0, w, rho, p, max_iter, FALSE)
         face.invalidate(w)  # the factor holds the weight of a restart, not the next solve's
+    stopped = status in (engine.MAX_ITER, engine.TIME_LIMIT, engine.INTERRUPTED)
+    w.cnt[STOPPED_INFEASIBLE] = 1 if stopped and not _feasible(w, p.tol_primal) else 0
     return status
+
+
+@jit
+def _feasible(w: Workspace, tol: float) -> bool:
+    """Whether ``w.x`` satisfies every row to within ``tol`` (:func:`rules.row_violation`).
+
+    ``y`` is computed anew from ``x``: the engine's own ``y`` keeps the rows of its working set
+    at their bounds and does not show drift. The box is kept exactly (``start.box_start``). The
+    tolerance is the solver's own, at most the default (``Options.tol_primal``).
+    """
+    rules.row_activity(w)
+    return bool(rules.row_violation(w) <= tol)
 
 
 @jit

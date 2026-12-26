@@ -46,9 +46,9 @@ installation.
 | `SUBOPTIMAL` | The solver stopped at a KKT point, but after a refinement the unscaled stationarity or duality gap still misses the tolerance: the tolerance is below what the rounding errors of *this* problem allow (an ill-scaled `H` of norm 1e14 will do it). `x`, `lam_*` and the residuals are delivered; `message` names the limiting term and the residuals say by how much. Not `ok`. |
 | `INFEASIBLE` | No point satisfies the constraints. `Result.certificate` is a Farkas vector that `certificate_residuals(problem, result).is_valid()` checks. Inconsistent bounds (`lb > ub`) are reported without a certificate. |
 | `UNBOUNDED` | The objective decreases without limit along a ray (`Result.certificate`). Never for a strictly convex QP. |
-| `MAX_ITER` | `Options.max_iter` was reached; `x` is the last feasible iterate. |
-| `TIME_LIMIT` | `Options.time_limit` was reached; `x` is the last feasible iterate. |
-| `INTERRUPTED` | Ctrl-C during the solve (see below); `x` is the last feasible iterate. |
+| `MAX_ITER` | `Options.max_iter` was reached; `x` is the last iterate. If it violates a constraint beyond `tol_primal` (the limit came before Phase I found a feasible point, or rounding moved it off a row), `message` says so. |
+| `TIME_LIMIT` | `Options.time_limit` was reached; `x` is the last iterate, as for `MAX_ITER`. |
+| `INTERRUPTED` | Ctrl-C during the solve (see below); `x` is the last iterate, as for `MAX_ITER`. |
 | `NUMERICAL_ERROR` | The factorization broke down, a final check failed, or the run **cycled** (the working set and the iterate repeated exactly: `message` says "cycling"; rare since degenerate points are resolved exactly, see below). The solver has already restarted from the last iterate with a larger proximal weight (up to twice). `x` is the last good iterate. |
 
 Solver code never raises on numerical trouble; invalid input raises `ValueError`.
@@ -227,7 +227,7 @@ rounding bounds are rigorous for the dtype.
 `time_limit` and Ctrl-C are checked every 16 iterations, so a solve can run up to 16 iterations
 (milliseconds, for large dense problems longer) past the limit; one iteration is never
 interrupted. In the main thread, Ctrl-C during `Solver.solve()` ends the solve with
-`Status.INTERRUPTED` and the last feasible iterate (not for problems with fewer than 40 unknowns, `n + m`,
+`Status.INTERRUPTED` and the last iterate (not for problems with fewer than 40 unknowns, `n + m`,
 which finish in microseconds); the interrupt is consumed, so a loop of solves
 should test `result.status is Status.INTERRUPTED` and stop. A SIGINT handler installed by your
 application, `SIG_IGN`, and solves in other threads are left alone (not interruptible).

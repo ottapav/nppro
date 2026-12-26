@@ -1943,7 +1943,17 @@ QUADCMPC1 241 ms (target 100 ms).
      is handled (200/200); near `τ_dep` most fail (δ = 1e-7: 104/200), while DAQP solves all.
      First mechanism fixed: a proven row the factor still rejects (`DEP_UNRESOLVED`) stalled
      the run until the cycle detector (δ = 1e-7: 160/200; test sets unchanged). Left: rows
-     measured dependent that drift past their bounds, and Phase I ending at `κ ≈ 1e-7`. Both
+     measured dependent that drift past their bounds, and Phase I ending at `κ ≈ 1e-7`.
+   - *Drift past a bound (2026-12-26):* on the unscaled Klee–Minty cube (n = 18) a row measured
+     dependent moved 21 % past its bound in one LP step, and the engine went on for 300
+     iterations as if the point were feasible. Stopping such a row at its bound, without an
+     exchange, was tried and rejected: the row cannot join the factor, the run ends, and the
+     family above fell from 188 to 177 of 200 (prediction on; 177 to 115 without), the test
+     sets unchanged. Adopted instead: a stopped solve checks its point and says in its message
+     that it is infeasible (`driver._feasible`). The same check after an optimal run, with a
+     restart, never fired on 4010 test solves; on the family it fired only for drifts between
+     the solver's 1e-9 and the family's looser 1e-6 and lost 4 of 188 answers, so it is not
+     used. The drift itself waits for the exchange below. Both
      come from the squared conditioning of the Schur complement; the candidate design is
      DAQP's exchange (a blocking constraint dependent on the working set replaces one it
      depends on, chosen by sign) instead of active rows without a multiplier.
