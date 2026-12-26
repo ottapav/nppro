@@ -94,7 +94,11 @@ EV_VIRTUAL_STEPS: int = 22  # steps blocked by a virtual slack (real length 0)
 EV_PREDICTION: int = 23  # Newton solves of the prediction of the working set (predict.py)
 EV_SOLVES: int = 24  # all Newton solves: prediction, Phase I, every run, pass and restart
 N_EVENTS: int = 6
-N_COUNTERS: int = 25
+# 1 if the solve stopped (iteration limit, time limit, Ctrl-C) at a point that violates a row
+# beyond the tolerance: before Phase I found a feasible point, or after rounding drift
+# (driver.minimize_with_restart)
+STOPPED_INFEASIBLE: int = 25
+N_COUNTERS: int = 26
 
 NO_LIMIT: int = 2**62  # an integer limit that is never reached
 
