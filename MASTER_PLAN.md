@@ -99,7 +99,7 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 | Gap | Note |
 |---|---|
 | Solve logic in Python | the loops for penalties and soft rows, the row factor and the setup of least squares; a C++ core without them lacks these problems. Refinement and proximal weights are compiled: one call solves a QP, an LP or a fit (`_core/refinement.py`) |
-| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end) and problems with a fit, soft rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: traces with the prediction on, sparse benchmark problems |
+| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end) and problems with a fit, soft rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
 
 **Ownership**
 
