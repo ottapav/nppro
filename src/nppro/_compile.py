@@ -76,11 +76,12 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
                 Solver(p, Options(scaling=False)).solve()
                 Solver(presolve(p)).solve()
                 if p.m:  # penalized rows: the loop of _core.penalty, with and without prediction
-                    H = None if p.C is not None else p.H
-                    soft = Problem(H, p.f, p.A, p.lb, p.ub, p.lbA, p.ubA, C=p.C, d=p.d, wA=0.5,
-                                   dtype=dt)  # fmt: skip
-                    Solver(soft).solve()
-                    Solver(soft, Options(predict=False)).solve()
+                    priced = Problem(
+                        None if p.C is not None else p.H, p.f, p.A, p.lb, p.ub, p.lbA, p.ubA,
+                        C=p.C, d=p.d, wA=0.5, dtype=dt,
+                    )  # fmt: skip
+                    Solver(priced).solve()
+                    Solver(priced, Options(predict=False)).solve()
             s = Solver(sparse_copy(problems[0]) if sp else problems[0])
             s.solve()
             s.update(lb=[0.25, 0.0, 0.0]).solve()
