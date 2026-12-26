@@ -55,7 +55,7 @@ from typing import NamedTuple
 import numpy as np
 
 from nppro._core import certificate, data, engine, face, kernels, metric, rules, wset
-from nppro._core._jit import FALSE, TRACE, TRUE, jit
+from nppro._core._jit import FALSE, TRACE, TRUE, jit, jit_inline
 from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
@@ -131,7 +131,7 @@ def choose_weights(
     return Weights(0.0, first, retry), unit, True
 
 
-@jit
+@jit_inline
 def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
     """Minimize ``½xᵀHx + fᵀx`` (``f`` in ``w.f``) from the feasible ``w.x`` and ``w.ws``.
 

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import numpy as np
+
 from nppro._core import driver, engine, measure
 from nppro._core._jit import jit
 from nppro._core.measure import Measures, Output
@@ -66,6 +68,12 @@ def tighten(p: Params, factor: float) -> Params:
 
 
 @jit
+def _no_counts() -> Counts:
+    zero = int(np.int64(0))  # (not a literal)
+    return Counts(zero, zero, zero, zero, zero)
+
+
+@jit
 def _last_counts(w: Workspace) -> Counts:
     """Return the counters of the last call of :func:`driver.minimize_with_restart`."""
     c = w.cnt
@@ -111,41 +119,36 @@ def minimize_refined(
     The code of the report is that of the engine, or ``engine.SUBOPTIMAL``: optimal for the working
     precision, but the tolerance is below the rounding floor of this problem.
     """
-    code = driver.minimize_with_restart(H, H0, w, weights, p, max_iter)
-    counts = _last_counts(w)
-    has_cert = measure.write_outputs(w, scaling, code == engine.UNBOUNDED, out)
-    quality = measure.residuals(H, w, scaling)
-    if code == engine.OPTIMAL:
-        tighter = p
-        last = INF
-        code = engine.SUBOPTIMAL
-        undone = False
-        for attempt in range(REFINE_TRIES + 1):
-            dual, gap = misses(quality, tol, rel)
-            ratio = max(dual, gap)
-            if ratio <= 1.0:
-                code = engine.OPTIMAL
-                break
-            if undone or attempt == REFINE_TRIES or ratio > last / REFINE_GAIN:
-                break  # out of attempts, or the last one did not help: the rounding floor
-            last = ratio
-            # the scaled thresholds that would meet the unscaled ones, with a margin
-            tighter = tighten(tighter, min(1.0 / REFINE_CUT, 1.0 / (REFINE_MARGIN * ratio)))
-            # the full budget: a refinement that cycles is stopped by the exact cycle
-            # detection (cycle.py), not by a guessed iteration count
-            run = driver.minimize_with_restart(H, H0, w, weights, tighter, max_iter)
-            counts = add_counts(counts, _last_counts(w))
-            stopped = run in (engine.INTERRUPTED, engine.TIME_LIMIT) or (
-                run == engine.MAX_ITER and w.cnt[EV_SOLVES] >= p.max_solves
-            )
-            if run != engine.OPTIMAL and not stopped:
-                # undo the refinement with the original tolerances, then judge that result
-                undone = True
-                run = driver.minimize_with_restart(H, H0, w, weights, p, max_iter)
-                counts = add_counts(counts, _last_counts(w))
-            has_cert = measure.write_outputs(w, scaling, run == engine.UNBOUNDED, out)
-            quality = measure.residuals(H, w, scaling)
-            if run != engine.OPTIMAL:  # also the user's stop: no other solve may hide it
-                code = run
-                break
+    counts = _no_counts()
+    now = p  # the tolerances of this run
+    last = INF  # the miss before the last refinement
+    refinements = 0
+    undone = False
+    while True:
+        # the full budget, also for a refinement: one that cycles is stopped by the exact cycle
+        # detection (cycle.py), not by a guessed iteration count
+        code = driver.minimize_with_restart(H, H0, w, weights, now, max_iter)
+        counts = add_counts(counts, _last_counts(w))
+        stopped = code in (engine.INTERRUPTED, engine.TIME_LIMIT) or (
+            code == engine.MAX_ITER and w.cnt[EV_SOLVES] >= p.max_solves
+        )
+        if refinements > 0 and code != engine.OPTIMAL and not (undone or stopped):
+            undone = True  # solve with the original tolerances, then judge that result
+            now = p
+            continue
+        has_cert = measure.write_outputs(w, scaling, code == engine.UNBOUNDED, out)
+        quality = measure.residuals(H, w, scaling)
+        if code != engine.OPTIMAL:  # also the user's stop: no other solve may hide it
+            break
+        dual, gap = misses(quality, tol, rel)
+        miss = max(dual, gap)
+        if miss <= 1.0:
+            break
+        if undone or refinements == REFINE_TRIES or miss > last / REFINE_GAIN:
+            code = engine.SUBOPTIMAL  # the last one did not help: the rounding floor
+            break
+        # the scaled thresholds that would meet the unscaled ones, with a margin
+        now = tighten(now, min(1.0 / REFINE_CUT, 1.0 / (REFINE_MARGIN * miss)))
+        last = miss
+        refinements += 1
     return Report(code, quality, has_cert, counts)

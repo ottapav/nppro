@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "name": "fit_20x8",
+  "nppro": "1.2.0",
+  "n": 8,
+  "m": 4,
+  "dtype": "float64",
+  "files": {
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "C": "C.bin",
+    "d": "d.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": 38.07438492284118,
+  "iterations": 6,
+  "phase1_iterations": 0,
+  "updates": 4,
+  "refactorizations": 1,
+  "stats": {
+    "releases": 0,
+    "zero_steps": 0,
+    "degenerate_points": 0,
+    "virtual_steps": 0,
+    "prediction_solves": 0,
+    "newton_solves": 6
+  }
+}

@@ -107,9 +107,7 @@ INFEASIBLE: int = 3
 UNBOUNDED: int = 4
 TIME_LIMIT: int = 5
 INTERRUPTED: int = 6
-SUBOPTIMAL: int = (
-    7  # only refinement.minimize_refined: optimal, but the residuals miss the tolerances
-)
+SUBOPTIMAL: int = 7  # refinement.py only: optimal, but the residuals miss the tolerances
 
 
 VARS = rules.VARS

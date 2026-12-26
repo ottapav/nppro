@@ -212,7 +212,6 @@ def kernel_calls(dtype: DType) -> list[Call]:
         ("dyadic_remove_row", _with_row(W, v), n, v.copy(), 1.0, draw(n), draw(n), eps),
         ("ldl_downdate", RS.copy(), p, 0.01 * draw(p), 1.0, draw(p), draw(p), eps),
         ("ldl_downdate", RS.copy(), p, 100.0 * draw(p), 1.0, draw(p), draw(p), eps),  # refused
-        ("max_abs", draw(p, n)),
         ("scale_into", draw(p, n), np.exp2(np.arange(p)).astype(dtype), draw(n), 0.25, draw(p, n)),
     ]
     return [

@@ -10,7 +10,7 @@ infeasibility or unboundedness carry a verified certificate (§6.7).
 from __future__ import annotations
 
 from nppro._core import certificate, engine, face, predict, prox, rules, start
-from nppro._core._jit import FALSE, TRACE, TRUE, jit
+from nppro._core._jit import FALSE, TRACE, TRUE, jit, jit_inline
 from nppro._core.metric import Metric
 from nppro._core.profile import P_PREDICT, P_START, timer_start, timer_stop
 from nppro._core.prox import Weights
@@ -54,7 +54,7 @@ def settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
     return rows
 
 
-@jit
+@jit_inline
 def _attempt(
     H: Metric, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int, first: bool
 ) -> int:
@@ -122,7 +122,7 @@ def _attempt(
     return status
 
 
-@jit
+@jit_inline
 def minimize_with_restart(
     H: Metric,
     H0: FloatArray,
@@ -152,20 +152,28 @@ def minimize_with_restart(
     """
     w.cnt[RESTART_ITER] = 0
     w.cnt[ATTEMPTS] = 1
-    status = _attempt(H, H0, w, weights.first, p, max_iter, TRUE)
-    if TRACE:
-        print("first attempt:", status)
-    if status == engine.NUMERICAL_ERROR:
-        _discard(w)
-        status = _attempt(H, H0, w, weights.retry, p, max_iter, FALSE)
-        if status == engine.NUMERICAL_ERROR and weights.last > 0.0:
+    status = engine.NUMERICAL_ERROR
+    for attempt in range(4):
+        if (attempt == 2 and not weights.last > 0.0) or (
+            attempt == 3 and w.cnt[EV_PREDICTION] == 0
+        ):
+            continue
+        if attempt > 0:
             _discard(w)
-            status = _attempt(H, H0, w, weights.last, p, max_iter, FALSE)
-        if status == engine.NUMERICAL_ERROR and w.cnt[EV_PREDICTION] > 0:
-            _discard(w)  # the restarts continued from a predicted point: another start
+        if attempt == 3:  # the restarts continued from a predicted point: another start
             for i in range(n_vars(w)):
                 w.x[i] = 0.0
-            status = _attempt(H, H0, w, weights.first, p, max_iter, FALSE)
+        rho = weights.first
+        if attempt == 1:
+            rho = weights.retry
+        elif attempt == 2:
+            rho = weights.last
+        status = _attempt(H, H0, w, rho, p, max_iter, attempt == 0)
+        if TRACE:
+            print("attempt", attempt, "status", status)
+        if status != engine.NUMERICAL_ERROR:
+            break
+    if w.cnt[ATTEMPTS] > 1:
         face.invalidate(w)  # the factor holds the weight of a restart, not the next solve's
     return status
 

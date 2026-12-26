@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "name": "soft_20x8",
+  "nppro": "1.2.0",
+  "n": 8,
+  "m": 4,
+  "dtype": "float64",
+  "files": {
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "C": "C.bin",
+    "lbC": "lbC.bin",
+    "ubC": "ubC.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": 20.241446619991514,
+  "iterations": 17,
+  "phase1_iterations": 0,
+  "updates": 8,
+  "refactorizations": 3,
+  "stats": {
+    "releases": 1,
+    "zero_steps": 0,
+    "degenerate_points": 0,
+    "virtual_steps": 0,
+    "prediction_solves": 0,
+    "newton_solves": 17
+  }
+}

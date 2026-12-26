@@ -139,7 +139,7 @@ class EngineRun:
         if plan.size or w.plan.size:  # a new workspace tuple costs more than a plan that is empty
             self.w = w._replace(plan=plan)
 
-    # ------------------------------------------------------------------ proximal weights
+    # ------------------------------------------------------------------ the quadratic term
     @property
     def is_lp(self) -> bool:
         """Whether the problem has no quadratic term."""

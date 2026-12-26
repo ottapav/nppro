@@ -447,18 +447,6 @@ def ldl_downdate(
 
 
 @jit
-def max_abs(M: FloatArray) -> float:
-    """Return ``max |M_ij|`` (0 for an empty matrix)."""
-    r = 0.0
-    for i in range(M.shape[0]):
-        for j in range(M.shape[1]):
-            a = abs(M[i, j])
-            if a > r:
-                r = a
-    return r
-
-
-@jit
 def scale_into(
     M: FloatArray, left: FloatArray, right: FloatArray, c: float, out: FloatArray
 ) -> None:

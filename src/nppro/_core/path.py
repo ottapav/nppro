@@ -561,7 +561,7 @@ def _lazy(
         su = 0.0  # Σ d_k H[k, i] and Σ d_k (a_cur − a_k) H[k, i] over the frozen k
         sg = 0.0
         for t in range(frozen):
-            v = log[t]
+            v = np.int64(log[t])  # (int32 like i: numba would inline metric.entry twice)
             rv = pos[v]
             h = metric.entry(H, i, v) * d[rv]
             su += h

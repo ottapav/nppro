@@ -111,17 +111,6 @@ def fork(A: Csr) -> Csr:
     return A._replace(values=A.values.copy(), row=np.zeros_like(A.row))
 
 
-def csr(A: FloatArray) -> Csr:
-    """Return the dense ``A`` (``m × n'``, the last column ``κ``) as a :class:`Csr`."""
-    m, n1 = A.shape
-    rows, cols = np.nonzero(A[:, : n1 - 1])
-    indptr = np.zeros(m + 1, dtype=np.int64)
-    np.cumsum(np.bincount(rows, minlength=m), out=indptr[1:])
-    out = from_rows(indptr, cols.astype(np.int64), A[rows, cols], n1 - 1, True)
-    out.values[out.indptr[1:] - 1] = A[:, n1 - 1]
-    return out
-
-
 # ---------------------------------------------------------------- the accessors, dense
 @jit_inline
 def _row_begin_dense(A: FloatArray, j: Index) -> int:
