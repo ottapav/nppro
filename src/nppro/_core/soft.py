@@ -538,4 +538,4 @@ def minimize(
         activate(S, FALSE)
     q = report.measures
     measures = Measures(q.primal, dual, q.gap, q.dual_scale, q.gap_scale, _objective(S))
-    return Report(code, measures, report.has_cert, counts)
+    return Report(code, measures, report.has_cert and code == report.code, counts)

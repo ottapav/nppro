@@ -267,6 +267,10 @@ def test_a_soft_problem_without_minimum_is_unbounded_with_a_ray() -> None:
     r = solve_ls_f([1.0], [[1.0]], lbC=-5.0)
     assert r.status is Status.OPTIMAL
     np.testing.assert_allclose(r.x, -6.0)
+    # the same next to a constraint, where the start is not known to be feasible
+    r = solve_ls_f([-1.0, -1.0], np.eye(2), lbC=-1.0, ubC=1.0, lb=[0.0, -INF])
+    assert r.status is Status.OPTIMAL
+    np.testing.assert_allclose(r.x, 2.0)
 
 
 def solve_ls_f(f: Any, C: Any, **ranges: Any) -> Any:
@@ -328,6 +332,32 @@ def test_row_updates_and_a_new_factor_agree() -> None:
         assert T.fresh[0] == 1
         np.testing.assert_allclose(S.R.W, T.R.W, atol=1e-10)
     assert S.fresh[0] == 0
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_a_drifted_factor_is_found_and_built_anew(seed: int) -> None:
+    """The gradient of the rows themselves does not agree with that of a wrong factor."""
+    rng, C, d = data(30, 4, seed)
+    p = Problem(None, 0.1 * d[:4], C=C, lbC=d - 0.3, ubC=d + 0.3, lb=-0.2, ub=0.3)
+    s = Solver(p)
+    x = s.solve().x.copy()
+    rows = s._soft
+    assert rows is not None
+    rows.R.W[:] *= 1.0 + 1e-3 * np.triu(rng.standard_normal(rows.R.W.shape))
+    rows.fresh[0] = 0
+    r = s.solve()
+    assert (r.status, rows.fresh[0]) == (Status.OPTIMAL, 1)
+    np.testing.assert_allclose(r.x, x, atol=1e-9)
+
+
+def test_soft_rows_with_an_unattainable_tolerance_are_suboptimal() -> None:
+    _, C, d = data(40, 6, 3)
+    options = Options(tol_dual=1e-300, tol_rel=0.0)
+    r = solve_ls(1e3 * C, lbC=d - 0.1, ubC=d + 0.1, lb=-1.0, options=options)
+    ref = solve_ls(1e3 * C, lbC=d - 0.1, ubC=d + 0.1, lb=-1.0)
+    assert (r.status, ref.status) == (Status.SUBOPTIMAL, Status.OPTIMAL)
+    assert "dual residual" in r.message
+    np.testing.assert_allclose(r.x, ref.x, atol=1e-12)
 
 
 # ----------------------------------------------------------------------------------- SVM
