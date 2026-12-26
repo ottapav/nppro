@@ -12,28 +12,114 @@ the exact minimizer of the objective on the segment. Both ends are feasible, so 
 It ends when the rows outside at the solution are the rows that were fitted.
 
 Each step changes few rows, which enter and leave the row factor
-(:class:`~nppro._core.rows.RowFactor`) one by one; the factor is the metric of the solver's
-engine, which is used as it is (``_solve_loops.solve_soft``). Without hard constraints a step is two
-triangular solves (:meth:`SoftRows.newton`) and the engine only confirms the solution.
+(:class:`~nppro._core.rows.RowFactor`) one by one; the factor is the metric of the engine.
+:func:`minimize` is the whole loop, one compiled call like :func:`refinement.minimize_refined`,
+which it calls for each set of rows. Without hard constraints a step is two triangular solves
+(:func:`_newton`) and the engine only confirms the solution.
+
+The rows are held in float64 and in the units of the problem, whatever the engine works in.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from functools import partial
+from typing import Any, NamedTuple, Self
 
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core import kernels
-from nppro._core._jit import jit
-from nppro._core.rows import RowFactor, readonly_rows
+from nppro._core import engine, face, kernels, metric, prox, refinement, rows
+from nppro._core._jit import FALSE, TRUE, clock, jit
+from nppro._core.measure import Measures, Output
+from nppro._core.refinement import Report
+from nppro._core.rows import IndexArray, RowFactor, Tree
+from nppro._core.scaling import Scaling
 from nppro._core.settings import FACTOR_RANK, ROUNDING
+from nppro._core.workspace import EV_SOLVES, INTERRUPT, Params, Workspace, n_vars
 from nppro._typing import FloatArray
 
 INF = float("inf")
-BoolArray = NDArray[np.bool_]
+RAY_NOISE = float(np.sqrt(np.finfo(np.float64).eps))
+
+type FlagArray = NDArray[np.int8]
 
 
+class SoftRows(NamedTuple):
+    """The rows ``lo ≤ Cx ≤ hi``, the ones fitted now and their factor (:meth:`allocate`)."""
+
+    C: FloatArray  # (mc, n), read-only
+    lo: FloatArray  # (mc,)
+    hi: FloatArray
+    R: RowFactor  # of the active rows, with their targets
+    active: FlagArray  # (mc,) 1: the row is fitted
+    target: FloatArray  # (mc,) its target: the bound it violates (0 if it is not fitted)
+    fresh: IndexArray  # (1,) 1: the factor was built from its rows, 0: rows came and went since
+    # scratch, float64
+    on: FlagArray  # (mc,) the rows to fit next, and their targets
+    aim: FloatArray
+    pick: IndexArray  # (mc,) row numbers
+    f: FloatArray  # (n,) the linear term of the problem
+    x: FloatArray  # (n,) the current point, and y = C x
+    y: FloatArray
+    x_new: FloatArray  # the solution for the active rows
+    y_new: FloatArray
+    p: FloatArray  # (n,) a direction, and v = C p
+    v: FloatArray
+    r: FloatArray  # (mc,)
+    grad: FloatArray  # (n,)
+    breaks: FloatArray  # (2·mc,)
+    tree: Tree
+
+    @classmethod
+    def allocate(
+        cls, C: FloatArray, lo: FloatArray, hi: FloatArray, scale: FloatArray, s: float
+    ) -> Self:
+        """Return the rows with an empty factor of ``s·C·diag(scale)``; ``C`` is not copied."""
+        mc, n = C.shape
+
+        def z(size: int) -> FloatArray:
+            return np.zeros(size)
+
+        return cls(
+            C=rows.readonly_rows(C), lo=np.array(lo, np.float64), hi=np.array(hi, np.float64),
+            R=RowFactor.allocate(scale, s), active=np.zeros(mc, np.int8), target=z(mc),
+            fresh=np.ones(1, np.int64), on=np.zeros(mc, np.int8), aim=z(mc),
+            pick=np.zeros(mc, np.int64), f=z(n), x=z(n), y=z(mc), x_new=z(n), y_new=z(mc),
+            p=z(n), v=z(mc), r=z(mc), grad=z(n), breaks=z(2 * mc), tree=Tree.allocate(mc, n),
+        )  # fmt: skip
+
+    def state(self) -> dict[str, Any]:
+        """Return all but the scratch, the arguments of :meth:`restore`."""
+        names = ("C", "lo", "hi", "active", "target", "fresh")
+        factor = {name: getattr(self.R, name) for name in ("scale", "s", "W")}
+        return {name: getattr(self, name) for name in names} | factor
+
+    @classmethod
+    def restore(
+        cls, C: FloatArray, lo: FloatArray, hi: FloatArray, scale: FloatArray, s: float,
+        W: FloatArray, active: FlagArray, target: FloatArray, fresh: IndexArray,
+    ) -> Self:  # fmt: skip
+        """Return the rows with a copy of the :meth:`state` of others."""
+        new = cls.allocate(C, lo, hi, scale, s)
+        new.R.W[:], new.active[:], new.target[:], new.fresh[:] = W, active, target, fresh
+        return new
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickle through :meth:`allocate`: a loaded ``C`` would not be read-only."""
+        return partial(type(self).restore, **self.state()), ()
+
+    def copy(self) -> SoftRows:
+        """Return an independent copy (``C`` is shared, it never changes)."""
+        return SoftRows.restore(**self.state())
+
+    @property
+    def nbytes(self) -> int:
+        """Bytes held (``C`` included)."""
+        own = sum(int(a.nbytes) for a in self if isinstance(a, np.ndarray))
+        return own + self.R.nbytes + int(self.tree.stack.nbytes + self.tree.level.nbytes)
+
+
+# --------------------------------------------------------------------------- the line search
 @jit
 def _slope(
     y: FloatArray, v: FloatArray, lo: FloatArray, hi: FloatArray, a0: float, t: float
@@ -50,174 +136,406 @@ def _slope(
 
 
 @jit
-def _root(
-    y: FloatArray, v: FloatArray, lo: FloatArray, hi: FloatArray, a0: float, bp: FloatArray,
-    tmax: float,
-) -> float:  # fmt: skip
-    """Return the zero of :func:`_slope` in ``(0, tmax)``, given the sorted breakpoints there.
-
-    ``inf`` if ``tmax`` is and the derivative stays negative.
-    """
-    k = bp.shape[0]
-    left, right = -1, k  # slope < 0 at bp[left] (at 0 for −1), ≥ 0 at bp[right] (at tmax for k)
-    while right - left > 1:
-        mid = (left + right) // 2
-        if _slope(y, v, lo, hi, a0, bp[mid]) < 0.0:
-            left = mid
-        else:
-            right = mid
-    a: float = bp[left] if left >= 0 else 0.0
-    b: float
-    if right < k:
-        b = np.float64(bp[right])
-    elif tmax < INF:
-        b = tmax
-    else:
-        b = 2.0 * a + 1.0  # no breakpoint beyond a: any second point gives the last line
-    sa, sb = _slope(y, v, lo, hi, a0, a), _slope(y, v, lo, hi, a0, b)
-    if not sb > sa:
-        return INF if right == k and tmax == INF else b
-    return a - sa * ((b - a) / (sb - sa))
+def _median(a: float, b: float, c: float) -> float:
+    return max(min(a, b), min(max(a, b), c))
 
 
+@jit
 def line_search(
-    y: FloatArray, v: FloatArray, lo: FloatArray, hi: FloatArray, a0: float, tmax: float
-) -> float:
+    y: FloatArray, v: FloatArray, lo: FloatArray, hi: FloatArray, a0: float, tmax: float,
+    breaks: FloatArray,
+) -> float:  # fmt: skip
     """Return the exact minimizer ``t`` in ``[0, tmax]`` of the objective along ``y + t v``.
 
-    The derivative is continuous, nondecreasing and linear between the breakpoints (where a
-    row reaches a bound): a bisection over the sorted breakpoints finds its zero. ``tmax`` may
-    be ``inf``, and so is the result if the objective falls forever.
+    The derivative is continuous, nondecreasing and linear between the breakpoints, where a row
+    reaches a bound. The two breakpoints around its zero are found by bisection over the
+    breakpoints: the derivative at one of them (a median of three) rules out all on one side.
+    ``tmax`` may be ``inf``, and so is the result if the objective falls forever. ``breaks`` is
+    scratch for two numbers per row.
     """
     if _slope(y, v, lo, hi, a0, 0.0) >= 0.0:
         return 0.0
     if tmax < INF and _slope(y, v, lo, hi, a0, tmax) <= 0.0:
         return tmax
-    moving = v != 0.0
-    bp = np.concatenate([(b[moving] - y[moving]) / v[moving] for b in (lo, hi)])
-    return float(_root(y, v, lo, hi, a0, np.sort(bp[(bp > 0.0) & (bp < tmax)]), tmax))
-
-
-class SoftRows:
-    """The rows ``lo ≤ Cx ≤ hi``, the ones fitted now (``active``) and their factor."""
-
-    __slots__ = ("C", "active", "factor", "fresh", "hi", "lo", "target")
-
-    def __init__(
-        self, C: FloatArray, lo: FloatArray, hi: FloatArray, scale: FloatArray, s: float
-    ) -> None:
-        self.C = readonly_rows(C)
-        self.lo: FloatArray = lo.astype(np.float64)
-        self.hi: FloatArray = hi.astype(np.float64)
-        self.factor = RowFactor(scale, s)
-        self.active: BoolArray = np.zeros(lo.size, dtype=bool)
-        self.target: FloatArray = np.zeros(lo.size)
-        self.fresh = True  # the factor was built from the rows, not updated
-
-    def copy(self) -> SoftRows:
-        """Return an independent copy (``C`` is shared, it never changes)."""
-        new = object.__new__(SoftRows)
-        new.C, new.lo, new.hi, new.fresh = self.C, self.lo.copy(), self.hi.copy(), self.fresh
-        new.factor = self.factor.copy()
-        new.active, new.target = self.active.copy(), self.target.copy()
-        return new
-
-    @property
-    def nbytes(self) -> int:
-        """Bytes held (``C`` included)."""
-        own = (self.C, self.lo, self.hi, self.active, self.target)
-        return int(sum(a.nbytes for a in own) + self.factor.nbytes)
-
-    def rounding(self, x: FloatArray, y: FloatArray) -> FloatArray:
-        """Return the rounding error to expect in ``Cᵀ(y − clip(y))`` with ``y = Cx``.
-
-        ``ROUNDING·ε`` times the size of its terms (:data:`settings.ROUNDING`); ``x`` counts
-        with its own precision (the solver may work in float32).
-        """
-        size = np.abs(self.C)
-        eps, eps_x = np.finfo(np.float64).eps, np.finfo(x.dtype).eps
-        target = np.abs(y - self.residual(y))
-        out: FloatArray = size.T @ (eps_x * (size @ np.abs(x)) + eps * target)
-        out *= ROUNDING
-        return out
-
-    # ------------------------------------------------------------------ which rows to fit
-    def residual(self, y: FloatArray) -> FloatArray:
-        """Return ``y − clip(y, lo, hi)`` for ``y = Cx``: the derivative of the cost of each row."""
-        r: FloatArray = y - np.clip(y, self.lo, self.hi)
-        return r
-
-    def outside(self, y: FloatArray) -> tuple[BoolArray, FloatArray]:
-        """Return the rows to fit at ``y = Cx`` (outside, or ``lo = hi``) and their targets."""
-        active = (y < self.lo) | (y > self.hi) | (self.lo == self.hi)
-        return active, np.where(active, np.clip(y, self.lo, self.hi), 0.0)
-
-    def nearest(self, y: FloatArray) -> tuple[BoolArray, FloatArray]:
-        """Return every row with a finite bound and its bound nearest to ``y``: a cold start."""
-        lower = np.abs(y - self.lo) <= np.abs(y - self.hi)
-        target = np.where(lower, self.lo, self.hi)
-        active = np.isfinite(target)
-        return active, np.where(active, target, 0.0)
-
-    def is_active(self, active: BoolArray, target: FloatArray) -> bool:
-        """Whether these are the rows and targets in the factor."""
-        return np.array_equal(active, self.active) and np.array_equal(target, self.target)
-
-    def activate(self, active: BoolArray, target: FloatArray, *, rebuild: bool = False) -> None:
-        """Make the factor that of these rows: by row updates if they are fewer, else anew."""
-        changed = (active != self.active) | (active & self.active & (target != self.target))
-        leave, enter = np.flatnonzero(changed & self.active), np.flatnonzero(changed & active)
-        if rebuild or leave.size + enter.size >= np.count_nonzero(active):
-            ok = False
+    count = 0
+    for i in range(y.shape[0]):
+        if v[i] == 0.0:
+            continue
+        for bound in (lo[i], hi[i]):
+            t = (bound - y[i]) / v[i]
+            if 0.0 < t < tmax:
+                breaks[count] = t
+                count += 1
+    left, right = 0.0, tmax  # slope < 0 at left, ≥ 0 at right (unknown if inf)
+    while count > 0:
+        t = _median(breaks[0], breaks[count // 2], breaks[count - 1])
+        falling = _slope(y, v, lo, hi, a0, t) < 0.0
+        if falling:
+            left = t
         else:
-            self.factor.add(self.C, target, enter)  # first: the factor stays far from singular
-            ok = self.factor.remove(self.C, self.target, leave)
-            self.fresh = self.fresh and not (enter.size or leave.size)
-        self.active, self.target = active, target
-        if not ok:
-            self.factor.clear()
-            self.factor.add(self.C, target, np.flatnonzero(active))
-            self.fresh = True
+            right = t
+        kept = 0
+        for i in range(count):
+            b = breaks[i]
+            if b > t if falling else b < t:
+                breaks[kept] = b
+                kept += 1
+        count = kept
+    end = right if right < INF else 2.0 * left + 1.0  # any second point gives the last line
+    sa, sb = _slope(y, v, lo, hi, a0, left), _slope(y, v, lo, hi, a0, end)
+    if not sb > sa:
+        return right
+    return left - sa * ((end - left) / (sb - sa))
 
-    # ------------------------------------------------------------------ steps
-    def search(self, y: FloatArray, p: FloatArray, f: FloatArray, tmax: float) -> float:
-        """Return the exact step along ``p`` from the point with ``Cx = y``."""
-        v = self.C @ p
-        if tmax == INF:  # a ray: what is zero up to rounding does not end it
-            v[np.abs(v) <= np.sqrt(np.finfo(float).eps) * (np.abs(self.C) @ np.abs(p))] = 0.0
-        return line_search(y, v, self.lo, self.hi, float(f @ p), float(tmax))
 
-    def newton(
-        self, x: FloatArray, f: FloatArray, max_iter: int, stop: Callable[[], bool]
-    ) -> FloatArray:
-        """Minimize without hard constraints from ``x``, fitting the active rows first.
+@jit
+def _search(S: SoftRows, tmax: float) -> float:
+    """Return the exact step along ``S.p`` from ``S.x``; ``inf`` if the objective falls forever."""
+    n = S.p.shape[0]
+    kernels.gemv(S.C, S.p, n, S.v)
+    if tmax == INF:  # a ray: what is zero up to rounding does not end it
+        for q in range(S.v.shape[0]):
+            size = 0.0
+            for i in range(n):
+                size += abs(S.C[q, i] * S.p[i])
+            if abs(S.v[q]) <= RAY_NOISE * size:
+                S.v[q] = 0.0
+    a0 = 0.0
+    for i in range(n):
+        a0 += S.f[i] * S.p[i]
+    return line_search(S.y, S.v, S.lo, S.hi, a0, tmax, S.breaks)
 
-        Returns the last point: the minimizer, unless the fit of some set of rows was singular
-        or ``stop()`` was true. The caller checks it.
-        """
-        n, scale, s = f.size, self.factor.scale, self.factor.s
-        y = self.C @ x
-        started = False  # the first fit is taken whole: it need not be of the rows outside at x
-        for _ in range(max_iter):
-            W = self.factor.W
-            g = np.diagonal(W)[:n]
-            U = np.triu(W[:n, :n], 1)
-            size = np.einsum("q,qi,qi->i", g, U, U) + g  # ‖C̃[:, i]‖²
-            if stop() or np.any(g <= (FACTOR_RANK * np.finfo(float).eps) ** 2 * size):
-                return x
-            z = f * scale * s * s  # x̃ = U⁻¹(e − D⁻¹U⁻ᵀf̃)
-            kernels.trsv_unit_t(W, n, z)
-            z = W[:n, n] - z / g
-            kernels.trsv_unit(W, n, z)
-            x_new = z * scale
-            y_new = self.C @ x_new
-            if self.is_active(*self.outside(y_new)):
-                return x_new
-            t = self.search(y, x_new - x, f, 1.0) if started else 1.0
-            if t == 0.0:
-                return x_new
-            x = x + t * (x_new - x)
-            y = y_new if t == 1.0 else self.C @ x
-            started = True
-            self.activate(*self.outside(y))
-        return x
+
+# --------------------------------------------------------------------------- which rows to fit
+@jit
+def outside(S: SoftRows, y: FloatArray) -> None:
+    """Choose the rows to fit at ``y = Cx`` (outside, or ``lo = hi``) and their targets."""
+    for q in range(y.shape[0]):
+        lo, hi = S.lo[q], S.hi[q]
+        on = y[q] < lo or y[q] > hi or lo == hi
+        S.on[q] = 1 if on else 0
+        S.aim[q] = min(max(y[q], lo), hi) if on else 0.0
+
+
+@jit
+def nearest(S: SoftRows, y: FloatArray) -> None:
+    """Choose every row with a finite bound, at its bound nearest to ``y``: a cold start."""
+    for q in range(y.shape[0]):
+        lo, hi = S.lo[q], S.hi[q]
+        bound = lo if abs(y[q] - lo) <= abs(y[q] - hi) else hi
+        S.on[q] = 1 if abs(bound) < INF else 0
+        S.aim[q] = bound if abs(bound) < INF else 0.0
+
+
+@jit
+def are_active(S: SoftRows) -> bool:
+    """Whether the chosen rows and targets are those in the factor."""
+    for q in range(S.on.shape[0]):
+        if S.on[q] != S.active[q] or S.aim[q] != S.target[q]:
+            return False
+    return True
+
+
+@jit
+def activate(S: SoftRows, rebuild: bool) -> None:
+    """Make the factor that of the chosen rows: by row updates if they are fewer, else anew."""
+    mc = S.on.shape[0]
+    fitted = 0
+    enter = 0
+    leave = 0
+    for q in range(mc):
+        fitted += int(S.on[q])
+        if S.on[q] != S.active[q] or S.aim[q] != S.target[q]:
+            enter += int(S.on[q])
+            leave += int(S.active[q])
+    ok = False
+    if not rebuild and enter + leave < fitted:
+        e, k = 0, enter  # (both lists fit: there are fewer changes than rows)
+        for q in range(mc):
+            if S.on[q] != S.active[q] or S.aim[q] != S.target[q]:
+                if S.on[q] != 0:
+                    S.pick[e] = q
+                    e += 1
+                if S.active[q] != 0:
+                    S.pick[k] = q
+                    k += 1
+        rows.add(S.R, S.C, S.aim, S.pick[:enter], S.tree)  # first: far from singular
+        ok = rows.remove(S.R, S.C, S.target, S.pick[enter : enter + leave])
+        if enter + leave > 0:
+            S.fresh[0] = 0
+    for q in range(mc):
+        S.active[q] = S.on[q]
+        S.target[q] = S.aim[q]
+    if not ok:
+        k = 0
+        for q in range(mc):
+            if S.on[q] != 0:
+                S.pick[k] = q
+                k += 1
+        rows.clear(S.R)
+        rows.add(S.R, S.C, S.aim, S.pick[:fitted], S.tree)
+        S.fresh[0] = 1
+
+
+@jit
+def repair(S: SoftRows) -> None:
+    """Build the factor of the active rows anew: updates have let it drift."""
+    for q in range(S.on.shape[0]):
+        S.on[q] = S.active[q]
+        S.aim[q] = S.target[q]
+    activate(S, TRUE)
+
+
+# --------------------------------------------------------------------------- steps
+@jit
+def _take_new(S: SoftRows) -> None:
+    """``x ← x_new``, ``y ← y_new``."""
+    for i in range(S.x.shape[0]):
+        S.x[i] = S.x_new[i]
+    for q in range(S.y.shape[0]):
+        S.y[q] = S.y_new[q]
+
+
+@jit
+def _advance(S: SoftRows, t: float) -> None:
+    """``x ← x + t·p``, ``y ← C x``."""
+    for i in range(S.x.shape[0]):
+        S.x[i] += t * S.p[i]
+    kernels.gemv(S.C, S.x, S.x.shape[0], S.y)
+
+
+@jit
+def _toward_new(S: SoftRows) -> float:
+    """Move from ``x`` toward ``x_new`` to the minimizer on the segment; return the part taken."""
+    for i in range(S.x.shape[0]):
+        S.p[i] = S.x_new[i] - S.x[i]
+    t = _search(S, 1.0)
+    if t == 1.0:
+        _take_new(S)
+    elif t > 0.0:
+        _advance(S, t)
+    return t
+
+
+@jit
+def _solve_active(S: SoftRows) -> bool:
+    """Write the minimizer for the active rows, without constraints, into ``x_new`` and ``y_new``.
+
+    ``x̃ = U⁻¹(e − D⁻¹U⁻ᵀf̃)`` with the row factor. ``False`` if its columns are dependent.
+    """
+    W, scale, s = S.R.W, S.R.scale, S.R.s
+    n = scale.shape[0]
+    z, size = S.p, S.grad  # size: ‖C̃[:, i]‖²
+    for i in range(n):
+        size[i] = W[i, i]
+    for q in range(n):
+        for i in range(q + 1, n):
+            size[i] += W[q, q] * W[q, i] * W[q, i]
+    least = (FACTOR_RANK * kernels.machine_eps(W)) ** 2
+    for i in range(n):
+        if W[i, i] <= least * size[i]:
+            return False
+        z[i] = S.f[i] * scale[i] * s * s
+    kernels.trsv_unit_t(W, n, z)
+    for i in range(n):
+        z[i] = W[i, n] - z[i] / W[i, i]
+    kernels.trsv_unit(W, n, z)
+    for i in range(n):
+        S.x_new[i] = z[i] * scale[i]
+    kernels.gemv(S.C, S.x_new, n, S.y_new)
+    return True
+
+
+@jit
+def _stopped(w: Workspace, p: Params) -> bool:
+    """Whether a limit is reached or the user pressed Ctrl-C; if not, count one Newton solve."""
+    if w.cnt[EV_SOLVES] >= p.max_solves:
+        return True
+    if p.deadline < INF or p.interruptible:
+        now = clock()  # also lets Python run a pending signal handler
+        if w.cnt[INTERRUPT] != 0 or now > p.deadline:
+            return True
+    w.cnt[EV_SOLVES] += 1
+    return False
+
+
+@jit
+def _newton(w: Workspace, S: SoftRows, p: Params, max_iter: int) -> None:
+    """Minimize without hard constraints from ``S.x``, fitting the active rows first.
+
+    Ends at the minimizer, unless the fit of some set of rows was singular or the solve was
+    stopped. The caller checks the point.
+    """
+    for number in range(max_iter):
+        if _stopped(w, p) or not _solve_active(S):
+            return
+        outside(S, S.y_new)
+        if are_active(S):
+            _take_new(S)
+            return
+        if number == 0:  # taken whole: the first fit need not be of the rows outside at x
+            _take_new(S)
+        elif _toward_new(S) == 0.0:
+            _take_new(S)
+            return
+        outside(S, S.y)
+        activate(S, FALSE)
+
+
+# --------------------------------------------------------------------------- the solve
+@jit
+def _residual(S: SoftRows, y: FloatArray) -> None:
+    """``r = y − clip(y, lo, hi)``: the derivative of the cost of each row."""
+    for q in range(y.shape[0]):
+        S.r[q] = y[q] - min(max(y[q], S.lo[q]), S.hi[q])
+
+
+@jit
+def _gradient_error(w: Workspace, S: SoftRows, scaling: Scaling, room: float) -> float:
+    """Return how far the engine's gradient is from that of the soft rows at ``x_new``.
+
+    The engine's is that of the rows fitted, read from their factor; the true one is
+    ``Cᵀ(y − clip(y))`` of all rows. If the difference exceeds ``room``, only what exceeds the
+    rounding error of computing the latter counts, ``ROUNDING·ε`` times the size of its terms, as
+    least squares is measured on its factor too.
+    """
+    n, mc = S.x.shape[0], S.y.shape[0]
+    D, c = scaling.D, scaling.c
+    _residual(S, S.y_new)
+    for i in range(n):
+        S.grad[i] = 0.0
+    kernels.gemv_t_add(S.C, S.r, n, S.grad)
+    worst = 0.0
+    for i in range(n):
+        fitted = (np.float64(w.g[i]) - np.float64(w.f[i])) / (c * np.float64(D[i]))
+        S.grad[i] = abs(S.grad[i] - fitted)
+        worst = max(worst, S.grad[i])
+    if worst <= room:
+        return worst
+    eps, eps_x = kernels.machine_eps(S.C), kernels.machine_eps(w.x)
+    for i in range(n):
+        S.p[i] = 0.0
+    for q in range(mc):
+        size = 0.0
+        for i in range(n):
+            size += abs(S.C[q, i] * S.x_new[i])
+        size = eps_x * size + eps * abs(S.y_new[q] - S.r[q])
+        for i in range(n):
+            S.p[i] += abs(S.C[q, i]) * size
+    worst = 0.0
+    for i in range(n):
+        worst = max(worst, S.grad[i] - ROUNDING * S.p[i])
+    return worst
+
+
+@jit
+def _objective(S: SoftRows) -> float:
+    """Return ``½‖r‖² + fᵀx`` at ``x_new``."""
+    _residual(S, S.y_new)
+    out = 0.0
+    for q in range(S.r.shape[0]):
+        out += 0.5 * S.r[q] * S.r[q]
+    for i in range(S.x.shape[0]):
+        out += S.f[i] * S.x_new[i]
+    return out
+
+
+@jit
+def _start(w: Workspace, S: SoftRows, scaling: Scaling, warm: bool) -> bool:
+    """Take ``w.x`` and ``w.f`` over and activate the first rows; return if constraints are hard.
+
+    ``warm``: ``w.x`` is a solution or a given start, and the rows outside at it are fitted.
+    """
+    D, c = scaling.D, scaling.c
+    n = S.x.shape[0]
+    hard: bool = w.lbA.shape[0] > 0
+    for i in range(n):
+        lo, hi, d = np.float64(w.lb[i]), np.float64(w.ub[i]), np.float64(D[i])
+        S.f[i] = np.float64(w.f[i]) / (c * d)
+        x = np.float64(w.x[i])
+        S.x[i] = min(max(x if abs(x) < INF else 0.0, lo), hi) * d  # as start.box_start
+        if lo > -INF or hi < INF:
+            hard = True
+    kernels.gemv(S.C, S.x, n, S.y)
+    if warm:
+        outside(S, S.y)
+    else:
+        nearest(S, S.y)
+    activate(S, FALSE)
+    return hard
+
+
+@jit
+def minimize(
+    H: metric.Factor, H0: FloatArray, w: Workspace, S: SoftRows, policy: prox.Policy, p: Params,
+    scaling: Scaling, out: Output, tol: float, rel: float, warm: bool,
+) -> Report:  # fmt: skip
+    """Solve with the soft rows ``S`` from ``w.x`` (the arguments of ``minimize_refined``).
+
+    ``H`` is a triangular metric of the solver's own: every step loads the rows fitted into it
+    and solves the least-squares problem under the hard constraints from the last point. The
+    result is accepted if the gradient of the soft rows, computed from ``C``, is the one the
+    engine worked with: then the rows fitted are the rows outside, the factor has not drifted, and
+    the multipliers are those of the soft problem. ``warm``: ``w.x`` is a solution or a given
+    start. The measures of the report are those of the soft problem, the counters add up all steps.
+    """
+    n = n_vars(w) - 1
+    based = False  # x is feasible: the base of the next line search
+    if not _start(w, S, scaling, warm):
+        _newton(w, S, p, policy.proximal_limit)
+        for i in range(n):
+            w.x[i] = S.x[i] / scaling.D[i]
+        based = True
+    counts = refinement.no_counts()
+    unit = 1.0
+    code = engine.MAX_ITER
+    report = Report(code, refinement.no_measures(), False, counts)
+    dual = INF
+    for _ in range(policy.proximal_limit):
+        rows.load(S.R, H)
+        face.invalidate(w)
+        weights, unit, _ = prox.choose_weights(H, policy, unit, FALSE, w.perm, w.W)
+        limit = policy.proximal_limit if weights.first > 0.0 else policy.limit
+        report = refinement.minimize_refined(H, H0, w, weights, p, limit, scaling, out, tol, rel)
+        counts = refinement.add_counts(counts, report.counts)
+        code = report.code
+        dual = report.measures.dual
+        for i in range(n):
+            S.x_new[i] = out.x[i]
+        kernels.gemv(S.C, S.x_new, n, S.y_new)
+        if code == engine.UNBOUNDED:  # with the rows fitted now: follow the ray
+            if not based:
+                _take_new(S)
+            for i in range(n):
+                S.p[i] = out.cert[i]
+            t = _search(S, INF)
+            if t == INF:
+                break
+            _advance(S, t)
+        elif code in (engine.OPTIMAL, engine.SUBOPTIMAL):
+            enough = tol + rel * report.measures.dual_scale
+            dual += _gradient_error(w, S, scaling, enough - dual)
+            if dual <= enough:
+                break
+            outside(S, S.y_new)
+            settled = are_active(S)
+            if not settled and not based:
+                _take_new(S)
+            elif settled or _toward_new(S) == 0.0:  # nothing changes but the drift of the factor
+                if S.fresh[0] != 0:
+                    code = engine.SUBOPTIMAL
+                    break
+                repair(S)
+                code = engine.MAX_ITER
+                continue
+        else:
+            break
+        based = True
+        code = engine.MAX_ITER  # if no step is left
+        for i in range(n):
+            w.x[i] = S.x[i] / scaling.D[i]  # feasible: on the segment between feasible points
+        outside(S, S.y)
+        activate(S, FALSE)
+    q = report.measures
+    measures = Measures(q.primal, dual, q.gap, q.dual_scale, q.gap_scale, _objective(S))
+    return Report(code, measures, report.has_cert, counts)

@@ -83,6 +83,7 @@ SCRIPT = textwrap.dedent(
                     s = Solver(p)
                     s.solve()
                     s.update(lbC=d - 0.5).solve()
+                    Solver(sparse_copy(p)).solve()
             for p, _ in (  # H and A sparse: stored by compressed rows
                 random_qp(12, 8, seed=seed, dtype=dt, equality_fraction=0.3),
                 random_psd_qp(12, 8, rank=4, seed=seed, dtype=dt),

@@ -35,7 +35,13 @@ first for each choice of sides. `P` is `penalty.Penalties`: the weights and five
 `Penalties.allocate`. It returns the report and the constant of the penalties, which the caller adds
 to the objective.
 
-Nothing in it allocates memory for data or raises. The clock and the
+A fit of soft rows (`lbC`, `ubC`) is solved by a third,
+`soft.minimize(H, H0, w, S, policy, params, scaling, out, tol, rel, warm)`, which also calls the first,
+once for each set of rows outside their range. `S` is `soft.SoftRows`: the rows, their factor
+(`rows.RowFactor`) and scratch, made by `SoftRows.allocate`. `H` is a triangular `metric.Factor` that the
+call writes itself, so it also chooses the proximal weights, by `prox.Policy`.
+
+Nothing in them allocates memory for data or raises. The clock and the
 interrupt flag are the only contact with the outside (`_jit.clock`, `cnt[INTERRUPT]`): a callback in C++.
 
 ## What is compiled, and what is not
@@ -43,15 +49,14 @@ interrupt flag are the only contact with the outside (`_jit.clock`, `cnt[INTERRU
 | Part | State | Port |
 |---|---|---|
 | `kernels`, `pairs`, `data`, `metric`, `face`, `ldl` (but `make_plan`) | compiled | T1, T2 |
-| `rules`, `path`, `cycle`, `certificate`, `start`, `engine`, `predict`, `prox`, `driver`, `measure`, `refinement`, `penalty` | compiled | T3, T4 |
+| `rules`, `path`, `cycle`, `certificate`, `start`, `engine`, `predict`, `prox`, `driver`, `measure`, `refinement`, `penalty`, `rows`, `soft` | compiled | T3, T4 |
 | `presolve_map`, `propagate`, `sensitivity` | compiled, called from Python | T3 |
 | `workspace` (sizes, layout), `setup`, `ldl.make_plan` | Python around compiled loops, outside a solve | T4 |
-| `rows.RowFactor`, `soft.SoftRows`, `_solve_loops` | Python loops around the call above, NumPy by element | T4, last |
 | `api`, `problem`, `options`, `result`, `presolve`, `derivative` | Python | stays |
 
-NumPy products of undefined order are left in two places, both outside the compiled call:
-`setup.compressed_target` (a new target `d` of a tall fit) and the soft rows (`Cx`, `Cᵀr` in
-`soft.SoftRows` and `_solve_loops`). A port matches them to rounding (class D), not bitwise.
+NumPy products of undefined order are left in one place, outside the compiled calls:
+`setup.compressed_target` (a new target `d` of a tall fit). A port matches it to rounding (class D),
+not bitwise.
 
 ## Arithmetic
 
@@ -117,6 +122,7 @@ one solve to the next: that is the warm start.
 | `face` | sequences of factor updates with every direction | B |
 | `calls/solve.json` | the first call above for each storage, both precisions and each way a solve ends, with prediction on and off | C |
 | `calls/penalty.json` | the second call: penalized rows and variables, a QP, an LP and a fit | C |
+| `calls/soft.json` | the third call: soft rows with and without constraints, a support vector machine, each way a solve ends | C |
 | `problems` | problems with their solution, also a fit, soft rows and penalized bounds; for some the path of the engine | C, D |
 
 `python -m nppro.testing.golden_calls tests/golden/calls` records the calls again. A new record is a decision:

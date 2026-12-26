@@ -98,8 +98,8 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 
 | Gap | Note |
 |---|---|
-| Solve logic in Python | the loop for soft rows, the row factor and the setup of least squares; a C++ core without them lacks these problems. The rest is compiled: one call solves a QP, an LP or a fit (`_core/refinement.py`), a second one the same with penalties (`_core/penalty.py`) |
-| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end, with penalties) and problems with a fit, soft rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
+| Setup in Python | sizes and layout of the workspace, scaling of `H` and the factor of a fit are Python around compiled loops, outside a solve. The solves are compiled: one call for a QP, an LP or a fit (`_core/refinement.py`), one for penalties (`_core/penalty.py`), one for soft rows (`_core/soft.py`) |
+| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end, with penalties and soft rows) and problems with a fit, soft rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
 
 **Ownership**
 
@@ -109,7 +109,7 @@ release. Releases are out and the repository records no confirmation (see also Q
 ### 0.3 Order (decided by the owner, 2026-12-26)
 
 1. Move the solve logic that is still Python into the compiled core: refinement, proximal
-   weights and the loop for penalties (done), then the loop for soft rows.
+   weights, the loops for penalties and for soft rows (done). Then release 1.3.0.
 2. Explicit types for accumulators; extend the golden artifacts (done).
 3. Warm-started closed-loop benchmark and a CVXPY interface, independent of 1–2.
 4. C++ translation of `convex` (E6, T1–T5), **before** `discrete` (E2, E4).

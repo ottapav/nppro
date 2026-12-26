@@ -19,9 +19,10 @@ from nppro import (
     solve_qp,
     solve_svm,
 )
-from nppro._core import kernels, metric
-from nppro._core.rows import RowFactor, readonly_rows
-from nppro._core.setup import triangular_metric
+from nppro._core import kernels, metric, soft
+from nppro._core._jit import FALSE
+from nppro._core.rows import RowFactor, Tree, add, readonly_rows
+from nppro._core.setup import insert, triangular_metric, withdraw
 from nppro._core.soft import SoftRows, line_search
 from nppro.testing import sparse_copy
 
@@ -38,11 +39,11 @@ def data(m: int, n: int, seed: int) -> tuple[np.random.Generator, np.ndarray, np
 def test_rows_in_and_out_match_the_factor_of_the_rows_left(n: int) -> None:
     rng, C, d = data(4 * n + 3, n, n)
     scale = 2.0 ** rng.integers(-3, 3, n)
-    R, ref = RowFactor(scale, 0.5), RowFactor(scale, 0.5)
-    R.add(readonly_rows(C), d)
+    R, ref = RowFactor.allocate(scale, 0.5), RowFactor.allocate(scale, 0.5)
+    insert(R, C, d)
     keep = np.arange(C.shape[0]) >= 2 * n
-    assert R.remove(readonly_rows(C), d, np.flatnonzero(~keep))
-    ref.add(readonly_rows(C[keep]), d[keep])
+    assert withdraw(R, C[~keep], d[~keep])
+    insert(ref, C[keep], d[keep])
     np.testing.assert_allclose(R.W, ref.W, atol=1e-12)
     x = rng.standard_normal(n)
     cost = metric.fit_cost(triangular_metric(R, np.float64), x / scale) / 0.5**2
@@ -51,9 +52,9 @@ def test_rows_in_and_out_match_the_factor_of_the_rows_left(n: int) -> None:
 
 def test_a_row_that_carries_the_rank_does_not_leave() -> None:
     C, d = np.eye(3), np.ones(3)
-    R = RowFactor(np.ones(3), 1.0)
-    R.add(readonly_rows(C), d)
-    assert not R.remove(readonly_rows(C[:1]), d[:1])
+    R = RowFactor.allocate(np.ones(3), 1.0)
+    insert(R, C, d)
+    assert not withdraw(R, C[:1], d[:1])
 
 
 def test_a_refused_removal_leaves_the_factor_alone() -> None:
@@ -175,7 +176,7 @@ def test_the_line_search_is_exact() -> None:
             return out
 
         for tmax in (1.0, INF):
-            t = line_search(y, v, lo, hi, a0, tmax)
+            t = line_search(y, v, lo, hi, a0, tmax, np.zeros(2 * m))
             if t == 0.0:
                 assert slope(0.0) >= 0.0
             elif t == tmax:
@@ -314,14 +315,19 @@ def test_a_saved_soft_problem(tmp_path: Any) -> None:
 
 def test_row_updates_and_a_new_factor_agree() -> None:
     rng, C, d = data(50, 5, 8)
-    S = SoftRows(C, d, d + 0.5, np.ones(5), 1.0)
-    S.activate(*S.outside(np.zeros(50)))
+    S = SoftRows.allocate(C, d, d + 0.5, np.ones(5), 1.0)
+    soft.outside(S, np.zeros(50))
+    soft.activate(S, FALSE)
     for _ in range(30):
-        S.activate(*S.outside(C @ rng.standard_normal(5) * 0.3))
-        T = SoftRows(C, d, d + 0.5, np.ones(5), 1.0)
-        T.activate(S.active, S.target, rebuild=True)
-        np.testing.assert_allclose(S.factor.W, T.factor.W, atol=1e-10)
-    assert not S.fresh
+        soft.outside(S, C @ rng.standard_normal(5) * 0.3)
+        assert not soft.are_active(S)
+        soft.activate(S, FALSE)
+        assert soft.are_active(S)
+        T = S.copy()
+        soft.repair(T)
+        assert T.fresh[0] == 1
+        np.testing.assert_allclose(S.R.W, T.R.W, atol=1e-10)
+    assert S.fresh[0] == 0
 
 
 # ----------------------------------------------------------------------------------- SVM
@@ -399,8 +405,8 @@ def test_the_error_of_a_fit_does_not_grow_with_its_rows() -> None:
     # one row at a time the error is about 0.3·√rows eps: 40 here
     rng = np.random.default_rng(0)
     M = rng.standard_normal((20_000, 6))
-    R = RowFactor(np.ones(5), 1.0)
-    R.add(readonly_rows(M[:, :5]), M[:, 5])
+    R = RowFactor.allocate(np.ones(5), 1.0)
+    insert(R, M[:, :5], M[:, 5])
     assert _gram_error(R, M) < 6.0
 
 
@@ -412,10 +418,10 @@ def test_the_tree_holds_every_row_once(m: int) -> None:
     C[rng.random(m) < 0.2] = 0.0
     scale = np.array([1.0, 2.0, 0.5, 1.0, 4.0])
     before, extra = rng.standard_normal((3, 5)), rng.standard_normal(3)
-    R = RowFactor(scale, 0.5)
-    R.add(readonly_rows(before), extra)  # rows already in the factor stay
+    R = RowFactor.allocate(scale, 0.5)
+    insert(R, before, extra)  # rows already in the factor stay
     pick = rng.permutation(m)
-    R.add(readonly_rows(C), d, pick)
+    add(R, readonly_rows(C), d, pick, Tree.allocate(m, 5))
     M = 0.5 * np.column_stack([np.vstack([before, C]) * scale, np.concatenate([extra, d])])
     U = np.triu(R.W, 1) + np.eye(6)
     assert np.all(np.diagonal(R.W) >= 0.0)

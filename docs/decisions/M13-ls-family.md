@@ -21,7 +21,7 @@ object of its own, `RowFactor` (`_core/rows.py`), and the engine reads it as `H`
   factor) and its inverse `kernels.dyadic_remove_row`, the general form of `ldl_downdate`. The
   last pivot is the residual sum of squares, so the objective needs no data. A row leaves only
   if `α² > √ε`; otherwise the factor is built again (soft) or the call refused (`remove_rows`).
-* **Soft rows are a Newton loop around the engine** (`_core/soft.py`, `_solve_loops.solve_soft`). The
+* **Soft rows are a Newton loop around the engine** (`_core/soft.py`). The
   objective is convex and piecewise quadratic. Fit the rows outside under all hard constraints,
   then go to that point, or to the exact minimizer on the segment if rows changed sides. The
   segment is feasible, so the hard constraints never enter the line search.

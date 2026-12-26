@@ -16,7 +16,6 @@ from numpy.typing import ArrayLike, NDArray
 from nppro import _checks
 from nppro._engine_run import NO_RESULT, EngineRun
 from nppro._interrupt import sigint_flag
-from nppro._solve_loops import solve_soft
 from nppro._typing import DType, FloatArray
 from nppro.core import (
     Penalties,
@@ -33,6 +32,7 @@ from nppro.core import (
     setup,
     workspace,
 )
+from nppro.core import rows as row_factor
 from nppro.derivative import Derivative, Gradient, loss_gradient, solution_change
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem
@@ -145,9 +145,8 @@ class Solver:
             H: metric.Metric = H0 if Hs is None else setup.scaled(Hs, D, D, c)
         elif problem.lbC is not None and problem.ubC is not None:
             Cd = to_dense(C, "C")
-            self._soft = SoftRows(Cd, problem.lbC, problem.ubC, D, math.sqrt(c))
-            self._soft.activate(*self._soft.nearest(np.zeros(problem.lbC.size)), rebuild=True)
-            H = setup.triangular_metric(self._soft.factor, dt)
+            self._soft = SoftRows.allocate(Cd, problem.lbC, problem.ubC, D, math.sqrt(c))
+            H = setup.triangular_metric(self._soft.R, dt)  # (every solve loads its rows)
         else:
             assert problem.d is not None
             H = setup.factor_metric(to_dense(C, "C"), problem.d, D, c, dt)  # reads C dense
@@ -316,7 +315,7 @@ class Solver:
             self._eng.set_target(target)
         if ranges is not None:
             assert self._soft is not None
-            self._soft.lo, self._soft.hi = ranges
+            self._soft.lo[:], self._soft.hi[:] = ranges
         return self
 
     def _new_vectors(self, **values: ArrayLike | None) -> list[tuple[str, FloatArray]]:
@@ -499,8 +498,8 @@ class Solver:
             raise ValueError(f"forget must be in (0, 1], got {forget}")
         R = self._row_factor()
         if forget != 1.0:
-            R.forget(forget)
-        R.add(rows, target)
+            row_factor.forget(R, forget)
+        setup.insert(R, rows, target)
         self._eng.replace_rows(R)
         return self
 
@@ -519,7 +518,7 @@ class Solver:
         """
         rows, target = self._check_rows(C, d)
         R = self._row_factor().copy()
-        if not R.remove(rows, target):
+        if not setup.withdraw(R, rows, target):
             raise ValueError("without these rows C would be rank deficient; nothing was removed")
         self._eng.replace_rows(R)
         return self
@@ -804,7 +803,7 @@ class Solver:
     def _run_problem(self) -> int:
         """Run the loop around the engine that the problem needs, if any."""
         if self._soft is not None:
-            return solve_soft(self._eng, self._soft, warm=self._started)
+            return self._eng.run_soft(self._soft, warm=self._started)
         if self._penalties is not None:
             return self._eng.run_penalized(self._penalties)
         return self._eng.run()
