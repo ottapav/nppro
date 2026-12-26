@@ -18,6 +18,8 @@ tightened: the stale range is wider, so it is still valid, and the next sweep se
 
 from __future__ import annotations
 
+import numpy as np
+
 from nppro._core import data
 from nppro._core._jit import jit
 from nppro._core.data import Matrix
@@ -199,7 +201,7 @@ def propagate(
 def _floor(x: float) -> float:
     if abs(x) > BIG_INT:
         return x  # beyond the exact integers: nothing to round
-    r = float(int(x))
+    r = np.float64(np.int64(x))  # truncated
     return r - 1.0 if r > x else r
 
 
@@ -207,5 +209,5 @@ def _floor(x: float) -> float:
 def _ceil(x: float) -> float:
     if abs(x) > BIG_INT:
         return x
-    r = float(int(x))
+    r = np.float64(np.int64(x))  # truncated
     return r + 1.0 if r < x else r

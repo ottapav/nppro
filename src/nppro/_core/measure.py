@@ -17,7 +17,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core import metric, pairs, rules, scaling
+from nppro._core import certificate, metric, pairs, rules, scaling
 from nppro._core._jit import jit
 from nppro._core.metric import Metric
 from nppro._core.scaling import Scaling
@@ -124,7 +124,4 @@ def write_outputs(w: Workspace, scale: Scaling, ray: bool, out: Output) -> bool:
             code = w.ws[n + 1 + j]
             # an active row outside the factor is reported with the public code DEPENDENT
             out.ws[n + j] = DEPENDENT if code != FREE and w.rpos[j] < 0 else code
-    nonzero = False
-    for i in range(w.cert.shape[0]):
-        nonzero = nonzero or w.cert[i] != 0.0
-    return nonzero
+    return not certificate.is_zero(w)

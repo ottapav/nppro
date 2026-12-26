@@ -58,7 +58,7 @@ def _readonly(a: FloatArray) -> FloatArray:
 @jit
 def _pow2(v: float, lo: float, hi: float) -> float:
     """Nearest power of two to the positive ``v``, clipped to ``[lo, hi]`` (exact scaling)."""
-    p = float(2.0 ** np.round(np.log2(v)))
+    p = np.float64(2.0 ** np.round(np.log2(v)))
     return lo if p < lo else (hi if p > hi else p)
 
 

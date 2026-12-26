@@ -437,7 +437,7 @@ def _fit_norm_factor(H: Factor, v: FloatArray) -> float:
     s = 0.0
     for q in range(r.shape[0]):
         s += H.g[q] * r[q] * r[q]
-    return float(np.sqrt(s))
+    return np.sqrt(s)  # type: ignore[no-any-return]
 
 
 @jit_inline

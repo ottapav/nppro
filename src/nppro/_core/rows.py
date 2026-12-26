@@ -111,7 +111,8 @@ def rotate_out(
         alpha2 = kernels.dyadic_remove_row(W, n, v, 1.0, q, sig, tau2)
         if not alpha2 > 0.0:
             return False
-        W[n, n] = max(0.0, float(W[n, n] - q[n] * q[n] / alpha2))
+        rest = W[n, n] - q[n] * q[n] / alpha2
+        W[n, n] = rest if rest > 0.0 else 0.0
     return True
 
 

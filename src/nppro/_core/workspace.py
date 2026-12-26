@@ -107,11 +107,16 @@ def path_rows(n: int, m: int) -> int:
 def path_floats(n: int, m: int) -> int:
     """Floats of the path at the tail of ``fbuf``: ``Z`` (m×c), two m-vectors, two of n', four of c.
 
-    ``path.views`` carves them in this order; the tail of ``ibuf`` holds the ``c`` row indices.
+    ``path.views`` carves them in this order.
     """
     n1, _ = sizes(n, m)
     c = path_rows(n, m)
     return m * c + 2 * m + 2 * n1 + 4 * c
+
+
+def path_ints(n: int, m: int) -> int:
+    """Integers of the path at the tail of ``ibuf``: two vectors of n' entries, one of c."""
+    return 2 * (n + 1) + path_rows(n, m)
 
 
 def sizes(n: int, m: int) -> tuple[int, int]:
@@ -134,9 +139,9 @@ def _counts(n: int, m: int, dense_a: bool = True) -> tuple[int, int, int]:
         + n
     )
     floats += (2 * n1 + 2 * p + ROW_BLOCK) * ROW_BLOCK
-    c = min(ROW_BLOCK, p)
-    floats += path_floats(n, m)
-    return floats, 2 * n1 + 2 * p + m + c, 3 * n1 + 4 * m  # (the path's tails are not carved)
+    floats += path_floats(n, m)  # (the path's tails are not carved here)
+    ints = 2 * n1 + 2 * p + m + 2 * ROW_BLOCK + path_ints(n, m)
+    return floats, ints, 3 * n1 + 4 * m
 
 
 class Params(NamedTuple):
@@ -209,7 +214,8 @@ class Workspace(NamedTuple):
     pos: NDArray[np.int32]  # variable -> factor position (-1 if not free)
     rows: NDArray[np.int32]  # X column -> affine row
     rpos: NDArray[np.int32]  # affine row -> X column (-1 if not in the factor)
-    order: NDArray[np.int32]  # (p,) rows of the factor before a rebuild (face.reset)
+    order: NDArray[np.int32]  # (p,) scratch: the rows of the factor before a rebuild (face.reset)
+    block: NDArray[np.int32]  # (2, ROW_BLOCK) rows being inserted, order of acceptance (face)
     dep: NDArray[np.int8]  # (m,) DEP_* of the active rows (meaningless for inactive ones)
     ws: NDArray[np.int8]  # (n'+m) working set
     wk: NDArray[np.int8]  # (n'+m) working set at the proximal centre (prox.finish_fit)
@@ -275,6 +281,7 @@ class Workspace(NamedTuple):
 
         val, lo, hi, dv = z(n1 + m), z(n1 + m), z(n1 + m), z(n1 + m)
         perm, pos, rows, rpos, order = i32(n1), i32(n1), i32(p), i32(m), i32(p)
+        block = i32(2, ROW_BLOCK)
         pos[:] = -1
         rpos[:] = -1
         return cls(
@@ -285,7 +292,7 @@ class Workspace(NamedTuple):
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
             zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
             rb=z(n1, ROW_BLOCK), cb=z(p, ROW_BLOCK),
-            perm=perm, pos=pos, rows=rows, rpos=rpos, order=order,
+            perm=perm, pos=pos, rows=rows, rpos=rpos, order=order, block=block,
             dep=i8(m), ws=i8(n1 + m), wk=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
             cnt=cnt, prof=prof, plan=np.zeros(0, dtype=np.int32) if plan is None else plan,
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),

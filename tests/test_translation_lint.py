@@ -8,7 +8,10 @@ cheaply on the syntax tree; the others are in review:
   the two setup/debug modules);
 * no library reductions or products (``.sum()``, ``.dot()``, ``@`` ...): a sum has an
   explicit loop with a fixed evaluation order, which a port can reproduce bitwise;
-* no recursion.
+* no recursion;
+* no bare ``float(...)``: numba leaves a ``float32`` as it is, C++ and Python would not. A sum
+  that starts at a literal is a double, one that starts at an array entry has the type of the
+  array; ``np.float64(...)`` widens where that is meant.
 
 The whitelist may only grow with a reason: a new numpy call in the core is a new thing the C++
 port must reproduce.
@@ -57,6 +60,13 @@ def _check(fn: ast.FunctionDef, filename: str) -> list[str]:
             and node.func.id == fn.name
         ):
             found.append(f"{where}: recursion")
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "float"
+            and not (isinstance(node.args[0], ast.Constant) and node.args[0].value == "inf")
+        ):
+            found.append(f"{where}: float()")
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
             continue
         f = node.func
@@ -92,12 +102,12 @@ def test_the_lint_sees_the_functions() -> None:
 def test_the_lint_detects_violations() -> None:
     source = (
         "@jit\ndef f(a, b):\n    s = a.sum()\n    t = np.dot(a, b)\n    u = np.zeros(3)\n"
-        "    return f(a @ b)\n"
+        "    return f(a @ b) + float(a[0])\n"
     )
     (fn,) = _jitted(ast.parse(source))
     found = _check(fn, "face.py")
-    assert len(found) == 5
+    assert len(found) == 6
     assert any("np.zeros" in v for v in found)
     in_scaling = _check(fn, "scaling.py")  # allocation is allowed in the setup modules
-    assert len(in_scaling) == 4
+    assert len(in_scaling) == 5
     assert not any("np.zeros" in v for v in in_scaling)

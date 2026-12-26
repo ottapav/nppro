@@ -73,7 +73,7 @@ class _Face:
             wset.set_code(w, self.n1 + op["j"], wset.TO_UPPER)
             face._add_rows(A, w, TAU, self.hm, face.ROWS_NEW, 1, face.NO_COUNT)
             if w.rpos[op["j"]] < 0:
-                return int(face.DEPENDENT)
+                return int(face.REJECTED)
             face._count(w)
             return int(face.OK)
         if kind == "remove":

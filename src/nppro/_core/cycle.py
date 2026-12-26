@@ -35,6 +35,7 @@ from nppro._core.workspace import (
     CYCLED,
     FREE,
     Workspace,
+    n_vars,
 )
 
 
@@ -48,7 +49,7 @@ def state_key(stall: int, virtual: bool | np.bool_) -> int:
 @jit
 def membership(w: Workspace) -> int:
     """Hash of the state of the active rows: in the factor, or their ``dep`` (31 bits)."""
-    n1 = w.x.shape[0]
+    n1 = n_vars(w)
     h = 0
     for j in range(w.dep.shape[0]):
         if w.ws[n1 + j] != FREE:

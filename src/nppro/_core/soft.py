@@ -66,9 +66,10 @@ def _root(
             left = mid
         else:
             right = mid
-    a = float(bp[left]) if left >= 0 else 0.0
+    a: float = bp[left] if left >= 0 else 0.0
+    b: float
     if right < k:
-        b = float(bp[right])
+        b = np.float64(bp[right])
     elif tmax < INF:
         b = tmax
     else:
@@ -76,7 +77,7 @@ def _root(
     sa, sb = _slope(y, v, lo, hi, a0, a), _slope(y, v, lo, hi, a0, b)
     if not sb > sa:
         return INF if right == k and tmax == INF else b
-    return float(a - sa * ((b - a) / (sb - sa)))
+    return a - sa * ((b - a) / (sb - sa))
 
 
 def line_search(

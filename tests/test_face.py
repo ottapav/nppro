@@ -92,7 +92,7 @@ class Harness:
         hm = self.H.shape[0] > 0
         face._add_rows(self.A, self.w, self.tau, hm, face.ROWS_NEW, 1, face.NO_COUNT)
         if self.w.rpos[j] < 0:
-            return face.DEPENDENT
+            return face.REJECTED
         face._count(self.w)
         return face.OK
 
@@ -223,7 +223,7 @@ def test_dependent_row_is_flagged_and_leaves_factor_unchanged() -> None:
     assert h.add(0) == face.OK
     assert h.add(1) == face.OK
     before = h.w.RS[:2, :2].copy()
-    assert h.add(2) == face.DEPENDENT
+    assert h.add(2) == face.REJECTED
     assert int(h.w.cnt[K]) == 2
     np.testing.assert_array_equal(h.w.RS[:2, :2], before)
     assert h.dependent(2)

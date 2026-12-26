@@ -65,7 +65,7 @@ def diag_ratio(M: FloatArray, n: int) -> float:
             mx = d
         if d < mn:
             mn = d
-    return float(mx / mn)
+    return mx / mn  # type: ignore[no-any-return]
 
 
 @jit
@@ -126,7 +126,7 @@ def trsv_unit(M: FloatArray, n: int, b: FloatArray) -> None:
     Back substitution, row dot form; the diagonal of ``M`` holds ``D`` and is not read.
     """
     for i in range(n - 1, -1, -1):
-        s = float(b[i])
+        s = b[i]
         for j in range(i + 1, n):
             s -= M[i, j] * b[j]
         b[i] = s
@@ -286,7 +286,7 @@ def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: i
             xbot[j] = xi - xj * a
             xtop[j] = (gj * xj + nu * xi) / hi
         gi = hj
-    return float(gi)
+    return gi  # type: ignore[no-any-return]
 
 
 # ------------------------------------------------------- products with a unit lower triangle

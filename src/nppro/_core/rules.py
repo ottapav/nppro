@@ -71,18 +71,17 @@ def reduced_gradient(A: Matrix, w: Workspace) -> None:
     dependent rows).
     """
     n1 = n_vars(w)
-    n = n1
-    for i in range(n):
+    for i in range(n1):
         w.tmp[i] = w.g[i]
     for q in range(w.cnt[K]):
         lq = w.lam[q]
         if lq != 0.0:
             row = w.rows[q]
-            for p in range(data.row_begin(A, row), data.row_end(A, row, n)):
+            for p in range(data.row_begin(A, row), data.row_end(A, row, n1)):
                 w.tmp[data.row_col(A, row, p)] += data.row_val(A, row, p) * lq
     for k in range(w.mu.shape[0]):
         w.mu[k] = 0.0
-    for i in range(n):
+    for i in range(n1):
         if w.ws[i] != FREE:
             w.mu[i] = -w.tmp[i]
     for q in range(w.cnt[K]):
@@ -347,7 +346,7 @@ def move_to(H: Metric, w: Workspace, rho: float, k: int, value: float) -> None:
 @jit
 def row_activity(w: Workspace) -> None:
     """Recompute ``y = A x`` exactly for every affine row."""
-    data.mul(w.A, w.x, w.x.shape[0], w.y)
+    data.mul(w.A, w.x, n_vars(w), w.y)
 
 
 @jit
@@ -358,7 +357,7 @@ def row_violation(w: Workspace) -> float:
     ``y_j``, ``ROUNDING·eps·‖A_j‖₁‖x‖∞``, is deducted, and the rest is divided by
     ``max(1, |bound|)``, so the result is comparable to a tolerance.
     """
-    n = w.x.shape[0]
+    n = n_vars(w)
     xmax = norm_inf(w.x, n)
     eps = eps_of(w)
     out = 0.0
@@ -449,6 +448,13 @@ def breakpoint_of(value: float, lo: float, hi: float, s: float, relax: float) ->
     return a if a > 0.0 else 0.0
 
 
+@jit_inline
+def _in_ratio_test(w: Workspace, k: int, n1: int, s: float, floor: float) -> bool:
+    """Whether constraint ``k``, moving at rate ``s``, can limit the step (:func:`ratio_test`)."""
+    dep = w.dep[k - n1] if k >= n1 else DEP_NONE
+    return _blocks(w.ws[k], dep) and not _quiet(w.vside[k], s, floor)
+
+
 @jit
 def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
     """Harris ratio test over the moving constraints (``dv`` from :func:`directions`).
@@ -476,9 +482,7 @@ def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
         c = w.ws[k]
         if (c == LOWER and s > 0.0) or (c == UPPER and s < 0.0):
             set_code(w, k, TO_FREE)  # a dependent row leaves its bound into the feasible side
-        if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE) or _quiet(
-            w.vside[k], s, floor
-        ):
+        if not _in_ratio_test(w, k, n1, s, floor):
             continue
         relax = tol if k >= n1 else 0.0
         a = breakpoint_of(w.val[k], w.lo[k], w.hi[k], s, relax)
@@ -493,9 +497,7 @@ def ratio_test(w: Workspace, tol: float, floor: float) -> tuple[float, int]:
         s = w.dv[k]
         if s == 0.0:
             continue
-        if not _blocks(w.ws[k], w.dep[k - n1] if k >= n1 else DEP_NONE) or _quiet(
-            w.vside[k], s, floor
-        ):
+        if not _in_ratio_test(w, k, n1, s, floor):
             continue
         a = breakpoint_of(w.val[k], w.lo[k], w.hi[k], s, 0.0)
         if a <= alpha_max and abs(s) > best:
@@ -621,16 +623,35 @@ def _virtual_slack(k: int) -> float:
     return 1.0 + (k * _GOLDEN) % 1.0
 
 
-@jit
-def enter_virtual(w: Workspace, tol: float) -> int:
-    """Give every constraint tied at the current point a virtual slack; return their number.
+@jit_inline
+def _tie(w: Workspace, k: int, n1: int, tol: float) -> float:
+    """Return the side at which constraint ``k`` is tied at the current point (−1, +1; 0: not).
 
     Tied are the inactive constraints at a bound (within ``tol``) and the dependent active
     rows (in the working set but not in the factor: they have no multiplier, and a working
     set that holds them is not a basis of the point). The latter leave the working set at the
     bound they sit at, except rows measured dependent after they blocked a step
     (``DEP_MEASURED``: their rate is the error of the direction, and they never block).
-    Equalities and κ are never tied.
+    """
+    c = w.ws[k]
+    side = 0.0
+    if c == FREE:
+        b = at_bound(w.val[k], w.lo[k], w.hi[k], tol)
+        side = -1.0 if b == LOWER else (1.0 if b == UPPER else 0.0)
+    elif (
+        k >= n1 and w.rpos[k - n1] < 0 and c in (LOWER, UPPER)
+        and not ignored(np.int64(w.dep[k - n1]))
+    ):  # fmt: skip
+        side = -1.0 if c == LOWER else 1.0
+        set_code(w, k, TO_FREE)
+    return side
+
+
+@jit
+def enter_virtual(w: Workspace, tol: float) -> int:
+    """Give every constraint tied at the current point a virtual slack; return their number.
+
+    The ties are those of :func:`_tie`; equalities and κ are never tied.
     """
     n1 = n_vars(w)
     kappa = n1 - 1
@@ -639,17 +660,7 @@ def enter_virtual(w: Workspace, tol: float) -> int:
         w.vside[k] = 0.0
         if k == kappa or w.lo[k] == w.hi[k]:
             continue
-        c = w.ws[k]
-        side = 0.0
-        if c == FREE:
-            b = at_bound(w.val[k], w.lo[k], w.hi[k], tol)
-            side = -1.0 if b == LOWER else (1.0 if b == UPPER else 0.0)
-        elif (
-            k >= n1 and w.rpos[k - n1] < 0 and c in (LOWER, UPPER)
-            and not ignored(np.int64(w.dep[k - n1]))
-        ):  # fmt: skip
-            side = -1.0 if c == LOWER else 1.0
-            set_code(w, k, TO_FREE)
+        side = _tie(w, k, n1, tol)
         if side != 0.0:
             w.vside[k] = side
             w.vslack[k] = _virtual_slack(k)
@@ -676,17 +687,7 @@ def join_virtual(w: Workspace, tol: float) -> None:
     for k in range(w.ws.shape[0]):
         if w.vside[k] != 0.0 or k == kappa or w.lo[k] == w.hi[k]:
             continue
-        c = w.ws[k]
-        side = 0.0
-        if c == FREE:
-            b = at_bound(w.val[k], w.lo[k], w.hi[k], tol)
-            side = -1.0 if b == LOWER else (1.0 if b == UPPER else 0.0)
-        elif (
-            k >= n1 and w.rpos[k - n1] < 0 and c in (LOWER, UPPER)
-            and not ignored(np.int64(w.dep[k - n1]))
-        ):  # fmt: skip
-            side = -1.0 if c == LOWER else 1.0
-            set_code(w, k, TO_FREE)
+        side = _tie(w, k, n1, tol)
         if side != 0.0:
             w.vside[k] = side
             w.vslack[k] = VIRTUAL_LEVEL * smallest * _virtual_slack(k)

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core.face import BREAKDOWN, DEPENDENT, INVALID, OK
+from nppro._core.face import BREAKDOWN, INVALID, OK, REJECTED
 from nppro._typing import FloatArray
 
 
@@ -92,7 +92,7 @@ class ReferenceFace:
         if j in self.rows:
             return INVALID
         if not self._independent(self.rows, j):
-            return DEPENDENT
+            return REJECTED
         self.rows.append(j)
         return OK
 
