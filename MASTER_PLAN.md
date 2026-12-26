@@ -1,7 +1,8 @@
 # NPPro ecosystem — master plan
 
-> **Status:** draft for discussion · **Revised:** 2026-12-25 (sixth revision: state and gaps after
-> release 1.2.0, [§0](#0-state-and-gaps-2026-12-25); fifth revision, 2026-12-12: owner decisions on
+> **Status:** draft for discussion · **Revised:** 2026-12-26 (seventh revision: owner decisions, sparse done
+> and C++ before `discrete`; sixth, 2026-12-25: state and gaps after
+> release 1.2.0, [§0](#0-state-and-gaps-2026-12-26); fifth revision, 2026-12-12: owner decisions on
 > the core façade, C++ as the only production language and sparse in Python after the dense path;
 > fourth revision: strengths of the method
 > and how to exploit them, §2.4, centered on hot start; third revision: delivery strategy is
@@ -23,14 +24,14 @@
 >
 > **Read as a record.** Written before 1.0, at the baseline above: "today", "exists" and the
 > figures of §2 refer to that date. The current state is in `README.md`, `ROADMAP.md` and
-> `CHANGELOG.md`. **[§0](#0-state-and-gaps-2026-12-25) is newer than the rest and prevails
+> `CHANGELOG.md`. **[§0](#0-state-and-gaps-2026-12-26) is newer than the rest and prevails
 > where they differ.**
 
 Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/no-go gate.
 
 ## Contents
 
-0. [State and gaps](#0-state-and-gaps-2026-12-25)
+0. [State and gaps](#0-state-and-gaps-2026-12-26)
 1. [Vision, scope, segments and delivery strategy](#1-vision-scope-segments-and-delivery-strategy)
 2. [Starting point and competitive landscape](#2-starting-point-and-competitive-landscape)
 3. [Ecosystem architecture](#3-ecosystem-architecture)
@@ -46,7 +47,7 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 
 ---
 
-## 0. State and gaps (2026-12-25)
+## 0. State and gaps (2026-12-26)
 
 ### 0.1 Where the plan stands
 
@@ -56,7 +57,9 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 | M13 finish `convex` | partly done. Items 1–2 and least squares are recorded as done in `ROADMAP.md`; items 3–6 are not recorded as closed |
 | Since M13 | released up to 1.2.0: least-squares family (soft and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14) |
 | E1 node-solve study | primal route measured; go/pivot decision open |
-| E2–E7 | not started |
+| E3 sparse | done at its present scope (owner, 2026-12-26): sparse storage and data access, sparse Newton systems in the prediction (`_core/ldl.py`). The face factor stays dense |
+| E6 C++ translation | next phase, for the dense and sparse paths of `convex` (Q20); not started |
+| E2, E4, E5, E7 | not started |
 
 Two assumptions below are overtaken. The public API is at 1.x with semantic versioning, so 1.0
 did not wait for the C++ core (E7). And `convex` has grown in features that the translation
@@ -87,8 +90,7 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 | Gap | Note |
 |---|---|
 | Degenerate near-LP problems | iteration counts depend on rounding-level choices (M13 item 3) |
-| LPs | one constraint changes at a time; no block changes |
-| Sparse factorization | sparse input saves data memory only; the factor is dense (E3, M11) |
+| Large sparse problems | the face factor is dense by decision: memory grows with `n²`, and it is the bottleneck above about 1000 variables (`docs/decisions/M11-sparse-factor.md`) |
 | Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft rows exclude each other; derivatives are missing for soft, presolved and row-updated problems; `update_hessian` needs a dense `H` |
 | Mixed-integer layer | reference tree only; 3.5–4.1 times the iterations per node of BnB-DAQP (E1) |
 
@@ -96,8 +98,7 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 
 | Gap | Note |
 |---|---|
-| `Solver` is one large class | shared solve state to be separated first |
-| Solve logic in Python | refinement, proximal weights, penalty and soft loops; a C++ core without them gives other answers |
+| Solve logic in Python | refinement, proximal weights, penalty and soft loops; a C++ core without them gives other answers. The state of a solve is separate since #58 (`_engine_run.py`) |
 | Implicit precision | `float(x)` keeps float32 in compiled code, although it reads as double (32 assignments to check) |
 | Golden artifacts | 7 dense float64 problems, all `OPTIMAL`, prediction off, and 4 face sequences; no kernel vectors, float32, sparse, least squares, soft, penalties or failure statuses |
 
@@ -106,19 +107,19 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 `ROADMAP.md` D14 asks to confirm ownership of the thesis algorithm with CTU before the first
 release. Releases are out and the repository records no confirmation (see also Q6).
 
-### 0.3 Proposed order (not yet decided)
+### 0.3 Order (decided by the owner, 2026-12-26)
 
-1. Separate the solve state of `Solver`, then move refinement and proximal weights into the
-   compiled core.
+1. Move the solve logic that is still Python into the compiled core: refinement and proximal
+   weights, then the loops for penalties and soft rows.
 2. Explicit types for accumulators; extend the golden artifacts.
 3. Warm-started closed-loop benchmark and a CVXPY interface, independent of 1–2.
-4. C++ translation of dense QP and LP (E6, T1–T5), **before** E2–E4.
+4. C++ translation of `convex` (E6, T1–T5), **before** `discrete` (E2, E4).
 5. Resume E1.
 
-Step 4 changes the order of §7.2, where translation waits for the discrete and sparse
-prototypes (E5). The gain is that fast first use and embedded use come earlier. The cost is
-that later changes of the core for `discrete` or sparse are made twice (risk K13). This is
-open question Q20 (§10).
+Step 4 changes the order of §7.2, where translation waited for the discrete prototype (E5).
+Fast first use and embedded use come earlier; the cost is that later changes of the core for
+`discrete` are made twice (risk K13). Sparse is closed: a sparse face factor (§12.2 of the
+roadmap) is not planned, and `ldl.py` is translated with the rest.
 
 A trial on 2026-12-25 ported three kernels (`trsv_unit`, `gemv`, `ldl_update`) to C++: results
 bitwise equal to numba in float64 and float32 with FMA contraction off, after the float32
@@ -660,7 +661,7 @@ Discrete    the same, plus  xᵢ ∈ ℤ  for i ∈ I   (binary: lbᵢ = 0, ub�
 | C3 | LP | Phase I, bound tightening, relaxations, planning | ✅ |
 | C4 | Parametric sequences with warm start | MPC, moving-horizon estimation, tracking | ✅; worst case open (M12) |
 | C5 | Box-constrained QP, NNLS, bounded-variable least squares, SVM duals | signal processing, learning | ✅ (the M2 box-QP case of the engine); candidate for a tuned fast path and a showcase benchmark |
-| C6 | Sparse QP and LP | medium-size MPC, finance, Maros–Mészáros sparse set (138 problems) | 🔧 M11, with limited ambition (§6.1); implemented in Python after the dense path is done (E3), translated to C++ with the rest (E6, Q12) |
+| C6 | Sparse QP and LP | medium-size MPC, finance, Maros–Mészáros sparse set (138 problems) | ✅ within limits: sparse data and a sparse prediction, a dense face factor (§0); translated to C++ with the rest (E6, Q12) |
 | C7 | Least-squares form `‖Cx − d‖²` without forming `CᵀC` | estimation, regression | 🔧 optional; avoids squared conditioning |
 | C8 | QP subproblems of SQP (the Hessian changes every call, often by low rank) | NLP solvers | 🔬 optional; needs Hessian updates in the factor |
 
@@ -858,6 +859,9 @@ trees stall; the translation-readiness rules R9 and the golden-artifact writers 
 
 ## 7. Roadmap, gates, pivots and the C++ translation
 
+*The order below is that of 2026-12-12. Since 2026-12-26 (§0.3) the translation of `convex` comes
+before `discrete`, so its E5 checklist covers `convex` only, and the sparse face is dropped (E3, T2).*
+
 Order and gates, not a calendar. Effort sizes are rough: S days, M weeks, L months.
 
 ### 7.1 Phases
@@ -867,7 +871,7 @@ Order and gates, not a calendar. Effort sizes are rough: S days, M weeks, L mont
 | **E0 Groundwork in the current repo** (toward 0.2) | `nppro.core` façade and `nppro.convex` namespace with unchanged top-level imports; architecture test (R1, R2); `ProblemData` / `State` split; `fork`, `snapshot`, `restore`, `set_bounds`; `Result.stats` (M12-3); complete data-access layer (roadmap §11.1 item 3, also M11 step 1); `core.propagate`; warm-start worst-case safeguard (M12-2); **R9 translation-readiness rules, the AST lint and the first golden-artifact writers**; qpsolvers and qpbenchmark PRs (already planned) | M | Test sets unchanged (60/64/21 at 1e-6); allocation test and one-specialization-per-dtype test pass; dense results bitwise unchanged; import-graph test green; golden-artifact writers produce the face-operation and engine-trace corpora |
 | **E1 Node-solve study and go/pivot decision** (stage P, Python) | Python reference B&B (`discrete/tree.py`, first version). **S0**: tree-walk benchmark on the DAQP suite and on hybrid-MPC, portfolio and planted families, replaying the *same tree* (lexicographic depth-first) as BnB-DAQP. **Metrics are machine-independent:** linear solves (iterations) per node, factor updates and rebuilds per node, Phase I node rate, worst case, and a **projected time** from the cost model of §6.2.3 (counted operations times measured kernel rates). **S1**: dual-form prototype on the box-QP path (`experiments/dual_form`). **S2**: semidefinite `H` at nodes: global `ρ` vs per-face `ρ` vs binary regularization. **S3**: jump cost and plunging vs depth-first. **S4: hot-start study** (§2.4): share of nodes started hot (first child), by checkpoint (second child) or by rebuild; transition cost per node; checkpoint size from `workspace.py` and the benefit against pool size (0, 4, 8, unlimited); `fix_var` time against column position and the effect of integers-last ordering; `n_F` per depth; fraction of binaries fixed by reduced-cost fixing and its effect on nodes and work. `core.bounds` first version. **T0 (optional, parallel): C++ kernel spike**, validates the cost model against real C++ kernel rates (§7.4). Result recorded in `docs/decisions/` | M | Decision note exists and states route (primal, dual, or hybrid), semidefinite policy, search policy, **hot-start policy (checkpoint pool size, column order, reduced-cost fixing on or off)** and the go/pivot outcome of §7.3 |
 | **E2 `nppro.discrete` v0** (stage P) | `MIProblem`, `solve_miqp`, `solve_milp`; reference tree with the node-store semantics of §6.2.3; propagation, diving and fix-and-solve heuristics; **the checkpoint pool, integers-last column order and reduced-cost fixing as decided in E1**; certified pruning; node failure policy; deterministic threads; generators with known optimum, brute-force oracle and differential tests in `nppro.testing`; tree golden artifacts | L | Every result passes the independent incumbent and integrality check; agrees with brute force for n ≤ 20 binaries; **same tree as BnB-DAQP under the same rules (node counts equal up to ties)**; on the DAQP suite linear solves per instance, mean and worst case, within 1.5× of BnB-DAQP's (target 1×), projected time stated; unresolved nodes = 0 on all benchmark instances |
-| **E3 Sparse (M11), in Python, after the dense path** | Starts once the dense path is done (E2 gate: dense convex plus `discrete` v0). Complete sparse implementation in the prototype: CSR data access, the sparse face (reference sparse LDLᵀ of the free block plus the dense Schur complement), sparse start pass, propagation and bound tightening, `discrete` on CSR data. Written under rule R9 (no library sparse solvers inside `core`, so that it can be translated), and judged by correctness and by counts (iterations, factor operations, fill-in, work against `nnz`), not by seconds | L | Dense results bitwise unchanged; sparse and dense agree on the test sets and on a sample of the sparse Maros–Mészáros set; `discrete` runs on CSR data with no change in the tree; sparse golden artifacts written. Required for the E5 gate |
+| **E3 Sparse (M11), in Python** — **closed 2026-12-26 at a smaller scope (§0): sparse data access and the sparse prediction, no sparse face** | *Original scope:* starts once the dense path is done (E2 gate: dense convex plus `discrete` v0). Complete sparse implementation in the prototype: CSR data access, the sparse face (reference sparse LDLᵀ of the free block plus the dense Schur complement), sparse start pass, propagation and bound tightening, `discrete` on CSR data. Written under rule R9 (no library sparse solvers inside `core`, so that it can be translated), and judged by correctness and by counts (iterations, factor operations, fill-in, work against `nnz`), not by seconds | L | Dense results bitwise unchanged; sparse and dense agree on the test sets and on a sample of the sparse Maros–Mészáros set; `discrete` runs on CSR data with no change in the tree; sparse golden artifacts written. Required for the E5 gate |
 | **E4 `discrete` v1** (stage P) | Semi-continuous and cardinality constraints (D4), SOS and indicator constraints (D6), pseudocost and reliability branching, root bound tightening, probing, coefficient strengthening, heuristic presolve, solution and tree reuse across closed-loop steps (D3), optional proof log, optional simple cuts | L | Each feature neutral or better on the random families and the benchmark sets before it becomes a default |
 | **E5 Prototype confirmation and specification freeze** (gate) | The checklist of §7.4: decisions implemented, dense and sparse paths both complete, baselines recorded, contracts written, golden corpus complete, public API reviewed, known issues triaged | S–M | Every item of the checklist met and signed off by the owner; after it, algorithm changes follow the change record |
 | **E6 C++ translation** (stage C) | T0–T7 of §7.4: toolchain and kernel spike, kernels, face, rules/engine/start/certificate/prox/scaling, driver and C ABI, Python bindings with numba removed from the runtime, tree and discrete API, embedded build and benchmarks | L | The acceptance classes of §7.4; **time and footprint gates against BnB-DAQP (H6)**; first-solve warm-up gone; C ABI documented |
@@ -1047,7 +1051,7 @@ it is meaningful.
 |---|---|---|
 | **T0** (optional spike, any time after E0) | `experiments/cpp_kernels`: C++ ports of the four kernels of the trial port (tag `v1.0.0`) with the same arithmetic, its comparison harness, bitwise comparison and timing; validates toolchain, flags and the cost model of §6.2.3 | bitwise equal; kernel rates recorded |
 | **T1** | all kernels (`kernels.py`) | class A |
-| **T2** | dense face factor and its reference oracle (C++ reference face for tests); the sparse face (sparse LDLᵀ plus dense Schur complement) follows once the dense one passes | class B, sparse face against the Python sparse face |
+| **T2** | dense face factor and its reference oracle (C++ reference face for tests); the sparse face (sparse LDLᵀ plus dense Schur complement) follows once the dense one passes | class B (the sparse face is dropped, §0.3; `ldl.py` is ported here instead) |
 | **T3** | `rules`, `engine`, `start`, `certificate`, `prox`, `scaling`, `presolve_map` | class C on planted problems |
 | **T4** | `driver`, workspace sizing, data-versus-reference decision, CSR data access, `Solver` equivalent and C ABI | class D on the three dense test sets, then on the sparse sets |
 | **T5** | Python bindings behind the existing API; numba removed from runtime dependencies; wheels | the Python test suite passes unchanged against the C++ backend; first-solve warm-up gone |
@@ -1149,7 +1153,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | Q9 | MILP: headline or supporting | supporting (D2); do not benchmark against HiGHS or commercial MILP codes |
 | Q10 | Integration channels | convex: qpsolvers (open PR), qpbenchmark. Discrete: investigate which modeling layers (for example CVXPY) offer a custom MIQP solver hook before promising any; none is assumed |
 | Q11 | Semidefinite policy default | binary regularization on by default for binaries, per-face `ρ` in `core`; decided by S2 |
-| Q12 | Where and when the sparse path is implemented | **Decided (owner, 2026-12-12): in Python, once the dense path is done (E3), then translated to C++ with everything else (E6).** Sparse performance work in numba is limited to what correctness and counts need; speed claims for sparse are made on the C++ build |
+| Q12 | Where and when the sparse path is implemented | **Decided (owner, 2026-12-12): in Python, once the dense path is done (E3), then translated to C++ with everything else (E6).** Sparse performance work in numba is limited to what correctness and counts need; speed claims for sparse are made on the C++ build. **Closed 2026-12-26** without a sparse face factor (§0) |
 | Q13 | C++ standard, dependencies, ABI | C++17, no exceptions or RTTI, no heap after init, no dependencies by default, C ABI for bindings and embedded use (§7.4) |
 | Q14 | Fate of the numba core after E6 | keep as the reference implementation in the test suite (R8) and as a pure-Python fallback only if cheap; not a runtime dependency of the wheel |
 | Q15 | Python binding technology | nanobind or pybind11, decided in T5 by build size and call overhead |
@@ -1157,7 +1161,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | Q17 | Checkpoint pool: on by default, and its size | on by default in the Python tree with `D_max` capped by memory; 0 for embedded builds unless E1 S4 and T7 show it fits; settled by E1 S4 |
 | Q18 | Is path-following (homotopy) pursued | no (§2.4.4); revisit only if Phase I nodes dominate the node cost in E1 S0 |
 | Q19 | Nonconvex extension | out of scope; keep §2.4.5 as the record and keep the data model open to single-row updates |
-| Q20 | Translate the dense convex solver to C++ before `discrete` and sparse (§0.3) | open; proposed: yes, `convex` is released and stable |
+| Q20 | Translate the convex solver to C++ before `discrete` (§0.3) | **Decided (owner, 2026-12-26): yes.** `convex` is released and stable; sparse is closed at its present scope |
 
 ---
 
