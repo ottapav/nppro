@@ -338,7 +338,7 @@ def _tree(
             return float("inf")
     work = 0.0
     for t in range(N):
-        work += float(column[t]) * float(column[t])
+        work += np.float64(column[t]) * np.float64(column[t])
     return work
 
 

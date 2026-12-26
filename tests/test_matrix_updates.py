@@ -12,6 +12,7 @@ from inside import engine_run
 from nppro import CsrMatrix, Options, Problem, Solver, Status, presolve
 from nppro._core import face
 from nppro._core.workspace import NF, K
+from nppro.testing import random_qp
 
 
 def _data(seed: int, n: int = 25, m: int = 15) -> dict[str, Any]:
@@ -202,3 +203,19 @@ def test_a_singular_change_is_refused_by_the_factor() -> None:
     solver.solve()
     v = np.array([1.0, 0.0, 0.0, 0.0])
     assert face.change_metric(engine_run(solver).w, v, -1.0, 1e-6) == face.BREAKDOWN
+
+
+def test_a_column_major_matrix_is_held_row_major() -> None:
+    problem, _ = random_qp(60, 20, seed=4)  # large enough for a sparse plan to be considered
+    H, A = np.asarray(problem.H), np.asarray(problem.A)
+    x = Solver(problem).solve().x.copy()
+    for order in ("C", "F"):
+        solver = Solver(
+            Problem(np.array(H, order=order), problem.f, np.array(A, order=order), problem.lb,
+                    problem.ub, problem.lbA, problem.ubA)
+        )  # fmt: skip
+        np.testing.assert_array_equal(solver.solve().x, x)
+        solver.update(H=np.array(H, order=order), A=np.array(A, order=order))
+        held = engine_run(solver).H
+        assert isinstance(held, np.ndarray) and held.flags.c_contiguous
+        np.testing.assert_allclose(solver.solve().x, x, atol=1e-9)

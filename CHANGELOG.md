@@ -31,6 +31,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   about `1e13` (`1e10` with several active rows). Tall fits take about the same time, fits with more columns than rows somewhat longer.
 - On ill-conditioned faces of a fit the motion of a row could be taken for noise, and the row was
   crossed.
+- The relative tolerance (`tol_rel`) of least squares was next to nothing: its scale was taken from
+  the gradient, in which `CᵀCx` and `Cᵀd` cancel near a solution. Good fits with large data ended
+  `SUBOPTIMAL`. The scales are now those of the same problem given as a QP.
+- `Solver.update(H=...)` with a column-major (Fortran-ordered) dense matrix raised
+  `NotImplementedError`.
 
 ### Changed
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
@@ -65,6 +70,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - All benchmarks run once a week and report by themselves; a merge runs none. `docs/benchmarks.md`
   now shows how many instances of QPLIB and MIPLIB 2017 are solved, by class and by the status
   (easy, hard, open) that MIPLIB gives them.
+- Error messages for wrong input name the argument and its shape the same way in every method
+  (`add_rows` said "C and d must be finite").
 
 ## [1.2.0] - 2026-12-24
 

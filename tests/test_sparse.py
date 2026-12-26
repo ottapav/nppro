@@ -16,7 +16,7 @@ import pytest
 import scipy.sparse as sp
 
 import nppro
-from inside import engine_run
+from inside import csr, engine_run
 from nppro import (
     CsrMatrix,
     PresolvedProblem,
@@ -76,7 +76,7 @@ def test_csr_holds_the_nonzeros_and_every_kappa_slot() -> None:
     A = _sparse(6, 8, seed=0)
     A[:, -1] = 0.0
     A[3, -1] = 2.0
-    S = data.csr(A)
+    S = csr(A)
     assert S.shape == A.shape
     for j in range(A.shape[0]):
         cols = S.indices[S.indptr[j] : S.indptr[j + 1]]
@@ -95,7 +95,7 @@ def test_csr_holds_the_nonzeros_and_every_kappa_slot() -> None:
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
 def test_kernels_agree_bitwise(dtype: type) -> None:
     A: FloatArray = _sparse(7, 10, seed=1).astype(dtype)
-    S = data.csr(A)
+    S = csr(A)
     rng = np.random.default_rng(2)
     x: FloatArray = rng.standard_normal(10).astype(dtype)
     perm = rng.permutation(10).astype(np.int32)  # as the workspace's
@@ -308,7 +308,7 @@ def test_metric_by_rows_agrees_bitwise(dtype: type) -> None:
 
 def test_gathers_leave_the_scratch_row_zero() -> None:
     A = _sparse(5, 9, seed=3)
-    S = data.csr(A)
+    S = csr(A)
     perm = np.arange(9, dtype=np.int32)[::-1].copy()
     out = np.zeros(9)
     for j in range(5):

@@ -11,8 +11,9 @@ Conventions
 * The vectors ``d, hd, w, tmp, lam, t, u, v`` are indexed by *factor position*
   (``d[r]`` belongs to variable ``perm[r]``, ``lam[q]`` to row ``rows[q]``),
   not by variable.
-* The face factor ``[R | X]`` lives in ``W``: ``R = W[:nF, :nF]`` and
-  ``X = W[:nF, n':n'+K]``.
+* The face factor ``[U | X]`` lives in ``W``: ``U = W[:nF, :nF]`` (its weights on the diagonal)
+  and ``X = W[:nF, n':n'+K]``. Which vectors serve as scratch, and of what, is in
+  docs/cpp-port.md.
 * The projected path (``path.py``) keeps its data between two face transitions only: in the
   row-block scratch of the factor (``zb`` holds ``N = H̃Āᵀ`` by factor position, ``sb`` the
   Gram factor of ``ĀĀᵀ``) and in the **tails** of ``fbuf`` and ``ibuf``, which no field
@@ -34,6 +35,7 @@ from typing import Any, NamedTuple, Self
 import numpy as np
 from numpy.typing import NDArray
 
+from nppro._core import data
 from nppro._core._jit import jit_inline
 from nppro._core.data import Matrix
 from nppro._core.kernels import machine_eps
@@ -107,11 +109,16 @@ def path_rows(n: int, m: int) -> int:
 def path_floats(n: int, m: int) -> int:
     """Floats of the path at the tail of ``fbuf``: ``Z`` (m×c), two m-vectors, two of n', four of c.
 
-    ``path.views`` carves them in this order; the tail of ``ibuf`` holds the ``c`` row indices.
+    ``path.views`` carves them in this order.
     """
     n1, _ = sizes(n, m)
     c = path_rows(n, m)
     return m * c + 2 * m + 2 * n1 + 4 * c
+
+
+def path_ints(n: int, m: int) -> int:
+    """Integers of the path at the tail of ``ibuf``: two vectors of n' entries, one of c."""
+    return 2 * (n + 1) + path_rows(n, m)
 
 
 def sizes(n: int, m: int) -> tuple[int, int]:
@@ -134,9 +141,9 @@ def _counts(n: int, m: int, dense_a: bool = True) -> tuple[int, int, int]:
         + n
     )
     floats += (2 * n1 + 2 * p + ROW_BLOCK) * ROW_BLOCK
-    c = min(ROW_BLOCK, p)
-    floats += path_floats(n, m)
-    return floats, 2 * n1 + 2 * p + m + c, 3 * n1 + 4 * m  # (the path's tails are not carved)
+    floats += path_floats(n, m)  # (the path's tails are not carved here)
+    ints = 2 * n1 + 2 * p + m + 2 * ROW_BLOCK + path_ints(n, m)
+    return floats, ints, 3 * n1 + 4 * m
 
 
 class Params(NamedTuple):
@@ -193,14 +200,14 @@ class Workspace(NamedTuple):
     r: FloatArray  # (m,) weights of the rows in a prediction
     cap: FloatArray  # (m,) largest multiplier of a row in a prediction (inf: a hard row)
     # face factor
-    W: FloatArray  # (n', n'+p): [R | X]
+    W: FloatArray  # (n', n'+p): [U | X]
     RS: FloatArray  # (p, p): Schur factor
     lam: FloatArray  # (p,) multipliers of the factor rows
     t: FloatArray  # (p,) scratch
     u: FloatArray  # (p,) scratch
     v: FloatArray  # (p,) scratch
-    zb: FloatArray  # (n', ROW_BLOCK) contiguous block Z = R⁻ᵀĀᵀ of rows being inserted
-    tb: FloatArray  # (p, ROW_BLOCK) contiguous block T = R_S⁻ᵀXᵀZ
+    zb: FloatArray  # (n', ROW_BLOCK) contiguous block Y = U⁻ᵀĀᵀ of rows being inserted
+    tb: FloatArray  # (p, ROW_BLOCK) contiguous block S = U_S⁻ᵀXᵀY
     sb: FloatArray  # (ROW_BLOCK, ROW_BLOCK) coefficients and pivots of the block's rows
     rb: FloatArray  # (n', ROW_BLOCK) residuals of the block's columns against X (face._add_rows)
     cb: FloatArray  # (p, ROW_BLOCK) their coefficients in X, then the correction of T
@@ -209,7 +216,8 @@ class Workspace(NamedTuple):
     pos: NDArray[np.int32]  # variable -> factor position (-1 if not free)
     rows: NDArray[np.int32]  # X column -> affine row
     rpos: NDArray[np.int32]  # affine row -> X column (-1 if not in the factor)
-    order: NDArray[np.int32]  # (p,) rows of the factor before a rebuild (face.reset)
+    order: NDArray[np.int32]  # (p,) scratch: the rows of the factor before a rebuild (face.reset)
+    block: NDArray[np.int32]  # (2, ROW_BLOCK) rows being inserted, order of acceptance (face)
     dep: NDArray[np.int8]  # (m,) DEP_* of the active rows (meaningless for inactive ones)
     ws: NDArray[np.int8]  # (n'+m) working set
     wk: NDArray[np.int8]  # (n'+m) working set at the proximal centre (prox.finish_fit)
@@ -275,6 +283,7 @@ class Workspace(NamedTuple):
 
         val, lo, hi, dv = z(n1 + m), z(n1 + m), z(n1 + m), z(n1 + m)
         perm, pos, rows, rpos, order = i32(n1), i32(n1), i32(p), i32(m), i32(p)
+        block = i32(2, ROW_BLOCK)
         pos[:] = -1
         rpos[:] = -1
         return cls(
@@ -285,7 +294,7 @@ class Workspace(NamedTuple):
             W=z(n1, n1 + p), RS=z(p, p), lam=z(p), t=z(p), u=z(p), v=z(p),
             zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
             rb=z(n1, ROW_BLOCK), cb=z(p, ROW_BLOCK),
-            perm=perm, pos=pos, rows=rows, rpos=rpos, order=order,
+            perm=perm, pos=pos, rows=rows, rpos=rpos, order=order, block=block,
             dep=i8(m), ws=i8(n1 + m), wk=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
             cnt=cnt, prof=prof, plan=np.zeros(0, dtype=np.int32) if plan is None else plan,
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
@@ -327,6 +336,20 @@ class Workspace(NamedTuple):
         """Sum of the actual buffer sizes (:meth:`nbytes`, and the plan of a sparse problem)."""
         buffers = (self.fbuf, self.ibuf, self.bbuf, self.cnt, self.prof, self.plan)
         return sum(int(a.nbytes) for a in buffers)
+
+    def fork(self) -> Self:
+        """Return a workspace of its own for the same data and iterate, with a cold factor."""
+        dense_a = isinstance(self.A, np.ndarray)
+        w = type(self).allocate(
+            self.x.shape[0] - 1, self.y.shape[0], self.f.dtype.type, dense_a=dense_a
+        )
+        for dst, src in ((w.f, self.f), (w.lo, self.lo), (w.hi, self.hi), (w.x, self.x)):
+            np.copyto(dst, src)
+        if isinstance(self.A, np.ndarray):
+            np.copyto(w.A_dense, self.A)
+        else:
+            w = w._replace(A=data.fork(self.A))
+        return w._replace(plan=self.plan.copy())  # it holds scratch too
 
     def copy(self) -> Self:
         """Return an independent copy with the same views (used by tests)."""

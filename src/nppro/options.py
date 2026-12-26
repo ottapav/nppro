@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from nppro._typing import DType
-from nppro.core import settings
+from nppro.core import prox, settings
 
 __all__ = ["Options"]
 
@@ -34,7 +34,8 @@ class Options:
     tol_rel : float or None
         Relative part of the dual tolerance. A residual passes when it is at most
         ``tol_dual + tol_rel·scale``, with ``scale = max(‖f‖∞, ‖g‖∞)`` for the residuals
-        and ``max(|fᵀx|, |xᵀHx|)`` for the duality gap. ``None`` takes ``tol_dual``. Set
+        and ``max(|fᵀx|, |xᵀHx|)`` for the duality gap (least squares: ``f − Cᵀd`` for ``f`` and
+        ``CᵀC`` for ``H``). ``None`` takes ``tol_dual``. Set
         ``tol_rel=0`` for absolute tolerances, as benchmarks measure them.
     prox_rho : float or None
         Weight of the proximal term for a semidefinite ``H``, relative to the largest
@@ -139,23 +140,23 @@ class Options:
             return float(self.tol_rel)
         return self._dual_tolerance(dtype)
 
-    def _proximal_weights(self, dtype: DType) -> tuple[float, float]:
-        """Return the relative proximal weights ``(first attempt, retry)`` for ``dtype``."""
-        if self.prox_rho is not None:
-            return float(self.prox_rho), float(self.prox_rho)
-        return settings.PROX_WEIGHTS[dtype.__name__]
+    def _proximal_weights(self, dtype: DType) -> prox.Weights:
+        """Return the proximal weights of the attempts for ``dtype``, relative to ``max|H|``.
 
-    def _direct_margin(self, dtype: DType) -> float | None:
-        """Return δ of the direct solve (``None`` with a given ``prox_rho``: ``ρ/100``)."""
-        return None if self.prox_rho is not None else settings.DIRECT_MARGIN[dtype.__name__]
+        A given ``prox_rho`` is the only one: no weight is left for a third attempt (0).
+        """
+        if self.prox_rho is not None:
+            return prox.Weights(float(self.prox_rho), float(self.prox_rho), 0.0)
+        name = dtype.__name__
+        return prox.Weights(*settings.PROX_WEIGHTS[name], settings.PROX_LAST_WEIGHT[name])
+
+    def _direct_margin(self, dtype: DType) -> float:
+        """Return δ of the direct solve (a given ``prox_rho`` replaces it by ``ρ/100``)."""
+        return settings.DIRECT_MARGIN[dtype.__name__]
 
     def _shrink_floor(self, dtype: DType) -> float:
         """Return the fraction of the proximal weight it may shrink to (1: a given weight)."""
         return 1.0 if self.prox_rho is not None else settings.PROX_FLOOR[dtype.__name__]
-
-    def _last_weight(self, dtype: DType) -> float:
-        """Return the weight of the last restart (0 with a given ``prox_rho``: no third one)."""
-        return 0.0 if self.prox_rho is not None else settings.PROX_LAST_WEIGHT[dtype.__name__]
 
     def _iteration_limit(self, n: int, m: int, proximal: bool = False) -> int:
         """Return ``max_iter`` or the size-based default (four times larger if ``proximal``)."""

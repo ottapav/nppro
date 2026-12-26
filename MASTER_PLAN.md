@@ -98,9 +98,8 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 
 | Gap | Note |
 |---|---|
-| Solve logic in Python | refinement, proximal weights, penalty and soft loops; a C++ core without them gives other answers. The state of a solve is separate since #58 (`_engine_run.py`) |
-| Implicit precision | `float(x)` keeps float32 in compiled code, although it reads as double (32 assignments to check) |
-| Golden artifacts | 7 dense float64 problems, all `OPTIMAL`, prediction off, and 4 face sequences; no kernel vectors, float32, sparse, least squares, soft, penalties or failure statuses |
+| Solve logic in Python | the loops for penalties and soft rows, the row factor and the setup of least squares; a C++ core without them lacks these problems. Refinement and proximal weights are compiled: one call solves a QP, an LP or a fit (`_core/refinement.py`) |
+| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end) and problems with a fit, soft rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
 
 **Ownership**
 
@@ -110,8 +109,8 @@ release. Releases are out and the repository records no confirmation (see also Q
 ### 0.3 Order (decided by the owner, 2026-12-26)
 
 1. Move the solve logic that is still Python into the compiled core: refinement and proximal
-   weights, then the loops for penalties and soft rows.
-2. Explicit types for accumulators; extend the golden artifacts.
+   weights (done), then the loops for penalties and soft rows.
+2. Explicit types for accumulators; extend the golden artifacts (done).
 3. Warm-started closed-loop benchmark and a CVXPY interface, independent of 1–2.
 4. C++ translation of `convex` (E6, T1–T5), **before** `discrete` (E2, E4).
 5. Resume E1.
@@ -230,7 +229,7 @@ still open.
 | L4 | ~~`H` and `A` are fixed after construction~~ (2026-12-24: `update(H=…, A=…)`, `update_hessian`; `A` as a whole only, not single rows) | user guide | Fine for integer branching (only bounds change) |
 | L5 | **Python boundary and JIT warm-up.** `Solver.solve` wrapper is 10–14 µs plus a 3–5 µs compiled call; cold compile of all paths about 52 s | ROADMAP M8/M9, §11.2 | **Prototype-only.** Removed by the C++ translation (E6). Until then time per node is not the metric; counts are (§7.1) |
 | L6 | **Degenerate cycling**: handled by the virtual perturbation since 2026-12-16 (no working set repeats; restarts on Maros–Mészáros 10 → 2); two Maros–Mészáros problems (QCAPRI, QFORPLAN) and ICULS1 unsolved at 1e-6 | README | Degenerate B&B nodes will meet the same issue; ties are activated one per solve (cost on degenerate random QPs ~15 %) |
-| L7 | **Semidefinite `H` triggers the proximal loop for every solve.** The weight `ρ` is fixed once at construction by a global definiteness test (`EngineRun.proximal_weights`, D12), not per face. Typical MIQPs have binaries (or big-M indicators) that do not appear in the objective, so `H` is singular on them. Passes cost at least 2 per solve (mean 1.9–2.0 on the stress set), many more for small curvature | `api.py`, ROADMAP §6.6, M8 | Node cost on the most common MIQP structure is a multiple of the strictly convex cost, even deeper in the tree where fixed binaries have left the face and `H[F,F]` is definite. See §6.2.2, study S2 |
+| L7 | **Semidefinite `H` triggers the proximal loop for every solve.** The weight `ρ` is fixed once at construction by a global definiteness test (`prox.choose_weights`, D12), not per face. Typical MIQPs have binaries (or big-M indicators) that do not appear in the objective, so `H` is singular on them. Passes cost at least 2 per solve (mean 1.9–2.0 on the stress set), many more for small curvature | `api.py`, ROADMAP §6.6, M8 | Node cost on the most common MIQP structure is a multiple of the strictly convex cost, even deeper in the tree where fixed binaries have left the face and `H[F,F]` is definite. See §6.2.2, study S2 |
 | L8 | **First-run experience.** The first solve compiles for about a minute after an install; competitors ship instant wheels | README | Adoption cost for S1; **removed by the C++ core (E6)**, where numba leaves the runtime dependencies |
 | L9 | **Path sensitivity under changed rounding.** The M8 changes altered rounding and degenerate near-LP problems took other paths (QBRANDY, QSCSD1, QFORPLAN family); `test_regression_set` and the benchmark ratchet exist for this reason | ROADMAP M8, CHANGELOG | A C++ port cannot be accepted by iteration-for-iteration equality on degenerate problems. Acceptance is by classes (§7.4) |
 
@@ -1007,7 +1006,8 @@ and is accepted deliberately (K13).
 
 | Artifact | Content | Used to test |
 |---|---|---|
-| Kernel vectors | inputs and outputs of each kernel, raw binary plus a JSON manifest | kernels, **bitwise** |
+| Kernel vectors | inputs and outputs of each kernel in both precisions (JSON) | kernels, **bitwise** |
+| Solve calls | the arguments and results of `refinement.minimize_refined` for each storage, precision and outcome (JSON) | the whole core, same path |
 | Face operation sequences | seeded random sequences of `fix_var`, `free_var`, `add_row`, `remove_rows`, `reset`, with the observable `d`, `hd`, `lam` and return codes (the `ReferenceFace` data) | face, to a stated tolerance |
 | Engine traces | `NPPRO_TRACE=1` iteration logs on planted problems of several classes | engine, path equality on well-conditioned problems |
 | End-to-end problems | the 148 benchmark problems (`tests/data/benchmarks`), converted to the neutral format, with expected status, objective, residuals and iteration bands | solver, outcome level |

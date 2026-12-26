@@ -65,7 +65,7 @@ def diag_ratio(M: FloatArray, n: int) -> float:
             mx = d
         if d < mn:
             mn = d
-    return float(mx / mn)
+    return mx / mn  # type: ignore[no-any-return]
 
 
 @jit
@@ -126,7 +126,7 @@ def trsv_unit(M: FloatArray, n: int, b: FloatArray) -> None:
     Back substitution, row dot form; the diagonal of ``M`` holds ``D`` and is not read.
     """
     for i in range(n - 1, -1, -1):
-        s = float(b[i])
+        s = b[i]
         for j in range(i + 1, n):
             s -= M[i, j] * b[j]
         b[i] = s
@@ -286,7 +286,7 @@ def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: i
             xbot[j] = xi - xj * a
             xtop[j] = (gj * xj + nu * xi) / hi
         gi = hj
-    return float(gi)
+    return gi  # type: ignore[no-any-return]
 
 
 # ------------------------------------------------------- products with a unit lower triangle
@@ -444,18 +444,6 @@ def ldl_downdate(
     ``0`` on success, ``1`` with ``RS`` unchanged if :func:`dyadic_remove_row` refuses.
     """
     return 0 if dyadic_remove_row(RS, K, x[:K], g, q, sig, tau2) > 0.0 else 1
-
-
-@jit
-def max_abs(M: FloatArray) -> float:
-    """Return ``max |M_ij|`` (0 for an empty matrix)."""
-    r = 0.0
-    for i in range(M.shape[0]):
-        for j in range(M.shape[1]):
-            a = abs(M[i, j])
-            if a > r:
-                r = a
-    return r
 
 
 @jit

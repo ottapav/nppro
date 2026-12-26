@@ -50,13 +50,17 @@ whole solve: there is a single code path for every QP.
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
 
 from nppro._core import certificate, data, engine, face, kernels, metric, rules, wset
-from nppro._core._jit import FALSE, TRACE, TRUE, jit
+from nppro._core._jit import FALSE, TRACE, TRUE, jit, jit_inline
+from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
 from nppro._core.settings import (
+    DIRECT_MARGIN_GIVEN,
     ENGINE_MAX_REFINE,
     PROX_FINISH,
     PROX_RAISE,
@@ -81,7 +85,53 @@ from nppro._typing import FloatArray
 INF = float("inf")
 
 
+class Weights(NamedTuple):
+    """Proximal weights of the attempts of a solve (:func:`driver.minimize_with_restart`)."""
+
+    first: float  # 0: H is solved directly
+    retry: float  # after a numerical error
+    last: float  # after the retry failed too (0: no such attempt)
+
+
 @jit
+def choose_weights(
+    H: Metric, relative: Weights, margin: float, given: bool, unit: float, definite: bool,
+    perm: IntArray, W: FloatArray,
+) -> tuple[Weights, float, bool]:  # fmt: skip
+    """Return the weights for ``H``, their unit ``max|H|``, and whether ``H`` is convex.
+
+    ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, ρ_3)``: ``relative`` times
+    ``max|H|``. Two Cholesky attempts (ROADMAP D12): ``H + ρ_2 I`` decides whether ``H`` is convex
+    to within the tolerance, ``H − margin·max|H|·I`` whether it is positive definite enough to be
+    solved without a proximal term (a numerical error falls back to the proximal loop).
+    ``given``, a weight that the user set: the margin is ``DIRECT_MARGIN_GIVEN·ρ_2``, and there is
+    one restart at most. A least-squares factor has a test of its own
+    (``settings.FACTOR_DIRECT_MARGIN``), and its proximal loop ends without the weight
+    (:func:`finish_fit`).
+
+    ``unit`` replaces ``max|H|`` when ``H = 0``: no row is left in a fit, and the proximal term
+    keeps the size it had. ``definite`` skips both attempts: ``H`` is solved directly. ``perm``
+    and ``W`` (at least ``n``, ``n × n``) are scratch.
+    """
+    largest = np.float64(metric.max_abs(H))
+    if largest > 0.0:
+        unit = largest
+    first = relative.first * unit
+    retry = max(first, relative.retry * unit)
+    kind = 0
+    if not definite:
+        strict = DIRECT_MARGIN_GIVEN * retry if given else margin * unit
+        kind = metric.definiteness(H, perm, -strict, retry, W)
+    if kind != 0:
+        return Weights(first, retry, relative.last * unit), unit, kind == 1
+    if metric.refines_by_step(H):
+        return Weights(0.0, retry, 0.0), unit, True  # a restart meets a dependent face
+    if given:
+        return Weights(0.0, 0.0, 0.0), unit, True
+    return Weights(0.0, first, retry), unit, True
+
+
+@jit_inline
 def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
     """Minimize ``½xᵀHx + fᵀx`` (``f`` in ``w.f``) from the feasible ``w.x`` and ``w.ws``.
 
@@ -152,8 +202,8 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
             hnorm * rules.norm_inf(w.x, n) + rules.norm_inf(w.f, n) + metric.offset_norm(H)
         )
         floor_gap = kernels.rounding_gamma(n, eps) * size + xsum * floor
-        thresh = engine.dual_threshold(p, max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n)))
-        thresh_gap = engine.dual_threshold(p, rules.objective_scale(w, n))
+        thresh = engine.dual_threshold(p, max(rules.linear_norm(H, w.f, n), rules.norm_inf(w.g, n)))
+        thresh_gap = engine.dual_threshold(p, rules.objective_scale(H, w, n))
         timer_stop(w, P_OUTER, t0)
         if TRACE:
             print("  prox: pass", passes, "iterations", w.cnt[ITER], "rho*step", rho * step,

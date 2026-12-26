@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from nppro._core.workspace import INTERRUPT
+from nppro.core import workspace
 
 __all__ = ["sigint_flag"]
 
@@ -35,7 +35,7 @@ class sigint_flag:  # noqa: N801 (used like a function: ``with sigint_flag(cnt) 
         self._previous: Any = None
 
     def _handler(self, signum: int, frame: FrameType | None) -> None:
-        self._counters[INTERRUPT] = 1
+        self._counters[workspace.INTERRUPT] = 1
 
     def __enter__(self) -> bool:
         if not self._enabled or threading.current_thread() is not threading.main_thread():

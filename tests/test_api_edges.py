@@ -16,7 +16,7 @@ import scipy.sparse as sp
 
 import nppro
 from nppro import Problem, Solver, SparseInputWarning, Status
-from nppro._core import driver
+from nppro._core import refinement
 from nppro.problem import SPARSE_MAX_ELEMENTS, SPARSE_WARN_ELEMENTS
 from nppro.testing import random_qp
 
@@ -89,7 +89,7 @@ def test_a_huge_scipy_matrix_is_kept_sparse_until_something_needs_it_dense() -> 
 
 @pytest.mark.skipif(os.environ.get("NUMBA_DISABLE_JIT") == "1", reason="not compiled")
 def test_compiled_entry_points_release_the_gil() -> None:
-    assert driver.minimize_with_restart.targetoptions.get("nogil") is True  # type: ignore[attr-defined]
+    assert refinement.minimize_refined.targetoptions.get("nogil") is True  # type: ignore[attr-defined]
 
 
 def test_solvers_in_threads_give_the_same_answers_as_in_sequence() -> None:

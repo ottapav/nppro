@@ -84,7 +84,7 @@ INF = float("inf")
 
 
 # State of a position: still moving (else LOWER or UPPER, the bound it froze at).
-MOVING: float = 0.0
+MOVING: int = FREE
 
 
 @jit
@@ -136,8 +136,8 @@ def views(w: Workspace) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]
 
     ``thr[j]`` is the noise threshold of the rate of inactive row ``j`` (``< 0``: active, or in
     the projection); ``col`` a column of ``A``; ``pa`` a row of ``A`` by factor position, or a
-    vector by variable; ``pb`` the variables frozen in the lazy state, then a product with
-    ``H``. Plain slices: the lazy state needs no more (see :func:`explicit_views`).
+    vector by variable; ``pb`` a product with ``H``. Plain slices: the lazy state needs no more
+    (see :func:`explicit_views`). The prediction uses them as scratch.
     """
     m = w.dy.shape[0]
     n1 = n_vars(w)
@@ -149,6 +149,18 @@ def views(w: Workspace) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]
         f[o + 2 * m : o + 2 * m + n1],
         f[o + 2 * m + n1 : o + 2 * m + 2 * n1],
     )
+
+
+@jit
+def state_views(w: Workspace) -> tuple[IntArray, IntArray]:
+    """Carve ``st`` and ``log`` from the tail of ``ibuf`` (``workspace.path_ints``).
+
+    ``st`` is the state of each position: ``MOVING``, or the bound it froze at; ``log`` the
+    variables frozen in the lazy state, in order.
+    """
+    n1 = n_vars(w)
+    o = w.ibuf.shape[0] - row_capacity(w) - 2 * n1
+    return w.ibuf[o : o + n1], w.ibuf[o + n1 : o + 2 * n1]
 
 
 @jit
@@ -175,7 +187,7 @@ def explicit_views(w: Workspace) -> tuple[FloatArray, FloatArray, IntArray]:
 @jit
 def _materialize(
     H: Metric, rho: float, a_cur: float, frozen: int | np.integer, nF: int,
-    perm: IntArray, st: FloatArray, d: FloatArray, hd: FloatArray, gs: FloatArray,
+    perm: IntArray, st: IntArray, d: FloatArray, hd: FloatArray, gs: FloatArray,
     g: FloatArray, dv: FloatArray, pa: FloatArray, pb: FloatArray,
 ) -> None:  # fmt: skip
     """Switch from the lazy to the explicit state at path parameter ``a_cur``.
@@ -216,7 +228,7 @@ def _materialize(
 @jit
 def _border(
     A: Matrix, tau: float, j: int | np.integer, q: int | np.integer, nF: int,
-    perm: IntArray, st: FloatArray, pa: FloatArray, z: FloatArray, G: FloatArray,
+    perm: IntArray, st: IntArray, pa: FloatArray, z: FloatArray, G: FloatArray,
     prow: IntArray,
 ) -> bool:  # fmt: skip
     """Make row ``j`` column ``q`` of the Gram factor ``UᵀDU = ĀĀᵀ`` (on the moving positions).
@@ -254,7 +266,7 @@ def _border(
 @jit
 def _columns(
     H: Metric, A: Matrix, rho: float, q: int | np.integer, nF: int,
-    perm: IntArray, st: FloatArray, pa: FloatArray, N: FloatArray, Z: FloatArray,
+    perm: IntArray, st: IntArray, pa: FloatArray, N: FloatArray, Z: FloatArray,
     thr: FloatArray, prow: IntArray,
 ) -> None:  # fmt: skip
     """Build column ``q`` of ``N`` and ``Z`` for row ``prow[q]`` on the current ``S``.
@@ -284,7 +296,7 @@ def _columns(
 @jit
 def _freeze(
     H: Metric, A: Matrix, tau: float, r: int | np.integer, kk: int | np.integer,
-    nz: int | np.integer, nF: int, perm: IntArray, st: FloatArray, d: FloatArray,
+    nz: int | np.integer, nF: int, perm: IntArray, st: IntArray, d: FloatArray,
     hd: FloatArray, dy: FloatArray, thr: FloatArray, col: FloatArray, pv: FloatArray,
     G: FloatArray, N: FloatArray, Z: FloatArray, prow: IntArray,
 ) -> bool:  # fmt: skip
@@ -330,7 +342,7 @@ def _freeze(
 
 @jit
 def _project(
-    A: Matrix, kk: int | np.integer, nF: int, perm: IntArray, st: FloatArray,
+    A: Matrix, kk: int | np.integer, nF: int, perm: IntArray, st: IntArray,
     d: FloatArray, pa: FloatArray, dmu: FloatArray, G: FloatArray, prow: IntArray,
 ) -> None:  # fmt: skip
     """Restore ``Ā d = 0``: ``Δμ = −(ĀĀᵀ)⁻¹Ā d`` from the exact residual, ``d += ĀᵀΔμ``."""
@@ -348,7 +360,7 @@ def _project(
 
 @jit
 def _follow(
-    kk: int | np.integer, nF: int, st: FloatArray, hd: FloatArray, dy: FloatArray,
+    kk: int | np.integer, nF: int, st: IntArray, hd: FloatArray, dy: FloatArray,
     thr: FloatArray, dmu: FloatArray, N: FloatArray, Z: FloatArray,
 ) -> None:  # fmt: skip
     """``H̃d`` and the rates follow the correction: ``hd += NΔμ``, ``dy += ZΔμ``."""
@@ -373,7 +385,7 @@ def _follow(
 
 @jit
 def _advance(
-    t: float, nF: int, perm: IntArray, st: FloatArray, d: FloatArray,
+    t: float, nF: int, perm: IntArray, st: IntArray, d: FloatArray,
     hd: FloatArray, dv: FloatArray, gs: FloatArray,
 ) -> None:  # fmt: skip
     """Explicit state: move along the current segment by ``t`` (displacement, gradient on ``S``)."""
@@ -493,7 +505,7 @@ def _segment(
 def _lazy(
     H: Metric, A: Matrix, rho: float, n1: int, nF: int, k0: int, perm: IntArray,
     pos: IntArray, x: FloatArray, g: FloatArray, lb: FloatArray, ub: FloatArray, d: FloatArray,
-    hd: FloatArray, gs: FloatArray, st: FloatArray, log: FloatArray, dy: FloatArray,
+    hd: FloatArray, gs: FloatArray, st: IntArray, log: IntArray, dy: FloatArray,
     thr: FloatArray, y: FloatArray, lbA: FloatArray, ubA: FloatArray, col: FloatArray,
     slope: float, curv: float,
 ) -> tuple[int, float, int, int, int, float, float, float, float]:  # fmt: skip
@@ -543,13 +555,13 @@ def _lazy(
         r = ev
         i = perm[r]
         di = d[r]
-        st[r] = float(UPPER) if di > 0.0 else float(LOWER)
+        st[r] = UPPER if di > 0.0 else LOWER
         moving -= 1
         slope += t_next * curv  # the slope at the breakpoint, then without d_i
         su = 0.0  # Σ d_k H[k, i] and Σ d_k (a_cur − a_k) H[k, i] over the frozen k
         sg = 0.0
         for t in range(frozen):
-            v = int(log[t])
+            v = np.int64(log[t])  # (int32 like i: numba would inline metric.entry twice)
             rv = pos[v]
             h = metric.entry(H, i, v) * d[rv]
             su += h
@@ -558,7 +570,7 @@ def _lazy(
         slope -= di * (g[i] + a_cur * u0 - sg)
         curv += di * (di * (metric.entry(H, i, i) + rho) - 2.0 * (u0 - su))
         hd[r] = a_cur  # (its parameter, for the displacement)
-        log[frozen] = float(i)
+        log[frozen] = i
         frozen += 1
         gs[r] = INF
         if m > 0:  # the rates of the rows lose d_i
@@ -573,7 +585,8 @@ def _lazy(
 @jit
 def _explicit(
     H: Metric, w: Workspace, rho: float, tol_primal: float, tau: float, capacity: int,
-    thr: FloatArray, col: FloatArray, pa: FloatArray, pb: FloatArray, ev: int, a_cur: float,
+    thr: FloatArray, col: FloatArray, pa: FloatArray, pb: FloatArray, st: IntArray, ev: int,
+    a_cur: float,
     frozen: int, moving: int, events: int, decrease: float, length: float, dd0: float,
 ) -> tuple[int, float, float]:  # fmt: skip
     """Follow the path in the explicit state, from the pending event ``ev`` of :func:`_lazy` on.
@@ -600,7 +613,6 @@ def _explicit(
     y = w.y
     lbA = w.lbA
     ubA = w.ubA
-    st = w.tmp
     gs = w.w
     N = w.zb
     G = w.sb
@@ -623,7 +635,7 @@ def _explicit(
         ok = kk >= k0
         if ev < n1:
             r = ev
-            st[r] = float(UPPER) if d[r] > 0.0 else float(LOWER)
+            st[r] = UPPER if d[r] > 0.0 else LOWER
             moving -= 1
             frozen_ok = ok and _freeze(
                 H, A, tau, np.int64(r), np.int64(kk), np.int64(nz), nF, perm, st, d, hd, dy, thr,
@@ -715,9 +727,8 @@ def search(
     constraint was already at its bound along ``d``).
 
     Overwrites ``d`` and ``hd`` once an event happens (an unblocked Newton step leaves them), and
-    uses as scratch ``w`` (lazy: breakpoints; explicit: the gradient on ``S``), ``tmp`` (state of
-    each position), ``dv`` (displacement by variable, then ``A d`` of the rows) and the path
-    buffers of the workspace.
+    uses as scratch ``w`` (lazy: breakpoints; explicit: the gradient on ``S``), ``dv``
+    (displacement by variable, then ``A d`` of the rows) and the path buffers of the workspace.
     """
     n1 = n_vars(w)
     nF = w.cnt[NF]
@@ -734,9 +745,9 @@ def search(
     y = w.y
     lbA = w.lbA
     ubA = w.ubA
-    st = w.tmp  # state of each position: MOVING, or the bound it froze at
     gs = w.w  # lazy: breakpoint of each position as a path parameter; explicit: gradient on S
     thr, col, pa, pb = views(w)
+    st, log = state_views(w)
     obj = objective(w)
     for i in range(n1):
         dv[i] = 0.0
@@ -761,17 +772,17 @@ def search(
         dy[j] = s
         thr[j] = own * sabs
     ev, a_cur, frozen, moving, events, slope, curv, decrease, length = _lazy(
-        H, A, rho, n1, nF, k0, perm, w.pos, x, g, w.lb, w.ub, d, hd, gs, st, pb, dy, thr, y,
+        H, A, rho, n1, nF, k0, perm, w.pos, x, g, w.lb, w.ub, d, hd, gs, st, log, dy, thr, y,
         lbA, ubA, col, slope, curv,
     )  # fmt: skip
     if ev < 0:
-        return _finish(H, w, thr, rho, tol_primal, tol_dual, obj, decrease, events,
+        return _finish(H, w, thr, st, rho, tol_primal, tol_dual, obj, decrease, events,
                        np.bool_(True), a_cur, length)  # fmt: skip
     events, decrease, length = _explicit(
-        H, w, rho, tol_primal, tau, capacity, thr, col, pa, pb, int(ev), a_cur, int(frozen),
+        H, w, rho, tol_primal, tau, capacity, thr, col, pa, pb, st, int(ev), a_cur, int(frozen),
         int(moving), int(events), decrease, length, dd0,
     )  # fmt: skip
-    return _finish(H, w, thr, rho, tol_primal, tol_dual, obj, decrease, events,
+    return _finish(H, w, thr, st, rho, tol_primal, tol_dual, obj, decrease, events,
                    np.bool_(False), a_cur, length)  # fmt: skip
 
 
@@ -780,6 +791,7 @@ def _finish(
     H: Metric,
     w: Workspace,
     thr: FloatArray,
+    st: IntArray,
     rho: float,
     tol_primal: float,
     tol_dual: float,
@@ -801,7 +813,6 @@ def _finish(
     nF = w.cnt[NF]
     nh = metric.rows(H)
     x = w.x
-    st = w.tmp
     if lazy:
         for r in range(nF):
             w.dv[w.perm[r]] = (a_cur if st[r] == MOVING else w.hd[r]) * w.d[r]
@@ -815,7 +826,7 @@ def _finish(
         i = w.perm[r]
         code = toward(x[i] + w.dv[i], w.lb[i], w.ub[i], di, tol_primal)
         if code != FREE:
-            st[r] = float(code)
+            st[r] = code
             activated += 1
     j = _next_tied(w.dy, thr, w.y, w.lbA, w.ubA, np.int64(0), tol_primal)  # the same for the rows
     while j >= 0:
