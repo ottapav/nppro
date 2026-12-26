@@ -1,7 +1,8 @@
 """Setup of the workspace matrices: scaling of sparse rows and the least-squares factor.
 
-Plain Python on NumPy that runs outside the solve loop; :mod:`nppro.api` calls it from the
-:class:`~nppro.api.Solver` constructor and from ``update``.
+Plain Python on NumPy that runs outside the solve loop, from the constructor of
+:class:`~nppro.api.Solver` and from its updates. NumPy works by element here; the sums are compiled
+loops (:func:`metric.describe`, :mod:`nppro._core.rows`), but for :func:`compressed_target`.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from typing import Any
 import numpy as np
 
 from nppro._core import data, kernels, metric
-from nppro._core.rows import RowFactor, readonly_rows
+from nppro._core.rows import RowFactor
 from nppro._typing import DType, FloatArray
 
 
@@ -22,6 +23,18 @@ def scale_rows(S: data.Csr, left: FloatArray, right: FloatArray, c: float) -> No
     r = np.append(right.astype(np.float64), 1.0)  # κ's column (its slots are zero here)
     li = c * left.astype(np.float64)[rows]
     S.values[:] = (li * S.values.astype(np.float64)) * r[np.minimum(S.indices, r.size - 1)]
+
+
+def scaled(
+    M: data.Matrix, left: FloatArray, right: FloatArray, c: float, out: FloatArray | None = None
+) -> data.Matrix:
+    """Return ``c·diag(left)·M·diag(right)``: a ``Csr`` in place, an array in ``out`` (or new)."""
+    if isinstance(M, data.Csr):
+        scale_rows(M, left, right, c)
+        return M
+    out = np.empty(M.shape, dtype=M.dtype) if out is None else out  # row-major, whatever M is
+    kernels.scale_into(M, left, right, c, out)
+    return out
 
 
 def factor_metric(
@@ -45,7 +58,7 @@ def factor_metric(
 def row_factor(C: FloatArray, d: FloatArray, D: FloatArray, c: float) -> RowFactor:
     """Return the row factor of ``[C̃ | d̃]``, in float64."""
     R = RowFactor(D, math.sqrt(c))
-    R.add(readonly_rows(C), d.astype(np.float64))
+    R.add(C, d.astype(np.float64))
     return R
 
 
@@ -56,22 +69,26 @@ def triangular_metric(R: RowFactor, dt: DType) -> metric.Factor:
 
 
 def _metric(C: FloatArray, g: FloatArray, d: FloatArray, tri: bool) -> metric.Factor:
-    dt = C.dtype
     mc, n = C.shape
-    absC = np.abs(C)
-    return metric.Factor(
-        Ct=np.ascontiguousarray(C.T),
-        g=g,
-        d=d,
-        e=(absC.T @ (g * np.abs(d))).astype(dt),
-        cn=np.einsum("q,qi,qi->i", g, C, C).astype(dt),
-        bn=(absC.T @ (g * absC.sum(axis=1))).astype(dt),
-        r=np.zeros(mc, dtype=dt),
-        u=np.zeros(mc, dtype=dt),
-        z=np.zeros(n, dtype=dt),
-        s=np.zeros(n, dtype=dt),
-        tri=tri,
+    zeros = [np.zeros(size, dtype=C.dtype) for size in (n, n, n, n, mc, mc, n, n)]
+    e, b, cn, bn, r, u, z, s = zeros
+    H = metric.Factor(
+        Ct=np.ascontiguousarray(C.T), g=g, d=d, e=e, b=b, cn=cn, bn=bn, r=r, u=u, z=z, s=s, tri=tri
     )
+    metric.describe(H)
+    return H
+
+
+def set_target(H: metric.Factor, C: Any, d: FloatArray, D: FloatArray, c: float) -> None:
+    """Replace the target ``d`` of the metric that :func:`factor_metric` made of ``C``."""
+    held = metric.triangle(H)
+    if held is None:
+        metric.set_target(H, np.sqrt(c) * d)
+        return
+    e = compressed_target(*held, C, d, D, c)  # the metric holds the QR of a tall C
+    if e is None:  # C near rank deficient: the row factor of [C̃ | d̃], as at setup
+        e = row_factor(C if isinstance(C, np.ndarray) else C.toarray(), d, D, c).arrays()[2]
+    metric.set_target(H, e)
 
 
 def compressed_target(

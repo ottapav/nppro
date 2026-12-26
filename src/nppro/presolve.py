@@ -25,9 +25,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from nppro._core import presolve_map
-from nppro._core.presolve_map import EMPTY, KEPT, SINGLE, MapState, PresolveMap
 from nppro._typing import DType, FloatArray
+from nppro.core import presolve_map, settings
 from nppro.problem import Matrix, Problem, qp_linear_term, to_dense
 from nppro.result import Status
 from nppro.sparse import CsrMatrix
@@ -86,7 +85,7 @@ class PresolveOptions:
         """Return the effective ``parallel_tol`` for ``dtype``."""
         if self.parallel_tol is not None:
             return self.parallel_tol
-        return 64.0 * float(np.finfo(dtype).eps)
+        return settings.PARALLEL_ROWS * float(np.finfo(dtype).eps)
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,7 +149,7 @@ class PresolvedProblem:
     lbA: FloatArray
     ubA: FloatArray
     A_reduced: Matrix
-    map: PresolveMap
+    map: presolve_map.PresolveMap
     stats: PresolveStats
     dtype: DType
 
@@ -163,7 +162,7 @@ class PresolvedProblem:
         lbA: FloatArray,
         ubA: FloatArray,
         A_reduced: Matrix,
-        pmap: PresolveMap,
+        pmap: presolve_map.PresolveMap,
         stats: PresolveStats,
         *,
         C: Matrix | None = None,
@@ -301,7 +300,7 @@ class PresolvedProblem:
         return cls(
             _unpack(arrays, "H", n), arrays["f"], arrays["lb"], arrays["ub"], arrays["lbA"],
             arrays["ubA"], A_reduced,
-            PresolveMap(arrays["kind"], arrays["target"], arrays["scale"]),
+            presolve_map.PresolveMap(arrays["kind"], arrays["target"], arrays["scale"]),
             PresolveStats(rows, empty, singleton, merged, reduced_rows),
             C=_unpack(arrays, "C", n), d=arrays.get("d"), lbC=arrays.get("lbC"),
             ubC=arrays.get("ubC"),
@@ -315,7 +314,7 @@ class PresolvedProblem:
         lbA, ubA = np.empty(mr, dtype=dt), np.empty(mr, dtype=dt)
         tol = float(np.sqrt(np.finfo(dt).eps))
         outcome, index = presolve_map.apply(
-            self.map, MapState.allocate(n, mr), self.lb.copy(), self.ub.copy(),
+            self.map, presolve_map.MapState.allocate(n, mr), self.lb.copy(), self.ub.copy(),
             self.lbA.copy(), self.ubA.copy(), lb, ub, lbA, ubA, tol,
         )  # fmt: skip
         return outcome, index, lb, ub, lbA, ubA
@@ -357,30 +356,30 @@ def presolve(problem: Problem, options: PresolveOptions | None = None) -> Presol
     m, dt = problem.m, problem.dtype
     A = to_dense(problem.A, "A").astype(np.float64)  # rows are compared as a whole
 
-    kind = np.full(m, KEPT, dtype=np.int8)
+    kind = np.full(m, presolve_map.KEPT, dtype=np.int8)
     target = np.zeros(m, dtype=np.int32)
     scale = np.ones(m, dtype=np.float64)
 
     nonzero = A != 0.0
     count = nonzero.sum(axis=1)
     if opts.empty_rows:
-        kind[count == 0] = EMPTY
+        kind[count == 0] = presolve_map.EMPTY
     if opts.singleton_rows:
-        single = np.flatnonzero((count == 1) & (kind == KEPT))
-        kind[single] = SINGLE
+        single = np.flatnonzero((count == 1) & (kind == presolve_map.KEPT))
+        kind[single] = presolve_map.SINGLE
         cols = nonzero[single].argmax(axis=1) if single.size else single
         target[single] = cols
         scale[single] = A[single, cols]
 
-    kept = np.flatnonzero(kind == KEPT)
+    kept = np.flatnonzero(kind == presolve_map.KEPT)
     rows, scales, groups = _group_rows(A[kept], opts, dt)
     target[kept] = groups
     scale[kept] = scales
 
     stats = PresolveStats(
         rows=m,
-        empty=int(np.sum(kind == EMPTY)),
-        singleton=int(np.sum(kind == SINGLE)),
+        empty=int(np.sum(kind == presolve_map.EMPTY)),
+        singleton=int(np.sum(kind == presolve_map.SINGLE)),
         merged=int(kept.size - rows.shape[0]),
         reduced_rows=int(rows.shape[0]),
     )
@@ -390,7 +389,7 @@ def presolve(problem: Problem, options: PresolveOptions | None = None) -> Presol
         problem.f.copy(), problem.lb.copy(), problem.ub.copy(),
         problem.lbA.copy(), problem.ubA.copy(),
         CsrMatrix.from_dense(reduced, dt) if isinstance(problem.A, CsrMatrix) else reduced,
-        PresolveMap(kind, target, scale.astype(dt)),
+        presolve_map.PresolveMap(kind, target, scale.astype(dt)),
         stats,
         C=None if problem.C is None else problem.C.copy(),
         d=None if problem.d is None else problem.d.copy(),

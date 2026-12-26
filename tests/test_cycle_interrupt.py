@@ -148,32 +148,50 @@ def test_the_flag_is_cleared_for_the_next_solve() -> None:
     assert engine_run(s).w.cnt[STALL] >= 0
 
 
+def _with_scripted_driver(
+    monkeypatch: pytest.MonkeyPatch, codes: list[str | None]
+) -> tuple[Solver, list[int]]:
+    """Return a solver whose main run misses its tolerance, and the calls of the driver.
+
+    ``codes[k]`` is the code that call ``k`` of the driver returns (``None``: it runs).
+    """
+    from nppro._core import driver, engine, refinement
+
+    # the driver can only be replaced for the Python version of its caller
+    compiled = refinement.minimize_refined
+    monkeypatch.setattr(refinement, "minimize_refined", getattr(compiled, "py_func", compiled))
+    real = driver.minimize_with_restart
+    calls: list[int] = []
+
+    def scripted(*args: Any) -> int:
+        code = codes[len(calls)]
+        calls.append(0)
+        return int(real(*args)) if code is None else int(getattr(engine, code))
+
+    monkeypatch.setattr(driver, "minimize_with_restart", scripted)
+    problem = random_qp(10, 5, seed=5, cond=1e6)[0]
+    return Solver(problem, Options(predict=False, tol_dual=1e-15, tol_rel=0.0)), calls
+
+
 @pytest.mark.parametrize("stop", ["INTERRUPTED", "TIME_LIMIT"])
 def test_a_stop_during_the_refinement_is_not_hidden_by_the_undo_solve(
     monkeypatch: pytest.MonkeyPatch, stop: str
 ) -> None:
     """A refinement that ends by Ctrl-C or the time limit ends the solve with that status."""
-    from nppro._core import driver, engine
-
-    solver = Solver(random_qp(12, 6, seed=3)[0], Options(tol_dual=1e-14, tol_rel=0.0))
-    real = driver.minimize_with_restart
-    calls: list[int] = []
-
-    def fake(*args: Any) -> int:
-        calls.append(0)
-        if len(calls) == 1:
-            return int(real(*args))  # the main run
-        return int(getattr(engine, stop))  # the refinement is stopped
-
-    monkeypatch.setattr(driver, "minimize_with_restart", fake)
-    # force the refinement: the main run is optimal for the scaled problem, the unscaled
-    # residuals miss the (unreachable) tolerance
+    solver, calls = _with_scripted_driver(monkeypatch, [None, stop])
     r = solver.solve()
-    if len(calls) < 2:
-        pytest.skip("no refinement was needed for this problem")
     assert len(calls) == 2  # no undo solve after the stop
     assert r.status is Status[stop]
     assert np.all(np.isfinite(r.x))
+
+
+def test_a_refinement_that_breaks_down_is_undone(monkeypatch: pytest.MonkeyPatch) -> None:
+    solver, calls = _with_scripted_driver(monkeypatch, [None, "NUMERICAL_ERROR", None])
+    r = solver.solve()
+    assert len(calls) == 3  # the run, its refinement, the undo solve; then no other attempt
+    assert r.status is Status.SUBOPTIMAL
+    assert "stationarity" in r.message or "gap" in r.message
+    assert r.iterations > 0
 
 
 def test_a_row_that_joins_the_factor_changes_the_state() -> None:

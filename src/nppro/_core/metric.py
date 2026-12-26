@@ -7,7 +7,7 @@ added to a vector, the dyadic factor ``UᵀDU`` of ``H[F,F] + ρI``, and the piv
 that joins it. ``rows(H)`` is the number of rows the metric has: ``0`` is the identity metric
 of a linear program, where every function here reads nothing.
 
-Two storages, chosen by the type of the argument when the caller compiles (and in plain
+Three storages, chosen by the type of the argument when the caller compiles (and in plain
 Python by ``isinstance``), so each compiled path holds the code of one storage only:
 
 * a dense symmetric ``H`` (an array). Each function keeps the summation order and the
@@ -16,7 +16,9 @@ Python by ``isinstance``), so each compiled path holds the code of one storage o
 * a :class:`Factor` of least squares, ``½‖G^½(Cx − d)‖²`` (``H = CᵀGC``, ``C`` has ``mc``
   rows). A tall fit is held as its dyadic QR (``C = U``, ``G = D``). ``H`` is never formed:
   every read goes through ``C``, stored as ``Cᵀ`` so that a column is contiguous. The
-  rounding bounds read ``|C|ᵀG|C|`` and ``|C|ᵀG|d|``.
+  rounding bounds read ``|C|ᵀG|C|`` and ``|C|ᵀG|d|``;
+* a sparse symmetric ``H`` by compressed rows (:class:`~nppro._core.data.Csr`), read in the order
+  of the dense one.
 
 A caller that reads many rows against one vector (``row_dot``, ``row_gather_dot``,
 ``row_abs_dot``) first calls the matching ``prepare_*`` with that vector: a factor forms its
@@ -67,15 +69,17 @@ class Factor(NamedTuple):
     ``d``. Otherwise ``C`` and ``d`` are the data and ``g = 1``. ``H`` is never formed: every
     read goes through ``Ct = Cᵀ`` (``n × mc``), where a column of ``C``, what a variable
     reads, is one contiguous row. ``cn`` holds ``diag(H)``, ``bn`` the row sums of
-    ``|C|ᵀG|C|`` and ``e = |C|ᵀG|d|``, for the pivots and the rounding bounds. ``r``, ``u``
-    (``mc``), ``z`` and ``s`` (``n``) are scratch vectors of this metric: a solver owns
-    its own.
+    ``|C|ᵀG|C|`` and ``e = |C|ᵀG|d|``, for the pivots and the rounding bounds; ``b = CᵀGd`` is
+    the linear term of the fit, read only for the size of the terms of the objective
+    (:func:`fit_target`). ``r``, ``u`` (``mc``), ``z`` and ``s`` (``n``) are scratch vectors of this
+    metric: a solver owns its own.
     """
 
     Ct: FloatArray
     g: FloatArray
     d: FloatArray
     e: FloatArray
+    b: FloatArray
     cn: FloatArray
     bn: FloatArray
     r: FloatArray
@@ -88,6 +92,65 @@ class Factor(NamedTuple):
 Metric = FloatArray | Factor | Csr
 
 
+@jit
+def describe(H: Factor) -> None:
+    """Fill ``cn`` and ``bn``, which follow from ``C`` and ``g``, and the terms of ``d``."""
+    n, mc = H.Ct.shape
+    for q in range(mc):
+        s = 0.0
+        for i in range(n):
+            s += abs(H.Ct[i, q])
+        H.u[q] = H.g[q] * s
+    for i in range(n):
+        ci = H.Ct[i, : i + 1] if H.tri else H.Ct[i, :]
+        square = 0.0
+        size = 0.0
+        for q in range(ci.shape[0]):
+            square += H.g[q] * ci[q] * ci[q]
+            size += abs(ci[q]) * H.u[q]
+        H.cn[i] = square
+        H.bn[i] = size
+    describe_target(H)
+
+
+@jit
+def describe_target(H: Factor) -> None:
+    """Fill ``b`` and ``e``, which follow from the target ``d``."""
+    for i in range(H.Ct.shape[0]):
+        ci = H.Ct[i, : i + 1] if H.tri else H.Ct[i, :]
+        term = 0.0
+        size = 0.0
+        for q in range(ci.shape[0]):
+            t = ci[q] * (H.g[q] * H.d[q])
+            term += t
+            size += abs(t)
+        H.b[i] = term
+        H.e[i] = size
+
+
+def triangle(H: Factor) -> tuple[FloatArray, FloatArray] | None:
+    """Return the triangle ``U`` and the weights of a tall fit, ``None`` for data ``C``."""
+    return (H.Ct.T, H.g) if H.tri else None
+
+
+def set_target(H: Factor, d: FloatArray) -> None:
+    """Replace the target: scaled, and rotated as the rows of a tall fit are."""
+    H.d[:] = d
+    describe_target(H)
+
+
+def fork(H: Metric) -> Metric:
+    """Return ``H`` for another solver: the entries are shared, target and scratch are its own."""
+    if isinstance(H, Factor):
+        return H._replace(
+            d=H.d.copy(), e=H.e.copy(), b=H.b.copy(), r=np.zeros_like(H.r), u=np.zeros_like(H.u),
+            z=np.zeros_like(H.z), s=np.zeros_like(H.s),
+        )  # fmt: skip
+    if isinstance(H, Csr):
+        return H._replace(row=np.zeros_like(H.row))
+    return H
+
+
 # --------------------------------------------------------------------------- dense H
 @jit_inline
 def _rows_dense(H: FloatArray) -> int:
@@ -97,6 +160,11 @@ def _rows_dense(H: FloatArray) -> int:
 @jit_inline
 def _entries_dense(H: FloatArray) -> FloatArray:
     return H
+
+
+@jit_inline
+def _max_abs_dense(H: FloatArray) -> float:
+    return data.max_abs(H)
 
 
 @jit_inline
@@ -134,6 +202,11 @@ def _rank_floor_dense(H: FloatArray, eps: float) -> float:
 @jit_inline
 def _offset_norm_dense(H: FloatArray) -> float:
     return 0.0
+
+
+@jit_inline
+def _fit_target_dense(H: FloatArray) -> FloatArray:
+    return H.reshape(H.size)[:0]
 
 
 @jit_inline
@@ -326,6 +399,14 @@ def _entries_factor(H: Factor) -> FloatArray:
     return H.Ct
 
 
+@jit
+def _max_abs_factor(H: Factor) -> float:
+    out = 0.0  # max|CᵀGC| is on the diagonal
+    for i in range(H.cn.shape[0]):
+        out = max(out, H.cn[i])
+    return out
+
+
 @jit_inline
 def _extra_terms_factor(H: Factor) -> int:
     return int(H.Ct.shape[1])  # Cᵀ(Cx − d) sums mc terms more per component than H x
@@ -417,7 +498,7 @@ def _fit_norm_factor(H: Factor, v: FloatArray) -> float:
     s = 0.0
     for q in range(r.shape[0]):
         s += H.g[q] * r[q] * r[q]
-    return float(np.sqrt(s))
+    return np.sqrt(s)  # type: ignore[no-any-return]
 
 
 @jit_inline
@@ -431,6 +512,11 @@ def _offset_norm_factor(H: Factor) -> float:
     for i in range(H.e.shape[0]):
         out = max(out, H.e[i])
     return out
+
+
+@jit_inline
+def _fit_target_factor(H: Factor) -> FloatArray:
+    return H.b
 
 
 @jit_inline
@@ -663,6 +749,11 @@ def _entries_csr(H: Csr) -> Csr:
 
 
 @jit_inline
+def _max_abs_csr(H: Csr) -> float:
+    return data.max_abs(H)
+
+
+@jit_inline
 def _extra_terms_csr(H: Csr) -> int:
     return np.int64(0)  # type: ignore[return-value]  # a plain 0 types as a literal (own copy)
 
@@ -697,6 +788,11 @@ def _rank_floor_csr(H: Csr, eps: float) -> float:
 @jit_inline
 def _offset_norm_csr(H: Csr) -> float:
     return 0.0
+
+
+@jit_inline
+def _fit_target_csr(H: Csr) -> FloatArray:
+    return H.values[:0]
 
 
 @jit_inline
@@ -827,6 +923,16 @@ def entries(H: Metric) -> data.Matrix:
     return _entries_dense(H)
 
 
+@by_storage(_max_abs_dense, (Factor, _max_abs_factor), (Csr, _max_abs_csr))
+def max_abs(H: Metric) -> float:
+    """``max |H[i, j]|`` (``0`` without rows)."""
+    if isinstance(H, Csr):
+        return _max_abs_csr(H)
+    if isinstance(H, Factor):
+        return _max_abs_factor(H)
+    return _max_abs_dense(H)
+
+
 @by_storage(_extra_terms_dense, (Factor, _extra_terms_factor), (Csr, _extra_terms_csr))
 def extra_terms(H: Metric) -> int:
     """Terms per component of the gradient's product beyond those of ``H x`` (rounding)."""
@@ -936,6 +1042,21 @@ def offset_norm(H: Metric) -> float:
     if isinstance(H, Factor):
         return _offset_norm_factor(H)
     return _offset_norm_dense(H)
+
+
+@by_storage(_fit_target_dense, (Factor, _fit_target_factor), (Csr, _fit_target_csr))
+def fit_target(H: Metric) -> FloatArray:
+    """``CᵀGd``, what :func:`gradient_term` subtracts from ``Hx``; empty without a fit.
+
+    The linear term of a least-squares problem written as a QP is ``f − CᵀGd``. The scales of the
+    relative tolerances are taken from that form, so that they do not depend on how the problem
+    was given (:func:`rules.linear_norm`, :func:`rules.objective_terms`).
+    """
+    if isinstance(H, Csr):
+        return _fit_target_csr(H)
+    if isinstance(H, Factor):
+        return _fit_target_factor(H)
+    return _fit_target_dense(H)
 
 
 @by_storage(_mul_add_dense, (Factor, _mul_add_factor), (Csr, _mul_add_csr))

@@ -107,6 +107,7 @@ INFEASIBLE: int = 3
 UNBOUNDED: int = 4
 TIME_LIMIT: int = 5
 INTERRUPTED: int = 6
+SUBOPTIMAL: int = 7  # refinement.py only: optimal, but the residuals miss the tolerances
 
 
 VARS = rules.VARS
@@ -276,7 +277,7 @@ def iterate(
         t0 = timer_start()
         rules.row_activity(w)
         timer_stop(w, P_ROWS, t0)
-    fnorm = rules.norm_inf(w.fk, n1)
+    fnorm = rules.linear_norm(H, w.fk, n1)
     g_exact = True
     at_min = False  # x is the minimizer on the current face: no solve needed
     last_zero = False  # the previous step was blocked at length zero
@@ -378,7 +379,7 @@ def iterate(
             refining = not phi_ok
         if phi_ok and phi != 0.0:
             gap, rounding = rules.free_gap(w, floor)
-            phi_ok = abs(gap) <= dual_threshold(p, rules.objective_scale(w, n1)) + rounding
+            phi_ok = abs(gap) <= dual_threshold(p, rules.objective_scale(H, w, n1)) + rounding
         timer_stop(w, P_RESIDUALS, t0)
 
         if TRACE:

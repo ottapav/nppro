@@ -132,9 +132,13 @@ def test_rows_of_a_fork_and_after_a_rollback() -> None:
 def test_row_errors() -> None:
     C, d = np.eye(2), np.ones(2)
     s = Solver(Problem(None, np.zeros(2), C=C, d=d))
-    for bad in (([[1.0]], 1.0), (C, [1.0]), ([[np.nan, 1.0]], 1.0)):
-        with pytest.raises(ValueError, match="C "):
-            s.add_rows(*bad) if len(bad[0][0]) != 2 or bad[1] == 1.0 else s.add_rows(C, [np.inf, 1])
+    for name, rows, target in (
+        ("C must have shape", [[1.0]], 1.0),
+        ("C must be finite", [[np.nan, 1.0]], 1.0),
+        ("d must be finite", C, [np.inf, 1.0]),
+    ):
+        with pytest.raises(ValueError, match=name):
+            s.add_rows(rows, target)
     with pytest.raises(ValueError, match="shape"):
         s.add_rows(C, [1.0])
     with pytest.raises(ValueError, match="forget"):

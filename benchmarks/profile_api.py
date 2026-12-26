@@ -30,7 +30,7 @@ import numpy as np
 
 import nppro
 from nppro import Options, Problem, Solver
-from nppro._core import certificate, driver, engine, face, start
+from nppro._core import certificate, engine, face, refinement, start
 
 N = 300
 
@@ -46,14 +46,14 @@ def load(name: str) -> Problem:
 
 def call(s: Solver) -> int:
     e = s._eng
-    return driver.minimize_with_restart(
-        e.H, e.H0, e.w, e.rho, e.rho_retry, e.rho_last, e.params, e.max_iter
-    )
+    return refinement.minimize_refined(
+        e.H, e.H0, e.w, e.weights, e.params, e.max_iter, e.scaling, e.raw, *e.tol_user
+    ).code
 
 
 @numba.njit
 def _start_only(H0, w, p, max_iter):
-    """The start of ``solve._attempt``: box start, row start, Phase I (a copy of its lines)."""
+    """The start of ``driver._attempt``: box start, row start, Phase I (a copy of its lines)."""
     n = w.W.shape[0] - 1
     certificate.clear(w)
     for i in range(w.fk.shape[0]):

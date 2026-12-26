@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "name": "penalties_8_4",
+  "nppro": "1.2.0",
+  "n": 8,
+  "m": 4,
+  "dtype": "float64",
+  "files": {
+    "H": "H.bin",
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "wx": "wx.bin",
+    "wA": "wA.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": -15.638463064585055,
+  "iterations": 36,
+  "phase1_iterations": 0,
+  "updates": 15,
+  "refactorizations": 9,
+  "stats": {
+    "releases": 9,
+    "zero_steps": 0,
+    "degenerate_points": 0,
+    "virtual_steps": 0,
+    "prediction_solves": 0,
+    "newton_solves": 36
+  }
+}

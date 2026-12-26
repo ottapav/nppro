@@ -49,6 +49,12 @@ def is_zero(w: Workspace) -> bool:
 
 
 @jit
+def _unbounded(c: float, lo: float, hi: float) -> bool:
+    """Whether the weight ``c`` sits on an infinite bound (``hi`` if positive, ``lo`` if not)."""
+    return bool((c > 0.0 and hi == INF) or (c < 0.0 and lo == -INF))
+
+
+@jit
 def evaluate(w: Workspace) -> tuple[float, float, float, float]:
     """Evaluate the multiplier-type certificate ``c = w.cert``.
 
@@ -60,7 +66,6 @@ def evaluate(w: Workspace) -> tuple[float, float, float, float]:
     """
     n = n_vars(w) - 1
     n1 = n + 1
-    m = w.A.shape[0]
     res = 0.0
     rscale = 0.0
     for i in range(n):
@@ -78,34 +83,16 @@ def evaluate(w: Workspace) -> tuple[float, float, float, float]:
             rscale = sa
     sigma = 0.0
     tsum = 0.0
-    for i in range(n):
-        z = w.cert[i]
-        if z > 0.0:
-            if w.ub[i] == INF:
-                sigma = INF
-            else:
-                sigma += w.ub[i] * z
-                tsum += abs(w.ub[i] * z)
-        elif z < 0.0:
-            if w.lb[i] == -INF:
-                sigma = INF
-            else:
-                sigma += w.lb[i] * z
-                tsum += abs(w.lb[i] * z)
-    for j in range(m):
-        y = w.cert[n1 + j]
-        if y > 0.0:
-            if w.ubA[j] == INF:
-                sigma = INF
-            else:
-                sigma += w.ubA[j] * y
-                tsum += abs(w.ubA[j] * y)
-        elif y < 0.0:
-            if w.lbA[j] == -INF:
-                sigma = INF
-            else:
-                sigma += w.lbA[j] * y
-                tsum += abs(w.lbA[j] * y)
+    for k in range(w.cert.shape[0]):  # (the κ slot is 0)
+        c = w.cert[k]
+        if c == 0.0:
+            continue
+        if _unbounded(c, w.lo[k], w.hi[k]):
+            sigma = INF
+        else:
+            term = (w.hi[k] if c > 0.0 else w.lo[k]) * c
+            sigma += term
+            tsum += abs(term)
     return res, rscale, sigma, tsum
 
 
@@ -136,14 +123,10 @@ def fill_multipliers(w: Workspace, tol: float) -> None:
     for i in range(w.cert.shape[0]):
         size = max(size, abs(w.cert[i]))
     noise = tol * size
-    for i in range(n):
-        c = w.cert[i]
-        if abs(c) <= noise and ((c > 0.0 and w.ub[i] == INF) or (c < 0.0 and w.lb[i] == -INF)):
-            w.cert[i] = 0.0
-    for j in range(w.A.shape[0]):
-        c = w.cert[n1 + j]
-        if abs(c) <= noise and ((c > 0.0 and w.ubA[j] == INF) or (c < 0.0 and w.lbA[j] == -INF)):
-            w.cert[n1 + j] = 0.0
+    for k in range(w.cert.shape[0]):
+        c = w.cert[k]
+        if abs(c) <= noise and _unbounded(c, w.lo[k], w.hi[k]):
+            w.cert[k] = 0.0
 
 
 @jit
@@ -224,6 +207,19 @@ def ray_ok(H: Metric, w: Workspace, c: FloatArray, tol_primal: float, tol_dual: 
 
 
 @jit
+def _lift(
+    lam: FloatArray, c: FloatArray, lo: FloatArray, hi: FloatArray, t: float
+) -> float:  # fmt: skip
+    """Return the smallest step ``≥ t`` that gives ``lam + step·c`` the signs of ``c``."""
+    for i in range(lam.shape[0]):
+        if c[i] != 0.0 and lo[i] != hi[i]:
+            need = -lam[i] / c[i]
+            if need > t:
+                t = need
+    return t
+
+
+@jit
 def repair(w: Workspace) -> None:
     """Make the output multipliers satisfy the signs of the original problem.
 
@@ -235,26 +231,15 @@ def repair(w: Workspace) -> None:
     gives every multiplier in the support the sign of ``c`` is used.
     Constraints with ``lb = ub`` accept any sign and are skipped.
     """
-    n = n_vars(w) - 1
-    n1 = n + 1
-    t = 0.0
-    for i in range(n):
-        c = w.cert[i]
-        if c != 0.0 and w.lb[i] != w.ub[i]:
-            need = -w.lam_x[i] / c
-            if need > t:
-                t = need
-    for j in range(w.A.shape[0]):
-        c = w.cert[n1 + j]
-        if c != 0.0 and w.lbA[j] != w.ubA[j]:
-            need = -w.lam_A[j] / c
-            if need > t:
-                t = need
+    n1 = n_vars(w)
+    cx = w.cert[: n1 - 1]
+    cA = w.cert[n1:]
+    t = _lift(w.lam_A, cA, w.lbA, w.ubA, _lift(w.lam_x, cx, w.lb, w.ub, 0.0))
     if t > 0.0:
-        for i in range(n):
-            w.lam_x[i] += t * w.cert[i]
-        for j in range(w.A.shape[0]):
-            w.lam_A[j] += t * w.cert[n1 + j]
+        for i in range(n1 - 1):
+            w.lam_x[i] += t * cx[i]
+        for j in range(w.lam_A.shape[0]):
+            w.lam_A[j] += t * cA[j]
 
 
 @jit

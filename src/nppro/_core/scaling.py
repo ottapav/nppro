@@ -22,6 +22,8 @@ the unscaling used by every solve are compiled and allocation-free.
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
 
 from nppro._core import data
@@ -32,7 +34,18 @@ from nppro._core.settings import (
     RUIZ_TOL,
     SCALE_LIMITS,
 )
-from nppro._typing import FloatArray
+from nppro._typing import DType, FloatArray
+
+
+class Scaling(NamedTuple):
+    """The scaling ``H̃ = c·DHD``, ``f̃ = c·Df``, ``Ã = EAD`` (``D``, ``E`` diagonals; powers of two).
+
+    ``x = D x̃``; the multipliers of the variables are ``λ̃_x/(cD)``, those of the rows ``E λ̃_A/c``.
+    """
+
+    D: FloatArray
+    E: FloatArray
+    c: float
 
 
 def _readonly(a: FloatArray) -> FloatArray:
@@ -45,7 +58,7 @@ def _readonly(a: FloatArray) -> FloatArray:
 @jit
 def _pow2(v: float, lo: float, hi: float) -> float:
     """Nearest power of two to the positive ``v``, clipped to ``[lo, hi]`` (exact scaling)."""
-    p = float(2.0 ** np.round(np.log2(v)))
+    p = np.float64(2.0 ** np.round(np.log2(v)))
     return lo if p < lo else (hi if p > hi else p)
 
 
@@ -123,10 +136,8 @@ def _compute(H: data.Matrix, A: data.Matrix, f: FloatArray, D: FloatArray, E: Fl
     return _pow2(1.0 / size, COST_LIMITS[0], COST_LIMITS[1])
 
 
-def compute(
-    H: data.Matrix | None, A: data.Matrix, f: FloatArray
-) -> tuple[FloatArray, FloatArray, float]:
-    """Return ``(D, E, c)`` for the data ``H`` (``None`` for an LP), ``A`` and ``f``.
+def compute(H: data.Matrix | None, A: data.Matrix, f: FloatArray) -> Scaling:
+    """Return the scaling (float64) for the data ``H`` (``None`` for an LP), ``A`` and ``f``.
 
     Ruiz iterations on ``[H Aᵀ; A 0]``: each one divides every row and column by
     the square root of its infinity norm. Empty rows and columns keep the factor 1.
@@ -140,7 +151,17 @@ def compute(
     h = np.zeros((0, 0), dtype=dt) if H is None else H
     h, A = (_readonly(a) if isinstance(a, np.ndarray) else a for a in (h, A))
     c = _compute(h, A, _readonly(f), D, E)
-    return D, E, float(c)
+    return Scaling(D, E, float(c))
+
+
+def identity(n: int, m: int) -> Scaling:
+    """Return the scaling that changes nothing."""
+    return Scaling(np.ones(n), np.ones(m), 1.0)
+
+
+def astype(s: Scaling, dtype: DType) -> Scaling:
+    """Return ``s`` with ``D`` and ``E`` in the precision of the solver (exact: powers of two)."""
+    return Scaling(s.D.astype(dtype), s.E.astype(dtype), s.c)
 
 
 @jit

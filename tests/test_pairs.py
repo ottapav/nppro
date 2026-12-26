@@ -8,8 +8,9 @@ from typing import Any
 import numpy as np
 import pytest
 
+from inside import csr as to_csr
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
-from nppro._core import data, pairs
+from nppro._core import pairs
 from nppro.testing import random_lp, random_psd_qp, random_qp
 
 
@@ -28,7 +29,7 @@ def test_products_match_rational_arithmetic(dtype: Any, n: int) -> None:
     x, y = rng.standard_normal(n).astype(dtype), rng.standard_normal(9).astype(dtype)
     eps = float(np.finfo(dtype).eps)
     a, b = np.zeros(pairs.LANES, dtype), np.zeros(pairs.LANES, dtype)
-    csr = data.csr(np.hstack([M, np.zeros((9, 1), dtype)]))
+    csr = to_csr(np.hstack([M, np.zeros((9, 1), dtype)]))
     for j in range(9):
         exact = _exact_dot(M[j], x)
         size = float(_exact_dot(abs(M[j]), abs(x)))

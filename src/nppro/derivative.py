@@ -7,10 +7,10 @@ from dataclasses import dataclass, field
 import numpy as np
 from numpy.typing import ArrayLike
 
+from nppro._checks import change
 from nppro._engine_run import EngineRun
 from nppro._typing import FloatArray
 from nppro.core import sensitivity
-from nppro.sparse import finite_array
 
 __all__ = ["Derivative", "Gradient"]
 
@@ -74,7 +74,7 @@ class Gradient:
 
 def _face_system(eng: EngineRun) -> sensitivity.FaceSystem:
     """Return the linear system of the final face of an optimal solve."""
-    return sensitivity.FaceSystem(eng.H, eng.w, eng.rho, eng.params, eng.D, eng.E, eng.c)
+    return sensitivity.FaceSystem(eng.H, eng.w, eng.weights.first, eng.params, eng.D, eng.E, eng.c)
 
 
 def solution_change(
@@ -86,24 +86,24 @@ def solution_change(
     face_system = _face_system(eng)
     n, m = eng.n, eng.lam_A_out.size
     x, lam_A = eng.x_out.astype(np.float64), eng.lam_A_out.astype(np.float64)
-    slope = np.array(finite_array("f", f, (n,)))
+    slope = np.array(change(f, "f", (n,)))
     moved_rows = np.zeros(m)
     if H is not None:
         if eng.ls is not None:
             raise ValueError("H is not data of a least-squares problem")
-        slope += finite_array("H", H, (n, n)) @ x
+        slope += change(H, "H", (n, n)) @ x
     if d is not None:
         if eng.ls is None:
             raise ValueError("d is only data of a least-squares problem")
-        slope -= eng.ls[0].T @ finite_array("d", d, eng.ls[1].shape)
+        slope -= eng.ls[0].T @ change(d, "d", eng.ls[1].shape)
     if A is not None:
-        dA = finite_array("A", A, (m, n))
+        dA = change(A, "A", (m, n))
         slope += dA.T @ lam_A
         moved_rows -= dA @ x
     low, up = face_system.lower, face_system.upper
-    dx = low[:n] * finite_array("lb", lb, (n,)) + up[:n] * finite_array("ub", ub, (n,))
-    moved_rows += low[n:] * finite_array("lbA", lbA, (m,))
-    moved_rows += up[n:] * finite_array("ubA", ubA, (m,))
+    dx = low[:n] * change(lb, "lb", (n,)) + up[:n] * change(ub, "ub", (n,))
+    moved_rows += low[n:] * change(lbA, "lbA", (m,))
+    moved_rows += up[n:] * change(ubA, "ubA", (m,))
     curved, carried = face_system.apply(dx, np.zeros(m))
     z, mu = face_system.solve(-slope - curved, moved_rows - carried)
     dx += z
@@ -115,7 +115,7 @@ def loss_gradient(eng: EngineRun, v: ArrayLike) -> Gradient:
     """Gradient of ``L(x*)`` for the solution in ``eng``; ``v = ∂L/∂x*`` (``Solver.gradient``)."""
     face_system = _face_system(eng)
     n = eng.n
-    weight = finite_array("v", v, (n,))
+    weight = change(v, "v", (n,))
     z, mu = face_system.solve(weight, np.zeros(eng.lam_A_out.size))
     moved = np.where(face_system.held, weight - face_system.apply(z, mu)[0], 0.0)
     low, up = face_system.lower, face_system.upper

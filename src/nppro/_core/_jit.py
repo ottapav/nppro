@@ -76,7 +76,11 @@ def jit_inline[F: Callable[..., Any]](fn: F) -> F:
 
     For functions that exist for structure, not reuse: a call that numba does not inline
     passes every array of its arguments with a reference count each, about 10 ns per array, so
-    about 0.5 µs for the workspace (ROADMAP §7.1). An inlined function costs nothing.
+    about 0.5 µs for the workspace (ROADMAP §7.1). An inlined function costs nothing, but a
+    struct among its arguments is copied, with the same reference counts: inside a loop a helper
+    takes the scalars it needs, inlined or not. Around the
+    engine it also saves compile time: every compiled layer optimizes the code of all layers
+    below it again (about a tenth of the first compilation each).
     """
     return cast(
         "F", numba.njit(cache=not (TRACE or PROFILE or CHECK), nogil=True, inline="always")(fn)

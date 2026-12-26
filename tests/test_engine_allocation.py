@@ -12,7 +12,7 @@ import pytest
 
 from inside import engine_run
 from nppro import Options, Result, Solver, Status
-from nppro._core import driver, engine, start
+from nppro._core import engine, refinement, start
 from nppro._core._jit import TRUE
 from nppro._core.workspace import OUTER_ITER, Params, Workspace
 from nppro.testing import (
@@ -166,13 +166,13 @@ def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
     measured_solve(Solver(random_psd_qp(n, m, rank=n // 2, seed=0)[0], opts))  # compile
     counts, passes = set(), []
     for seed in range(1, 12):
-        # the compiled solve alone: Solver.solve may add a refinement solve (a fixed cost)
+        # the compiled solve alone, with tolerances that ask for no refinement (a fixed cost)
         s = Solver(random_psd_qp(n, m, rank=n // 2, seed=seed)[0], opts)
         e = engine_run(s)
         before = int(rtsys.get_allocation_stats().alloc)
-        code = driver.minimize_with_restart(
-            e.H, e.H0, e.w, e.rho, e.rho_retry, e.rho_last, e.params, e.max_iter
-        )
+        code = refinement.minimize_refined(
+            e.H, e.H0, e.w, e.weights, e.params, e.max_iter, e.scaling, e.raw, 1.0, 1.0
+        ).code
         counts.add(int(rtsys.get_allocation_stats().alloc) - before)
         assert code == engine.OPTIMAL
         passes.append(int(e.w.cnt[OUTER_ITER]))
