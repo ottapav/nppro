@@ -37,7 +37,6 @@ __all__ = ["NodeLog", "TreeResult", "TreeRules", "branch_and_bound"]
 START_ROOT, START_HOT, START_CHECKPOINT, START_RESTORE = 0, 1, 2, 3
 START_NAMES = ("root", "hot", "checkpoint", "restore")
 (OUT_BRANCH, OUT_INTEGER, OUT_INFEASIBLE, OUT_PRUNED, OUT_PRUNED_CHILD, OUT_UNRESOLVED) = range(6)
-OUTCOME_NAMES = ("branch", "integer", "infeasible", "pruned", "pruned_child_bound", "unresolved")
 
 
 @dataclass(frozen=True)

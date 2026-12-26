@@ -287,6 +287,7 @@ class Solver:
         ranges = self._new_ranges(lbC, ubC)
         vectors = self._new_vectors(f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA)
         weights = None if wx is None and wA is None else self._new_weights(wx, wA)
+        self._check_penalized(dict(vectors), weights)
         if H is not None or A is not None:
             self._replace_matrices(H, A)  # the last step that can fail
         if weights is not None:
@@ -320,16 +321,17 @@ class Solver:
 
     def _new_vectors(self, **values: ArrayLike | None) -> list[tuple[str, FloatArray]]:
         """Check the new ``f`` and bounds; return those given, at full size."""
-        return [
-            (
-                name,
-                _checks.vector(
-                    value, name, self._m if name in ("lbA", "ubA") else self._n, self._dtype,
-                    finite=name == "f",
-                ),
-            )
-            for name, value in values.items() if value is not None
-        ]  # fmt: skip
+        out = []
+        for name, value in values.items():
+            if value is None:
+                continue
+            if name == "f":
+                arr = _checks.vector(value, name, self._n, self._dtype, finite=True)
+            else:
+                size = self._m if name in ("lbA", "ubA") else self._n
+                arr = _checks.bound(value, name, size, self._dtype)
+            out.append((name, arr))
+        return out
 
     def _new_target(self, d: ArrayLike) -> FloatArray:
         """Check a new target of least squares."""
@@ -356,6 +358,20 @@ class Solver:
             given.append(arr)
         return given
 
+    def _check_penalized(
+        self, new: dict[str, FloatArray], weights: list[FloatArray] | None
+    ) -> None:
+        """Refuse new data that invert the range of a bound that may be violated."""
+        if weights is None:
+            if self._penalties is None:
+                return
+            held = self._penalties.weights
+            weights = [held[: self._n], held[self._n + 1 :]]
+        w, D, E = self._eng.w, self._eng.D, self._eng.E
+        lb, ub = new.get("lb", w.lb[: self._n] * D), new.get("ub", w.ub[: self._n] * D)
+        _checks.penalized("wx", weights[0], lb, ub)
+        _checks.penalized("wA", weights[1], new.get("lbA", w.lbA / E), new.get("ubA", w.ubA / E))
+
     def _replace_matrices(self, H: MatrixLike | None, A: MatrixLike | None) -> None:
         """Take new ``H`` and ``A`` in the scaling of the solver; nothing changes if one is bad."""
         if self._pm is not None:
@@ -378,7 +394,7 @@ class Solver:
             As = setup.scaled(_storage(new.A, kappa=True), eng.E, eng.D, 1.0, _array(eng.w.A))
             eng.w = eng.w._replace(A=As)
             self._rows_version += 1
-            face.invalidate(eng.w)
+        face.invalidate(eng.w)  # it holds the old matrices
         eng.plan()
 
     def update_hessian(self, V: ArrayLike, g: ArrayLike = 1.0) -> Solver:
@@ -446,10 +462,10 @@ class Solver:
             raise ValueError("lbC and ubC can only be updated for soft least squares")
         out = []
         for name, value, old in (("lbC", lbC, self._soft.lo), ("ubC", ubC, self._soft.hi)):
-            out.append(old if value is None else np.array(_checks.vector(value, name, old.size)))
+            out.append(old if value is None else np.array(_checks.bound(value, name, old.size)))
         lo, hi = out
-        if np.any(lo > hi) or np.any(lo == np.inf) or np.any(hi == -np.inf):
-            raise ValueError("lbC must not exceed ubC, nor be +inf (ubC: -inf)")
+        if np.any(lo > hi):
+            raise ValueError("lbC must not exceed ubC")
         return lo, hi
 
     # -------------------------------------------------------- rows of a least-squares problem
@@ -545,16 +561,20 @@ class Solver:
             raise ValueError("idx must be an integer index or a 1-d array of integer indices")
         if ix.size and (int(ix.min()) < 0 or int(ix.max()) >= n):
             raise ValueError(f"idx out of range for {n} variables")
-        w = self._eng.w
-        for name, value in (("lb", lb), ("ub", ub)):
-            if value is None:
-                continue
-            arr = _checks.vector(value, name, ix.size, self._dtype)
-            if self._pm is None:
-                (w.lb if name == "lb" else w.ub)[ix] = arr / self._eng.D[ix]  # exact: powers of two
-            else:
-                self._data[0 if name == "lb" else 1][ix] = arr
-        if self._pm is not None and (lb is not None or ub is not None):
+        w, presolved = self._eng.w, self._pm is not None
+        held = self._data[:2] if presolved else (w.lb, w.ub)
+        scale = 1.0 if presolved else self._eng.D[ix]  # (powers of two: exact)
+        new = [
+            None if value is None else _checks.bound(value, name, ix.size, self._dtype) / scale
+            for name, value in (("lb", lb), ("ub", ub))
+        ]  # both checked before any change
+        if self._penalties is not None:
+            lo, hi = (h[ix] if v is None else v for h, v in zip(held, new, strict=True))
+            _checks.penalized("wx", self._penalties.weights[ix], lo, hi)
+        for values, h in zip(new, held, strict=True):
+            if values is not None:
+                h[ix] = values
+        if presolved:
             self._remap()
         return self
 
@@ -676,8 +696,20 @@ class Solver:
             start = _checks.vector(x0, "x0", n, self._dtype, finite=True)
             np.divide(start, self._eng.D, out=w.x[:n])
             self._started = True
-        if self._outcome[0] != presolve_map.OK:
-            return self._infeasible_data(perf_counter() - t0)
+        if self._outcome[0] == presolve_map.OK:
+            code = self._run(t0)
+            self._started = True
+            result = self._result(code, perf_counter() - t0)
+        else:
+            result = self._infeasible_data(perf_counter() - t0)
+        self._optimal = result.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
+        if self._opts.verbose:
+            print(result.summary())
+        return result
+
+    def _run(self, t0: float) -> int:
+        """Reset the counters and run the problem, interruptible and until the time limit."""
+        w = self._eng.w
         params = self._eng.params
         if self._opts.time_limit is not None:
             params = params._replace(deadline=t0 + self._opts.time_limit)
@@ -691,13 +723,7 @@ class Solver:
         ) as interruptible:
             params = params._replace(interruptible=interruptible)
             self._eng.run_params = params
-            code = self._run_problem()
-        self._started = True
-        result = self._result(code, perf_counter() - t0)
-        self._optimal = result.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
-        if self._opts.verbose:
-            print(result.summary())
-        return result
+            return self._run_problem()
 
     # ------------------------------------------------------------------ derivatives
     def _check_derivative(self) -> None:

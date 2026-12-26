@@ -55,7 +55,7 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 |---|---|
 | E0 groundwork | done (§7.1) |
 | M13 finish `convex` | partly done. Items 1–2 and least squares are recorded as done in `ROADMAP.md`; items 3–6 are not recorded as closed |
-| Since M13 | released up to 1.2.0: least-squares family (soft and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14) |
+| Since M13 | released up to 1.3.0: least-squares family (soft and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14) |
 | E1 node-solve study | primal route measured; go/pivot decision open |
 | E3 sparse | done at its present scope (owner, 2026-12-26): sparse storage and data access, sparse Newton systems in the prediction (`_core/ldl.py`). The face factor stays dense |
 | E6 C++ translation | next phase, for the dense and sparse paths of `convex` (Q20); not started |
@@ -98,8 +98,8 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 
 | Gap | Note |
 |---|---|
-| Solve logic in Python | the loops for penalties and soft rows, the row factor and the setup of least squares; a C++ core without them lacks these problems. Refinement and proximal weights are compiled: one call solves a QP, an LP or a fit (`_core/refinement.py`) |
-| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end) and problems with a fit, soft rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
+| Solve logic in Python | the loop for soft rows, the row factor and the setup of least squares; a C++ core without them lacks these problems. The rest is compiled: one call solves a QP, an LP or a fit (`_core/refinement.py`), a second one the same with penalties (`_core/penalty.py`) |
+| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end, with penalties) and problems with a fit, soft rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
 
 **Ownership**
 
@@ -108,8 +108,8 @@ release. Releases are out and the repository records no confirmation (see also Q
 
 ### 0.3 Order (decided by the owner, 2026-12-26)
 
-1. Move the solve logic that is still Python into the compiled core: refinement and proximal
-   weights (done), then the loops for penalties and soft rows.
+1. Move the solve logic that is still Python into the compiled core: refinement, proximal
+   weights and the loop for penalties (done), then the loop for soft rows.
 2. Explicit types for accumulators; extend the golden artifacts (done).
 3. Warm-started closed-loop benchmark and a CVXPY interface, independent of 1–2.
 4. C++ translation of `convex` (E6, T1–T5), **before** `discrete` (E2, E4).
@@ -550,7 +550,7 @@ Design consequences:
 
 Stable surface (tested, versioned as "core API level", may change in 0.x minors): `Problem`,
 `Result`, `Status`, `ProblemData`, `State`, the face protocol (`reset`, `solve`, `transition`,
-`restore`, `noise_level`, `invalidate`; see §7.4 and §12.2 of the roadmap), the data-access
+`restore`, `invalidate`; see §7.4 and §12.2 of the roadmap), the data-access
 functions, `engine.iterate`, certificate checks, `bounds.safe_bound`, `propagate.tighten`. Not in
 the contract: kernels and every underscore module. **At E5 this surface becomes the specification
 of the C++ translation** (§7.4), so it is also the list of things that must be frozen.
@@ -1007,7 +1007,7 @@ and is accepted deliberately (K13).
 | Artifact | Content | Used to test |
 |---|---|---|
 | Kernel vectors | inputs and outputs of each kernel in both precisions (JSON) | kernels, **bitwise** |
-| Solve calls | the arguments and results of `refinement.minimize_refined` for each storage, precision and outcome (JSON) | the whole core, same path |
+| Solve calls | the arguments and results of `refinement.minimize_refined` for each storage, precision and outcome, and of `penalty.minimize` (JSON) | the whole core, same path |
 | Face operation sequences | seeded random sequences of `fix_var`, `free_var`, `add_row`, `remove_rows`, `reset`, with the observable `d`, `hd`, `lam` and return codes (the `ReferenceFace` data) | face, to a stated tolerance |
 | Engine traces | `NPPRO_TRACE=1` iteration logs on planted problems of several classes | engine, path equality on well-conditioned problems |
 | End-to-end problems | the 148 benchmark problems (`tests/data/benchmarks`), converted to the neutral format, with expected status, objective, residuals and iteration bands | solver, outcome level |

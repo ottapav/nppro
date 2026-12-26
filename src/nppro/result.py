@@ -35,16 +35,15 @@ class Status(enum.Enum):
     MAX_ITER = "iteration limit reached"
     """``Options.max_iter`` was hit; ``Result.x`` is the last feasible iterate. If the limit came
     before a feasible point was found, it violates constraints: ``Result.message`` says so and
-    ``Result.primal_residual`` by how much. So for ``TIME_LIMIT`` and
-    ``INTERRUPTED``."""
+    ``Result.primal_residual`` by how much."""
     TIME_LIMIT = "time limit reached"
-    """``Options.time_limit`` was hit; ``Result.x`` is the last iterate (as for ``MAX_ITER``)."""
+    """``Options.time_limit`` was hit; ``Result.x`` as for ``MAX_ITER``."""
     NUMERICAL_ERROR = "numerical error"
     """The linear algebra broke down, or the run cycled (the working set and the iterate
     repeated exactly); ``Result.x`` is the last good iterate and ``Result.message`` says which."""
     INTERRUPTED = "interrupted"
-    """The solve was stopped by Ctrl-C (SIGINT) in the main thread; ``Result.x`` is the last
-    feasible iterate. The interrupt is consumed: the process is not interrupted again."""
+    """The solve was stopped by Ctrl-C (SIGINT) in the main thread; ``Result.x`` as for
+    ``MAX_ITER``. The interrupt is consumed: the process is not interrupted again."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -75,8 +74,8 @@ class Result:
     restart_iterations : int
         Iterations (Phase I included) of the attempts that failed numerically and were
         discarded for a restart from the last iterate. ``iterations`` counts only the last
-        attempt, so the work of the solve is ``iterations + phase1_iterations +
-        restart_iterations``.
+        attempt, so ``iterations + phase1_iterations + restart_iterations`` is the work of the
+        engine (with the prediction: ``events["newton_solves"]``).
     restarts : int
         Number of restarts (at most 3 per solve; a refinement solve that restarts adds its own).
     updates : int
@@ -93,8 +92,8 @@ class Result:
         degenerate points met (each starts a virtual perturbation), the steps among the
         zero-length ones that a virtual slack blocked, the Newton solves that predicted the
         working set before the first iteration (``Options.predict``), and all Newton solves
-        (what ``Options.max_iter`` limits). They only describe the path;
-        no decision of the solver reads them.
+        (what ``Options.max_iter`` limits). They only describe the path; that limit is the one
+        decision that reads them.
     certificate : ndarray of shape (n + m,), or None
         Variables first, then rows. ``INFEASIBLE``: a Farkas vector
         ``(z, y)`` with ``z + Aᵀy = 0`` and ``Σ ub·z⁺ − lb·z⁻ + … < 0``.

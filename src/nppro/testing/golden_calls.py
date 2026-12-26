@@ -1,9 +1,9 @@
 """Golden calls: recorded calls of the compiled core, for a C++ version of the same functions.
 
 A port is tested bottom-up (MASTER_PLAN §7.4), and at both ends the border is a function call
-with plain data: the kernels (class A: the same bits) and ``refinement.minimize_refined``, the one
-call that solves a problem (class C: the same path). Both have one format, one JSON file per
-group:
+with plain data: the kernels (class A: the same bits), and the calls that solve a problem (class
+C: the same path), ``refinement.minimize_refined`` and, with bounds crossed at a price,
+``penalty.minimize``. They have one format, one JSON file per group:
 
 * ``{"format": 1, "calls": [...]}``, each call with ``name``, ``function`` (module and name in
   ``nppro.core``), ``args`` (by parameter name), ``after`` (the arrays that the call wrote, by
@@ -30,7 +30,19 @@ import numpy as np
 
 from nppro._typing import DType, FloatArray
 from nppro.api import Solver
-from nppro.core import Problem, Workspace, data, kernels, measure, metric, prox, refinement, scaling
+from nppro.core import (
+    Penalties,
+    Problem,
+    Workspace,
+    data,
+    kernels,
+    measure,
+    metric,
+    penalty,
+    prox,
+    refinement,
+    scaling,
+)
 from nppro.core import workspace as ws
 from nppro.options import Options
 from nppro.sparse import CsrMatrix
@@ -42,7 +54,9 @@ from nppro.testing import (
     random_unbounded_psd_qp,
 )
 
-__all__ = ["FORMAT", "corpus", "kernel_calls", "read", "replay", "solve_calls", "write"]
+__all__ = [
+    "FORMAT", "corpus", "kernel_calls", "penalty_calls", "read", "replay", "solve_calls", "write",
+]  # fmt: skip
 
 FORMAT = 1
 #: What a workspace holds when a solve starts: the scaled problem, the start (``val``: ``x``, then
@@ -57,7 +71,7 @@ _STRUCTS: dict[str, Any] = {
     c.__name__: c
     for c in (
         data.Csr, metric.Factor, prox.Weights, scaling.Scaling, measure.Output, measure.Measures,
-        refinement.Counts, refinement.Report, ws.Params,
+        refinement.Counts, refinement.Report, ws.Params, Penalties,
     )
 }  # fmt: skip
 
@@ -165,7 +179,7 @@ def record(name: str, module: Any, function: str, *args: Any) -> Call:
 def replay(call: Call) -> Call:
     """Make the recorded call again and return the new record."""
     module, function = call["function"].split(".")
-    owner = {"kernels": kernels, "refinement": refinement}[module]
+    owner = {"kernels": kernels, "refinement": refinement, "penalty": penalty}[module]
     return record(call["name"], owner, function, *(decode(v) for v in call["args"].values()))
 
 
@@ -278,6 +292,44 @@ def solve_calls() -> list[Call]:
     return calls
 
 
+def penalty_calls() -> list[Call]:
+    """Solves with bounds crossed at a price: rows and variables, with a prediction and without."""
+    rng = np.random.default_rng(8)
+    A, f = rng.standard_normal((7, 5)), 3.0 * rng.standard_normal(5)
+    y = A @ rng.standard_normal(5)
+    H, C, d = (
+        np.diag([4.0, 1.0, 0.5, 2.0, 1.0]),
+        rng.standard_normal((9, 5)),
+        rng.standard_normal(9),
+    )
+    hard = np.where(np.arange(7) < 2, np.inf, 0.4)  # the first two rows are hard
+    rows: dict[str, Any] = {"A": A, "lbA": y - 0.2, "ubA": y + 0.2}
+    lasso: dict[str, Any] = {"C": C, "d": d, "lb": 0.0, "ub": 0.0, "wx": 0.8}
+    zero = np.zeros(5)
+    engine_only = Options(predict=False)
+    cases: dict[str, tuple[Problem, Options | None]] = {
+        "rows": (Problem(H, f, **rows, wA=hard), None),
+        "rows_no_prediction": (Problem(H, f, **rows, wA=hard), engine_only),
+        "rows_float32": (Problem(H, f, **rows, wA=hard, dtype=np.float32), engine_only),
+        "rows_lp": (Problem(None, zero, **rows, wA=1.0), None),
+        "variables": (Problem(H, f, lb=-0.1, ub=0.1, wx=0.5), None),
+        "variables_and_rows": (Problem(H, f, **rows, lb=-0.1, ub=0.1, wx=0.5, wA=hard), None),
+        "lasso": (Problem(None, zero, **lasso), None),
+        "infeasible": (
+            Problem(H, f, A[[0, 0, 1]], lbA=[1, -9, 0], ubA=[9, 0, 0], wA=[np.inf, np.inf, 1]), None
+        ),
+        "unbounded": (Problem(None, f, lb=0.0, wx=0.1), None),
+        "iteration_limit": (Problem(H, f, **rows, wA=hard), Options(predict=False, max_iter=2)),
+    }  # fmt: skip
+    calls = []
+    for name, (problem, options) in cases.items():
+        s = Solver(problem, options)
+        e = s._eng
+        args = (e.H, e.H0, e.w, s._penalties, e.weights, e.params, e.max_iter, e.scaling, e.raw)
+        calls.append(record(name, penalty, "minimize", *args, *e.tol_user))
+    return calls
+
+
 def _sparse(p: Problem) -> Problem:
     """Return ``p`` with the diagonal of ``H`` and a third of the entries of ``A``, held sparse."""
     A = np.asarray(p.A) * (np.add.outer(np.arange(p.m), np.arange(p.n)) % 3 == 0)
@@ -293,6 +345,7 @@ def corpus() -> dict[str, Callable[[], list[Call]]]:
         "kernels_float64": lambda: kernel_calls(np.float64),
         "kernels_float32": lambda: kernel_calls(np.float32),
         "solve": solve_calls,
+        "penalty": penalty_calls,
     }
 
 

@@ -188,8 +188,7 @@ class RowFactor:
         np.fill_diagonal(U, 1.0)
         return U, np.diagonal(self.W)[:n].copy(), self.W[:n, n].copy()
 
-    def cost(self, x: FloatArray) -> float:
-        """Return ``½‖Cx − d‖²`` over the rows in the factor, in the units of the problem."""
-        U, g, e = self.arrays()
-        r = U @ (x / self.scale) - e
-        return 0.5 * float(g @ (r * r) + self.W[-1, -1]) / self.s**2
+    @property
+    def rest(self) -> float:
+        """``½`` of the residual sum of squares of the best fit: ``½‖C̃x − d̃‖²`` is never less."""
+        return 0.5 * float(self.W[-1, -1])

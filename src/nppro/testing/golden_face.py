@@ -35,7 +35,6 @@ __all__ = ["generate", "make_face_corpus", "read_face_sequence", "replay", "writ
 
 FORMAT = 1
 TAU = 1e-4
-DEP_NONE_CODE = 0
 
 
 class _Face:

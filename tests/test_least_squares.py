@@ -48,7 +48,9 @@ def test_problem_rejects_inconsistent_factors() -> None:
         Problem(None, [0.0, 0.0], C=C, d=[1.0, 2.0])
     with pytest.raises(ValueError, match="infinite"):
         Problem(None, [0.0, 0.0], C=C, d=[1.0, np.inf, 0.0])
-    assert Problem(None, [1.0, 0.0], C=np.zeros((3, 2))).is_lp
+    fit = Problem(None, [1.0, 0.0], C=np.zeros((3, 2)), d=[1.0, 2.0, 2.0])
+    assert not fit.is_lp  # it keeps the constant ½‖d‖²
+    assert fit.objective([0.0, 0.0]) == 4.5
 
 
 # --------------------------------------------------------------------------- the metric
@@ -340,7 +342,8 @@ def test_the_compressed_target_is_that_of_the_qr(case: str) -> None:
     if z is None:  # not trusted: the caller takes the QR
         assert case not in ("1e1", "1e4", "1e6")
     else:
-        np.testing.assert_allclose(np.sqrt(g) * z, np.sqrt(g) * e, atol=1e-8)
+        np.testing.assert_allclose(np.sqrt(g) * z[0], np.sqrt(g) * e, atol=1e-8)
+        assert z[1] == pytest.approx(0.5 * ref[n, n] ** 2, rel=1e-6)
 
 
 def test_update_d_of_a_fork_leaves_the_original() -> None:

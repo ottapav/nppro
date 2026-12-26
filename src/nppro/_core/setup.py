@@ -65,16 +65,19 @@ def row_factor(C: FloatArray, d: FloatArray, D: FloatArray, c: float) -> RowFact
 def triangular_metric(R: RowFactor, dt: DType) -> metric.Factor:
     """Return the metric of the rows held in ``R``."""
     U, g, e = R.arrays()
-    return _metric(U.astype(dt), g.astype(dt), e.astype(dt), tri=True)
+    return _metric(U.astype(dt), g.astype(dt), e.astype(dt), tri=True, rest=R.rest)
 
 
-def _metric(C: FloatArray, g: FloatArray, d: FloatArray, tri: bool) -> metric.Factor:
+def _metric(
+    C: FloatArray, g: FloatArray, d: FloatArray, tri: bool, rest: float = 0.0
+) -> metric.Factor:
     mc, n = C.shape
     zeros = [np.zeros(size, dtype=C.dtype) for size in (n, n, n, n, mc, mc, n, n)]
     e, b, cn, bn, r, u, z, s = zeros
     H = metric.Factor(
-        Ct=np.ascontiguousarray(C.T), g=g, d=d, e=e, b=b, cn=cn, bn=bn, r=r, u=u, z=z, s=s, tri=tri
-    )
+        Ct=np.ascontiguousarray(C.T), g=g, d=d, e=e, b=b, cn=cn, bn=bn,
+        rest=np.full(1, rest, dtype=C.dtype), r=r, u=u, z=z, s=s, tri=tri,
+    )  # fmt: skip
     metric.describe(H)
     return H
 
@@ -83,18 +86,21 @@ def set_target(H: metric.Factor, C: Any, d: FloatArray, D: FloatArray, c: float)
     """Replace the target ``d`` of the metric that :func:`factor_metric` made of ``C``."""
     held = metric.triangle(H)
     if held is None:
-        metric.set_target(H, np.sqrt(c) * d)
+        metric.set_target(H, np.sqrt(c) * d, 0.0)
         return
-    e = compressed_target(*held, C, d, D, c)  # the metric holds the QR of a tall C
-    if e is None:  # C near rank deficient: the row factor of [C̃ | d̃], as at setup
-        e = row_factor(C if isinstance(C, np.ndarray) else C.toarray(), d, D, c).arrays()[2]
-    metric.set_target(H, e)
+    target = compressed_target(*held, C, d, D, c)  # the metric holds the QR of a tall C
+    if target is None:  # C near rank deficient: the row factor of [C̃ | d̃], as at setup
+        R = row_factor(C if isinstance(C, np.ndarray) else C.toarray(), d, D, c)
+        target = R.arrays()[2], R.rest
+    metric.set_target(H, *target)
 
 
 def compressed_target(
     U: FloatArray, g: FloatArray, C: Any, d: FloatArray, D: FloatArray, c: float
-) -> FloatArray | None:
+) -> tuple[FloatArray, float] | None:
     """Return the rotated target ``e`` for the factor ``U, g`` of ``C̃ = √c·C·D``, without ``Q``.
+
+    And ``½`` of the residual sum of squares of the fit, which ``U, g, e`` leave out.
 
     ``UᵀGU = C̃ᵀC̃``, so ``e`` solves ``UᵀG e = C̃ᵀd̃`` (the seminormal equations), whose
     error grows with ``κ(C)²``. One correction from the residual of the fit ``x = U⁻¹e``
@@ -119,9 +125,11 @@ def compressed_target(
         e = solve_t(target)
         x = e.copy()
         kernels.trsv_unit(Ud, n, x)
-        de = solve_t(target - scale * (C @ (D * x)))
+        r = target - scale * (C @ (D * x))
+        de = solve_t(r)
         root = np.sqrt(g.astype(np.float64))
         tol = math.sqrt(np.finfo(U.dtype).eps)
         if np.linalg.norm(root * de) <= tol * np.linalg.norm(root * e):
-            return e + de
+            step = root * de  # orthogonal to the residual of the fit
+            return e + de, 0.5 * max(float(r @ r) - float(step @ step), 0.0)
     return None

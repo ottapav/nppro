@@ -196,5 +196,6 @@ Every problem goes through one engine and one set of kernels:
   checked. A result whose residuals still miss the tolerance is refined from its own point
   and working set. One that cannot reach the tolerance is reported as `SUBOPTIMAL`.
 - **No exceptions on numerical trouble.** A breakdown restarts the solve from the last
-  iterate with a larger proximal weight (at most twice). If that fails, the solver returns
+  iterate with a larger proximal weight (at most twice), and from the origin if it had started from
+  a prediction. If that fails, the solver returns
   `NUMERICAL_ERROR` with the last good iterate. Invalid input raises `ValueError`.

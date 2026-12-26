@@ -12,6 +12,7 @@ import ast
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -157,6 +158,7 @@ def test_trace_replays(name: str) -> None:
 CALLS = Path(__file__).parent / "golden" / "calls"
 KERNELS = [c for t in ("float64", "float32") for c in read_calls(CALLS / f"kernels_{t}.json")]
 SOLVES = read_calls(CALLS / "solve.json")
+PENALIZED = read_calls(CALLS / "penalty.json")
 
 
 def _name(call: Call) -> str:
@@ -203,11 +205,23 @@ def test_the_solves_cover_the_storages_the_precisions_and_the_ends() -> None:
                      engine.UNBOUNDED}  # fmt: skip
 
 
-@pytest.mark.parametrize("call", SOLVES, ids=_name)
+def test_the_penalized_solves_cover_the_ends() -> None:
+    codes = {c["returns"][0]["fields"]["code"] for c in PENALIZED}
+    assert codes >= {engine.OPTIMAL, engine.MAX_ITER, engine.INFEASIBLE, engine.UNBOUNDED}
+
+
+def _report(call: Call) -> tuple[dict[str, Any], float]:
+    """The report of a call that solves a problem, and the constant of the penalties (or 0)."""
+    returns = call["returns"]
+    report, shift = returns if isinstance(returns, list) else (returns, 0.0)
+    return report["fields"], shift
+
+
+@pytest.mark.parametrize("call", SOLVES + PENALIZED, ids=lambda c: f"{c['function']}-{_name(c)}")
 def test_a_solve_takes_the_recorded_path(call: Call) -> None:
     """Acceptance class C: the same verdict, working set and counts, the numbers to rounding."""
     got = replay_call(call)
-    want, have = call["returns"]["fields"], got["returns"]["fields"]
+    (want, shift), (have, got_shift) = _report(call), _report(got)
     assert (have["code"], have["has_cert"]) == (want["code"], want["has_cert"])
     assert have["counts"] == want["counts"]
     assert got["after"]["w"] == call["after"]["w"]
@@ -217,6 +231,10 @@ def test_a_solve_takes_the_recorded_path(call: Call) -> None:
         a, b = getattr(out, name), getattr(expected, name)
         size = max(1.0, float(np.max(np.abs(b), initial=0.0)))
         np.testing.assert_allclose(a, b, atol=digits * size, rtol=0.0, err_msg=name)
+    objective = decode(want["measures"]).objective + shift
+    assert decode(have["measures"]).objective + got_shift == pytest.approx(
+        objective, rel=digits, abs=digits
+    )
 
 
 def test_the_format_of_the_calls_holds_every_value() -> None:
