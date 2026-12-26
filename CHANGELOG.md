@@ -25,6 +25,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   and the arrays of its results were not updated.
 
 ### Changed
+- The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
+  (also as dense arrays): on real LPs of more than 1000 variables a solve is up to three times
+  faster. The solver chooses by the operation counts. Face factor and presolve are still dense.
 - Tall least-squares fits (`solve_ls`, the squared hinge of `solve_svm`, soft rows, `add_rows` with
   many rows) are reduced in blocks that are merged in pairs. The rounding error no longer grows with
   the number of rows. With 20 columns the solution is 6 to 48 times more accurate at 20 000 to

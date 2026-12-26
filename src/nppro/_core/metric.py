@@ -93,6 +93,11 @@ def _rows_dense(H: FloatArray) -> int:
 
 
 @jit_inline
+def _entries_dense(H: FloatArray) -> FloatArray:
+    return H
+
+
+@jit_inline
 def _extra_terms_dense(H: FloatArray) -> int:
     return np.int64(0)  # type: ignore[return-value]  # a plain 0 types as a literal (own copy)
 
@@ -302,6 +307,11 @@ def _definiteness_dense(
 @jit_inline
 def _rows_factor(H: Factor) -> int:
     return int(H.Ct.shape[0])
+
+
+@jit_inline
+def _entries_factor(H: Factor) -> FloatArray:
+    return H.Ct
 
 
 @jit_inline
@@ -617,6 +627,11 @@ def _rows_csr(H: Csr) -> int:
 
 
 @jit_inline
+def _entries_csr(H: Csr) -> Csr:
+    return H
+
+
+@jit_inline
 def _extra_terms_csr(H: Csr) -> int:
     return np.int64(0)  # type: ignore[return-value]  # a plain 0 types as a literal (own copy)
 
@@ -755,6 +770,20 @@ def rows(H: Metric) -> int:
     if isinstance(H, Factor):
         return _rows_factor(H)
     return _rows_dense(H)
+
+
+@by_storage(_entries_dense, (Factor, _entries_factor), (Csr, _entries_csr))
+def entries(H: Metric) -> data.Matrix:
+    """``H`` as a matrix for the row walks of :mod:`nppro._core.data` (``ldl.py``).
+
+    A least-squares factor has no ``H`` to walk: it gives an array of the same type as a dense
+    ``H``, for the compiler only. No plan is made for it, so nothing reads it.
+    """
+    if isinstance(H, Csr):
+        return _entries_csr(H)
+    if isinstance(H, Factor):
+        return _entries_factor(H)
+    return _entries_dense(H)
 
 
 @by_storage(_extra_terms_dense, (Factor, _extra_terms_factor), (Csr, _extra_terms_csr))

@@ -216,11 +216,12 @@ class Workspace(NamedTuple):
     snap_ws: NDArray[np.int8]  # (n'+m) working set at the snapshot
     cnt: NDArray[np.int64]  # counters, see the index constants (int64: one compiled signature)
     prof: FloatArray  # (2·N_PARTS,) float64: time and calls of the engine parts (NPPRO_PROFILE)
+    plan: NDArray[np.int32]  # pattern of the sparse Newton systems (ldl.make_plan), or empty
     # outputs
     lam_x: FloatArray  # (n,)
     lam_A: FloatArray  # (m,)
     cert: FloatArray  # (n'+m): certificate in the unified index (ROADMAP §6.7)
-    # the three buffers every array above (except cnt and prof) is a view of
+    # the three buffers every array above (except cnt, prof and plan) is a view of
     fbuf: FloatArray
     ibuf: NDArray[np.int32]
     bbuf: NDArray[np.int8]
@@ -248,6 +249,7 @@ class Workspace(NamedTuple):
     def _carve(
         cls, n: int, m: int, fbuf: FloatArray, ibuf: NDArray[np.int32], bbuf: NDArray[np.int8],
         cnt: NDArray[np.int64], prof: FloatArray, dense_a: bool = True,
+        plan: NDArray[np.int32] | None = None,
     ) -> Self:  # fmt: skip
         """Build the arrays as views of the three buffers (one layout for allocate and copy)."""
         n1, p = sizes(n, m)
@@ -284,7 +286,7 @@ class Workspace(NamedTuple):
             rb=z(n1, ROW_BLOCK), cb=z(p, ROW_BLOCK),
             perm=perm, pos=pos, rows=rows, rpos=rpos, order=order,
             dep=i8(m), ws=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
-            cnt=cnt, prof=prof,
+            cnt=cnt, prof=prof, plan=np.zeros(0, dtype=np.int32) if plan is None else plan,
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
             fbuf=fbuf, ibuf=ibuf, bbuf=bbuf,
         )  # fmt: skip
@@ -294,17 +296,17 @@ class Workspace(NamedTuple):
         dense_a = isinstance(self.A, np.ndarray)
         return type(self)._restore, (
             self.x.shape[0] - 1, self.y.shape[0], self.fbuf, self.ibuf, self.bbuf, self.cnt,
-            self.prof, None if dense_a else self.A,
+            self.prof, None if dense_a else self.A, self.plan,
         )  # fmt: skip
 
     @classmethod
     def _restore(
         cls, n: int, m: int, fbuf: FloatArray, ibuf: NDArray[np.int32], bbuf: NDArray[np.int8],
-        cnt: NDArray[np.int64], prof: FloatArray, A: Matrix | None,
+        cnt: NDArray[np.int64], prof: FloatArray, A: Matrix | None, plan: NDArray[np.int32],
     ) -> Self:  # fmt: skip
         """Undo :meth:`__reduce__`."""
         saved = ibuf.copy()  # _carve initialises the position maps
-        w = cls._carve(n, m, fbuf, ibuf, bbuf, cnt, prof, A is None)
+        w = cls._carve(n, m, fbuf, ibuf, bbuf, cnt, prof, A is None, plan)
         ibuf[:] = saved
         return w if A is None else w._replace(A=A)
 
@@ -321,15 +323,16 @@ class Workspace(NamedTuple):
         return self.A
 
     def total_bytes(self) -> int:
-        """Sum of the actual buffer sizes (equals :meth:`nbytes`)."""
-        return sum(int(a.nbytes) for a in (self.fbuf, self.ibuf, self.bbuf, self.cnt, self.prof))
+        """Sum of the actual buffer sizes (:meth:`nbytes`, and the plan of a sparse problem)."""
+        buffers = (self.fbuf, self.ibuf, self.bbuf, self.cnt, self.prof, self.plan)
+        return sum(int(a.nbytes) for a in buffers)
 
     def copy(self) -> Self:
         """Return an independent copy with the same views (used by tests)."""
         n1, m = self.x.shape[0], self.y.shape[0]
         return self._carve(
             n1 - 1, m, self.fbuf.copy(), self.ibuf.copy(), self.bbuf.copy(),
-            self.cnt.copy(), self.prof.copy(), self.A.shape[0] == m,
+            self.cnt.copy(), self.prof.copy(), self.A.shape[0] == m, self.plan.copy(),
         )  # fmt: skip
 
 

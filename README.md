@@ -84,9 +84,10 @@ solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0], from the last solution
   <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_ecosystem.svg" alt="How NPPro fits together: a QP, LP or least-squares problem goes to solve_qp, solve_lp or solve_ls for one solve, or to a Solver for repeated solves, optionally presolved; the result can be checked independently. Use through qpsolvers is not released yet." width="640">
 </picture>
 
-**When to use something else.** The factorization is dense, so sparse data save memory but not
-time. For tens of thousands of variables with very sparse matrices, a sparse interior-point or
-first-order solver is the better choice. A nonconvex `H` is refused.
+**When to use something else.** The main factorization is dense, so memory grows with the square of
+the size, and sparse data save only part of the time. For tens of thousands of variables with very
+sparse matrices, a sparse interior-point or first-order solver is the better choice. A nonconvex `H`
+is refused.
 
 ## Performance
 

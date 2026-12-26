@@ -253,8 +253,8 @@ solver stores the matrix by compressed rows. Arrays stay dense. scipy is not a d
 nppro reads the arrays of the matrix.
 
 The results are bitwise those of the same problem given dense. Sparsity is used for the storage
-of the data and how it is read; the face factor is dense, so a sparse problem is not solved
-faster, and memory still grows with `n²`. Give a mostly dense matrix as an array: stored by rows
+of the data, and for the factor of the prediction when that is cheaper; the solver finds the zeros of
+a dense array too. The face factor is dense, so memory still grows with `n²`. Give a mostly dense matrix as an array: stored by rows
 it solves up to about twice as slowly. A large, very sparse problem (tens of thousands of
 variables) is better served by a sparse interior-point or first-order solver.
 

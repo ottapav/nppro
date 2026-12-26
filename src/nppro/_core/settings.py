@@ -156,6 +156,17 @@ PREDICT_NEAR: float = 0.03
 PREDICT_UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
 PREDICT_PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; else rebuild
 
+# ---------------------------------------------------------------- sparse Newton systems (ldl.py)
+#: A sparse factor is used if its work, times this, is below the multiplications of a dense
+#: factorization from scratch. Most of it is that the dense matrix is mostly updated and not built
+#: anew, the rest the indirect addressing. Measured per Newton solve on 86 problems: from 64 on
+#: the sparse way is faster on average, and at most 1.7 times slower on any.
+LDL_ENTRY_COST: float = 64.0
+#: Refinement of a sparse solve: at most ``MAX_REFINE`` solves, as long as each divides the
+#: backward error by ``REFINE_GAIN`` (the rule of LAPACK).
+LDL_MAX_REFINE: int = 10
+LDL_REFINE_GAIN: float = 2.0
+
 # ---------------------------------------------------------------- least-squares fits (rows.py)
 #: Rows of a leaf of the tree reduction, in units of the columns. A merge costs about a twelfth of
 #: such a leaf; smaller leaves gain less than one eps and cost more.

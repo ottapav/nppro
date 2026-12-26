@@ -64,3 +64,44 @@ testing the dependent rows again (about half of the time on gesa2 and issue-2446
 4. Testing the dependent rows again is costly with the dense factor too, and is looked at on its own.
 
 Not covered by the prototype: QPs with a sparse `H`, `float32`, warm starts.
+
+## Step 1 as built (2026-12-26)
+
+The module `ldl` in the core has its own ordering (approximate minimum degree on the quotient
+graph): on 13 LPs 3 % more entries in `L` than with SuperLU's, and several times faster. What differs
+from the prototype:
+
+- **The plan** holds the ordering, the tree, the pattern and the place of every nonzero in the storage
+  of `H` and `A`. A factorization that walked the matrices themselves was up to 6 times slower than the
+  dense way when they were dense arrays with many zeros, and faster with the plan.
+- **No second workspace.** `L` lies in the buffer `W` of the face factor, which a prediction uses as
+  scratch. Only the plan is new memory: one int32 array.
+- **Refinement** stops at a backward error of 16 eps, or when a step no longer halves it. A pivot of
+  the wrong sign fails the pass, as a failed dense factorization does.
+- **QPs with a sparse `H`** and `float32` work too. Least squares keeps the dense way.
+
+**Dense or sparse.** Time per Newton solve on 86 problems (LPs of HiGHS, dense Maros–Mészáros) against
+the ratio of the operation counts: the sparse way wins from a ratio of about 64 on. Then the choice
+takes 0.64 of the dense time on average, and the worst case is 1.65 times slower. The ratio is far from
+1 because the dense matrix is mostly updated, not built anew, which the count does not know.
+
+Whole solves at `1e-9`, setup included, one thread:
+
+| Set | Problems | Solved before / now | Time, geometric mean | Total |
+|---|---|---|---|---|
+| LPs of HiGHS | 44 | 43 / 43 | 0.85 | 46.1 -> 40.7 s |
+| Maros–Mészáros, dense | 62 | 52 / 52 | 1.08 | 3.1 -> 2.8 s |
+
+| LP | Before | Now |
+|---|---|---|
+| 25fv47 | 3.33 s | 1.87 s |
+| shell | 1.32 s | 0.43 s |
+| gesa2 | 0.73 s | 0.24 s |
+| scrs8 | 0.45 s | 0.17 s |
+| issue-2446 | 7.8 s | 6.5 s |
+
+Small problems pay for the check: 2 to 4 us below 20 variables, about 0.1 ms at 100. What remains on
+the large ones is the engine (step 3).
+
+**Not adopted.** Not counting a pass as stuck while the proximal term still moves the solution and the
+violation is small: no difference on either set.

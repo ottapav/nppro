@@ -139,6 +139,16 @@ def _row_val_dense(A: FloatArray, j: Index, p: Index) -> float:
 
 
 @jit_inline
+def _values_dense(A: FloatArray) -> FloatArray:
+    return A.reshape(A.shape[0] * A.shape[1])
+
+
+@jit_inline
+def _place_dense(A: FloatArray, j: Index, p: Index) -> int:
+    return np.int64(j) * A.shape[1] + p  # type: ignore[no-any-return]
+
+
+@jit_inline
 def _col_begin_dense(A: FloatArray, i: Index) -> int:
     return 0
 
@@ -286,6 +296,16 @@ def _row_val_csr(A: Csr, j: Index, p: Index) -> float:
 
 
 @jit_inline
+def _values_csr(A: Csr) -> FloatArray:
+    return A.values
+
+
+@jit_inline
+def _place_csr(A: Csr, j: Index, p: Index) -> int:
+    return np.int64(p)  # type: ignore[return-value]
+
+
+@jit_inline
 def _col_begin_csr(A: Csr, i: Index) -> int:
     return int(A.cptr[i])
 
@@ -376,6 +396,22 @@ def row_val(A: Matrix, j: Index, p: Index) -> float:
     if isinstance(A, Csr):
         return _row_val_csr(A, j, p)
     return _row_val_dense(A, j, p)
+
+
+@by_storage(_values_dense, (Csr, _values_csr))
+def values(A: Matrix) -> FloatArray:
+    """Every stored entry in one array: for a pattern that is set up once (``ldl.py``)."""
+    if isinstance(A, Csr):
+        return _values_csr(A)
+    return _values_dense(A)
+
+
+@by_storage(_place_dense, (Csr, _place_csr))
+def place(A: Matrix, j: Index, p: Index) -> int:
+    """Return where :func:`values` holds the entry ``p`` of row ``j``."""
+    if isinstance(A, Csr):
+        return _place_csr(A, j, p)
+    return _place_dense(A, j, p)
 
 
 @by_storage(_col_begin_dense, (Csr, _col_begin_csr))

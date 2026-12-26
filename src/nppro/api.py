@@ -198,6 +198,7 @@ class Solver:
         if not isinstance(problem, PresolvedProblem) and problem.is_penalized:
             self._set_penalties(problem.wx, problem.wA)
         eng.set_weights()
+        eng.plan()
         self._started = False  # w.x holds a solution or a given start
         self._optimal = False  # the outputs are the solution of the current data
         self._rows_version = 0  # changes of A
@@ -416,6 +417,7 @@ class Solver:
                 Hs = scaled
             self._take_hessian(Hs)
         if A is None:
+            self._eng.plan()
             return
         As = _storage(new.A, kappa=True)
         if isinstance(As, data.Csr):
@@ -425,6 +427,7 @@ class Solver:
             kernels.scale_into(As, self._eng.E, self._eng.D, 1.0, w.A_dense)
         self._rows_version += 1
         face.invalidate(self._eng.w)
+        self._eng.plan()
 
     def _take_hessian(self, H: FloatArray | data.Csr, *, definite: bool = False) -> bool:
         """Make ``H`` (scaled) the Hessian and choose its weight; on ``ValueError`` nothing changes.
@@ -492,6 +495,7 @@ class Solver:
         H = 0.5 * (H + H.T)
         kept = self._take_hessian(H, definite=self._eng.rho == 0.0 and bool(np.all(gs > 0.0)))
         self._optimal = False
+        self._eng.plan()  # the terms may fill in a sparse pattern
         w = self._eng.w
         if kept and w.cnt[NF] > 0:
             row = np.zeros(self._n + 1, dtype=self._dtype)
@@ -704,6 +708,7 @@ class Solver:
             w = w._replace(A=w0.A._replace(values=w0.A.values.copy(), row=np.zeros_like(w0.A.row)))
         else:
             np.copyto(w.A_dense, w0.A)
+        w = w._replace(plan=w0.plan.copy())  # it holds scratch too
         H = self._eng.H
         if isinstance(self._eng.H, metric.Factor):  # shares Cᵀ and g; own d and scratch
             F = self._eng.H

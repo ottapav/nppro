@@ -22,6 +22,7 @@ from nppro.core import (
     driver,
     engine,
     face,
+    ldl,
     measure,
     metric,
     settings,
@@ -123,6 +124,15 @@ class EngineRun:
         new.clear()
         new.run_params = self.params
         return new
+
+    def plan(self) -> None:
+        """Choose sparse or dense Newton systems for the prediction, for the present matrices."""
+        w = self.w
+        if not self.opts.predict:
+            return
+        plan = ldl.make_plan(self.H, w.A, self.n, w.W.size)
+        if plan.size or w.plan.size:  # a new workspace tuple costs more than a plan that is empty
+            self.w = w._replace(plan=plan)
 
     # ------------------------------------------------------------------ proximal weights
     def replace_metric(self, R: RowFactor) -> None:
