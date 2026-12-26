@@ -1154,8 +1154,9 @@ def solve_ls(
 
     The quadratic term stays a factor: the solver computes ``Cᵀ(Cx)`` and factors ``C``
     by QR, never the product ``CᵀC``, so its accuracy depends on ``κ(C)``, not ``κ(C)²``
-    (:class:`~nppro.Problem` with ``C``). A rank-deficient ``C`` (fewer rows than
-    variables, or dependent columns) is fine: the solver regularizes it.
+    (:class:`~nppro.Problem` with ``C``), up to ``κ(C)`` of about 1e13 (1e10 with several active
+    rows). A rank-deficient ``C`` (fewer rows than variables, or dependent columns) is fine: the
+    fit is minimal, and ``x`` is one of its solutions.
 
     With ``lbC`` and ``ubC`` instead of ``d`` the rows of ``C`` are *soft*: the objective is
     ``½ Σ dist(C_i x, [lbC_i, ubC_i])²``, so a row costs only when it leaves its range, and

@@ -27,7 +27,7 @@ from numpy.typing import NDArray
 from nppro._core import kernels
 from nppro._core._jit import jit
 from nppro._core.rows import RowFactor, readonly_rows
-from nppro._core.settings import FACTOR_DIRECT_MARGIN, ROUNDING
+from nppro._core.settings import FACTOR_RANK, ROUNDING
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -202,7 +202,7 @@ class SoftRows:
             g = np.diagonal(W)[:n]
             U = np.triu(W[:n, :n], 1)
             size = np.einsum("q,qi,qi->i", g, U, U) + g  # ‖C̃[:, i]‖²
-            if stop() or np.any(g <= FACTOR_DIRECT_MARGIN * np.finfo(float).eps * size):
+            if stop() or np.any(g <= (FACTOR_RANK * np.finfo(float).eps) ** 2 * size):
                 return x
             z = f * scale * s * s  # x̃ = U⁻¹(e − D⁻¹U⁻ᵀf̃)
             kernels.trsv_unit_t(W, n, z)

@@ -72,6 +72,7 @@ from nppro._core.settings import (
     ENGINE_N_VIRTUAL,
     ENGINE_ROW_VIOLATION,
     ENGINE_TIME_CHECK,
+    ROUNDING,
 )
 from nppro._core.workspace import (
     EV_DEGENERATE,
@@ -235,6 +236,7 @@ def iterate(
     max_iter: int,
     fresh: bool,
     final: bool,
+    refine: bool,
 ) -> int:
     """Minimize ``½xᵀHx + fkᵀx`` (or ``fkᵀx`` if ``H`` has no rows) from the feasible ``x``, ``ws``.
 
@@ -251,7 +253,9 @@ def iterate(
     ``fresh=False`` takes ``w.g = (H + ρI)x + fk`` and ``w.y = A x`` from the caller (the
     proximal loop, whose previous pass ended on exactly these at the same ``x``) instead of
     computing them. ``final=False`` skips :func:`finalize` after an optimal run (``g`` is
-    then exact from the exit check, and the multipliers are not needed).
+    then exact from the exit check, and the multipliers are not needed). ``refine`` lets
+    least squares refine the optimum by Newton steps (:func:`metric.refines_by_step`): not
+    in a proximal pass, whose optimum only is the next centre.
     """
     tau_dep = p.tau_dep
     tol_primal = p.tol_primal
@@ -283,7 +287,7 @@ def iterate(
     anorm = data.max_abs(w.A)
     virtual = FALSE  # the tied constraints block by virtual slacks (rules.enter_virtual)
     floor_phi = INF  # φ of the last refinement below the rounding floor
-    last_refine = INF  # the last refining Newton step at the optimum (metric.refines_by_step)
+    last_refine = INF  # the last refining Newton step on this face (metric.fit_norm)
     refines = 0
     status = MAX_ITER
     for _ in range(max_iter):
@@ -402,23 +406,32 @@ def iterate(
                 at_min = False
                 continue
             if (
-                metric.refines_by_step(H)
-                and rho == 0.0  # a direct solve; a proximal pass is a regularized subproblem
+                refine
+                and metric.refines_by_step(H)
                 and refines < ENGINE_MAX_REFINE
                 and w.cnt[NF] > w.cnt[K]
             ):
                 # least squares: the Newton step from the fresh Cᵀ(Cx − d) corrects what φ
                 # cannot see (metric.refines_by_step); take it while it at least halves
-                size = rules.norm_inf(w.d, w.cnt[NF])
-                least = eps_of(w) * rules.norm_inf(w.x, n1)  # no digit left
+                for i in range(n1):
+                    w.tmp[i] = 0.0
+                for r in range(w.cnt[NF]):
+                    w.tmp[w.perm[r]] = w.d[r]
+                size = metric.fit_norm(H, w.tmp)
+                least = eps_of(w) * np.sqrt(hnorm) * rules.norm_inf(w.x, n1)  # no digit left
                 if least < size <= 0.5 * last_refine:
                     last_refine = size
                     refines += 1
-                    _, _, _, step = _step(H, w, rho, p, lp, FALSE, capacity, TRUE)
-                    if step >= 0.0:  # taken (a step that would activate a constraint is not)
+                    # a step that changes the fit by more than rounding is a real one: it may
+                    # activate constraints; a correction that would is not taken
+                    correction = bool(size <= ROUNDING * least)
+                    _, _, blocked, step = _step(H, w, rho, p, lp, FALSE, capacity, correction)
+                    if step >= 0.0:
                         g_exact = False
                         restored = False
-                        at_min = True
+                        at_min = not blocked
+                        if blocked:
+                            last_refine = INF  # another face
                         continue
             if m > 0:
                 t0 = timer_start()
@@ -439,6 +452,7 @@ def iterate(
         timer_stop(w, P_RELEASE, t0)
         if released:
             w.cnt[EV_RELEASES] += 1
+            last_refine = INF
             same_face = 0
             at_min = False
             last_zero = False

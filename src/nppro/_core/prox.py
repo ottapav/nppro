@@ -37,26 +37,39 @@ leaves more than ``PROX_SLOW`` of the last residual divides the weight by ten, d
 subproblem that then ends in a numerical error takes the weight back up and does not go that
 low again.
 
+Finish of a fit. For least squares ``ρ‖x − x_k‖`` hides what is left: along a singular direction
+``σ`` of ``C`` an error ``e`` of ``x`` makes a residual of ``σ²e``, so a tolerance of 1e-9 is met
+with errors of order one from ``κ(C) ≈ 10⁵``. The factor does not square ``C``, so the weight need
+not stay: when the passes converge or get slow, :func:`finish_fit` solves on from the face they
+found without a weight, or with one at the level of rounding if the free columns are dependent.
+If neither works the loop goes on as for any other ``H``.
+
 With ``ρ = 0`` (a positive definite ``H``, or an LP) the first pass is the
 whole solve: there is a single code path for every QP.
 """
 
 from __future__ import annotations
 
-from nppro._core import certificate, data, engine, face, kernels, metric, rules
+import numpy as np
+
+from nppro._core import certificate, data, engine, face, kernels, metric, rules, wset
 from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.metric import Metric
 from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
 from nppro._core.settings import (
+    ENGINE_MAX_REFINE,
+    PROX_FINISH,
     PROX_RAISE,
     PROX_SHRINK,
     PROX_SLOW,
 )
 from nppro._core.workspace import (
+    EV_SOLVES,
     FREE,
     ITER,
     OUTER_ITER,
     REFACTS,
+    RESTART_ITER,
     UPDATES,
     Params,
     Workspace,
@@ -81,7 +94,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
     n = n1 - 1
     if rho == 0.0:
         w.cnt[OUTER_ITER] = 1
-        return engine.iterate(H, w, 0.0, p, max_iter, TRUE, TRUE)
+        return engine.iterate(H, w, 0.0, p, max_iter, TRUE, TRUE, TRUE)
     iters = 0
     status = engine.MAX_ITER
     for i in range(n1):
@@ -94,8 +107,22 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
     rho_first = rho
     rho_floor = rho * p.prox_floor
     last = INF  # ρ‖x − x_k‖ of the last pass at this weight
+    fit = metric.refines_by_step(H)  # least squares, not finished yet
+    finish = False
+    finished = False
     while iters < max_iter:
-        status = engine.iterate(H, w, rho, p, max_iter - iters, fresh, FALSE)
+        if finish:
+            status = finish_fit(H, w, hnorm, p, max_iter)
+            finished = status != engine.NUMERICAL_ERROR
+            if finished:
+                iters += w.cnt[ITER]
+                passes += w.cnt[OUTER_ITER]
+                break
+            fit = finish = False
+            _reweight(w, rho)
+            fresh = TRUE
+            last = INF
+        status = engine.iterate(H, w, rho, p, max_iter - iters, fresh, FALSE, FALSE)
         passes += 1
         iters += w.cnt[ITER]
         if status == engine.NUMERICAL_ERROR and rho < rho_first:  # shrunk too far
@@ -132,7 +159,11 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
             print("  prox: pass", passes, "iterations", w.cnt[ITER], "rho*step", rho * step,
                   "of", max(thresh, floor), "rho*gap", rho * abs(gap))  # fmt: skip
         if rho * step <= max(thresh, floor) and rho * abs(gap) <= thresh_gap + floor_gap:
-            break
+            if not fit:
+                break
+            finish = True
+            status = engine.MAX_ITER
+            continue
         for i in range(n):
             w.tmp[i] /= step
         w.tmp[n] = 0.0
@@ -170,6 +201,10 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
             continue
         slow = rho * step > PROX_SLOW * last
         last = rho * step
+        if slow and fit:
+            finish = True
+            status = engine.MAX_ITER
+            continue
         if slow and rho > rho_floor:
             rho = max(PROX_SHRINK * rho, rho_floor)
             _reweight(w, rho)
@@ -193,11 +228,68 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
         t0 = timer_start()
         engine.finalize(H, w, 0.0, status == engine.OPTIMAL)
         timer_stop(w, P_FINALIZE, t0)
-    if rho != rho_first:  # the factor holds another H + ρI than the next solve starts with
+    # the factor holds another H + ρI than the next solve starts with
+    if finished or rho != rho_first:
         face.invalidate(w)
     w.cnt[ITER] = iters
     w.cnt[OUTER_ITER] = passes
     return status
+
+
+@jit
+def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) -> int:
+    """Solve a least-squares problem to the accuracy of its factor, from a point near its solution.
+
+    A direct solve (``ρ = 0``) from the face of ``w.ws``; if it breaks down (a face with
+    dependent columns, ``metric.rank_floor``), proximal passes with the weight
+    ``PROX_FINISH·ε·hnorm``, ``hnorm = ‖|C|ᵀ|C|‖∞``. The passes stop as the engine's refinement
+    does, by the change of the fit (:func:`metric.fit_norm`): it no longer halves, or no digit
+    is left. The gradient could not tell (module docstring).
+
+    Each weight has the whole budget ``max_iter``. Returns the engine's status, or
+    ``NUMERICAL_ERROR`` if both weights failed or needed more iterations; ``w.x`` and ``w.ws``
+    are then the last good ones, but the factor is not. ``w.cnt[ITER]`` and ``w.cnt[OUTER_ITER]``
+    count the weight that ended the solve; the iterations of a failed one are added to
+    ``w.cnt[RESTART_ITER]``.
+    """
+    n1 = n_vars(w)
+    eps = eps_of(w)
+    least = eps * np.sqrt(hnorm)
+    for k in range(w.ws.shape[0]):
+        w.wk[k] = w.ws[k]
+    for rho in (0.0, PROX_FINISH * eps * hnorm):
+        _reweight(w, rho)
+        iters = 0
+        last = INF
+        for i_pass in range(ENGINE_MAX_REFINE):
+            status = engine.iterate(H, w, rho, p, max_iter - iters, TRUE, FALSE, TRUE)
+            iters += w.cnt[ITER]
+            w.cnt[ITER] = iters
+            w.cnt[OUTER_ITER] = i_pass + 1
+            if status != engine.OPTIMAL:
+                break
+            for i in range(n1):
+                w.tmp[i] = w.x[i] - w.xk[i]
+            step = metric.fit_norm(H, w.tmp)
+            if TRACE:
+                print("  prox: finish with", rho, "iterations", iters, "step", step)
+            if rho == 0.0 or step <= least * rules.norm_inf(w.x, n1) or step > 0.5 * last:
+                return status
+            last = step
+            for k in range(w.ws.shape[0]):
+                w.wk[k] = w.ws[k]
+            for i in range(n1):
+                w.xk[i] = w.x[i]
+                w.fk[i] = w.f[i] - rho * w.xk[i]
+        limit = status == engine.MAX_ITER and w.cnt[EV_SOLVES] >= p.max_solves
+        if limit or status in (engine.OPTIMAL, engine.TIME_LIMIT, engine.INTERRUPTED):
+            return status
+        w.cnt[RESTART_ITER] += iters
+        for i in range(n1):
+            w.x[i] = w.xk[i]
+        for k in range(w.ws.shape[0]):
+            wset.set_code(w, k, np.int64(w.wk[k]))  # type: ignore[arg-type]  # compiled once
+    return engine.NUMERICAL_ERROR
 
 
 @jit
