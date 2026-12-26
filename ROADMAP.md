@@ -1753,6 +1753,9 @@ no MPC problem (every variable is boxed).
 
 ### M11 – Sparse problems (§12)
 
+**Closed (owner, 2026-12-26)** with steps 1 and 2 of §12.3: sparse data access and the sparse factor
+of the prediction. The sparse face factor (`face_schur.py`, step 3) is not planned.
+
 *Schedule (master plan E3, Q12).* The data-access layer (item 1) is part of the groundwork
 (master plan E0). Items 2–5 are implemented in Python once the dense path is done (dense
 convex and `discrete` v0), with limited ambition: medium sparse problems where a
@@ -2281,7 +2284,7 @@ certificates unchanged.
 *Update (2026-12-25).* The prediction takes more time than the face factor on most real LPs, so its
 system comes first: a sparse quasi-definite `LDLᵀ` with a fixed ordering, refined to convergence
 (measured in `docs/decisions/M11-sparse-factor.md`). It is step 2 below, **done** as `_core/ldl.py`;
-step 3 follows on the same factor.
+step 3 is not planned (M11 is closed).
 
 *Placement (master plan E3).* Steps 1–4 below are carried out in Python after the dense path
 (dense convex and `discrete` v0) is done; step 1's data-access layer is already part of the
