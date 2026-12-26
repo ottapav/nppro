@@ -74,7 +74,7 @@ class Gradient:
 
 def _face_system(eng: EngineRun) -> sensitivity.FaceSystem:
     """Return the linear system of the final face of an optimal solve."""
-    return sensitivity.FaceSystem(eng.H, eng.w, eng.rho, eng.params, eng.D, eng.E, eng.c)
+    return sensitivity.FaceSystem(eng.H, eng.w, eng.weights.first, eng.params, eng.D, eng.E, eng.c)
 
 
 def solution_change(

@@ -373,5 +373,7 @@ def test_the_relative_tolerance_does_not_depend_on_the_form_of_the_problem(seed:
     qp = Solver(Problem(C.T @ C, -(C.T @ d), lb=0.0))
     r, q = ls.solve(), qp.solve()
     assert r.status is Status.OPTIMAL and q.status is Status.OPTIMAL
-    np.testing.assert_allclose(engine_run(ls).scales, engine_run(qp).scales, rtol=1e-6)
-    assert engine_run(ls).scales[1] > 1e4 > r.objective  # large terms, a small objective
+    fit, reference = engine_run(ls).quality, engine_run(qp).quality
+    np.testing.assert_allclose(fit.dual_scale, reference.dual_scale, rtol=1e-6)
+    np.testing.assert_allclose(fit.gap_scale, reference.gap_scale, rtol=1e-6)
+    assert fit.gap_scale > 1e4 > r.objective  # large terms, a small objective

@@ -13,6 +13,7 @@ from nppro._core import certificate, engine, face, predict, prox, rules, start
 from nppro._core._jit import FALSE, TRACE, TRUE, jit
 from nppro._core.metric import Metric
 from nppro._core.profile import P_PREDICT, P_START, timer_start, timer_stop
+from nppro._core.prox import Weights
 from nppro._core.settings import (
     SETTLE_MOVES,
 )
@@ -126,9 +127,7 @@ def minimize_with_restart(
     H: Metric,
     H0: FloatArray,
     w: Workspace,
-    rho: float,
-    rho_retry: float,
-    rho_last: float,
+    weights: Weights,
     p: Params,
     max_iter: int,
 ) -> int:
@@ -144,8 +143,8 @@ def minimize_with_restart(
     a restart from the last iterate: the working set is rebuilt from that
     point on fresh numbers, which repairs the drift that long LP steps leave
     in rows the factor had judged dependent. The first attempt uses the weight
-    ``rho`` (0: ``H`` is solved directly), the restart the proximal weight
-    ``rho_retry``; a second restart with ``rho_last`` follows if that is not 0. If the solve
+    ``weights.first`` (0: ``H`` is solved directly), the restart ``weights.retry``; a second
+    restart with ``weights.last`` follows if that is not 0. If the solve
     began with a prediction, the last restart leaves it behind: it starts from the origin.
     The counters are those of the last attempt; ``RESTART_ITER`` holds the
     iterations of the discarded ones (Phase I included) and ``ATTEMPTS`` the
@@ -153,20 +152,20 @@ def minimize_with_restart(
     """
     w.cnt[RESTART_ITER] = 0
     w.cnt[ATTEMPTS] = 1
-    status = _attempt(H, H0, w, rho, p, max_iter, TRUE)
+    status = _attempt(H, H0, w, weights.first, p, max_iter, TRUE)
     if TRACE:
         print("first attempt:", status)
     if status == engine.NUMERICAL_ERROR:
         _discard(w)
-        status = _attempt(H, H0, w, rho_retry, p, max_iter, FALSE)
-        if status == engine.NUMERICAL_ERROR and rho_last > 0.0:
+        status = _attempt(H, H0, w, weights.retry, p, max_iter, FALSE)
+        if status == engine.NUMERICAL_ERROR and weights.last > 0.0:
             _discard(w)
-            status = _attempt(H, H0, w, rho_last, p, max_iter, FALSE)
+            status = _attempt(H, H0, w, weights.last, p, max_iter, FALSE)
         if status == engine.NUMERICAL_ERROR and w.cnt[EV_PREDICTION] > 0:
             _discard(w)  # the restarts continued from a predicted point: another start
             for i in range(n_vars(w)):
                 w.x[i] = 0.0
-            status = _attempt(H, H0, w, rho, p, max_iter, FALSE)
+            status = _attempt(H, H0, w, weights.first, p, max_iter, FALSE)
         face.invalidate(w)  # the factor holds the weight of a restart, not the next solve's
     return status
 

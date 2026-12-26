@@ -144,7 +144,7 @@ def test_facade_all_names_exist() -> None:
 
 
 # floating-point constants that are no thresholds: mathematics, codes, sizes and test tools
-NOT_SETTINGS = {"INF", "_GOLDEN", "BIG_INT", "MOVING", "_SYMMETRY_RTOL"}
+NOT_SETTINGS = {"INF", "_GOLDEN", "BIG_INT", "MOVING", "_SYMMETRY_RTOL", "NO_RESULT"}
 
 
 def _has_float(node: ast.AST) -> bool:

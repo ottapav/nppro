@@ -11,7 +11,7 @@ from time import perf_counter
 
 import numpy as np
 
-from nppro._engine_run import SUBOPTIMAL, EngineRun
+from nppro._engine_run import EngineRun
 from nppro._typing import FloatArray
 from nppro.core import (
     DEPENDENT,
@@ -22,6 +22,7 @@ from nppro.core import (
     engine,
     predict,
     rules,
+    solve,
     workspace,
 )
 
@@ -34,7 +35,7 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
     bounds out and serves as Phase I.
     """
     w, n = eng.w, eng.n
-    counts = np.zeros(len(eng.counts), dtype=np.int64)
+    counts = solve.Counts(0, 0, 0, 0, 0)
     code, best, single = engine.OPTIMAL, math.inf, False
     P.enter(w)
     predicted = _predict_penalized(eng, P)
@@ -44,16 +45,16 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
     feasible = True
     if rules.row_violation(w) > eng.tol_p:
         code = eng.run()
-        counts += eng.counts
-        feasible = code in (engine.OPTIMAL, SUBOPTIMAL, engine.UNBOUNDED)
+        counts = solve.add_counts(counts, eng.counts)
+        feasible = code in (engine.OPTIMAL, engine.SUBOPTIMAL, engine.UNBOUNDED)
     if feasible:
         P.choose(eng.tol_p)
         if predicted:
-            driver.settle(eng.H, w, eng.rho, eng.run_params, True)
+            driver.settle(eng.H, w, eng.weights.first, eng.run_params, True)
         for _ in range(eng.max_iter):
             code = eng.run()
-            counts += eng.counts
-            if code not in (engine.OPTIMAL, SUBOPTIMAL):
+            counts = solve.add_counts(counts, eng.counts)
+            if code not in (engine.OPTIMAL, engine.SUBOPTIMAL):
                 break
             p = eng.run_params
             scale = max(rules.linear_norm(eng.H, w.f, n), rules.norm_inf(w.g, n))
@@ -65,7 +66,7 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
             P.apply()
         else:
             code = engine.MAX_ITER
-    eng.counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
+    eng.counts = counts
     _leave_penalties(eng, P)
     return code
 
@@ -87,7 +88,7 @@ def _predict_penalized(eng: EngineRun, P: Penalties) -> bool:
         if float(np.max(miss, initial=0.0)) <= eng.tol_p:
             return False
     w.cap[:] = rows
-    found = predict.working_set(eng.H, w, eng.rho, params, eng.max_iter)
+    found = predict.working_set(eng.H, w, eng.weights.first, params, eng.max_iter)
     w.cap[:] = np.inf
     eng.run_params = params._replace(predict=False)
     return bool(found)
@@ -132,14 +133,14 @@ def solve_soft(eng: EngineRun, S: SoftRows, *, warm: bool) -> int:
         y = S.C @ x
         w.x[:n] = x / D
     based = not hard
-    counts = np.zeros(len(eng.counts), dtype=np.int64)
+    counts = solve.Counts(0, 0, 0, 0, 0)
     code = engine.MAX_ITER
     for _ in range(eng.max_iter):
-        eng.replace_metric(S.factor)
+        eng.fit_rows(S.factor)
         code = eng.run()
-        counts += eng.counts
+        counts = solve.add_counts(counts, eng.counts)
         if code == engine.UNBOUNDED:  # with the rows fitted now: follow the ray
-            ray = eng.raw_cert[:n].astype(np.float64)
+            ray = eng.raw.cert[:n].astype(np.float64)
             if not based:
                 x = eng.x_out.astype(np.float64)
                 y = S.C @ x
@@ -148,7 +149,7 @@ def solve_soft(eng: EngineRun, S: SoftRows, *, warm: bool) -> int:
             if t == math.inf:
                 break
             x = x + t * ray
-        elif code not in (engine.OPTIMAL, SUBOPTIMAL):
+        elif code not in (engine.OPTIMAL, engine.SUBOPTIMAL):
             break
         else:
             x_new = eng.x_out.astype(np.float64)
@@ -177,7 +178,7 @@ def solve_soft(eng: EngineRun, S: SoftRows, *, warm: bool) -> int:
         S.activate(*S.outside(y))
     else:
         code = engine.MAX_ITER
-    eng.counts = tuple(int(v) for v in counts)  # type: ignore[assignment]
+    eng.counts = counts
     x = eng.x_out.astype(np.float64)
     r = S.residual(S.C @ x)
     eng.obj = 0.5 * float(r @ r) + float(f @ x)
@@ -205,20 +206,19 @@ def _soft_miss(eng: EngineRun, S: SoftRows, y: FloatArray, D: FloatArray) -> flo
     f = w.f[:n].astype(np.float64) / (eng.c * D)
     true = S.C.T @ S.residual(y)
     diff = np.abs(true - (g - f))
-    primal, dual, gap = eng.residuals
     tol, rel = eng.tol_user
-    scale = eng.scales[0]
-    if dual + float(np.max(diff, initial=0.0)) > tol + rel * scale:
+    dual, limit = eng.quality.dual, tol + rel * eng.quality.dual_scale
+    if dual + float(np.max(diff, initial=0.0)) > limit:
         diff = np.maximum(diff - S.rounding(eng.x_out, y), 0.0)
-    error = float(np.max(diff, initial=0.0))
-    eng.residuals = (primal, dual + error, gap)
-    return (dual + error) / (tol + rel * scale)
+    dual += float(np.max(diff, initial=0.0))
+    eng.quality = eng.quality._replace(dual=dual)
+    return dual / limit
 
 
 def _soft_suboptimal(eng: EngineRun, code: int, miss: float) -> int:
-    if code != SUBOPTIMAL:
+    if code != engine.SUBOPTIMAL:
         eng.inaccuracy = (
             f"optimal for the working precision, but the stationarity of the soft rows "
             f"misses its tolerance {miss:.1f} times"
         )
-    return SUBOPTIMAL
+    return engine.SUBOPTIMAL

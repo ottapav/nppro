@@ -185,11 +185,11 @@ def test_prox_rho_must_be_positive() -> None:
 
 # --------------------------------------------------------------- the two-stage weight
 def test_default_weights_start_small_and_retry_with_the_safe_one() -> None:
-    first, retry = Options()._proximal_weights(np.float64)
-    assert first < retry and retry == 1e-4
-    first32, retry32 = Options()._proximal_weights(np.float32)
-    assert first32 < retry32
-    assert Options(prox_rho=3e-5)._proximal_weights(np.float64) == (3e-5, 3e-5)
+    first, retry, last = Options()._proximal_weights(np.float64)
+    assert first < retry < last and retry == 1e-4
+    first32, retry32, last32 = Options()._proximal_weights(np.float32)
+    assert first32 < retry32 < last32
+    assert Options(prox_rho=3e-5)._proximal_weights(np.float64) == (3e-5, 3e-5, 0.0)
 
 
 def test_passes_along_a_weakly_curved_direction_are_extrapolated() -> None:
@@ -281,7 +281,7 @@ def test_the_weights_of_the_three_attempts(dtype: type[np.floating]) -> None:
     def weights(h: np.ndarray, **options: float) -> tuple[float, float, float]:
         problem = Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0, dtype=dtype)
         solver = Solver(problem, Options(scaling=False, **options))  # type: ignore[arg-type]
-        return engine_run(solver).rho, engine_run(solver).rho_retry, engine_run(solver).rho_last
+        return engine_run(solver).weights
 
     definite, semidefinite = np.diag([2.0, 1.0]), np.diag([2.0, 0.0])
     direct, small, safe = weights(definite)  # a direct solve, then two proximal restarts

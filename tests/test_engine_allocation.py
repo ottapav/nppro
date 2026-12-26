@@ -170,9 +170,7 @@ def test_proximal_passes_allocate_nothing_beyond_the_first() -> None:
         s = Solver(random_psd_qp(n, m, rank=n // 2, seed=seed)[0], opts)
         e = engine_run(s)
         before = int(rtsys.get_allocation_stats().alloc)
-        code = driver.minimize_with_restart(
-            e.H, e.H0, e.w, e.rho, e.rho_retry, e.rho_last, e.params, e.max_iter
-        )
+        code = driver.minimize_with_restart(e.H, e.H0, e.w, e.weights, e.params, e.max_iter)
         counts.add(int(rtsys.get_allocation_stats().alloc) - before)
         assert code == engine.OPTIMAL
         passes.append(int(e.w.cnt[OUTER_ITER]))

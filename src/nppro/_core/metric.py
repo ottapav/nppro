@@ -102,6 +102,11 @@ def _entries_dense(H: FloatArray) -> FloatArray:
 
 
 @jit_inline
+def _max_abs_dense(H: FloatArray) -> float:
+    return data.max_abs(H)
+
+
+@jit_inline
 def _extra_terms_dense(H: FloatArray) -> int:
     return np.int64(0)  # type: ignore[return-value]  # a plain 0 types as a literal (own copy)
 
@@ -331,6 +336,14 @@ def _rows_factor(H: Factor) -> int:
 @jit_inline
 def _entries_factor(H: Factor) -> FloatArray:
     return H.Ct
+
+
+@jit
+def _max_abs_factor(H: Factor) -> float:
+    out = 0.0  # max|CᵀGC| is on the diagonal
+    for i in range(H.cn.shape[0]):
+        out = max(out, H.cn[i])
+    return out
 
 
 @jit_inline
@@ -675,6 +688,11 @@ def _entries_csr(H: Csr) -> Csr:
 
 
 @jit_inline
+def _max_abs_csr(H: Csr) -> float:
+    return data.max_abs(H)
+
+
+@jit_inline
 def _extra_terms_csr(H: Csr) -> int:
     return np.int64(0)  # type: ignore[return-value]  # a plain 0 types as a literal (own copy)
 
@@ -842,6 +860,16 @@ def entries(H: Metric) -> data.Matrix:
     if isinstance(H, Factor):
         return _entries_factor(H)
     return _entries_dense(H)
+
+
+@by_storage(_max_abs_dense, (Factor, _max_abs_factor), (Csr, _max_abs_csr))
+def max_abs(H: Metric) -> float:
+    """``max |H[i, j]|`` (``0`` without rows)."""
+    if isinstance(H, Csr):
+        return _max_abs_csr(H)
+    if isinstance(H, Factor):
+        return _max_abs_factor(H)
+    return _max_abs_dense(H)
 
 
 @by_storage(_extra_terms_dense, (Factor, _extra_terms_factor), (Csr, _extra_terms_csr))

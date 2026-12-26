@@ -36,7 +36,7 @@ from nppro._core.workspace import (
     TOTAL_UPDATES,
     Workspace,
 )
-from nppro._engine_run import SUBOPTIMAL, EngineRun
+from nppro._engine_run import NO_RESULT, EngineRun
 from nppro._interrupt import sigint_flag
 from nppro._solve_loops import solve_penalized, solve_soft
 from nppro._typing import DType, FloatArray
@@ -69,7 +69,7 @@ class NodeState(NamedTuple):
 INTERRUPTIBLE_MIN_SIZE = 40
 _STATUS = {
     engine.OPTIMAL: (Status.OPTIMAL, "optimal"),
-    SUBOPTIMAL: (Status.SUBOPTIMAL, ""),  # the message names the limiting term
+    engine.SUBOPTIMAL: (Status.SUBOPTIMAL, ""),  # the message names the limiting term
     engine.MAX_ITER: (Status.MAX_ITER, "iteration limit reached"),
     engine.NUMERICAL_ERROR: (
         Status.NUMERICAL_ERROR,
@@ -139,9 +139,10 @@ class Solver:
         As = _storage(A, kappa=True)
         # scaling (ROADMAP M7): the workspace holds H̃ = c·DHD, f̃ = c·Df, Ã = EAD
         if self._opts.scaling:
-            D, E, c = scaling.compute(Hs, As, problem.qp_f)
+            scale = scaling.compute(Hs, As, problem.qp_f)
         else:
-            D, E, c = np.ones(n), np.ones(m_red), 1.0
+            scale = scaling.identity(n, m_red)
+        D, E, c = scale
         # H is copied (scaled), so the solver does not depend on the caller's array
         # (D, E and c are powers of two: the scaled entries are exact)
         C = problem.C  # least squares, H = CᵀC
@@ -176,7 +177,7 @@ class Solver:
         else:
             kernels.scale_into(As, E, D, 1.0, w.A_dense)
         self._eng = eng = EngineRun(
-            self._opts, w, H, H0, D.astype(dt), E.astype(dt), float(c),
+            self._opts, w, H, H0, scaling.astype(scale, dt),
             presolved=self._pm is not None, m=m,
         )  # fmt: skip
         eng.ls = self._ls
@@ -197,7 +198,7 @@ class Solver:
         self._penalties: Penalties | None = None  # bounds that may be violated at a price
         if not isinstance(problem, PresolvedProblem) and problem.is_penalized:
             self._set_penalties(problem.wx, problem.wA)
-        eng.set_weights()
+        eng.set_metric(H)
         eng.plan()
         self._started = False  # w.x holds a solution or a given start
         self._optimal = False  # the outputs are the solution of the current data
@@ -262,7 +263,7 @@ class Solver:
         extra += sum(o.nbytes for o in (self._rows, self._soft) if o is not None)
         if self._pm is not None:
             extra += presolve_map.state_nbytes(self._n, self._m, eng.w.lbA.size, self._dtype)
-            extra += eng.raw_lam_x.nbytes + eng.raw_lam_A.nbytes + eng.raw_cert.nbytes
+            extra += eng.raw.lam_x.nbytes + eng.raw.lam_A.nbytes + eng.raw.cert.nbytes
         total: int = eng.w.total_bytes() + extra
         return total
 
@@ -435,18 +436,12 @@ class Solver:
         ``definite``: known to be positive definite enough for a direct solve. Returns whether
         the weight in the factor is still the right one.
         """
-        old, weight = self._eng.H, self._eng.rho
-        self._eng.H = H
-        try:
-            self._eng.set_weights(definite=definite, scratch=True)
-        except ValueError:
-            self._eng.H = old
-            self._eng.set_weights(definite=weight == 0.0, scratch=True)
-            raise
-        self._eng.metric_version += 1
-        if self._eng.rho != weight:
-            face.invalidate(self._eng.w)
-        return self._eng.rho == weight
+        eng, weight = self._eng, self._eng.weights.first
+        eng.set_metric(H, definite=definite, scratch=True)
+        eng.metric_version += 1
+        if eng.weights.first != weight:
+            face.invalidate(eng.w)
+        return eng.weights.first == weight
 
     def update_hessian(self, V: ArrayLike, g: ArrayLike = 1.0) -> Solver:
         """Add ``Σ g_k v_k v_kᵀ`` to ``H`` and to the factor of the last solve.
@@ -493,7 +488,8 @@ class Solver:
         gs = weights[order] * self._eng.c
         H = self._eng.H + ((scaled.T * gs) @ scaled).astype(self._dtype)
         H = 0.5 * (H + H.T)
-        kept = self._take_hessian(H, definite=self._eng.rho == 0.0 and bool(np.all(gs > 0.0)))
+        direct = self._eng.weights.first == 0.0
+        kept = self._take_hessian(H, definite=direct and bool(np.all(gs > 0.0)))
         self._optimal = False
         self._eng.plan()  # the terms may fill in a sparse pattern
         w = self._eng.w
@@ -614,7 +610,7 @@ class Solver:
         """Take the rows of ``R`` as the least-squares term; the data are dropped."""
         self._rows, self._ls = R, None
         self._eng.rows, self._eng.ls = R, None
-        self._eng.replace_metric(R)
+        self._eng.fit_rows(R)
 
     def _set_target(self, d: FloatArray) -> None:
         """Replace ``d`` in the metric of least squares (:func:`setup.factor_metric`)."""
@@ -994,11 +990,11 @@ class Solver:
         wants_cert = has_cert or status in (Status.OPTIMAL, Status.SUBOPTIMAL)
         if self._pm is not None:
             self._postsolve(status, wants_cert)
+        quality = self._eng.quality
         if status in (Status.INFEASIBLE, Status.UNBOUNDED):
-            self._eng.residuals = (math.inf, math.inf, math.inf)
-        iterations, passes, phase1, discarded, restarts = self._eng.counts
+            quality = NO_RESULT
+        counts = self._eng.counts
         updates, refacts = int(self._eng.w.cnt[TOTAL_UPDATES]), int(self._eng.w.cnt[TOTAL_REFACTS])
-        primal, dual, gap = self._eng.residuals
         obj = math.inf if status is Status.INFEASIBLE else self._eng.obj
         if status is Status.UNBOUNDED:
             obj = -math.inf
@@ -1008,19 +1004,19 @@ class Solver:
             lam_x=self._lam_x_view,
             lam_A=self._lam_A_view,
             objective=obj,
-            iterations=iterations,
-            outer_iterations=passes,
+            iterations=counts.iterations,
+            outer_iterations=counts.passes,
             updates=updates,
             refactorizations=refacts,
-            phase1_iterations=phase1,
-            restart_iterations=discarded,
-            restarts=restarts,
+            phase1_iterations=counts.phase1,
+            restart_iterations=counts.discarded,
+            restarts=counts.restarts,
             working_set=self._ws_view,
             stats=self._stats_view,
             certificate=self._cert_view if wants_cert else None,
-            primal_residual=primal,
-            dual_residual=dual,
-            duality_gap=gap,
+            primal_residual=quality.primal,
+            dual_residual=quality.dual,
+            duality_gap=quality.gap,
             solve_time=seconds,
             message=message,
         )
@@ -1034,14 +1030,14 @@ class Solver:
         presolve_map.postsolve_dual(
             pm,
             ms,
-            self._eng.raw_lam_x,
-            self._eng.raw_lam_A,
+            self._eng.raw.lam_x,
+            self._eng.raw.lam_A,
             self._eng.lam_x_out,
             self._eng.lam_A_out,
         )
         if not wants_cert:
             return
-        z, y = self._eng.raw_cert[:n], self._eng.raw_cert[n:]
+        z, y = self._eng.raw.cert[:n], self._eng.raw.cert[n:]
         out_z, out_y = self._eng.cert_out[:n], self._eng.cert_out[n:]
         if status is Status.UNBOUNDED:
             presolve_map.postsolve_ray(pm, z, y, out_z, out_y)

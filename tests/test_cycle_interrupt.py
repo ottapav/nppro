@@ -153,8 +153,10 @@ def test_a_stop_during_the_refinement_is_not_hidden_by_the_undo_solve(
     monkeypatch: pytest.MonkeyPatch, stop: str
 ) -> None:
     """A refinement that ends by Ctrl-C or the time limit ends the solve with that status."""
-    from nppro._core import driver, engine
+    from nppro._core import driver, engine, solve
 
+    # the driver can only be replaced for the Python version of its caller
+    monkeypatch.setattr(solve, "solve", getattr(solve.solve, "py_func", solve.solve))
     solver = Solver(random_qp(12, 6, seed=3)[0], Options(tol_dual=1e-14, tol_rel=0.0))
     real = driver.minimize_with_restart
     calls: list[int] = []

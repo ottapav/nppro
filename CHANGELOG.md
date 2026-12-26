@@ -31,6 +31,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   about `1e13` (`1e10` with several active rows). Tall fits take about the same time, fits with more columns than rows somewhat longer.
 - On ill-conditioned faces of a fit the motion of a row could be taken for noise, and the row was
   crossed.
+- The relative tolerance (`tol_rel`) of least squares was next to nothing: its scale was taken from
+  the gradient, in which `CᵀCx` and `Cᵀd` cancel near a solution. Good fits with large data ended
+  `SUBOPTIMAL`. The scales are now those of the same problem given as a QP.
 
 ### Changed
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros

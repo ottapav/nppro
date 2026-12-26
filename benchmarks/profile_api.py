@@ -46,9 +46,7 @@ def load(name: str) -> Problem:
 
 def call(s: Solver) -> int:
     e = s._eng
-    return driver.minimize_with_restart(
-        e.H, e.H0, e.w, e.rho, e.rho_retry, e.rho_last, e.params, e.max_iter
-    )
+    return driver.minimize_with_restart(e.H, e.H0, e.w, e.weights, e.params, e.max_iter)
 
 
 @numba.njit

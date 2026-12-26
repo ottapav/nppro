@@ -107,6 +107,7 @@ INFEASIBLE: int = 3
 UNBOUNDED: int = 4
 TIME_LIMIT: int = 5
 INTERRUPTED: int = 6
+SUBOPTIMAL: int = 7  # only solve.solve: optimal, but the residuals miss the tolerances
 
 
 VARS = rules.VARS
