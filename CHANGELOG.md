@@ -34,6 +34,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The relative tolerance (`tol_rel`) of least squares was next to nothing: its scale was taken from
   the gradient, in which `CᵀCx` and `Cᵀd` cancel near a solution. Good fits with large data ended
   `SUBOPTIMAL`. The scales are now those of the same problem given as a QP.
+- `Solver.update(H=...)` with a column-major (Fortran-ordered) dense matrix raised
+  `NotImplementedError`.
 
 ### Changed
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros

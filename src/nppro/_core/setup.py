@@ -32,7 +32,7 @@ def scaled(
     if isinstance(M, data.Csr):
         scale_rows(M, left, right, c)
         return M
-    out = np.empty_like(M) if out is None else out
+    out = np.empty(M.shape, dtype=M.dtype) if out is None else out  # row-major, whatever M is
     kernels.scale_into(M, left, right, c, out)
     return out
 
