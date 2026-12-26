@@ -63,7 +63,7 @@ def _start_only(H0, w, p, max_iter):
     if start.row_start(w, tp) == start.ROWS_VIOLATED:
         start.phase1_setup(w, tp)
         face.invalidate(w)
-        engine.iterate(H0, w, 0.0, p, max_iter, np.True_, np.True_)
+        engine.iterate(H0, w, 0.0, p, max_iter, np.True_, np.True_, np.False_)
         start.phase1_restore(w)
         face.invalidate(w)
     return 0

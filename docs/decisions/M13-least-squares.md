@@ -56,6 +56,10 @@ along the weak directions. With active bounds (box ±0.8, small residual, `κ = 
 `solve_ls` matches `lstsq` on the free variables to 1e-12 to 1e-14 with correct multiplier
 signs; the QP form is off by 1e-4 to 5e-2.
 
+**Superseded (2026-12-26):** the limit below is not one of the seminormal steps, and the proximal
+loop did not only get slow, it stopped at wrong points. See
+[M14-ill-conditioned-fits.md](M14-ill-conditioned-fits.md).
+
 Beyond `κ(C) ≈ 10⁸` (`κ²ε > 1`) the seminormal steps no longer converge and the proximal
 loop takes over, which is slow on these directions: a QR with `Q` (or a regularized fit)
 would be needed.
@@ -94,7 +98,7 @@ the `n_F³/3` of `LDLᵀ` (800×400, semidefinite), and the one-time QR and setu
 
 ## Not done
 
-* A QR with `Q` for `κ(C) > 10⁸` (decided against for now: the solver stays Q-less).
+* A QR with `Q` for `κ(C) > 10⁸` (not needed: [M14-ill-conditioned-fits.md](M14-ill-conditioned-fits.md)).
 * Presolve turns a least-squares problem into its QP (`Problem.qp_f`, the formed `CᵀC`).
 * `Problem` keeps the formed `CᵀC` (`n²` memory once) for presolve, the certificates and the
   scaling.

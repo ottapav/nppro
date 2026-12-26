@@ -158,7 +158,9 @@ class EngineRun:
         to within the tolerance (``ValueError`` if it is not), ``H − δ·max|H|·I`` whether it
         is positive definite enough to be solved without a proximal term
         (``Options._direct_margin``; a numerical error falls back to the proximal loop). A
-        given ``prox_rho`` asks for ``δ·max|H| = ρ/100``; a least-squares factor uses that too.
+        given ``prox_rho`` asks for ``δ·max|H| = ρ/100``. A least-squares factor has a test of its
+        own (``FACTOR_DIRECT_MARGIN``), and its proximal loop ends without the weight
+        (:func:`prox.finish_fit`).
 
         Called when the factor is empty (``NF = K = 0``: a fresh workspace, or after
         ``face.invalidate``), so ``W`` and ``perm`` are scratch; or with ``scratch``, which

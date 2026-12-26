@@ -59,7 +59,7 @@ def run(h: Any, w: Workspace) -> int:
         tau_dep=1e-4, tol_primal=1e-9, tol_dual=1e-9, tol_rel=1e-9,
         gamma_x=1.0, gamma_y=1.0, refactor_every=100,
     )  # fmt: skip
-    return int(engine.iterate(h, w, 0.0, params, 10_000, TRUE, TRUE))
+    return int(engine.iterate(h, w, 0.0, params, 10_000, TRUE, TRUE, TRUE))
 
 
 def allocations(h: Any, w: Workspace) -> tuple[int, int]:

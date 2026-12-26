@@ -899,7 +899,7 @@ def free_var(H: Metric, A: Matrix, w: Workspace, i: int, rho: float) -> int:
         for r in range(nF):
             uu += u[r] * u[r] / W[r, r]
         g = metric.join_pivot(H, i, w.perm, nF, W, u, rho, d0 - uu)
-        if not (d0 > 0.0 and g > k.machine_eps(W) * d0):
+        if not (d0 > 0.0 and g > metric.rank_floor(H, k.machine_eps(W)) * d0):
             return BREAKDOWN
         k.gemv_xt(W, nF, kk, u, t)  # XᵀD u
         for r in range(nF):
@@ -1291,10 +1291,14 @@ def noise_level(H: Metric, w: Workspace) -> float:
     ratio of the weights ``D`` is ``κ²``). The
     direction is ``H̄⁻¹`` applied to the gradient, and ``Ā d = 0`` is enforced
     through the Schur complement, whose conditioning is that of ``R_S``
-    squared. Rows whose ``|A_j d|`` is below this fraction of the size of its
-    terms do not move (ROADMAP §7.5).
+    squared. For least squares ``κ_R`` counts once: ``U`` comes from ``C``, not from ``CᵀC``,
+    and ``Ā d = XᵀD(Ud)`` keeps only the error of the back substitution (``κ_R²`` hid real
+    motion on ill-conditioned faces, and rows were crossed). Rows whose ``|A_j d|`` is below
+    this fraction of the size of its terms do not move (ROADMAP §7.5).
     """
     kr2 = k.diag_ratio(w.W, w.cnt[NF]) if metric.rows(H) > 0 else 1.0
+    if metric.refines_by_step(H):
+        kr2 = np.sqrt(kr2)
     ks2 = k.diag_ratio(w.RS, w.cnt[K])
     c = max(1.0, kr2, ks2)
     return ROUNDING * k.machine_eps(w.W) * c

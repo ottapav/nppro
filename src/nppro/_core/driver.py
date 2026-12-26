@@ -97,7 +97,7 @@ def _attempt(
     if rows == start.ROWS_VIOLATED:
         start.phase1_setup(w, tol_primal)
         face.invalidate(w)
-        status = engine.iterate(H0, w, 0.0, p, max_iter, TRUE, TRUE)
+        status = engine.iterate(H0, w, 0.0, p, max_iter, TRUE, TRUE, FALSE)
         w.cnt[PHASE1_ITER] = w.cnt[ITER]
         w.cnt[ITER] = 0  # those of the main run, which may not follow
         feasible = status == engine.OPTIMAL and start.phase1_feasible(w, tol_primal)

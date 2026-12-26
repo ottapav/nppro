@@ -136,7 +136,7 @@ def _counts(n: int, m: int, dense_a: bool = True) -> tuple[int, int, int]:
     floats += (2 * n1 + 2 * p + ROW_BLOCK) * ROW_BLOCK
     c = min(ROW_BLOCK, p)
     floats += path_floats(n, m)
-    return floats, 2 * n1 + 2 * p + m + c, 2 * n1 + 3 * m  # (the path's tails are not carved)
+    return floats, 2 * n1 + 2 * p + m + c, 3 * n1 + 4 * m  # (the path's tails are not carved)
 
 
 class Params(NamedTuple):
@@ -212,6 +212,7 @@ class Workspace(NamedTuple):
     order: NDArray[np.int32]  # (p,) rows of the factor before a rebuild (face.reset)
     dep: NDArray[np.int8]  # (m,) DEP_* of the active rows (meaningless for inactive ones)
     ws: NDArray[np.int8]  # (n'+m) working set
+    wk: NDArray[np.int8]  # (n'+m) working set at the proximal centre (prox.finish_fit)
     snap_x: FloatArray  # (n',) iterate at the cycle-detection snapshot
     snap_ws: NDArray[np.int8]  # (n'+m) working set at the snapshot
     cnt: NDArray[np.int64]  # counters, see the index constants (int64: one compiled signature)
@@ -285,7 +286,7 @@ class Workspace(NamedTuple):
             zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
             rb=z(n1, ROW_BLOCK), cb=z(p, ROW_BLOCK),
             perm=perm, pos=pos, rows=rows, rpos=rpos, order=order,
-            dep=i8(m), ws=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
+            dep=i8(m), ws=i8(n1 + m), wk=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
             cnt=cnt, prof=prof, plan=np.zeros(0, dtype=np.int32) if plan is None else plan,
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
             fbuf=fbuf, ibuf=ibuf, bbuf=bbuf,
