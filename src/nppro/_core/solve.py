@@ -103,7 +103,9 @@ def choose_weights(
         scale = np.float64(old_scale)
     first = rule.first * scale
     rho = max(first, rule.retry * scale)
-    margin = DIRECT_MARGIN_GIVEN * rho if rule.given else rule.margin * scale
+    # a least-squares factor has a test of its own (FACTOR_DIRECT_MARGIN), and its proximal loop
+    # ends without the weight (prox.finish_fit)
+    margin = DIRECT_MARGIN_GIVEN * rho if rule.given or fit else rule.margin * scale
     kind = DEFINITE if definite else metric.definiteness(H, perm, -margin, rho, W)
     if kind != DEFINITE:
         return kind, scale, first, rho, rule.last * scale

@@ -136,7 +136,7 @@ def test_solve_ls_agrees_with_the_qp_form_on_well_conditioned_data(seed: int) ->
     assert r.dual_residual <= 1e-9 and r.primal_residual <= 1e-9
 
 
-@pytest.mark.parametrize("kappa", [1e4, 1e6, 1e8])
+@pytest.mark.parametrize("kappa", [1e4, 1e6, 1e8, 1e10, 1e12])
 def test_the_accuracy_follows_the_condition_of_c_not_of_ctc(kappa: float) -> None:
     """A zero residual fit inside the box: ``x*`` is the solution, to about ``κ(C)·ε``.
 

@@ -67,7 +67,7 @@ SCALE_LIMITS = (2.0**-40, 2.0**40)  # range of the entries of D and E
 
 # ---------------------------------------------------------------- active-set loop (engine.py)
 ENGINE_TIME_CHECK: int = 16  # iterations between two reads of the clock (with a deadline)
-ENGINE_MAX_REFINE: int = 10  # refining Newton steps at the optimum (metric.refines_by_step)
+ENGINE_MAX_REFINE: int = 10  # refining Newton steps at the optimum (metric.fit_norm)
 ENGINE_N_VIRTUAL: int = 1  # stalled steps before the virtual perturbation (rules.enter_virtual)
 ENGINE_N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up
 ENGINE_N_RESTORE: int = 2  # restorations of the active rows per run (each is then verified)
@@ -100,8 +100,14 @@ FACE_REORTH: float = 1e-6
 #: residual of rounding size does no harm, while leaving a real one makes the residuals of the
 #: solution miss (``ROUNDING`` here loses QSHARE1B at 1e-9: SUBOPTIMAL instead of OPTIMAL).
 FACE_RESTORE: float = 4.0
-#: A least-squares factor is solved directly if every pivot ``d_i > this·ε·‖C[:, i]‖²``.
+#: A least-squares factor is solved directly from the start if every pivot
+#: ``d_i > this·ε·‖C[:, i]‖²``, about ``κ(C) < 7·10⁶``. Beyond, the direct solve is still accurate,
+#: but on a face far from the solution its long steps along the weak directions zigzag between the
+#: bounds (thousands of iterations): the proximal loop finds the face, ``prox.finish_fit`` ends.
 FACTOR_DIRECT_MARGIN: float = 100.0
+#: A column of a least-squares factor depends on the others if its pivot is
+#: ``d_i ≤ (this·ε)²·‖C[:, i]‖²``: the pivots are squares, and their roots are known to about ``ε``.
+FACTOR_RANK: float = 100.0
 
 # ---------------------------------------------------------------- projected path (path.py)
 #: Free variables per row of the projection: the path takes a face only while ``K ≤ n_F / 8``. The
@@ -117,6 +123,11 @@ PATH_VANISHED: float = 1e-12
 PROX_SLOW: float = 0.1  # a pass that leaves more of the last residual ρ‖x − x_k‖ is slow
 PROX_SHRINK: float = 0.1  # of the weight after a slow pass
 PROX_RAISE: float = 100.0  # of a shrunk weight after a numerical error, up to the first one
+#: The weight that finishes a fit on a face with dependent columns, in units of ``ε·‖|C|ᵀ|C|‖∞``.
+#: Singular values above about ``√(this·ε)·‖C‖`` are resolved; rounding moves ``x`` along the
+#: dependent directions by up to ``1/this`` of the residual. ``1`` leaves ``κ = 10⁸`` unresolved,
+#: ``10⁻⁴`` moves ``x`` by 25 times its size (docs/decisions/M14-ill-conditioned-fits.md).
+PROX_FINISH: float = 0.01
 
 # ---------------------------------------------------------------- driver (driver.py)
 SETTLE_MOVES: int = 4  # moves of a predicted point onto its active rows; each may meet more rows
