@@ -47,7 +47,7 @@ FREE: int = 0
 LOWER: int = -1
 UPPER: int = 1
 FIXED: int = 2  # equality: active and never released
-DEPENDENT: int = 3  # public code only (Result.working_set): an active row outside the factor
+DEPENDENT: int = 3  # public code only (Result.working_set): an active row found dependent
 
 # Workspace.dep: what was measured about an active row on the current face. ws holds only the
 # membership and the bound side; whether the row is in the factor is rpos >= 0 (face.py).

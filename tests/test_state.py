@@ -56,6 +56,25 @@ def test_a_solve_that_ends_in_phase_one_leaves_no_factor(seed: int) -> None:
     assert r.objective == pytest.approx(right.objective, rel=1e-8, abs=1e-8)
 
 
+def test_only_dependent_rows_are_reported_as_dependent() -> None:
+    A = np.vstack([np.eye(3), np.eye(3)[:1]])  # the last row repeats the first
+    f = np.full(3, -5.0)
+    rank_one = {"C": np.ones((1, 3)), "d": [0.0]}  # its solve drops the factor at the end
+    for H, fit in ((np.eye(3), {}), (None, rank_one)):
+        p = Problem(H, f, A, ubA=1.0, **fit)  # type: ignore[arg-type]
+        for q in (p, presolve(p)):
+            r = Solver(q).solve()
+            assert r.working_set is not None
+            codes = r.working_set[3:].tolist()
+            assert codes[1:3] == [1, 1]
+            assert sorted([codes[0], codes[3]]) in ([1, 3], [0, 1])  # one of the two is enough
+    s = Solver(Problem(np.eye(3), f, A[:3], lbA=2.0), Options(predict=False, max_iter=1))
+    r = s.solve()  # stopped in Phase I
+    assert r.status is Status.MAX_ITER
+    assert r.working_set is not None
+    assert 3 not in r.working_set
+
+
 # --------------------------------------------------------------------- new matrices
 @pytest.mark.parametrize("sparse", [False, True])
 def test_a_new_hessian_drops_the_old_factor(sparse: bool) -> None:

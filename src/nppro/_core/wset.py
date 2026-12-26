@@ -15,7 +15,11 @@ from __future__ import annotations
 from nppro._core._jit import jit, plain_int
 from nppro._core.workspace import (
     DEP_BLOCKED,
+    DEP_FLOOR,
+    DEP_MEASURED,
     DEP_NONE,
+    DEP_UNRESOLVED,
+    DEPENDENT,
     FIXED,
     FREE,
     LOWER,
@@ -55,6 +59,17 @@ def relabel(w: Workspace, k: int, code: int) -> None:
     It stays active, so what was measured about it stays true (``dep`` is kept).
     """
     w.ws[k] = code
+
+
+@jit
+def public_code(code: int, dep: int) -> int:
+    """Return the code of a row in ``Result.working_set``: ``DEPENDENT`` if it was found so.
+
+    From what was measured (``dep``), not from the factor, which a solve may drop at its end.
+    """
+    if code != FREE and dep in (DEP_FLOOR, DEP_MEASURED, DEP_UNRESOLVED):
+        return DEPENDENT
+    return code
 
 
 @jit

@@ -34,6 +34,8 @@ machine is new. Update if you use one `Solver` for many solves.
 - The objective of a fit with an all-zero `C` lacked `½‖d‖²`, and rows could not be added to it. It
   stays a least-squares problem now (`Problem.is_lp` is false). `C` may have no rows at all, to
   start recursive least squares without data.
+- `Result.working_set` called every active row dependent (code 3) when the solve had dropped its
+  factor at the end, as least squares with a rank-deficient `C` does.
 - `Options(verbose=True)` printed nothing for a presolved problem with contradictory bounds.
 - Exact penalties: a run was judged by its cost with the sides chosen after it, not those it was
   solved with, so the test for a degenerate point could fire wrongly. On 4010 test solves 88
