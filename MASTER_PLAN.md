@@ -55,7 +55,7 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 |---|---|
 | E0 groundwork | done (§7.1) |
 | M13 finish `convex` | partly done. Items 1–2 and least squares are recorded as done in `ROADMAP.md`; items 3–6 are not recorded as closed |
-| Since M13 | released up to 1.3.0: least-squares family (soft and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14) |
+| Since M13 | up to 1.3.0 (to be released): least-squares family (soft and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14) |
 | E1 node-solve study | primal route measured; go/pivot decision open |
 | E3 sparse | done at its present scope (owner, 2026-12-26): sparse storage and data access, sparse Newton systems in the prediction (`_core/ldl.py`). The face factor stays dense |
 | E6 C++ translation | next phase, for the dense and sparse paths of `convex` (Q20); not started |

@@ -76,6 +76,11 @@ machine is new. Update if you use one `Solver` for many solves.
 - The loop of exact penalties (`wx`, `wA`) is one compiled call, `penalty.minimize`, and
   `nppro.compile()` reaches it. Its results are those of the Python loop it replaced, bit for
   bit but for the last bit of a few objectives.
+- So is the loop of soft least-squares rows (`lbC`, `ubC`, the squared hinge of `solve_svm`),
+  `soft.minimize`, with the same results to rounding. After a new `f` a solve takes 1.3 to 3.7 times
+  less time (10 columns and 50 rows: 67 µs instead of 249 µs), and small problems are set up and
+  solved 2 to 3 times faster. The first factorization moved from the constructor of `Solver` into the
+  first solve. The first soft solve after an install compiles for half a minute more.
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
   (also as dense arrays): on real LPs of more than 1000 variables a solve is up to three times
   faster. The solver chooses by the operation counts. Face factor and presolve are still dense.
