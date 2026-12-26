@@ -331,11 +331,12 @@ def minimize(
             if code not in (engine.OPTIMAL, engine.SUBOPTIMAL):
                 moved = 0
                 break
+            # the cost at this point, with the sides it was solved with (cross changes them)
+            cost = report.measures.objective * c + constant(P)
             scale = max(rules.linear_norm(H, w.f, n), rules.norm_inf(w.g, n))
             moved = cross(w, P, engine.dual_threshold(p, scale), single)
             if moved == 0:
                 break
-            cost = report.measures.objective * c + constant(P)
             single = not cost < best - PENALTY_PROGRESS * abs(best)  # a degenerate point
             best = min(best, cost)
             apply(w, P)
