@@ -37,7 +37,8 @@ One pass is the method of the engine on a box problem, with the same two ideas:
 The Newton matrix ``H_F + ρI + Σ σ_j a_j a_jᵀ`` (free variables ``F``, rows outside their
 range) is held as ``UᵀDU`` in the buffer ``W`` of the face factor: built anew for a pass, and
 then updated by dyadic rotations, one per row or variable that changed. A sum of squares has no
-dependent rows, so nothing here can degenerate.
+dependent rows, so nothing here can degenerate. If ``H`` and ``A`` are sparse enough, the same step
+comes from a sparse factor instead (:mod:`nppro._core.ldl`), which is computed anew each time.
 
 The rows with a multiplier and the variables at a bound are the predicted working set. The
 face factor of it moves ``x`` onto the active rows (:func:`face.restore`); if that point is
@@ -51,7 +52,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import data, face, metric, path, rules, wset
+from nppro._core import data, face, ldl, metric, path, rules, wset
 from nppro._core import kernels as k
 from nppro._core._jit import TRACE, clock, jit, plain_int
 from nppro._core.data import Matrix
@@ -244,6 +245,42 @@ def _update(
     return nF
 
 
+@jit
+def _dense_newton(
+    H: Metric, A: Matrix, w: Workspace, rho: float, sig: FloatArray, active: FloatArray,
+    held: FloatArray, g: FloatArray, d: FloatArray, nF: int, work: FloatArray, t: FloatArray,
+) -> int:  # fmt: skip
+    """Take the Newton step with the dense matrix in ``W``; arguments as :func:`ldl.newton`.
+
+    ``nF``: the variables that the matrix of the last solve holds, ``-1`` if there is none.
+    Returns their number now, or ``-1`` if the matrix cannot be factored. ``t`` is scratch.
+    """
+    n1 = n_vars(w)
+    perm, pos = w.perm, w.pos
+    if nF >= 0:
+        nF = _update(H, A, w, rho, sig, active, held, d, nF, work)
+    if nF < 0:
+        nF = EMPTY
+        for i in range(n1):
+            pos[i] = -1
+            if d[i] != 0.0:
+                perm[nF] = i
+                pos[i] = nF
+                nF += 1
+        if not _build(H, A, w, rho, sig, active, nF):
+            return -1
+        for j in range(active.shape[0]):
+            held[j] = 1.0 if active[j] != 0.0 else 0.0
+    for r in range(nF):
+        t[r] = -g[perm[r]]
+    k.ldl_solve(w.W, nF, t)
+    for i in range(n1):
+        d[i] = 0.0
+    for r in range(nF):
+        d[perm[r]] = t[r]
+    return nF
+
+
 # --------------------------------------------------------------------------- the line search
 @jit
 def _miss(y: float, lo: float, hi: float) -> float:
@@ -421,7 +458,7 @@ def _minimize_pass(
     n1 = n_vars(w)
     n = n1 - 1
     m = w.A.shape[0]
-    A, x, lb, ub, perm, pos = w.A, w.x, w.lb, w.ub, w.perm, w.pos
+    A, x, lb, ub = w.A, w.x, w.lb, w.ub
     q, g, d, hd, tx = w.g, w.tmp, w.dv[:n1], w.hd, w.w
     eps = k.machine_eps(w.W)
     held, ty, _, _ = path.views(w)
@@ -465,30 +502,16 @@ def _minimize_pass(
             if not free and beta > phi and lb[i] < ub[i]:
                 free = bool(g[i] < 0.0) if x[i] <= lb[i] else bool(g[i] > 0.0)
             d[i] = 1.0 if free else 0.0
-        if nF >= 0:
-            nF = _update(H, A, w, rho, sig, side, held, d, nF, work)
-        if nF < 0:
-            nF = EMPTY
-            for i in range(n1):
-                pos[i] = -1
-                if d[i] != 0.0:
-                    perm[nF] = i
-                    pos[i] = nF
-                    nF += 1
-            if not _build(H, A, w, rho, sig, side, nF):
+        if w.plan.shape[0] > 0:
+            if not ldl.newton(H, A, w.W, w.plan, rho, sig, side, g, d):
                 return -1
-            for j in range(m):
-                held[j] = 1.0 if side[j] != 0.0 else 0.0
-        for r in range(nF):
-            tx[r] = -g[perm[r]]
-        k.ldl_solve(w.W, nF, tx)
-        for i in range(n1):
-            d[i] = 0.0
-        for r in range(nF):
-            i = perm[r]
-            v = tx[r]
-            if not ((x[i] <= lb[i] and v < 0.0) or (x[i] >= ub[i] and v > 0.0)):
-                d[i] = v
+        else:
+            nF = _dense_newton(H, A, w, rho, sig, side, held, g, d, nF, work, tx)
+            if nF < 0:
+                return -1
+        for i in range(n1):  # a variable that would leave its bound the wrong way stays
+            if (x[i] <= lb[i] and d[i] < 0.0) or (x[i] >= ub[i] and d[i] > 0.0):
+                d[i] = 0.0
         for i in range(n1):
             hd[i] = rho * d[i]
         metric.mul_add(H, d, hd)
