@@ -29,6 +29,12 @@ Every argument is plain data and maps to a struct of pointers and numbers:
 
 The codes are those of `engine.py` (`OPTIMAL` … `SUBOPTIMAL`). `CONTINUE = -1` never leaves the engine.
 
+A problem with bounds crossed at a price (`wx`, `wA`) is solved by a second call of the same kind,
+`penalty.minimize(H, H0, w, P, weights, params, max_iter, scaling, out, tol, rel)`, which calls the
+first for each choice of sides. `P` is `penalty.Penalties`: the weights and five buffers, made by
+`Penalties.allocate`. It returns the report and two numbers, the constant of the penalties and their
+whole cost, which the caller adds to the objective.
+
 Nothing in it allocates memory for data or raises. The clock and the
 interrupt flag are the only contact with the outside (`_jit.clock`, `cnt[INTERRUPT]`): a callback in C++.
 
@@ -37,10 +43,10 @@ interrupt flag are the only contact with the outside (`_jit.clock`, `cnt[INTERRU
 | Part | State | Port |
 |---|---|---|
 | `kernels`, `pairs`, `data`, `metric`, `face`, `ldl` (but `make_plan`) | compiled | T1, T2 |
-| `rules`, `path`, `cycle`, `certificate`, `start`, `engine`, `predict`, `prox`, `driver`, `measure`, `refinement` | compiled | T3, T4 |
+| `rules`, `path`, `cycle`, `certificate`, `start`, `engine`, `predict`, `prox`, `driver`, `measure`, `refinement`, `penalty` | compiled | T3, T4 |
 | `presolve_map`, `propagate`, `sensitivity` | compiled, called from Python | T3 |
 | `workspace` (sizes, layout), `setup`, `ldl.make_plan` | Python around compiled loops, outside a solve | T4 |
-| `rows.RowFactor`, `soft.SoftRows`, `penalty.Penalties`, `_solve_loops` | Python loops around the call above, NumPy by element | T4, last |
+| `rows.RowFactor`, `soft.SoftRows`, `_solve_loops` | Python loops around the call above, NumPy by element | T4, last |
 | `api`, `problem`, `options`, `result`, `presolve`, `derivative` | Python | stays |
 
 NumPy products of undefined order are left in four places, all outside the compiled call:

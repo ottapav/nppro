@@ -1,6 +1,6 @@
-"""The solve loops around the engine: penalized bounds and soft least-squares rows.
+"""The solve loop around the engine for soft least-squares rows (penalties: ``_core/penalty.py``).
 
-Each solves a sequence of ordinary problems with :meth:`EngineRun.run` and leaves the result of
+It solves a sequence of ordinary problems with :meth:`EngineRun.run` and leaves the result of
 the whole problem in the output buffers of the :class:`~nppro._engine_run.EngineRun`.
 """
 
@@ -14,100 +14,11 @@ import numpy as np
 from nppro._engine_run import EngineRun
 from nppro._typing import FloatArray
 from nppro.core import (
-    DEPENDENT,
-    Penalties,
     SoftRows,
-    data,
-    driver,
     engine,
-    predict,
     refinement,
-    rules,
-    settings,
     workspace,
 )
-
-
-def solve_penalized(eng: EngineRun, P: Penalties) -> int:
-    """Solve with bounds that may be violated at a price (:mod:`nppro._core.penalty`).
-
-    Every run is an ordinary problem on the sides of the penalized bounds where the last
-    point lies. If the start violates a hard row, the first run leaves the penalized
-    bounds out and serves as Phase I.
-    """
-    w, n = eng.w, eng.n
-    counts = refinement.Counts(0, 0, 0, 0, 0)
-    code, best, single = engine.OPTIMAL, math.inf, False
-    P.enter(w)
-    predicted = _predict_penalized(eng, P)
-    P.relax()
-    np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
-    data.mul(w.A, w.x, n + 1, w.y)
-    feasible = True
-    if rules.row_violation(w, w.y) > eng.tol_p:
-        code = eng.run()
-        counts = refinement.add_counts(counts, eng.counts)
-        feasible = code in (engine.OPTIMAL, engine.SUBOPTIMAL, engine.UNBOUNDED)
-    if feasible:
-        P.choose(eng.tol_p)
-        if predicted:
-            driver.settle(eng.H, w, eng.weights.first, eng.run_params, True)
-        for _ in range(eng.max_iter):
-            code = eng.run()
-            counts = refinement.add_counts(counts, eng.counts)
-            if code not in (engine.OPTIMAL, engine.SUBOPTIMAL):
-                break
-            p = eng.run_params
-            scale = max(rules.linear_norm(eng.H, w.f, n), rules.norm_inf(w.g, n))
-            if not P.cross(engine.dual_threshold(p, scale), single=single):
-                break
-            cost = eng.obj * eng.c + P.constant()
-            single = not cost < best - settings.PENALTY_PROGRESS * abs(best)  # a degenerate point
-            best = min(best, cost)
-            P.apply()
-        else:
-            code = engine.MAX_ITER
-    eng.counts = counts
-    _leave_penalties(eng, P)
-    return code
-
-
-def _predict_penalized(eng: EngineRun, P: Penalties) -> bool:
-    """Move ``w.x`` to the predicted solution, penalties included; whether there is one.
-
-    Only for penalized rows; the sides of penalized variables change in blocks
-    on the way of the runs.
-    """
-    w, n, params = eng.w, eng.n, eng.run_params
-    rows = P.weights[n + 1 :]
-    if not params.predict or np.isfinite(P.weights[:n]).any():
-        return False
-    np.clip(w.x[:n], w.lb[:n], w.ub[:n], out=w.x[:n])
-    data.mul(w.A, w.x, n + 1, w.y)
-    if predict.has_multipliers(w):  # a warm start: only if it violates a hard row
-        miss = np.maximum(w.lbA - w.y, w.y - w.ubA)[np.isinf(rows)]
-        if float(np.max(miss, initial=0.0)) <= eng.tol_p:
-            return False
-    w.cap[:] = rows
-    found = predict.working_set(eng.H, w, eng.weights.first, params, eng.max_iter)
-    w.cap[:] = np.inf
-    eng.run_params = params._replace(predict=False)
-    return bool(found)
-
-
-def _leave_penalties(eng: EngineRun, P: Penalties) -> None:
-    """Put the data back; the outputs become those of the problem (multipliers, cost, set)."""
-    w, n = eng.w, eng.n
-    eng.obj += P.constant() / eng.c
-    P.leave()
-    force = np.zeros(w.val.size, dtype=eng.dtype)
-    force[P.soft] = P.force
-    w.lam_x[:] += force[:n]
-    w.lam_A[:] += force[n + 1 :]
-    eng.lam_x_out += force[:n] / (eng.c * eng.D)
-    eng.lam_A_out += force[n + 1 :] * eng.E / eng.c
-    code = np.concatenate([w.ws[:n], w.ws[n + 1 :]])
-    eng.ws_out[:] = np.where(eng.ws_out == DEPENDENT, DEPENDENT, code)
 
 
 def solve_soft(eng: EngineRun, S: SoftRows, *, warm: bool) -> int:

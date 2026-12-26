@@ -68,7 +68,13 @@ def tighten(p: Params, factor: float) -> Params:
 
 
 @jit
-def _no_counts() -> Counts:
+def no_measures() -> Measures:
+    """Return the measures of a solve that has no result."""
+    return Measures(INF, INF, INF, 0.0, 0.0, INF)
+
+
+@jit
+def no_counts() -> Counts:
     zero = int(np.int64(0))  # (not a literal)
     return Counts(zero, zero, zero, zero, zero)
 
@@ -119,7 +125,7 @@ def minimize_refined(
     The code of the report is that of the engine, or ``engine.SUBOPTIMAL``: optimal for the working
     precision, but the tolerance is below the rounding floor of this problem.
     """
-    counts = _no_counts()
+    counts = no_counts()
     now = p  # the tolerances of this run
     last = INF  # the miss before the last refinement
     refinements = 0

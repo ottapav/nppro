@@ -29,7 +29,7 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
     semidefinite QP, least squares with the factor kept (direct and proximal), with rows added and
     removed and with soft rows, derivatives, changes of
     ``H``, infeasibility and unboundedness certificates,
-    warm-started re-solves, unscaled problems and presolve.
+    warm-started re-solves, unscaled problems, presolve and penalized rows.
 
     Parameters
     ----------
@@ -75,6 +75,8 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
                 Solver(p).solve()
                 Solver(p, Options(scaling=False)).solve()
                 Solver(presolve(p)).solve()
+                if p.m:  # bounds crossed at a price: the loop of _core.penalty
+                    Solver(_priced(p, dt)).solve()
             s = Solver(sparse_copy(problems[0]) if sp else problems[0])
             s.solve()
             s.update(lb=[0.25, 0.0, 0.0]).solve()
@@ -93,3 +95,9 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
             soft.solve()
             soft.update(lbC=1.0).solve()
     return time.perf_counter() - t0
+
+
+def _priced(p: Problem, dt: Any) -> Problem:
+    """Return ``p`` with its rows penalized (``wA``)."""
+    H = None if p.C is not None else p.H
+    return Problem(H, p.f, p.A, p.lb, p.ub, p.lbA, p.ubA, C=p.C, d=p.d, wA=0.5, dtype=dt)

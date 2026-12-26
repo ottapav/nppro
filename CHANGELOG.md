@@ -10,6 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   squared hinge loss, which the README now names.
 
 ### Fixed
+- Exact penalties: a run was judged by its cost with the sides chosen after it, not those it was
+  solved with, so the test for a degenerate point could fire wrongly. On 4010 test solves 88
+  penalized ones change, none ends at a worse objective, and they take 12 % fewer iterations.
 - On ill-conditioned faces the step could carry a row past its bound: its rate was taken for
   rounding noise. The solve then ended in `NUMERICAL_ERROR`.
 - Nearly dependent equality rows could take turns in the active set forever at a degenerate point
@@ -44,6 +47,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   estimate of the rounding; the measured error of the direction decides now.
 
 ### Changed
+- The loop of exact penalties (`wx`, `wA`) is one compiled call, `penalty.minimize`, and
+  `nppro.compile()` reaches it. Its results are those of the Python loop it replaced, bit for
+  bit but for the last bit of a few objectives.
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
   (also as dense arrays): on real LPs of more than 1000 variables a solve is up to three times
   faster. The solver chooses by the operation counts. Face factor and presolve are still dense.
