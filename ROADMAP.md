@@ -504,10 +504,9 @@ first breakpoint, after which the blockers join `ws`. The engine only edits
   `NUMERICAL_ERROR`. A run on perturbed bounds (§6.4) first restores the true ones.
 - **Progress invariant (M7).** A full Newton step on an unchanged face must end the run at
   the next verification. After `N_SAME_FACE = 4` of them the face solve has reached its
-  accuracy: if `φ` is below the noise level of the face (`face.noise_level` times the size of
-  `g`, the tolerance was below what the working precision resolves) the gap and `φ` tests are
-  waived and the point is accepted, with its true residuals reported by the API; otherwise
-  `NUMERICAL_ERROR`. Before M7 such a run took the same step until the budget (DPKLO1: 4400
+  accuracy and the run ends with `NUMERICAL_ERROR`. (A `φ` below the rounding floor of its
+  evaluation, `rules.residual_floor`, was accepted before that: the tolerance is then below what
+  the working precision resolves, and the API reports the true residuals.) Before M7 such a run took the same step until the budget (DPKLO1: 4400
   iterations without one factor update).
 - **Wall-clock limit (M7).** With `deadline` finite, the clock (`_jit.clock`, object mode,
   0.3 µs) is read every `TIME_CHECK = 16` iterations; status `TIME_LIMIT`.
@@ -839,7 +838,7 @@ code silently produced the results of the previous version during development).
 every array of its arguments with a reference count each, about 10 ns per array: the 50 arrays
 of the workspace make such a call cost about 0.5 µs (3 arrays: 60 ns; numba's reference-count
 pruning is already at its strongest setting and cannot remove them). The engine makes 6–8 of
-these per iteration (`face.transition`, `newton_direction`, `noise_level`, the release, the
+these per iteration (`face.transition`, `newton_direction`, the residuals, the release, the
 step), about 4 µs: visible on problems that solve in 0.2 ms, negligible from n ≈ 100. The
 rules that follow from it:
 
@@ -987,11 +986,8 @@ oracle, and the tests discard those cases: either answer is acceptable there.
   the same rule with `y_j`.
 - **Ratio test (as built in M3):** rows whose `|dy|` is below the rounding of the
   product (`16·eps` times the size of its terms) do not move and are skipped. (Until 2026-12-25 below
-  `face.noise_level`, which hid real motion on ill-conditioned faces; it now serves
-  `face.prove` only.) That level is
-  `16·eps·max(1, κ_R², κ_S²)` with `κ_R`, `κ_S` the diagonal ratios of `R` and
-  `R_S` (measured noise of `A_j d` on active rows: median 1e-2 of it, 99.9 % of
-  rows below it for cond ≤ 1e8). One two-pass Harris test over variables and rows (since
+  a level that grew with the condition of the face, which hid real motion; whether an active row
+  outside the factor moves by itself is measured since 2026-12-26, `face.prove`.) One two-pass Harris test over variables and rows (since
   M9; before, the box had its own exact test): pass 1 finds the largest step that stays
   within the bounds relaxed by `tol_primal` (rows) or 0 (variables), and pass 2 picks the
   candidate with the largest `|dv_k|` below it. Both passes compute breakpoints with the
@@ -2273,7 +2269,7 @@ cost model as `refactor_every`) the reference face is moved and `K₀` refactore
 | layer | dense (today) | sparse (new) | shared |
 |---|---|---|---|
 | data access | `gemv`, `gemv_t_add`, row/column gather on dense arrays | the same names on a CSR `NamedTuple` (`indptr`, `indices`, `data`); `H` as CSR of the full symmetric matrix | callers in engine, rules, measure, certificate |
-| face factor | `face.py` (`R`, `X`, `R_S`) | `face_schur.py`: `K₀ = LDLᵀ` + dense `C` | the contract of §7.4: `transition`, `solve`, `restore`, `noise_level`, `reset`, `invalidate` |
+| face factor | `face.py` (`R`, `X`, `R_S`) | `face_schur.py`: `K₀ = LDLᵀ` + dense `C` | the contract of §7.4: `transition`, `solve`, `restore`, `reset`, `invalidate` |
 | linear algebra | `kernels.py` | `ldl.py`: elimination tree, symbolic, numeric (up-looking `LDLᵀ`, fixed pivot order), solves | `kernels.py` dense updates reused on `C` |
 | ordering | none | AMD at setup (Python; `scipy` has only RCM: AMD from an optional dependency, RCM as fallback) | — |
 | workspace | `Workspace` | `SparseWorkspace`: vectors as today, `L` sized by the symbolic phase, `C` of `s_max²` | the vector part (one `NamedTuple` of vectors used by both) |

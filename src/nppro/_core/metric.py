@@ -71,8 +71,9 @@ class Factor(NamedTuple):
     reads, is one contiguous row. ``cn`` holds ``diag(H)``, ``bn`` the row sums of
     ``|C|ᵀG|C|`` and ``e = |C|ᵀG|d|``, for the pivots and the rounding bounds; ``b = CᵀGd`` is
     the linear term of the fit, read only for the size of the terms of the objective
-    (:func:`fit_target`). ``r``, ``u`` (``mc``), ``z`` and ``s`` (``n``) are scratch vectors of this
-    metric: a solver owns its own.
+    (:func:`fit_target`). ``rest`` (one entry) is ``½`` of the residual sum of squares that no ``x``
+    can fit and the QR of a tall fit leaves out (:func:`fit_cost`). ``r``, ``u`` (``mc``), ``z``
+    and ``s`` (``n``) are scratch vectors of this metric: a solver owns its own.
     """
 
     Ct: FloatArray
@@ -82,6 +83,7 @@ class Factor(NamedTuple):
     b: FloatArray
     cn: FloatArray
     bn: FloatArray
+    rest: FloatArray
     r: FloatArray
     u: FloatArray
     z: FloatArray
@@ -133,9 +135,10 @@ def triangle(H: Factor) -> tuple[FloatArray, FloatArray] | None:
     return (H.Ct.T, H.g) if H.tri else None
 
 
-def set_target(H: Factor, d: FloatArray) -> None:
-    """Replace the target: scaled, and rotated as the rows of a tall fit are."""
+def set_target(H: Factor, d: FloatArray, rest: float) -> None:
+    """Replace the target: scaled, and rotated as the rows of a tall fit are (``rest`` is left)."""
     H.d[:] = d
+    H.rest[0] = rest
     describe_target(H)
 
 
@@ -143,8 +146,8 @@ def fork(H: Metric) -> Metric:
     """Return ``H`` for another solver: the entries are shared, target and scratch are its own."""
     if isinstance(H, Factor):
         return H._replace(
-            d=H.d.copy(), e=H.e.copy(), b=H.b.copy(), r=np.zeros_like(H.r), u=np.zeros_like(H.u),
-            z=np.zeros_like(H.z), s=np.zeros_like(H.s),
+            d=H.d.copy(), e=H.e.copy(), b=H.b.copy(), rest=H.rest.copy(), r=np.zeros_like(H.r),
+            u=np.zeros_like(H.u), z=np.zeros_like(H.z), s=np.zeros_like(H.s),
         )  # fmt: skip
     if isinstance(H, Csr):
         return H._replace(row=np.zeros_like(H.row))
@@ -191,6 +194,11 @@ def _add_term_dense(
 
 @jit_inline
 def _fit_norm_dense(H: FloatArray, v: FloatArray) -> float:
+    return 0.0
+
+
+@jit_inline
+def _fit_cost_dense(H: FloatArray, x: FloatArray) -> float:
     return 0.0
 
 
@@ -501,6 +509,17 @@ def _fit_norm_factor(H: Factor, v: FloatArray) -> float:
     return np.sqrt(s)  # type: ignore[no-any-return]
 
 
+@jit
+def _fit_cost_factor(H: Factor, x: FloatArray) -> float:
+    r = H.r
+    _apply(H, x[: H.Ct.shape[0]], r)
+    s = 0.0
+    for q in range(r.shape[0]):
+        miss = r[q] - H.d[q]
+        s += H.g[q] * miss * miss
+    return 0.5 * s + H.rest[0]  # type: ignore[no-any-return]
+
+
 @jit_inline
 def _rank_floor_factor(H: Factor, eps: float) -> float:
     return (FACTOR_RANK * eps) * (FACTOR_RANK * eps)
@@ -731,8 +750,7 @@ def _definiteness_factor(
     return 0
 
 
-# --------------------------------------------------------------------------- the interface
-# ------------------------------------------------------------------- H by compressed rows
+# --------------------------------------------------------------------------- H by compressed rows
 # A data.Csr without the κ slot (n × n). Every read keeps the order of the dense one: rows by
 # their stored entries in column order, gathers (factor order) through the scratch row, a
 # column by the column index. The searches and products are data's compiled CSR functions.
@@ -777,6 +795,11 @@ def _add_term_csr(
 
 @jit_inline
 def _fit_norm_csr(H: Csr, v: FloatArray) -> float:
+    return 0.0
+
+
+@jit_inline
+def _fit_cost_csr(H: Csr, x: FloatArray) -> float:
     return 0.0
 
 
@@ -899,6 +922,7 @@ def _definiteness_csr(
     return 2
 
 
+# --------------------------------------------------------------------------- the interface
 @by_storage(_rows_dense, (Factor, _rows_factor), (Csr, _rows_csr))
 def rows(H: Metric) -> int:
     """Return the number of rows of the metric (``0``: the identity metric, no ``H``)."""
@@ -1014,6 +1038,19 @@ def fit_norm(H: Metric, v: FloatArray) -> float:
     if isinstance(H, Factor):
         return _fit_norm_factor(H, v)
     return _fit_norm_dense(H, v)
+
+
+@by_storage(_fit_cost_dense, (Factor, _fit_cost_factor), (Csr, _fit_cost_csr))
+def fit_cost(H: Metric, x: FloatArray) -> float:
+    """Return ``½‖G^½(Cx − d)‖²`` over all rows of the fit (0 for the other storages).
+
+    A sum of squares, not ``½xᵀHx − dᵀGCx + ½‖d‖²``, which cancels where the fit is good.
+    """
+    if isinstance(H, Csr):
+        return _fit_cost_csr(H, x)
+    if isinstance(H, Factor):
+        return _fit_cost_factor(H, x)
+    return _fit_cost_dense(H, x)
 
 
 @by_storage(_rank_floor_dense, (Factor, _rank_floor_factor), (Csr, _rank_floor_csr))

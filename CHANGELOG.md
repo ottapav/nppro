@@ -5,16 +5,44 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-26
+
+A compatible release: wrong or failed solves after a stop, after infeasible data and after
+`update(H=...)` are fixed, LPs and nearly linear QPs are much faster, and the standard support vector
+machine is new. Update if you use one `Solver` for many solves.
+
 ### Added
 - `solve_svm(..., loss="hinge")`: the standard support vector machine. The default stays the
   squared hinge loss, which the README now names.
 
 ### Fixed
+- **Wrong answers after a stopped or infeasible solve.** A solve that ended in Phase I (a limit,
+  Ctrl-C, or infeasible data) left the factor of Phase I behind, and the next solve of the same
+  `Solver` could start from it: `OPTIMAL` with a wrong `x`, `SUBOPTIMAL` for no reason, or a
+  `ZeroDivisionError`. Mostly with `predict=False`: with prediction, Phase I seldom runs.
+- `Solver.update(H=...)` kept the factor of the old `H` unless the proximal weight changed. The next
+  solve took several times more iterations and could end in `MAX_ITER` (13 of 300 random problems).
+- Unbounded least-squares problems with fewer rows than variables could end `SUBOPTIMAL` with `x`
+  near 1e16, and so could every later solve of the same `Solver`. They are `UNBOUNDED` now, and the
+  next solve starts from the last point before the ray.
+- Least squares with a rank-deficient `C` and a solution at a vertex: multipliers with three correct
+  digits (`SUBOPTIMAL`).
+- A point whose residuals are not numbers cannot be `OPTIMAL` any more, nor start a later solve.
+- `Solver.update` and `set_bounds` accepted what `Problem` refuses: a lower bound of `+inf` or an
+  upper one of `-inf` (the result was `OPTIMAL` with infinite `x`), and `lower > upper` for a
+  penalized bound. They raise `ValueError` now, before anything changes.
+- The objective of a fit with an all-zero `C` lacked `½‖d‖²`, and rows could not be added to it. It
+  stays a least-squares problem now (`Problem.is_lp` is false). `C` may have no rows at all, to
+  start recursive least squares without data.
+- `Result.working_set` called every active row dependent (code 3) when the solve had dropped its
+  factor at the end, as least squares with a rank-deficient `C` does.
+- `Options(verbose=True)` printed nothing for a presolved problem with contradictory bounds.
 - Exact penalties: a run was judged by its cost with the sides chosen after it, not those it was
   solved with, so the test for a degenerate point could fire wrongly. On 4010 test solves 88
   penalized ones change, none ends at a worse objective, and they take 12 % fewer iterations.
-- On ill-conditioned faces the step could carry a row past its bound: its rate was taken for
-  rounding noise. The solve then ended in `NUMERICAL_ERROR`.
+- On ill-conditioned faces the step could carry a row past its bound: its motion was taken for
+  rounding noise. The solve then ended in `NUMERICAL_ERROR`, or the row was crossed (also in
+  least squares). The measured error of the direction decides now.
 - Nearly dependent equality rows could take turns in the active set forever at a degenerate point
   (`NUMERICAL_ERROR`, "cycling"), and an equality that joined the active set was itself mistaken for
   a cycle.
@@ -32,8 +60,6 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   stopping test on the gradient cannot see. Such fits now end with a direct solve on the factor
   of `C`, and the error of `x` stays within the bound of a backward stable method up to `κ(C)` of
   about `1e13` (`1e10` with several active rows). Tall fits take about the same time, fits with more columns than rows somewhat longer.
-- On ill-conditioned faces of a fit the motion of a row could be taken for noise, and the row was
-  crossed.
 - The relative tolerance (`tol_rel`) of least squares was next to nothing: its scale was taken from
   the gradient, in which `CᵀCx` and `Cᵀd` cancel near a solution. Good fits with large data ended
   `SUBOPTIMAL`. The scales are now those of the same problem given as a QP.
@@ -43,10 +69,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   21 % on the unscaled Klee–Minty cube with 18 variables and more on larger ones. The point is
   now feasible, within the same limit. If the limit comes before any feasible point is found,
   `Result.message` says so.
-- A row was carried past its bound on an ill-conditioned face when its motion was below a worst-case
-  estimate of the rounding; the measured error of the direction decides now.
 
 ### Changed
+- A warm solve of least squares no longer costs more with more rows: the objective comes from the
+  factor, not from `C` (with 100 000 rows and 50 variables 8 ms before).
 - The loop of exact penalties (`wx`, `wA`) is one compiled call, `penalty.minimize`, and
   `nppro.compile()` reaches it. Its results are those of the Python loop it replaced, bit for
   bit but for the last bit of a few objectives.
@@ -77,13 +103,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   LP that skips Phase I this way returns no `implicit_equalities` certificate.
 - The state of the engine runs moved from `Solver` into an internal module (no change of
   results). A `Solver` pickled by 1.2.0 cannot be loaded.
+- Error messages for wrong input name the argument and its shape the same way in every method
+  (`add_rows` said "C and d must be finite").
 
 ### CI
 - All benchmarks run once a week and report by themselves; a merge runs none. `docs/benchmarks.md`
   now shows how many instances of QPLIB and MIPLIB 2017 are solved, by class and by the status
   (easy, hard, open) that MIPLIB gives them.
-- Error messages for wrong input name the argument and its shape the same way in every method
-  (`add_rows` said "C and d must be finite").
 
 ## [1.2.0] - 2026-12-24
 

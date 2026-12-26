@@ -19,8 +19,9 @@ from nppro import (
     solve_qp,
     solve_svm,
 )
-from nppro._core import kernels
+from nppro._core import kernels, metric
 from nppro._core.rows import RowFactor, readonly_rows
+from nppro._core.setup import triangular_metric
 from nppro._core.soft import SoftRows, line_search
 from nppro.testing import sparse_copy
 
@@ -44,7 +45,8 @@ def test_rows_in_and_out_match_the_factor_of_the_rows_left(n: int) -> None:
     ref.add(readonly_rows(C[keep]), d[keep])
     np.testing.assert_allclose(R.W, ref.W, atol=1e-12)
     x = rng.standard_normal(n)
-    assert R.cost(x) == pytest.approx(0.5 * np.sum((C[keep] @ x - d[keep]) ** 2))
+    cost = metric.fit_cost(triangular_metric(R, np.float64), x / scale) / 0.5**2
+    assert cost == pytest.approx(0.5 * np.sum((C[keep] @ x - d[keep]) ** 2))
 
 
 def test_a_row_that_carries_the_rank_does_not_leave() -> None:

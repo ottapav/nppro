@@ -28,8 +28,8 @@ def box_start(w: Workspace, n: int, tol: float) -> bool:
 
     Variables within ``tol·max(1, |bound|)`` of a bound become active (and are
     snapped to it), equalities (``lb == ub``) become ``FIXED``, the rest are
-    free. The κ slot (index ``n``) is pinned at zero and ``FIXED``. Returns
-    ``False`` if some ``lb > ub`` (the problem is infeasible).
+    free. An entry that is not finite counts as 0. The κ slot (index ``n``) is pinned at
+    zero and ``FIXED``. Returns ``False`` if some ``lb > ub`` (the problem is infeasible).
     """
     for i in range(n):
         lo = w.lb[i]
@@ -37,6 +37,8 @@ def box_start(w: Workspace, n: int, tol: float) -> bool:
         if lo > hi:
             return False
         xi = w.x[i]
+        if not abs(xi) < INF:  # left by a solve that broke down
+            xi = 0.0
         if xi < lo:
             xi = lo
         elif xi > hi:

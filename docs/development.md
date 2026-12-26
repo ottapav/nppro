@@ -4,7 +4,7 @@
 uv venv --python 3.12 .venv
 uv pip install --python .venv -e . --group dev
 .venv/bin/pytest
-.venv/bin/ruff check
+.venv/bin/ruff check src tests tools
 .venv/bin/mypy
 ```
 

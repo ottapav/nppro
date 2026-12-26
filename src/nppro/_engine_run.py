@@ -56,13 +56,13 @@ class EngineRun:
         self.opts, self.w, self.H, self.H0, self.scaling = opts, w, H, H0, scale
         self.D, self.E, self.c = scale
         self.n, self.dtype = n, dt
-        # least squares: the data (C, d) or the factor of its rows, for the objective
+        # least squares: the data (C, d), for a new target or new rows, or the factor of its rows
         self.ls: tuple[Matrix, FloatArray] | None = None
         self.rows: RowFactor | None = None
         self.tol_p = opts._internal_primal_tolerance(dt)
         self.tau = settings.FACE_TAU_DEP[dt.__name__]
         self.weights = prox.Weights(0.0, 0.0, 0.0)
-        self.unit = 0.0  # max|H|, the unit of the proximal weights
+        self.unit = 1.0  # max|H|, the unit of the proximal weights (1: a fit of zero rows)
         # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
         # in the units of the problem, so the absolute tolerance is converted with the
         # largest of these factors (the refinement checks the unscaled residuals)
@@ -110,7 +110,7 @@ class EngineRun:
     def clear(self) -> None:
         """Forget the results of earlier runs."""
         self.quality = NO_RESULT
-        self.obj = math.inf  # of the problem (self.quality.objective: of the engine's)
+        self.obj = math.inf  # of the problem (self.quality.objective: without the penalties)
         self.has_cert = False
         self.inaccuracy = ""  # message of Status.SUBOPTIMAL
         self.counts = refinement.Counts(0, 0, 0, 0, 0)
@@ -168,8 +168,9 @@ class EngineRun:
     def replace_hessian(self, H: FloatArray | data.Csr, *, definite: bool = False) -> bool:
         """Make ``H`` (scaled) the Hessian; if it is not convex, ``ValueError`` and no change.
 
-        ``definite``: known to be positive definite enough for a direct solve. Returns whether
-        the weight in the factor is still the right one.
+        ``definite``: known to be positive definite enough for a direct solve. The face factor
+        is still that of the old ``H``: the caller updates it (``face.change_metric``) or drops it.
+        Returns whether the weight in it is still the right one; if not, it is dropped here.
         """
         weight = self.weights.first
         self.set_metric(H, definite=definite, scratch=True)
@@ -215,35 +216,19 @@ class EngineRun:
             self.raw, *self.tol_user,
         )  # fmt: skip
         self.obj = self.quality.objective
-        if self.ls is not None or self.rows is not None:
-            self.obj = self._fit_objective()
         self.inaccuracy = self._describe_miss() if code == engine.SUBOPTIMAL else ""
         return code
 
     def run_penalized(self, P: penalty.Penalties) -> int:
         """As :meth:`run`, with bounds that may be crossed at a price (:func:`penalty.minimize`)."""
-        report, shift, cost = penalty.minimize(
+        report, shift = penalty.minimize(
             self.H, self.H0, self.w, P, self.weights, self.run_params, self.max_iter,
             self.scaling, self.raw, *self.tol_user,
         )  # fmt: skip
         code, self.quality, self.has_cert, self.counts = report
         self.obj = self.quality.objective + shift
-        if self.ls is not None or self.rows is not None:
-            self.obj = self._fit_objective() + cost
         self.inaccuracy = self._describe_miss() if code == engine.SUBOPTIMAL else ""
         return code
-
-    def _fit_objective(self) -> float:
-        """Return the objective of least squares from the data: the engine's leaves out ``d``."""
-        x: FloatArray = self.x_out.astype(np.float64)
-        # the current f (update may have changed it), unscaled exactly: powers of two
-        f = self.w.f[: self.n].astype(np.float64) / (self.c * self.D.astype(np.float64))
-        if self.ls is not None:
-            C, d = self.ls[0].astype(np.float64), self.ls[1].astype(np.float64)
-            res = C @ x - d
-            return 0.5 * float(res @ res) + float(f @ x)
-        assert self.rows is not None
-        return self.rows.cost(x) + float(f @ x)
 
     def _describe_miss(self) -> str:
         """Return the message of ``Status.SUBOPTIMAL``: which term limits, and by how much."""

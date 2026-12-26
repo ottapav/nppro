@@ -37,6 +37,28 @@ def vector(
     return arr
 
 
+def no_bound(name: str) -> float:
+    """Return the infinity that ``lb…`` (``+inf``) or ``ub…`` (``−inf``) must not contain.
+
+    No value satisfies such a bound; the solver would take it for a point at infinity.
+    """
+    return np.inf if name.startswith("lb") else -np.inf
+
+
+def bound(value: ArrayLike, name: str, size: int, dtype: DType = np.float64) -> FloatArray:
+    """Return ``value`` as a vector of lower (``lb…``) or upper (``ub…``) bounds."""
+    arr = vector(value, name, size, dtype)
+    if np.any(arr == no_bound(name)):
+        raise ValueError(f"{name} must not contain {no_bound(name)}")
+    return arr
+
+
+def penalized(name: str, weights: FloatArray, lo: FloatArray, hi: FloatArray) -> None:
+    """Raise if a bound that may be violated (a finite weight ``name``) has ``lo > hi``."""
+    if np.any(np.isfinite(weights) & (lo > hi)):
+        raise ValueError(f"{name}: a bound that may be violated must have lower <= upper")
+
+
 def rows(value: ArrayLike, name: str, n: int) -> FloatArray:
     """Return ``value`` as finite doubles of shape ``(k, n)``; one row may be given as a vector."""
     arr: FloatArray = np.atleast_2d(np.asarray(require_real(value, name), dtype=np.float64))

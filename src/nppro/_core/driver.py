@@ -114,9 +114,9 @@ def _attempt(
                 else engine.NUMERICAL_ERROR
             )
         start.phase1_restore(w)
-        if not feasible:
+        face.invalidate(w)  # it holds the identity metric: also if the solve ends here, or the
+        if not feasible:  # next one would start from it
             return status
-        face.invalidate(w)
     for i in range(n_vars(w)):
         w.safe[i] = w.x[i]
     status = prox.minimize_proximal(H, w, rho, p, max_iter)

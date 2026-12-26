@@ -47,7 +47,7 @@ FREE: int = 0
 LOWER: int = -1
 UPPER: int = 1
 FIXED: int = 2  # equality: active and never released
-DEPENDENT: int = 3  # public code only (Result.working_set): an active row outside the factor
+DEPENDENT: int = 3  # public code only (Result.working_set): an active row found dependent
 
 # Workspace.dep: what was measured about an active row on the current face. ws holds only the
 # membership and the bound side; whether the row is in the factor is rpos >= 0 (face.py).
@@ -81,7 +81,7 @@ CYC_KEY: int = 12  # discrete state of the snapshot (see cycle.state_key)
 CYCLED: int = 13  # the run ended because the state repeated (cycle.observe)
 INTERRUPT: int = 14  # set by the SIGINT handler of Solver.solve; read by the engine
 RESTART_ITER: int = 15  # engine iterations (Phase I included) of attempts that were discarded
-ATTEMPTS: int = 16  # attempts of the last solve: 1, or 2 after a restart
+ATTEMPTS: int = 16  # attempts of the last run: 1, and one more per restart
 TOTAL_UPDATES: int = 17  # factor updates of every engine run of the solve (engine.iterate adds)
 TOTAL_REFACTS: int = 18  # factor rebuilds of every engine run of the solve (same)
 # Event counters of the whole solve (every engine run; zeroed by Solver.solve), the numbers behind

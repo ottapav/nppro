@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from nppro._core import driver, engine, measure
+from nppro._core import driver, engine, face, measure
 from nppro._core._jit import jit
 from nppro._core.measure import Measures, Output
 from nppro._core.metric import Metric
@@ -147,6 +147,10 @@ def minimize_refined(
         if code != engine.OPTIMAL:  # also the user's stop: no other solve may hide it
             break
         dual, gap = misses(quality, tol, rel)
+        if not (dual < INF and gap < INF):  # NaN or an overflow: no digit of the point is left
+            code = engine.NUMERICAL_ERROR
+            face.invalidate(w)
+            break
         miss = max(dual, gap)
         if miss <= 1.0:
             break

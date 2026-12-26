@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
-from nppro._checks import require_real
+from nppro import _checks
 from nppro._typing import DType, FloatArray
 from nppro.sparse import CsrMatrix, SupportsToCsr, as_csr, is_sparse
 
@@ -180,15 +180,11 @@ class Problem:
                 if d_arr.shape != (mc,):
                     raise ValueError(f"d must have shape ({mc},), got {d_arr.shape}")
                 _require_finite(d_arr, "d")
-            if isinstance(C_arr, CsrMatrix) and C_arr.nnz:
+            if isinstance(C_arr, CsrMatrix):
                 Cd = to_dense(C_arr, "C")  # CᵀC as for a dense C (the solver's factor is dense)
                 H_arr = CsrMatrix.from_dense(Cd.T @ Cd, dtype)
-            elif isinstance(C_arr, np.ndarray) and np.any(C_arr):
-                H_arr = C_arr.T @ C_arr
             else:
-                C_arr = d_arr = lo_arr = hi_arr = (
-                    None  # an all-zero factor is an LP (the constant ½‖d‖² aside)
-                )
+                H_arr = C_arr.T @ C_arr
         elif H is not None:
             H_arr = _as_matrix(H, "H", dtype)
             if H_arr.shape != (n, n):
@@ -403,7 +399,7 @@ def _any(M: Matrix) -> bool:
 def _as_array(value: Any, name: str, dtype: DType) -> FloatArray:
     if hasattr(value, "toarray"):  # scipy.sparse and similar
         value = _densify(value, name, dtype)
-    value = require_real(value, name)
+    value = _checks.require_real(value, name)
     try:
         arr: FloatArray = np.array(value, dtype=dtype, copy=True)
     except (TypeError, ValueError) as exc:
@@ -428,12 +424,7 @@ def _bound(
         arr = np.full(size, arr.item(), dtype=dtype)
     if arr.shape != (size,):
         raise ValueError(f"{name} must have shape ({size},) or be a scalar, got {arr.shape}")
-    # A lower bound of +inf (or upper bound of -inf) is meaningless rather than infeasible; the
-    # solver does not handle it (it would report OPTIMAL), so it is rejected here.
-    bad = np.inf if default < 0 else -np.inf
-    if np.any(arr == bad):
-        raise ValueError(f"{name} must not contain {bad}")
-    return arr
+    return _checks.bound(arr, name, size, dtype)
 
 
 def _weights(
@@ -449,8 +440,7 @@ def _weights(
         raise ValueError(f"{name} must have shape ({size},) or be a scalar, got {arr.shape}")
     if np.any(arr < 0.0):
         raise ValueError(f"{name} must not be negative")
-    if np.any(np.isfinite(arr) & (lo > hi)):
-        raise ValueError(f"{name}: a bound that may be violated must have lower <= upper")
+    _checks.penalized(name, arr, lo, hi)
     return arr if np.isfinite(arr).any() else None
 
 

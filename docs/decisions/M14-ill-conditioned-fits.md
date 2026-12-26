@@ -27,7 +27,12 @@ others. Why, and what is the right limit?
   by `‖d‖∞`, where the second may be larger than half of the first.
 * **A refining step that a bound blocks** is a real step if it changes the fit by more than rounding
   (`16 ε`), and activates the bound. It was always taken for noise.
-* **Noise of the rows** (`face.noise_level`). `κ(C)` enters once for a fit, not squared.
+* **Noise of the rows** (`face.noise_level`). `κ(C)` enters once for a fit, not squared. (Since
+  2026-12-26 the noise is measured, for every storage: `face.prove`.)
+* **Where the finish must not run or not end** (2026-12-26). At a vertex no direction is left to
+  correct, and a weight of rounding size spoils the multipliers: the passes that converged are the
+  answer. And a pass of an unbounded fit with such a weight jumps to 1e16: it is tested as a ray
+  first, and the solve returns to the point before it.
 
 A fit up to `κ(C) ≈ 7·10⁶` is still solved directly from the start. Two decisions change for it too: the
 size of a step and the noise of the rows. A dense or sparse `H` is unchanged.

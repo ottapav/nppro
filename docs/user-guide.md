@@ -49,7 +49,7 @@ installation.
 | `MAX_ITER` | `Options.max_iter` was reached; `x` is the last feasible iterate. If no feasible point was found before the limit, `x` violates constraints: `message` says so, `primal_residual` by how much. |
 | `TIME_LIMIT` | `Options.time_limit` was reached; `x` as for `MAX_ITER`. |
 | `INTERRUPTED` | Ctrl-C during the solve (see below); `x` as for `MAX_ITER`. |
-| `NUMERICAL_ERROR` | The factorization broke down, a final check failed, or the run **cycled** (the working set and the iterate repeated exactly: `message` says "cycling"; rare since degenerate points are resolved exactly, see below). The solver has already restarted from the last iterate with a larger proximal weight (up to twice). `x` is the last good iterate. |
+| `NUMERICAL_ERROR` | The factorization broke down, a final check failed, or the run **cycled** (the working set and the iterate repeated exactly: `message` says "cycling"; rare since degenerate points are resolved exactly, see below). The solver has already restarted from the last iterate with a larger proximal weight (up to twice), and from the origin if it had started from a prediction. `x` is the last good iterate. |
 
 Solver code never raises on numerical trouble; invalid input raises `ValueError`.
 
@@ -75,10 +75,10 @@ with "cycling"). `Result.events` counts the degenerate points met and the zero-l
 | `updates`, `refactorizations` | factor updates and rebuilds from scratch, over every run of the solve |
 | `primal_residual`, `dual_residual`, `duality_gap` | at `x`, unscaled, as benchmarks measure them |
 | `working_set` | final codes: 0 free, -1 lower, +1 upper, 2 equality, 3 dependent row |
-| `events` (dict; `stats` the array, order `STAT_NAMES`) | `releases` (iterations that released constraints), `zero_steps`, `degenerate_points`, `virtual_steps` (zero-length steps blocked by a virtual slack), `prediction_solves` (Newton solves before the first iteration, `Options.predict`) |
+| `events` (dict; `stats` the array, order `STAT_NAMES`) | `releases` (iterations that released constraints), `zero_steps`, `degenerate_points`, `virtual_steps` (zero-length steps blocked by a virtual slack), `prediction_solves` (Newton solves before the first iteration, `Options.predict`), `newton_solves` (all of them: what `Options.max_iter` limits) |
 
-The work of a solve is `iterations + phase1_iterations + restart_iterations`. The counters only
-describe the path; no decision of the solver reads them.
+The work of a solve is `events["newton_solves"]`. The counters only describe the path; the solver
+reads none of them but that one, for the limit.
 
 ## Options
 
@@ -139,7 +139,8 @@ for c, y in stream:
 
 * The weight `g` of a row is `√g` times the row and its target or range.
 * A new row costs `O(n²)`, independent of the rows before it, and rows are not stored. To
-  start without data give a small ridge, `C=δ·I, d=0`. After the first `add_rows` or
+  start without data give no rows, `C=np.zeros((0, n)), d=[]` (until there are enough, `x` is one of
+  many solutions), or a small ridge, `C=δ·I, d=0`. After the first `add_rows` or
   `remove_rows` the target `d` can no longer be updated.
 * `remove_rows` takes the rows as they were added and trusts you that they are in the fit. It
   refuses (`ValueError`, nothing changed) if the rows left would not have full column rank.

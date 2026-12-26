@@ -159,7 +159,7 @@ QPLIB, MIPLIB and the real LPs in the test data of HiGHS (Netlib and user proble
 that the QP sets do not. Causes and changes:
 
 * **Rates taken for noise.** `rules.directions` set the rate of a row to 0 below
-  `face.noise_level`, which grows with the squared condition number of the face. For an inactive row
+  `face.noise_level` (removed since), which grows with the squared condition number of the face. For an inactive row
   that is wrong: `x` moves along the computed `d`, so the row moves by `A_j d` whatever the error of
   `d`. Active rows outside the factor drifted away the same way. Now only the rounding of the product
   counts, for every row (also in the projected path).

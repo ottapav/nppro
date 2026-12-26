@@ -148,18 +148,11 @@ def constant(P: Penalties) -> float:
 
 
 @jit
-def leave(w: Workspace, P: Penalties, scale: Scaling, out: Output) -> float:
-    """Put the data back; the working set and the multipliers become those of the problem.
-
-    Returns the linear part of the cost of the penalties at ``w.x``, in the units of the problem:
-    what the linear term of the sides adds to ``fᵀx``.
-    """
+def leave(w: Workspace, P: Penalties, scale: Scaling, out: Output) -> None:
+    """Put the data back; the working set and the multipliers become those of the problem."""
     n1 = n_vars(w)
     n = n1 - 1
     D, E, c = scale.D, scale.E, scale.c
-    linear = 0.0
-    for i in range(n):
-        linear += np.float64(w.f[i] - P.f[i]) * np.float64(w.x[i])
     for i in range(n1):
         w.f[i] = P.f[i]
     for q in range(P.soft.shape[0]):
@@ -185,7 +178,6 @@ def leave(w: Workspace, P: Penalties, scale: Scaling, out: Output) -> float:
             out.lam_A[j] += P.force[k] * E[j] / c
             if out.ws[n + j] != DEPENDENT:
                 out.ws[n + j] = code
-    return linear / c
 
 
 @jit
@@ -289,14 +281,12 @@ def _without_prediction(p: Params) -> Params:
 def minimize(
     H: Metric, H0: FloatArray, w: Workspace, P: Penalties, weights: Weights, p: Params,
     max_iter: int, scaling: Scaling, out: Output, tol: float, rel: float,
-) -> tuple[Report, float, float]:  # fmt: skip
+) -> tuple[Report, float]:  # fmt: skip
     """Solve with the penalties ``P`` from ``w.x`` (the arguments of ``minimize_refined``).
 
     Every run is an ordinary problem on the sides of the penalized bounds where the last point
-    lies. Returns the report of the last run (the counters add up all runs), the constant of the
-    penalties (:func:`constant`), which its objective lacks, and their whole cost at the point,
-    both in the units of the problem. The objective of a fit is computed from its data, without
-    the penalties: it takes the whole cost.
+    lies. Returns the report of the last run (the counters add up all runs) and the constant of the
+    penalties (:func:`constant`), which its objective lacks, in the units of the problem.
     """
     n = n_vars(w) - 1
     c = scaling.c
@@ -343,5 +333,5 @@ def minimize(
         if moved > 0:
             code = engine.MAX_ITER
     shift = constant(P) / c
-    linear = leave(w, P, scaling, out)
-    return Report(code, report.measures, report.has_cert, counts), shift, linear + shift
+    leave(w, P, scaling, out)
+    return Report(code, report.measures, report.has_cert, counts), shift

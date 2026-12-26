@@ -17,11 +17,11 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core import certificate, metric, pairs, rules, scaling
+from nppro._core import certificate, metric, pairs, rules, scaling, wset
 from nppro._core._jit import jit
 from nppro._core.metric import Metric
 from nppro._core.scaling import Scaling
-from nppro._core.workspace import DEPENDENT, FREE, Workspace
+from nppro._core.workspace import Workspace
 from nppro._typing import FloatArray
 
 INF = float("inf")
@@ -49,7 +49,7 @@ class Measures(NamedTuple):
     gap: float  # |xᵀHx + fᵀx + Σ bound·multiplier| over the finite bounds
     dual_scale: float  # max(‖f‖∞, ‖H x + f‖∞): the relative tolerance multiplies it
     gap_scale: float  # max(|fᵀx|, |xᵀHx|): likewise
-    objective: float  # ½xᵀHx + fᵀx; least squares: without ½‖d‖²
+    objective: float  # ½xᵀHx + fᵀx, or ½‖Cx − d‖² + fᵀx
 
 
 @jit
@@ -105,7 +105,13 @@ def residuals(H: Metric, w: Workspace, scale: Scaling) -> Measures:
             gap -= w.lam_A[j] * ((y - _bound(w.lam_A[j], w.lbA[j], w.ubA[j])) + e)
     lin, quad = rules.objective_terms(H, w, w.f, n)
     size = max(abs(lin), abs(quad)) / c
-    return Measures(primal, dual, abs(gap) / c, max(fnorm, gnorm), size, (0.5 * quad + lin) / c)
+    if metric.refines_by_step(H):
+        objective = metric.fit_cost(H, w.x)
+        for i in range(n):
+            objective += np.float64(w.f[i]) * np.float64(w.x[i])
+    else:
+        objective = 0.5 * quad + lin
+    return Measures(primal, dual, abs(gap) / c, max(fnorm, gnorm), size, objective / c)
 
 
 @jit
@@ -122,7 +128,5 @@ def write_outputs(w: Workspace, scale: Scaling, ray: bool, out: Output) -> bool:
         for i in range(n):
             out.ws[i] = w.ws[i]
         for j in range(E.shape[0]):
-            code = w.ws[n + 1 + j]
-            # an active row outside the factor is reported with the public code DEPENDENT
-            out.ws[n + j] = DEPENDENT if code != FREE and w.rpos[j] < 0 else code
+            out.ws[n + j] = wset.public_code(w.ws[n + 1 + j], w.dep[j])
     return not certificate.is_zero(w)

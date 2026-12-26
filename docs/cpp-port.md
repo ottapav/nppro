@@ -32,8 +32,8 @@ The codes are those of `engine.py` (`OPTIMAL` … `SUBOPTIMAL`). `CONTINUE = -1`
 A problem with bounds crossed at a price (`wx`, `wA`) is solved by a second call of the same kind,
 `penalty.minimize(H, H0, w, P, weights, params, max_iter, scaling, out, tol, rel)`, which calls the
 first for each choice of sides. `P` is `penalty.Penalties`: the weights and five buffers, made by
-`Penalties.allocate`. It returns the report and two numbers, the constant of the penalties and their
-whole cost, which the caller adds to the objective.
+`Penalties.allocate`. It returns the report and the constant of the penalties, which the caller adds
+to the objective.
 
 Nothing in it allocates memory for data or raises. The clock and the
 interrupt flag are the only contact with the outside (`_jit.clock`, `cnt[INTERRUPT]`): a callback in C++.
@@ -49,9 +49,9 @@ interrupt flag are the only contact with the outside (`_jit.clock`, `cnt[INTERRU
 | `rows.RowFactor`, `soft.SoftRows`, `_solve_loops` | Python loops around the call above, NumPy by element | T4, last |
 | `api`, `problem`, `options`, `result`, `presolve`, `derivative` | Python | stays |
 
-NumPy products of undefined order are left in four places, all outside the compiled call:
-`setup.compressed_target` (a new target `d` of a tall fit), `soft.SoftRows` (`Cx`, `Cᵀr`),
-`RowFactor.cost` and the objective of a fit. A port matches them to rounding (class D), not bitwise.
+NumPy products of undefined order are left in two places, both outside the compiled call:
+`setup.compressed_target` (a new target `d` of a tall fit) and the soft rows (`Cx`, `Cᵀr` in
+`soft.SoftRows` and `_solve_loops`). A port matches them to rounding (class D), not bitwise.
 
 ## Arithmetic
 
@@ -115,7 +115,8 @@ one solve to the next: that is the warm start.
 |---|---|---|
 | `calls/kernels_*.json` | every kernel, both precisions: arguments, arrays written, result | A, bitwise |
 | `face` | sequences of factor updates with every direction | B |
-| `calls/solve.json` | the call above for each storage, both precisions and each way a solve ends, with prediction on and off | C |
+| `calls/solve.json` | the first call above for each storage, both precisions and each way a solve ends, with prediction on and off | C |
+| `calls/penalty.json` | the second call: penalized rows and variables, a QP, an LP and a fit | C |
 | `problems` | problems with their solution, also a fit, soft rows and penalized bounds; for some the path of the engine | C, D |
 
 `python -m nppro.testing.golden_calls tests/golden/calls` records the calls again. A new record is a decision:

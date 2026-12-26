@@ -42,7 +42,9 @@ Finish of a fit. For least squares ``ρ‖x − x_k‖`` hides what is left: alo
 with errors of order one from ``κ(C) ≈ 10⁵``. The factor does not square ``C``, so the weight need
 not stay: when the passes converge or get slow, :func:`finish_fit` solves on from the face they
 found without a weight, or with one at the level of rounding if the free columns are dependent.
-If neither works the loop goes on as for any other ``H``.
+If neither works the loop goes on as for any other ``H``. Where the passes converge at a vertex (as
+many active rows as free variables) no direction is left to correct, and the multipliers of a
+smaller weight would only be worse.
 
 With ``ρ = 0`` (a positive definite ``H``, or an LP) the first pass is the
 whole solve: there is a single code path for every QP.
@@ -71,10 +73,12 @@ from nppro._core.workspace import (
     EV_SOLVES,
     FREE,
     ITER,
+    NF,
     OUTER_ITER,
     REFACTS,
     RESTART_ITER,
     UPDATES,
+    K,
     Params,
     Workspace,
     eps_of,
@@ -209,18 +213,12 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
             print("  prox: pass", passes, "iterations", w.cnt[ITER], "rho*step", rho * step,
                   "of", max(thresh, floor), "rho*gap", rho * abs(gap))  # fmt: skip
         if rho * step <= max(thresh, floor) and rho * abs(gap) <= thresh_gap + floor_gap:
-            if not fit:
+            if not fit or w.cnt[NF] == w.cnt[K]:
                 break
             finish = True
             status = engine.MAX_ITER
             continue
-        for i in range(n):
-            w.tmp[i] /= step
-        w.tmp[n] = 0.0
-        for i in range(n1):
-            w.fk[i] = w.f[i]
-        if certificate.ray_ok(H, w, w.tmp, p.tol_primal, p.tol_dual):
-            certificate.set_ray(w, w.tmp)
+        if _ray(H, w, step, p):
             status = engine.UNBOUNDED
             break
         # the passes would repeat the step along a direction of zero curvature until it is
@@ -287,6 +285,25 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
 
 
 @jit
+def _ray(H: Metric, w: Workspace, step: float, p: Params) -> bool:
+    """Whether the objective falls without bound along the pass ``w.tmp = x − x_k``.
+
+    ``step > 0`` is its largest entry: ``w.tmp`` is divided by it. A ray goes to ``w.cert``.
+    ``w.fk`` is ``f`` afterwards.
+    """
+    n = n_vars(w) - 1
+    for i in range(n):
+        w.tmp[i] /= step
+    w.tmp[n] = 0.0
+    for i in range(n + 1):
+        w.fk[i] = w.f[i]
+    if not certificate.ray_ok(H, w, w.tmp, p.tol_primal, p.tol_dual):
+        return False
+    certificate.set_ray(w, w.tmp)
+    return True
+
+
+@jit
 def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) -> int:
     """Solve a least-squares problem to the accuracy of its factor, from a point near its solution.
 
@@ -294,7 +311,9 @@ def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) 
     dependent columns, ``metric.rank_floor``), proximal passes with the weight
     ``PROX_FINISH·ε·hnorm``, ``hnorm = ‖|C|ᵀ|C|‖∞``. The passes stop as the engine's refinement
     does, by the change of the fit (:func:`metric.fit_norm`): it no longer halves, or no digit
-    is left. The gradient could not tell (module docstring).
+    is left. The gradient could not tell (module docstring). With a weight that small, a pass of an
+    unbounded problem is a ray (:func:`_ray`); without the test it would end far out, where the
+    rounding of ``x`` hides every residual.
 
     Each weight has the whole budget ``max_iter``. Returns the engine's status, or
     ``NUMERICAL_ERROR`` if both weights failed or needed more iterations; ``w.x`` and ``w.ws``
@@ -323,7 +342,13 @@ def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) 
             step = metric.fit_norm(H, w.tmp)
             if TRACE:
                 print("  prox: finish with", rho, "iterations", iters, "step", step)
-            if rho == 0.0 or step <= least * rules.norm_inf(w.x, n1) or step > 0.5 * last:
+            if rho == 0.0:
+                return status
+            moved = rules.norm_inf(w.tmp, n1)
+            if moved > 0.0 and _ray(H, w, moved, p):
+                _step_back(w)  # not from far out on the ray: the next solve starts at x
+                return engine.UNBOUNDED
+            if step <= least * rules.norm_inf(w.x, n1) or step > 0.5 * last:
                 return status
             last = step
             for k in range(w.ws.shape[0]):
@@ -335,11 +360,17 @@ def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) 
         if limit or status in (engine.OPTIMAL, engine.TIME_LIMIT, engine.INTERRUPTED):
             return status
         w.cnt[RESTART_ITER] += iters
-        for i in range(n1):
-            w.x[i] = w.xk[i]
-        for k in range(w.ws.shape[0]):
-            wset.set_code(w, k, np.int64(w.wk[k]))  # type: ignore[arg-type]  # compiled once
+        _step_back(w)
     return engine.NUMERICAL_ERROR
+
+
+@jit
+def _step_back(w: Workspace) -> None:
+    """Return to the centre ``w.xk`` of the last pass and its working set ``w.wk``."""
+    for i in range(n_vars(w)):
+        w.x[i] = w.xk[i]
+    for k in range(w.ws.shape[0]):
+        wset.set_code(w, k, np.int64(w.wk[k]))  # type: ignore[arg-type]  # compiled once
 
 
 @jit
