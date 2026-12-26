@@ -360,3 +360,18 @@ def test_update_d_rejects_bad_input_before_changing_anything() -> None:
     np.testing.assert_allclose(s.solve().x, [1.0, 2.0])
     with pytest.raises(ValueError, match="least-squares"):
         Solver(Problem(np.eye(2), np.zeros(2))).update(d=[0.0, 0.0])
+
+
+# --------------------------------------------------------------------------- relative tolerances
+@pytest.mark.parametrize("seed", range(6))
+def test_the_relative_tolerance_does_not_depend_on_the_form_of_the_problem(seed: int) -> None:
+    """The scales are those of the QP ``CᵀC, −Cᵀd``: ``w.g`` alone hides them near a solution."""
+    rng = np.random.default_rng(100 + seed)
+    C = np.abs(rng.standard_normal((300, 40)))
+    d = 30.0 * C @ np.maximum(rng.standard_normal(40), 0.0) + rng.standard_normal(300)
+    ls = Solver(Problem(None, np.zeros(40), C=C, d=d, lb=0.0))
+    qp = Solver(Problem(C.T @ C, -(C.T @ d), lb=0.0))
+    r, q = ls.solve(), qp.solve()
+    assert r.status is Status.OPTIMAL and q.status is Status.OPTIMAL
+    np.testing.assert_allclose(engine_run(ls).scales, engine_run(qp).scales, rtol=1e-6)
+    assert engine_run(ls).scales[1] > 1e4 > r.objective  # large terms, a small objective

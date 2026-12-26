@@ -608,7 +608,8 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
     for i in range(n1):
         x0[i] = w.x[i]
     proximal = rho > 0.0 or nh == 0
-    size = rules.norm_inf(w.f, n1)
+    fnorm = rules.linear_norm(H, w.f, n1)
+    size = fnorm
     if size == 0.0:
         size = 1.0
     weight = max(rho, PREDICT_WEIGHT * size) if proximal else 0.0
@@ -625,7 +626,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         sig[j] = penalty / s if s > 0.0 else 0.0
         if sig[j] == 0.0:
             lam[j] = 0.0
-    tol = PREDICT_PASS_TOL * max(1.0, rules.norm_inf(w.f, n1))
+    tol = PREDICT_PASS_TOL * max(1.0, fnorm)
     found = False
     feasible = False  # x_pass holds a feasible point of an earlier pass
     last = INF

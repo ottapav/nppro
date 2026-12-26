@@ -64,6 +64,7 @@ def _metric(C: FloatArray, g: FloatArray, d: FloatArray, tri: bool) -> metric.Fa
         g=g,
         d=d,
         e=(absC.T @ (g * np.abs(d))).astype(dt),
+        b=(C.T @ (g * d)).astype(dt),
         cn=np.einsum("q,qi,qi->i", g, C, C).astype(dt),
         bn=(absC.T @ (g * absC.sum(axis=1))).astype(dt),
         r=np.zeros(mc, dtype=dt),

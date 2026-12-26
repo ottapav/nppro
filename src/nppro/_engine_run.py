@@ -106,6 +106,7 @@ class EngineRun:
     def clear(self) -> None:
         """Forget the results of earlier runs."""
         self.residuals = (math.inf, math.inf, math.inf)
+        self.scales = (0.0, 0.0)  # what the relative tolerance multiplies: dual residual, gap
         self.obj = math.inf
         self.has_cert = False
         self.inaccuracy = ""  # message of Status.SUBOPTIMAL
@@ -230,6 +231,7 @@ class EngineRun:
             out[1], out[2], self.ws_out, not presolved,
         )  # fmt: skip
         self.residuals = (primal, dual, gap)
+        self.scales = (dscale, gscale)
         self.obj = obj
         if self.ls is not None:  # the engine's objective omits the terms of d: use the data
             C, d = self.ls[0].astype(np.float64), self.ls[1].astype(np.float64)

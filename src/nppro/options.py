@@ -34,7 +34,8 @@ class Options:
     tol_rel : float or None
         Relative part of the dual tolerance. A residual passes when it is at most
         ``tol_dual + tol_rel·scale``, with ``scale = max(‖f‖∞, ‖g‖∞)`` for the residuals
-        and ``max(|fᵀx|, |xᵀHx|)`` for the duality gap. ``None`` takes ``tol_dual``. Set
+        and ``max(|fᵀx|, |xᵀHx|)`` for the duality gap (least squares: ``f − Cᵀd`` for ``f`` and
+        ``CᵀC`` for ``H``). ``None`` takes ``tol_dual``. Set
         ``tol_rel=0`` for absolute tolerances, as benchmarks measure them.
     prox_rho : float or None
         Weight of the proximal term for a semidefinite ``H``, relative to the largest

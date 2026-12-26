@@ -630,6 +630,7 @@ class Solver:
         else:
             F.d[:] = np.sqrt(self._eng.c) * d
         F.e[:] = np.abs(F.Ct) @ (F.g * np.abs(F.d))
+        F.b[:] = F.Ct @ (F.g * F.d)
         self._ls = self._eng.ls = (C, d)
 
     # --------------------------------------------------------- node operations (MASTER_PLAN §4.1)
@@ -713,8 +714,8 @@ class Solver:
         if isinstance(self._eng.H, metric.Factor):  # shares Cᵀ and g; own d and scratch
             F = self._eng.H
             H = F._replace(
-                d=F.d.copy(), e=F.e.copy(), r=np.zeros_like(F.r), u=np.zeros_like(F.u),
-                z=np.zeros_like(F.z), s=np.zeros_like(F.s),
+                d=F.d.copy(), e=F.e.copy(), b=F.b.copy(), r=np.zeros_like(F.r),
+                u=np.zeros_like(F.u), z=np.zeros_like(F.z), s=np.zeros_like(F.s),
             )  # fmt: skip
         if self._rows is not None:
             new._rows = self._rows.copy()

@@ -67,15 +67,17 @@ class Factor(NamedTuple):
     ``d``. Otherwise ``C`` and ``d`` are the data and ``g = 1``. ``H`` is never formed: every
     read goes through ``Ct = Cᵀ`` (``n × mc``), where a column of ``C``, what a variable
     reads, is one contiguous row. ``cn`` holds ``diag(H)``, ``bn`` the row sums of
-    ``|C|ᵀG|C|`` and ``e = |C|ᵀG|d|``, for the pivots and the rounding bounds. ``r``, ``u``
-    (``mc``), ``z`` and ``s`` (``n``) are scratch vectors of this metric: a solver owns
-    its own.
+    ``|C|ᵀG|C|`` and ``e = |C|ᵀG|d|``, for the pivots and the rounding bounds; ``b = CᵀGd`` is
+    the linear term of the fit, read only for the size of the terms of the objective
+    (:func:`fit_target`). ``r``, ``u`` (``mc``), ``z`` and ``s`` (``n``) are scratch vectors of this
+    metric: a solver owns its own.
     """
 
     Ct: FloatArray
     g: FloatArray
     d: FloatArray
     e: FloatArray
+    b: FloatArray
     cn: FloatArray
     bn: FloatArray
     r: FloatArray
@@ -133,6 +135,11 @@ def _rank_floor_dense(H: FloatArray, eps: float) -> float:
 
 @jit_inline
 def _offset_norm_dense(H: FloatArray) -> float:
+    return 0.0
+
+
+@jit_inline
+def _fit_target_dense(H: FloatArray, i: int | np.integer) -> float:
     return 0.0
 
 
@@ -434,6 +441,11 @@ def _offset_norm_factor(H: Factor) -> float:
 
 
 @jit_inline
+def _fit_target_factor(H: Factor, i: int | np.integer) -> float:
+    return H.b[i] if i < H.b.shape[0] else 0.0
+
+
+@jit_inline
 def _add_apply_t(H: Factor, y: FloatArray, out: FloatArray) -> None:
     """``out += Cᵀ y``."""
     s = H.s
@@ -700,6 +712,11 @@ def _offset_norm_csr(H: Csr) -> float:
 
 
 @jit_inline
+def _fit_target_csr(H: Csr, i: int | np.integer) -> float:
+    return 0.0
+
+
+@jit_inline
 def _refines_by_step_csr(H: Csr) -> bool:
     return False
 
@@ -936,6 +953,21 @@ def offset_norm(H: Metric) -> float:
     if isinstance(H, Factor):
         return _offset_norm_factor(H)
     return _offset_norm_dense(H)
+
+
+@by_storage(_fit_target_dense, (Factor, _fit_target_factor), (Csr, _fit_target_csr))
+def fit_target(H: Metric, i: int | np.integer) -> float:
+    """``(CᵀGd)_i``, what :func:`gradient_term` subtracts from ``(Hx)_i``; ``0`` without a fit.
+
+    The linear term of a least-squares problem written as a QP is ``f − CᵀGd``. The scales of the
+    relative tolerances are taken from that form, so that they do not depend on how the problem
+    was given (:func:`rules.linear_norm`, :func:`rules.objective_terms`).
+    """
+    if isinstance(H, Csr):
+        return _fit_target_csr(H, i)
+    if isinstance(H, Factor):
+        return _fit_target_factor(H, i)
+    return _fit_target_dense(H, i)
 
 
 @by_storage(_mul_add_dense, (Factor, _mul_add_factor), (Csr, _mul_add_csr))

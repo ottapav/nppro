@@ -56,7 +56,7 @@ def solve_penalized(eng: EngineRun, P: Penalties) -> int:
             if code not in (engine.OPTIMAL, SUBOPTIMAL):
                 break
             p = eng.run_params
-            scale = max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n))
+            scale = max(rules.linear_norm(eng.H, w.f, n), rules.norm_inf(w.g, n))
             if not P.cross(engine.dual_threshold(p, scale), single=single):
                 break
             cost = eng.obj * eng.c + P.constant()
@@ -207,7 +207,7 @@ def _soft_miss(eng: EngineRun, S: SoftRows, y: FloatArray, D: FloatArray) -> flo
     diff = np.abs(true - (g - f))
     primal, dual, gap = eng.residuals
     tol, rel = eng.tol_user
-    scale = max(float(np.max(np.abs(f), initial=0.0)), float(np.max(np.abs(g), initial=0.0)))
+    scale = eng.scales[0]
     if dual + float(np.max(diff, initial=0.0)) > tol + rel * scale:
         diff = np.maximum(diff - S.rounding(eng.x_out, y), 0.0)
     error = float(np.max(diff, initial=0.0))

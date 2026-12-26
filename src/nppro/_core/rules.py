@@ -177,13 +177,36 @@ def residual_floor_free(H: Metric, A: Matrix, w: Workspace, rho: float) -> float
 
 
 @jit
-def objective_scale(w: Workspace, n: int) -> float:
-    """Return ``max(|fkᵀx|, |xᵀ(g − fk)|)``: the size of the terms of the duality gap."""
+def linear_norm(H: Metric, f: FloatArray, n: int) -> float:
+    """``‖f − CᵀGd‖∞`` over ``n`` entries: the linear term of the problem as a QP (``‖f‖∞``)."""
+    out = 0.0
+    for i in range(n):
+        a = abs(f[i] - metric.fit_target(H, i))
+        if a > out:
+            out = a
+    return out
+
+
+@jit
+def objective_terms(H: Metric, w: Workspace, f: FloatArray, n: int) -> tuple[float, float]:
+    """Return ``(fᵀx, xᵀHx)`` of the problem as a QP, from ``w.g = Hx + f``.
+
+    For least squares ``f − CᵀGd`` takes the place of ``f``: ``g`` holds ``CᵀG(Cx − d) + f``, whose
+    product with ``x`` is small at a solution however large its two parts are.
+    """
     lin = 0.0
     quad = 0.0
     for i in range(n):
-        lin += w.fk[i] * w.x[i]
-        quad += (w.g[i] - w.fk[i]) * w.x[i]
+        fi = f[i] - metric.fit_target(H, i)
+        lin += fi * w.x[i]
+        quad += (w.g[i] - fi) * w.x[i]
+    return lin, quad
+
+
+@jit
+def objective_scale(H: Metric, w: Workspace, n: int) -> float:
+    """Return ``max(|fkᵀx|, |xᵀHx|)``: the size of the terms of the duality gap."""
+    lin, quad = objective_terms(H, w, w.fk, n)
     return max(abs(lin), abs(quad))
 
 

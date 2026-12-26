@@ -152,8 +152,8 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
             hnorm * rules.norm_inf(w.x, n) + rules.norm_inf(w.f, n) + metric.offset_norm(H)
         )
         floor_gap = kernels.rounding_gamma(n, eps) * size + xsum * floor
-        thresh = engine.dual_threshold(p, max(rules.norm_inf(w.f, n), rules.norm_inf(w.g, n)))
-        thresh_gap = engine.dual_threshold(p, rules.objective_scale(w, n))
+        thresh = engine.dual_threshold(p, max(rules.linear_norm(H, w.f, n), rules.norm_inf(w.g, n)))
+        thresh_gap = engine.dual_threshold(p, rules.objective_scale(H, w, n))
         timer_stop(w, P_OUTER, t0)
         if TRACE:
             print("  prox: pass", passes, "iterations", w.cnt[ITER], "rho*step", rho * step,
