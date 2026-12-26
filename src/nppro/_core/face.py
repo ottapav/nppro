@@ -48,6 +48,7 @@ from nppro._core.settings import (
     FACE_CANCEL,
     FACE_REORTH,
     FACE_RESTORE,
+    PROVE_MARGIN,
     ROUNDING,
 )
 from nppro._core.workspace import (
@@ -138,19 +139,21 @@ def any_measured(dep: DepArray) -> bool:
 
 
 @jit
-def prove(H: Metric, A: Matrix, w: Workspace, noise: float) -> int:
+def prove(H: Metric, A: Matrix, w: Workspace) -> int:
     """Check the rows measured dependent against the direction ``d`` of :func:`newton_direction`.
 
     A row is measured dependent (``DEP_MEASURED``) when its pivot is below the rounding
     floor ``ROUNDING·eps·κ``: on an ill-conditioned face that means the pivot cannot be told from
     0, not that it is 0. The direction tells: if ``A_j = Σ c_q A_q`` over the factor rows,
     then ``A_j d = Σ c_q (A_q d)``, the error of ``d`` on the factor rows carried over. ``c``
-    is the least-squares solution ``(XᵀDX)⁻¹XᵀU⁻ᵀa_j`` (exact for a dependent row), and a
-    motion ``A_j d − Σ c_q A_q d`` beyond the noise of both products (``noise`` times the
-    sizes of their terms, ``noise_level``) is the row's own: it is not in the span. Such a
-    row becomes ``DEP_PROVEN`` and joins the factor under the rounding test of its pivot
-    alone (``_add_rows``); ignored, the step would carry it past its bound. Only rows that
-    move are solved for (one solve with the factor each). Returns the number proven.
+    is the least-squares solution ``(XᵀDX)⁻¹XᵀU⁻ᵀa_j`` (exact for a dependent row). ``A_q d`` is
+    measured, so a motion beyond ``Σ |c_q||A_q d|`` and the rounding of the products is the
+    row's own, however ill-conditioned the face is: it is not in the span. (A bound from
+    the condition of the face reached 60 % of the size of the terms on the Klee–Minty cube, and a
+    row was carried 21 % past its bound.) Such a row becomes ``DEP_PROVEN`` and joins the
+    factor under the rounding test of its pivot alone (``_add_rows``); ignored, the step would
+    carry it past its bound. Only rows that move are solved for (one solve with the factor each).
+    Returns the number proven.
     """
     nF = w.cnt[NF]
     kk = w.cnt[K]
@@ -159,13 +162,14 @@ def prove(H: Metric, A: Matrix, w: Workspace, noise: float) -> int:
     c = w.t
     e = w.u  # A_q d of the factor rows, computed once when needed
     ea = w.v  # sizes of their terms
+    own = ROUNDING * eps_of(w)
     have_e = False
     proven = 0
     for j in range(A.shape[0]):
         if w.dep[j] != DEP_MEASURED or w.rpos[j] >= 0:
             continue
         s, sa = data.row_dot_gather_abs(A, np.int64(j), w.perm, w.d, nF)
-        if abs(s) <= noise * sa:
+        if abs(s) <= own * sa:
             continue  # not moving
         if not have_e:
             for q in range(kk):
@@ -179,12 +183,10 @@ def prove(H: Metric, A: Matrix, w: Workspace, noise: float) -> int:
             k.trsv_unit_t(w.W, nF, z)
         k.gemv_xt(w.W, nF, kk, z, c)
         k.ldl_solve(w.RS, kk, c)
-        carried = 0.0
-        size = sa
+        carried = own * sa  # what the measured error of d can move a dependent row by
         for q in range(kk):
-            carried += c[q] * e[q]
-            size += abs(c[q]) * ea[q]
-        if abs(s - carried) > noise * size:
+            carried += abs(c[q]) * (PROVE_MARGIN * abs(e[q]) + own * ea[q])
+        if abs(s) > carried:
             w.dep[j] = DEP_PROVEN
             proven += 1
     return proven
@@ -1282,25 +1284,3 @@ def invalidate(w: Workspace) -> None:
     w.cnt[NF] = 0
     w.cnt[K] = 0
     w.cnt[SINCE_REFACT] = 0
-
-
-@jit
-def noise_level(H: Metric, w: Workspace) -> float:
-    """Relative size of the rounding noise in ``A d`` for a direction from :func:`solve`.
-
-    ``ROUNDING·eps·max(1, κ_R², κ_S²)``, where ``κ_R`` and ``κ_S`` are the diagonal
-    ratios of ``D^½U`` and ``D_S^½U_S`` (lower bounds of their condition numbers; the
-    ratio of the weights ``D`` is ``κ²``). The
-    direction is ``H̄⁻¹`` applied to the gradient, and ``Ā d = 0`` is enforced
-    through the Schur complement, whose conditioning is that of ``R_S``
-    squared. For least squares ``κ_R`` counts once: ``U`` comes from ``C``, not from ``CᵀC``,
-    and ``Ā d = XᵀD(Ud)`` keeps only the error of the back substitution (``κ_R²`` hid real
-    motion on ill-conditioned faces, and rows were crossed). Rows whose ``|A_j d|`` is below
-    this fraction of the size of its terms do not move (ROADMAP §7.5).
-    """
-    kr2 = k.diag_ratio(w.W, w.cnt[NF]) if metric.rows(H) > 0 else 1.0
-    if metric.refines_by_step(H):
-        kr2 = np.sqrt(kr2)
-    ks2 = k.diag_ratio(w.RS, w.cnt[K])
-    c = max(1.0, kr2, ks2)
-    return ROUNDING * eps_of(w) * c

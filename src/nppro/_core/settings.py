@@ -105,6 +105,9 @@ FACE_REORTH: float = 1e-6
 #: residual of rounding size does no harm, while leaving a real one makes the residuals of the
 #: solution miss (``ROUNDING`` here loses QSHARE1B at 1e-9: SUBOPTIMAL instead of OPTIMAL).
 FACE_RESTORE: float = 4.0
+#: ``face.prove``: a row moves on its own beyond this many times what the measured error of the
+#: direction explains (the coefficients of that sum are computed on an ill-conditioned face).
+PROVE_MARGIN: float = 2.0
 #: A least-squares factor is solved directly from the start if every pivot
 #: ``d_i > this·ε·‖C[:, i]‖²``, about ``κ(C) < 7·10⁶``. Beyond, the direct solve is still accurate,
 #: but on a face far from the solution its long steps along the weak directions zigzag between the

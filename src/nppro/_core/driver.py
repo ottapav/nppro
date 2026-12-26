@@ -91,7 +91,7 @@ def _attempt(
         if found and face.transition(H, w.A, w, rho, p.tau_dep) == face.OK:
             face.restore(H, w.A, w)
         rules.row_activity(w)
-        if found and rules.row_violation(w) == 0.0:
+        if found and rules.row_violation(w, w.y) == 0.0:
             rows = start.ROWS_OK  # on the bounds of the predicted working set
         else:
             rows = settle(H, w, rho, p, found)
@@ -117,7 +117,12 @@ def _attempt(
         if not feasible:
             return status
         face.invalidate(w)
+    for i in range(n_vars(w)):
+        w.safe[i] = w.x[i]
     status = prox.minimize_proximal(H, w, rho, p, max_iter)
+    stopped = status in (engine.MAX_ITER, engine.TIME_LIMIT, engine.INTERRUPTED)
+    if stopped and rules.pull_back(w, tol_primal):  # no Newton solve: the limit holds
+        engine.finalize(H, w, 0.0, FALSE)
     if status == engine.OPTIMAL and not certificate.is_zero(w):
         certificate.repair(w)
     return status
@@ -148,8 +153,8 @@ def minimize_with_restart(
     restart with ``weights.last`` follows if that is not 0. If the solve
     began with a prediction, the last restart leaves it behind: it starts from the origin.
     A solve stopped by the iteration limit, the time limit or Ctrl-C keeps its status;
-    ``STOPPED_INFEASIBLE`` says whether its point violates a row: before Phase I has found a
-    feasible point, or after a row taken for dependent drifted off (ROADMAP M13 item 1). The
+    ``STOPPED_INFEASIBLE`` says whether its point violates a row; after :func:`rules.pull_back`
+    that is the case where no feasible point was found before the stop. The
     counters are those of the last attempt; ``RESTART_ITER`` holds the iterations of the
     discarded ones (Phase I included) and ``ATTEMPTS`` the number of attempts.
     """
@@ -192,7 +197,7 @@ def _feasible(w: Workspace, tol: float) -> bool:
     tolerance is the solver's own, at most the default (``Options.tol_primal``).
     """
     rules.row_activity(w)
-    return bool(rules.row_violation(w) <= tol)
+    return bool(rules.row_violation(w, w.y) <= tol)
 
 
 @jit

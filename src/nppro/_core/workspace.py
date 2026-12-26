@@ -139,7 +139,7 @@ def _counts(n: int, m: int, dense_a: bool = True) -> tuple[int, int, int]:
         + n1 * (n1 + p)
         + p * p
         + 7 * (n1 + m)
-        + 10 * n1
+        + 11 * n1
         + 4 * m
         + 4 * p
         + n
@@ -226,6 +226,7 @@ class Workspace(NamedTuple):
     ws: NDArray[np.int8]  # (n'+m) working set
     wk: NDArray[np.int8]  # (n'+m) working set at the proximal centre (prox.finish_fit)
     snap_x: FloatArray  # (n',) iterate at the cycle-detection snapshot
+    safe: FloatArray  # (n',) last point verified feasible (rules.keep_feasible)
     snap_ws: NDArray[np.int8]  # (n'+m) working set at the snapshot
     cnt: NDArray[np.int64]  # counters, see the index constants (int64: one compiled signature)
     prof: FloatArray  # (2·N_PARTS,) float64: time and calls of the engine parts (NPPRO_PROFILE)
@@ -299,7 +300,7 @@ class Workspace(NamedTuple):
             zb=z(n1, ROW_BLOCK), tb=z(p, ROW_BLOCK), sb=z(ROW_BLOCK, ROW_BLOCK),
             rb=z(n1, ROW_BLOCK), cb=z(p, ROW_BLOCK),
             perm=perm, pos=pos, rows=rows, rpos=rpos, order=order, block=block,
-            dep=i8(m), ws=i8(n1 + m), wk=i8(n1 + m), snap_x=z(n1), snap_ws=i8(n1 + m),
+            dep=i8(m), ws=i8(n1 + m), wk=i8(n1 + m), snap_x=z(n1), safe=z(n1), snap_ws=i8(n1 + m),
             cnt=cnt, prof=prof, plan=np.zeros(0, dtype=np.int32) if plan is None else plan,
             lam_x=z(n), lam_A=z(m), cert=z(n1 + m),
             fbuf=fbuf, ibuf=ibuf, bbuf=bbuf,

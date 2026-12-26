@@ -352,15 +352,14 @@ def row_activity(w: Workspace) -> None:
 
 
 @jit
-def row_violation(w: Workspace) -> float:
+def row_violation(w: Workspace, y: FloatArray) -> float:
     """Largest violation of ``lbA ≤ A x ≤ ubA`` beyond rounding, relative to the bound.
 
-    ``y`` must be exact. From each violation the rounding error of evaluating
-    ``y_j``, ``ROUNDING·eps·‖A_j‖₁‖x‖∞``, is deducted, and the rest is divided by
+    ``y`` holds ``A x``, computed exactly. From each violation the rounding error of evaluating
+    ``y_j``, ``ROUNDING·eps·Σ|A_ji x_i|``, is deducted, and the rest is divided by
     ``max(1, |bound|)``, so the result is comparable to a tolerance.
     """
-    n = n_vars(w)
-    xmax = norm_inf(w.x, n)
+    n1 = n_vars(w)
     eps = eps_of(w)
     out = 0.0
     for j in range(w.A.shape[0]):
@@ -368,18 +367,56 @@ def row_violation(w: Workspace) -> float:
         scale = 1.0
         lo = w.lbA[j]
         hi = w.ubA[j]
-        if w.y[j] < lo:
-            v = lo - w.y[j]
+        if y[j] < lo:
+            v = lo - y[j]
             scale = max(scale, abs(lo))
-        elif w.y[j] > hi:
-            v = w.y[j] - hi
+        elif y[j] > hi:
+            v = y[j] - hi
             scale = max(scale, abs(hi))
         if v > 0.0:
-            row = data.row_norm1(w.A, np.int64(j), n)
-            v = max(0.0, v - ROUNDING * eps * row * xmax) / scale
+            _, size = data.row_dot_abs0(w.A, np.int64(j), w.x, n1)
+            v = max(0.0, v - ROUNDING * eps * size) / scale
             if v > out:
                 out = v
     return out
+
+
+@jit
+def keep_feasible(w: Workspace, tol: float) -> None:
+    """Keep ``x`` in ``w.safe`` if it satisfies the rows (one product with ``A``, in ``dy``)."""
+    n1 = n_vars(w)
+    if w.x[n1 - 1] != 0.0:
+        return  # Phase I: κ still carries the violation
+    data.mul(w.A, w.x, n1, w.dy)
+    if row_violation(w, w.dy) <= tol:
+        for i in range(n1):
+            w.safe[i] = w.x[i]
+
+
+@jit
+def pull_back(w: Workspace, tol: float) -> bool:
+    """Make ``x`` feasible if it left the rows: back on the segment to the feasible ``w.safe``.
+
+    The feasible set is convex, so the farthest feasible point of the segment is one ratio test
+    away: two products with ``A``, no Newton solve. ``f`` is convex too: the point is no worse than
+    ``w.safe`` if ``x`` was not. Returns whether ``x`` changed; ``y`` is then exact.
+    """
+    n1 = n_vars(w)
+    row_activity(w)
+    if row_violation(w, w.y) <= tol:
+        return False
+    ys = w.dy
+    data.mul(w.A, w.safe, n1, ys)
+    t = 1.0
+    for j in range(w.A.shape[0]):
+        move = w.y[j] - ys[j]
+        bound = w.ubA[j] if move > 0.0 else w.lbA[j]
+        if (move > 0.0 and w.y[j] > bound) or (move < 0.0 and w.y[j] < bound):
+            t = min(t, max(0.0, (bound - ys[j]) / move))
+    for i in range(n1):
+        w.x[i] = w.safe[i] + t * (w.x[i] - w.safe[i])
+    row_activity(w)
+    return True
 
 
 @jit

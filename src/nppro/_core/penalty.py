@@ -310,7 +310,7 @@ def minimize(
     code = engine.OPTIMAL
     report = Report(code, refinement.no_measures(), False, counts)
     feasible = True
-    if rules.row_violation(w) > p.tol_primal:
+    if rules.row_violation(w, w.y) > p.tol_primal:
         report = refinement.minimize_refined(H, H0, w, weights, p, max_iter, scaling, out, tol, rel)
         counts = refinement.add_counts(counts, report.counts)
         code = report.code
