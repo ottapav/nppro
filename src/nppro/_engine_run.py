@@ -24,6 +24,7 @@ from nppro.core import (
     ldl,
     measure,
     metric,
+    penalty,
     prox,
     refinement,
     scaling,
@@ -216,6 +217,19 @@ class EngineRun:
         self.obj = self.quality.objective
         if self.ls is not None or self.rows is not None:
             self.obj = self._fit_objective()
+        self.inaccuracy = self._describe_miss() if code == engine.SUBOPTIMAL else ""
+        return code
+
+    def run_penalized(self, P: penalty.Penalties) -> int:
+        """As :meth:`run`, with bounds that may be crossed at a price (:func:`penalty.minimize`)."""
+        report, shift, cost = penalty.minimize(
+            self.H, self.H0, self.w, P, self.weights, self.run_params, self.max_iter,
+            self.scaling, self.raw, *self.tol_user,
+        )  # fmt: skip
+        code, self.quality, self.has_cert, self.counts = report
+        self.obj = self.quality.objective + shift
+        if self.ls is not None or self.rows is not None:
+            self.obj = self._fit_objective() + cost
         self.inaccuracy = self._describe_miss() if code == engine.SUBOPTIMAL else ""
         return code
 

@@ -38,6 +38,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   `NotImplementedError`.
 
 ### Changed
+- The loop of exact penalties (`wx`, `wA`) is one compiled call, `penalty.minimize`, and
+  `nppro.compile()` reaches it. Results are bitwise those of the Python loop it replaces.
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
   (also as dense arrays): on real LPs of more than 1000 variables a solve is up to three times
   faster. The solver chooses by the operation counts. Face factor and presolve are still dense.

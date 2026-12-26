@@ -10,7 +10,7 @@ cost as easily as a breakpoint: can the solver take the cost as it is?
 
 Weights `wx`, `wA` belong to the bounds; `inf` is a hard bound. The size of the problem stays.
 
-* **Sides** (`_core/penalty.py`, `_solve_loops.solve_penalized`). Below, inside and above its range a
+* **Sides** (`_core/penalty.py`, one compiled call, `penalty.minimize`, since 2026-12-26). Below, inside and above its range a
   penalized constraint is an ordinary one with another range and a constant force `±w·a` in the
   linear term. For given sides the engine solves an ordinary QP or LP, unchanged. A multiplier
   outside `[−w, w]` at its solution says that the constraint should be on another side. All of
