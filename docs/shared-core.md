@@ -7,7 +7,7 @@ could still do. How the parts work is in [how-it-works.md](how-it-works.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_shared_core-dark.svg">
-  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_shared_core.svg" alt="Problems of NPPro against the building blocks of its core. Every solve runs the dyadic rotations, the face factor, the engine and the checked exit. Prediction, projected path, proximal passes, the row factor and loops of warm runs serve several problems each. Of the code that an LP runs, a QP runs 96 percent too; least squares 78, soft fits 73, penalties 92 percent. Within reach: soft fits in one pass, Huber fits, derivatives of soft fits, nonlinear least squares, mixed-integer QPs." width="640">
+  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_shared_core.svg" alt="Problems of NPPro against the building blocks of its core. Every solve runs the dyadic rotations, the face factor, the engine and the checked exit. Prediction, projected path, proximal passes, the row factor and loops of warm runs serve several problems each. Of the code that an LP runs, a QP runs 96 percent too; least squares 78, soft fits 73, penalties 93 percent. Within reach: soft fits in one pass, Huber fits, derivatives of soft fits, nonlinear least squares, mixed-integer QPs." width="640">
 </picture>
 
 - [How each problem reaches the engine](#how-each-problem-reaches-the-engine)
@@ -84,16 +84,16 @@ of them a QP runs too. (Derivatives without the solve before them.)
 <!-- shares:start -->
 | Problem | Statements it runs | A QP runs them too | Where the others are |
 |---|---|---|---|
-| QP | 2980 | 100% | – |
-| QP, semidefinite H | 3192 | 93% | `prox` 121, `cycle` 33, `predict` 23 |
-| LP | 2426 | 96% | `predict` 56, `certificate` 41, `engine` 4 |
-| Least squares | 3481 | 78% | `metric` 229, `prox` 170, `kernels` 79 |
-| Rows added and removed | 2750 | 86% | `metric` 207, `kernels` 78, `rows` 63 |
-| Soft fit, squared-hinge SVM | 3679 | 73% | `soft` 260, `metric` 242, `prox` 168 |
-| Penalties, hinge SVM | 3134 | 92% | `penalty` 167, `predict` 64, `engine` 6 |
+| QP | 2982 | 100% | – |
+| QP, semidefinite H | 3184 | 93% | `prox` 121, `cycle` 33, `certificate` 20 |
+| LP | 2401 | 96% | `certificate` 41, `predict` 39, `engine` 4 |
+| Least squares | 3483 | 78% | `metric` 229, `prox` 170, `kernels` 79 |
+| Rows added and removed | 2752 | 86% | `metric` 207, `kernels` 78, `rows` 63 |
+| Soft fit, squared-hinge SVM | 3681 | 73% | `soft` 260, `metric` 242, `prox` 168 |
+| Penalties, hinge SVM | 3114 | 93% | `penalty` 167, `predict` 46, `engine` 3 |
 | Derivatives | 262 | 62% | `sensitivity` 100 |
 
-1782 statements run in every one of these solves (all rows but the last).
+1784 statements run in every one of these solves (all rows but the last).
 <!-- shares:end -->
 
 Statements are not time. Half of the QPs start without a prediction and may need Phase I, which is an LP;
