@@ -1035,7 +1035,7 @@ it is meaningful.
 | E | tree traces with strictly convex `H` | same tree up to ties |
 | F | performance | the gates of checkpoint 2 |
 
-**C++ design decisions** (to be confirmed, Q13).
+**C++ design decisions** (language and C ABI decided, Q13).
 
 * C++17, templated on `float` and `double`; library with a C ABI. No exceptions, no RTTI, no heap
   allocation after initialization; the caller provides the workspace buffer sized by
@@ -1163,7 +1163,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | Q10 | Integration channels | convex: qpsolvers (open PR), qpbenchmark. Discrete: investigate which modeling layers (for example CVXPY) offer a custom MIQP solver hook before promising any; none is assumed |
 | Q11 | Semidefinite policy default | binary regularization on by default for binaries, per-face `ρ` in `core`; decided by S2 |
 | Q12 | Where and when the sparse path is implemented | **Decided (owner, 2026-12-12): in Python, once the dense path is done (E3), then translated to C++ with everything else (E6).** Sparse performance work in numba is limited to what correctness and counts need; speed claims for sparse are made on the C++ build. **Closed 2026-12-26** without a sparse face factor (§0) |
-| Q13 | C++ standard, dependencies, ABI | C++17, no exceptions or RTTI, no heap after init, no dependencies by default, C ABI for bindings and embedded use (§7.4) |
+| Q13 | C++ standard, dependencies, ABI | **Decided (owner, 2026-12-27): C++17 with a C ABI.** No exceptions or RTTI, no heap after init, no dependencies by default, C ABI for bindings and embedded use (§7.4) |
 | Q14 | Fate of the numba core after E6 | keep as the reference implementation in the test suite (R8) and as a pure-Python fallback only if cheap; not a runtime dependency of the wheel |
 | Q15 | Python binding technology | nanobind or pybind11, decided in T5 by build size and call overhead |
 | Q16 | Optional T0 kernel spike before E5 | recommended: cheap, and it validates the cost model that checkpoint 1 relies on |

@@ -90,7 +90,7 @@ imports only from the ones below, and none of their modules with a leading under
 `tests/test_architecture.py` checks both. The block above is generated from the module docstrings
 (`python tools/package_layout.py --update`); a test fails when it is stale.
 
-What a C++ version of `core` has to reproduce, and how it is tested, is in
+What the C++ version of `core` in `cpp/` has to reproduce, how to build it and how it is tested is in
 [Porting the core to C++](cpp-port.md).
 
 The design and the open work are in the [roadmap](../ROADMAP.md), the reasons of single decisions in

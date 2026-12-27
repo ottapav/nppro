@@ -11,6 +11,7 @@ file per group:
   parameter name) and ``returns``;
 * an array is ``{"dtype": "float64", "shape": [r, c], "data": [...]}``, row-major; a struct is
   ``{"struct": "Csr", "fields": {...}}`` with the fields of the class of that name;
+* an argument that is the same array as an earlier one is ``{"same": "M"}``, the name of that one;
 * numbers are the shortest decimals that give the same double, infinities ``"inf"`` and ``"-inf"``.
 
 A workspace is written as the problem it holds (:data:`STATE`) and soft rows as the rows and their
@@ -178,12 +179,15 @@ def record(name: str, module: Any, function: str, *args: Any) -> Call:
     names = inspect.signature(getattr(fn, "py_func", fn)).parameters
     named = dict(zip(names, args, strict=True))
     before = {k: encode(v) for k, v in named.items()}
+    first = {id(v): k for k, v in reversed(named.items()) if isinstance(v, np.ndarray)}
+    same = {k: first[id(v)] for k, v in named.items() if first.get(id(v), k) != k}
+    before |= {k: {"same": other} for k, other in same.items()}
     returned = fn(*args)
     return {
         "name": name,
         "function": f"{module.__name__.rsplit('.', 1)[1]}.{function}",
         "args": before,
-        "after": _written(before, named),
+        "after": _written(before, {k: v for k, v in named.items() if k not in same}),
         "returns": encode(returned),
     }
 
@@ -192,7 +196,10 @@ def replay(call: Call) -> Call:
     """Make the recorded call again and return the new record."""
     module, function = call["function"].split(".")
     owner = {"kernels": kernels, "refinement": refinement, "penalty": penalty, "soft": soft}[module]
-    return record(call["name"], owner, function, *(decode(v) for v in call["args"].values()))
+    args: dict[str, Any] = {}
+    for k, v in call["args"].items():
+        args[k] = args[v["same"]] if isinstance(v, dict) and "same" in v else decode(v)
+    return record(call["name"], owner, function, *args.values())
 
 
 # --------------------------------------------------------------------------- the corpus
@@ -213,7 +220,7 @@ def kernel_calls(dtype: DType) -> list[Call]:
     eps = float(np.finfo(dtype).eps)
     W, RS = factor(n, n + p), factor(p, p)
     v = draw(n)
-    gap = W.copy()
+    whole, gap = W.copy(), W.copy()
     gap[4, 4:] = 0.0
     weights = np.array([0.5, 2.0, 0.0, 1.0, 3.0], dtype=dtype)
     calls: list[tuple[Any, ...]] = [
@@ -244,6 +251,7 @@ def kernel_calls(dtype: DType) -> list[Call]:
         # weight zero; then four rows of a triangle, zero before column 2
         ("dyadic_add_rows", gap, n, draw(5, n + p), weights, 5, n + p, 0),
         ("dyadic_add_rows", W.copy(), n, np.triu(draw(4, n), 2), np.exp(draw(4)), 4, n, 2),
+        ("dyadic_delete", whole, 2, n, whole, n, n + p),  # as the solver calls it: [U | X] is one
     ]
     return [
         record(f"{name}_{k}", kernels, name, *(_c_order(a) for a in args))

@@ -1,0 +1,35 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_COMPILE_WARNING_AS_ERROR": "ON"}
+    },
+    {"name": "gcc", "inherits": "base", "cacheVariables": {"CMAKE_CXX_COMPILER": "g++"}},
+    {"name": "clang", "inherits": "base", "cacheVariables": {"CMAKE_CXX_COMPILER": "clang++"}},
+    {"name": "cpp20", "inherits": "gcc", "cacheVariables": {"CMAKE_CXX_STANDARD": "20"}},
+    {
+      "name": "sanitize",
+      "inherits": "gcc",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all"
+      }
+    }
+  ],
+  "buildPresets": [
+    {"name": "gcc", "configurePreset": "gcc"},
+    {"name": "clang", "configurePreset": "clang"},
+    {"name": "cpp20", "configurePreset": "cpp20"},
+    {"name": "sanitize", "configurePreset": "sanitize"}
+  ],
+  "testPresets": [
+    {"name": "gcc", "configurePreset": "gcc", "output": {"outputOnFailure": true}},
+    {"name": "clang", "configurePreset": "clang", "output": {"outputOnFailure": true}},
+    {"name": "cpp20", "configurePreset": "cpp20", "output": {"outputOnFailure": true}},
+    {"name": "sanitize", "configurePreset": "sanitize", "output": {"outputOnFailure": true}}
+  ]
+}
