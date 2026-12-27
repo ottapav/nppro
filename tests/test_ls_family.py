@@ -138,7 +138,7 @@ def test_row_errors() -> None:
     s = Solver(Problem(None, np.zeros(2), C=C, d=d))
     for name, rows, target in (
         ("C must have shape", [[1.0]], 1.0),
-        ("C must be finite", [[np.nan, 1.0]], 1.0),
+        ("C must not contain NaN", [[np.nan, 1.0]], 1.0),
         ("d must be finite", C, [np.inf, 1.0]),
     ):
         with pytest.raises(ValueError, match=name):

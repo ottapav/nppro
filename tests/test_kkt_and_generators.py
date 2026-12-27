@@ -90,6 +90,12 @@ def test_wrong_shape_raises() -> None:
         kkt_residuals(problem, [0.0, 0.0], [0.0, 0.0, 0.0], [0.0])
 
 
+def test_a_point_with_nan_is_no_optimum() -> None:
+    problem, _ = random_qp(3, 1, seed=1)
+    with pytest.raises(ValueError, match="x must not contain NaN"):
+        kkt_residuals(problem, [np.nan, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0])
+
+
 def test_generator_rejects_bad_sizes() -> None:
     with pytest.raises(ValueError, match="n >= 1"):
         random_qp(0, 1)

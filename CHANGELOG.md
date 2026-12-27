@@ -83,6 +83,8 @@ machine is new. Update if you use one `Solver` for many solves.
   less time (10 columns and 50 rows: 67 µs instead of 249 µs), and small problems are set up and
   solved 2 to 3 times faster. The first factorization moved from the constructor of `Solver` into the
   first solve. The first soft solve after an install compiles for half a minute more.
+- One rule checks the arrays of every entry point: `Problem`, `Solver.update` and `kkt_residuals` name
+  a bad argument with the same message, and `kkt_residuals` refuses NaN (it could report 0 for it).
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
   (also as dense arrays): on real LPs of more than 1000 variables a solve is up to three times
   faster. The solver chooses by the operation counts. Face factor and presolve are still dense.

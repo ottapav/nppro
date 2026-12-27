@@ -32,6 +32,7 @@ from math import sumprod
 import numpy as np
 from numpy.typing import ArrayLike
 
+from nppro import _checks
 from nppro._typing import FloatArray
 from nppro.problem import Matrix, Problem
 from nppro.sparse import CsrMatrix
@@ -106,9 +107,9 @@ def kkt_residuals(
     0.0
     """
     n, m = problem.n, problem.m
-    x_ = _vec(x, n, "x")
-    lx = _vec(lam_x, n, "lam_x")
-    la = np.zeros(m) if lam_A is None and m == 0 else _vec(lam_A, m, "lam_A")
+    x_ = _checks.vector(x, "x", n)
+    lx = _checks.vector(lam_x, "lam_x", n)
+    la = _checks.vector(np.zeros(0) if lam_A is None else lam_A, "lam_A", m)
 
     A = problem.A
     y = _sums([(A, x_)], [], m)
@@ -178,13 +179,6 @@ def kkt_residuals(
 
 
 # ---------------------------------------------------------------------- internals
-def _vec(value: ArrayLike | None, size: int, name: str) -> FloatArray:
-    arr = np.asarray(value, dtype=np.float64)
-    if arr.shape != (size,):
-        raise ValueError(f"{name} must have shape ({size},), got {arr.shape}")
-    return arr
-
-
 def _norm_inf(v: FloatArray) -> float:
     return float(np.max(np.abs(v))) if v.size else 0.0
 

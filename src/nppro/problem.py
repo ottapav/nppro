@@ -147,10 +147,9 @@ class Problem:
         if dtype not in (np.float64, np.float32):
             raise ValueError(f"dtype must be numpy.float64 or numpy.float32, got {dtype!r}")
 
-        f_arr = _as_array(f, "f", dtype)
+        f_arr = _checks.array(f, "f", dtype, finite=True, own=True)
         if f_arr.ndim != 1:
             raise ValueError(f"f must be a 1-D array, got shape {f_arr.shape}")
-        _require_finite(f_arr, "f")
         n = f_arr.size
 
         H_arr: Matrix | None = None
@@ -171,15 +170,12 @@ class Problem:
                 raise ValueError(f"C must have shape (mc, {n}), got {C_arr.shape}")
             mc = C_arr.shape[0]
             if soft:
-                lo_arr = _bound(lbC, "lbC", mc, -np.inf, dtype)
-                hi_arr = _bound(ubC, "ubC", mc, np.inf, dtype)
-                if np.any(lo_arr > hi_arr):
-                    raise ValueError("lbC must not exceed ubC")
+                lo_arr = _checks.bound(lbC, "lbC", mc, dtype, own=True)
+                hi_arr = _checks.bound(ubC, "ubC", mc, dtype, own=True)
+                _checks.ranges(lo_arr, hi_arr)
             else:
-                d_arr = np.zeros(mc, dtype=dtype) if d is None else _as_array(d, "d", dtype)
-                if d_arr.shape != (mc,):
-                    raise ValueError(f"d must have shape ({mc},), got {d_arr.shape}")
-                _require_finite(d_arr, "d")
+                target = 0.0 if d is None else d
+                d_arr = _checks.vector(target, "d", mc, dtype, finite=True, own=True)
             if isinstance(C_arr, CsrMatrix):
                 Cd = to_dense(C_arr, "C")  # CᵀC as for a dense C (the solver's factor is dense)
                 H_arr = CsrMatrix.from_dense(Cd.T @ Cd, dtype)
@@ -212,10 +208,10 @@ class Problem:
         self.ubC = _freeze(hi_arr)
         self.f = _freeze(f_arr)
         self.A = _freeze(A_arr)
-        self.lb = _freeze(_bound(lb, "lb", n, -np.inf, dtype))
-        self.ub = _freeze(_bound(ub, "ub", n, np.inf, dtype))
-        self.lbA = _freeze(_bound(lbA, "lbA", m, -np.inf, dtype))
-        self.ubA = _freeze(_bound(ubA, "ubA", m, np.inf, dtype))
+        self.lb = _freeze(_checks.bound(lb, "lb", n, dtype, own=True))
+        self.ub = _freeze(_checks.bound(ub, "ub", n, dtype, own=True))
+        self.lbA = _freeze(_checks.bound(lbA, "lbA", m, dtype, own=True))
+        self.ubA = _freeze(_checks.bound(ubA, "ubA", m, dtype, own=True))
         self.wx = _freeze(_weights(wx, "wx", n, self.lb, self.ub, dtype))
         self.wA = _freeze(_weights(wA, "wA", m, self.lbA, self.ubA, dtype))
         if soft and self.is_penalized:
@@ -356,13 +352,11 @@ def _as_matrix(value: Any, name: str, dtype: DType) -> Matrix:
             M = as_csr(value, dtype)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{name} could not be converted to a float matrix: {exc}") from exc
-        if np.isnan(M.data).any():
-            raise ValueError(f"{name} contains NaN")
-        _require_finite(M.data, name)
+        _checks.values(M.data, name, finite=True)
         return M
-    arr = _as_array(value, name, dtype)
-    _require_finite(arr, name)
-    return arr
+    if hasattr(value, "toarray"):  # a sparse matrix of a kind nppro cannot read
+        value = _densify(value, name, dtype)
+    return _checks.array(value, name, dtype, finite=True, own=True)
 
 
 def _symmetric(H: Matrix) -> Matrix:
@@ -396,50 +390,13 @@ def _any(M: Matrix) -> bool:
     return bool(M.nnz) if isinstance(M, CsrMatrix) else bool(np.any(M))
 
 
-def _as_array(value: Any, name: str, dtype: DType) -> FloatArray:
-    if hasattr(value, "toarray"):  # scipy.sparse and similar
-        value = _densify(value, name, dtype)
-    value = _checks.require_real(value, name)
-    try:
-        arr: FloatArray = np.array(value, dtype=dtype, copy=True)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} could not be converted to a float array: {exc}") from exc
-    if np.isnan(arr).any():
-        raise ValueError(f"{name} contains NaN")
-    return arr
-
-
-def _require_finite(arr: FloatArray, name: str) -> None:
-    if not np.isfinite(arr).all():
-        raise ValueError(f"{name} contains infinite values")
-
-
-def _bound(
-    value: ArrayLike | None, name: str, size: int, default: float, dtype: DType
-) -> FloatArray:
-    if value is None:
-        return np.full(size, default, dtype=dtype)
-    arr = _as_array(value, name, dtype)
-    if arr.ndim == 0:
-        arr = np.full(size, arr.item(), dtype=dtype)
-    if arr.shape != (size,):
-        raise ValueError(f"{name} must have shape ({size},) or be a scalar, got {arr.shape}")
-    return _checks.bound(arr, name, size, dtype)
-
-
 def _weights(
     value: ArrayLike | None, name: str, size: int, lo: FloatArray, hi: FloatArray, dtype: DType
 ) -> FloatArray | None:
     """Return the weights of the penalties, ``inf`` for hard bounds; ``None`` if all are hard."""
     if value is None:
         return None
-    arr = _as_array(value, name, dtype)
-    if arr.ndim == 0:
-        arr = np.full(size, arr.item(), dtype=dtype)
-    if arr.shape != (size,):
-        raise ValueError(f"{name} must have shape ({size},) or be a scalar, got {arr.shape}")
-    if np.any(arr < 0.0):
-        raise ValueError(f"{name} must not be negative")
+    arr = _checks.weights(value, name, size, dtype, own=True)
     _checks.penalized(name, arr, lo, hi)
     return arr if np.isfinite(arr).any() else None
 

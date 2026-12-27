@@ -338,7 +338,7 @@ class Solver:
             raise ValueError("after add_rows or remove_rows the rows are not kept: d is fixed")
         if self._eng.ls is None:
             raise ValueError("d can only be updated for a least-squares problem")
-        return np.array(_checks.vector(d, "d", self._eng.ls[0].shape[0], finite=True))
+        return _checks.vector(d, "d", self._eng.ls[0].shape[0], finite=True, own=True)
 
     def _new_weights(self, wx: ArrayLike | None, wA: ArrayLike | None) -> list[FloatArray]:
         """Check new weights; the side not given keeps its values."""
@@ -351,10 +351,9 @@ class Solver:
             ("wx", wx, weights[:n] / (eng.c * eng.D)),
             ("wA", wA, weights[n + 1 :] * eng.E / eng.c),
         ):
-            arr = _checks.vector(held if value is None else value, name, held.size, self._dtype)
-            if not np.all(arr >= 0.0):
-                raise ValueError(f"{name} must be non-negative")
-            given.append(arr)
+            given.append(
+                _checks.weights(held if value is None else value, name, held.size, self._dtype)
+            )
         return given
 
     def _check_penalized(
@@ -461,10 +460,9 @@ class Solver:
             raise ValueError("lbC and ubC can only be updated for soft least squares")
         out = []
         for name, value, old in (("lbC", lbC, self._soft.lo), ("ubC", ubC, self._soft.hi)):
-            out.append(old if value is None else np.array(_checks.bound(value, name, old.size)))
+            out.append(old if value is None else _checks.bound(value, name, old.size, own=True))
         lo, hi = out
-        if np.any(lo > hi):
-            raise ValueError("lbC must not exceed ubC")
+        _checks.ranges(lo, hi)
         return lo, hi
 
     # -------------------------------------------------------- rows of a least-squares problem
@@ -1164,19 +1162,13 @@ def solve_svm(
     """
     if loss not in ("squared_hinge", "hinge"):
         raise ValueError(f"loss must be 'squared_hinge' or 'hinge', got {loss!r}")
-    Xd: FloatArray = np.asarray(
-        _checks.require_real(X.toarray() if hasattr(X, "toarray") else X, "X"), dtype=dtype
-    )
+    Xd = _checks.array(X.toarray() if hasattr(X, "toarray") else X, "X", dtype, finite=True)
     if Xd.ndim != 2:
         raise ValueError(f"X must be a 2-D matrix, got shape {Xd.shape}")
-    labels: FloatArray = np.asarray(_checks.require_real(y, "y"), dtype=dtype)
+    labels = _checks.array(y, "y", dtype)
     if labels.shape != (Xd.shape[0],) or not np.all(np.abs(labels) == 1.0):
         raise ValueError(f"y must hold {Xd.shape[0]} labels -1 or +1")
-    weights = np.broadcast_to(
-        np.asarray(_checks.require_real(rho, "rho"), dtype=dtype), (Xd.shape[1],)
-    )
-    if not np.all(weights >= 0.0):
-        raise ValueError("rho must be non-negative")
+    weights = _checks.weights(rho, "rho", Xd.shape[1], dtype)
     rows = labels[:, None] * Xd
     if loss == "hinge":
         H = np.diag(weights**2) if np.any(weights) else None  # nothing regularized: an LP

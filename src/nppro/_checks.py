@@ -1,7 +1,8 @@
 """Checks of the arrays a caller passes in: one rule for every entry point.
 
-A value is converted once, must be real, of the right shape (a scalar stands for a vector) and free
-of NaN; ``ValueError`` names the argument otherwise.
+A value is converted once, must be real, free of NaN and of the right shape (a scalar stands for a
+vector); ``ValueError`` names the argument otherwise. The result may share memory with the value,
+unless the caller asks for a copy of its own (``own``).
 """
 
 from __future__ import annotations
@@ -21,59 +22,88 @@ def require_real(value: Any, name: str) -> Any:
     return value
 
 
-def vector(
-    value: ArrayLike, name: str, size: int, dtype: DType = np.float64, *, finite: bool = False
-) -> FloatArray:
-    """Return ``value`` as a vector of ``size`` entries; it may share memory with ``value``."""
-    arr: FloatArray = np.asarray(require_real(value, name), dtype=dtype)
-    if arr.ndim == 0:
-        arr = np.full(size, arr)
-    if arr.shape != (size,):
-        raise ValueError(f"{name} must have shape ({size},), got {arr.shape}")
-    if finite and not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} must be finite")
+def values(arr: FloatArray, name: str, *, finite: bool = False) -> None:
+    """Raise if ``arr`` holds a NaN or, with ``finite``, an infinity."""
     if np.any(np.isnan(arr)):
         raise ValueError(f"{name} must not contain NaN")
+    if finite and not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be finite")
+
+
+def array(
+    value: Any, name: str, dtype: DType = np.float64, *, finite: bool = False, own: bool = False
+) -> FloatArray:
+    """Return ``value`` as an array of any shape."""
+    require_real(value, name)
+    try:
+        arr: FloatArray = np.array(value, dtype=dtype, copy=True if own else None)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} could not be converted to an array of numbers: {exc}") from exc
+    values(arr, name, finite=finite)
     return arr
 
 
-def no_bound(name: str) -> float:
-    """Return the infinity that ``lb…`` (``+inf``) or ``ub…`` (``−inf``) must not contain.
+def vector(
+    value: ArrayLike, name: str, size: int, dtype: DType = np.float64, *,
+    finite: bool = False, own: bool = False,
+) -> FloatArray:  # fmt: skip
+    """Return ``value`` as a vector of ``size`` entries."""
+    arr = array(value, name, dtype, finite=finite, own=own)
+    if arr.ndim == 0:
+        return np.full(size, arr)
+    if arr.shape != (size,):
+        raise ValueError(f"{name} must have shape ({size},), got {arr.shape}")
+    return arr
 
-    No value satisfies such a bound; the solver would take it for a point at infinity.
+
+def bound(
+    value: ArrayLike | None, name: str, size: int, dtype: DType = np.float64, *, own: bool = False
+) -> FloatArray:
+    """Return ``value`` as a vector of lower (``lb…``) or upper (``ub…``) bounds.
+
+    ``None`` stands for no bound. The other infinity is refused: no value satisfies it, and the
+    solver would take it for a point at infinity.
     """
-    return np.inf if name.startswith("lb") else -np.inf
-
-
-def bound(value: ArrayLike, name: str, size: int, dtype: DType = np.float64) -> FloatArray:
-    """Return ``value`` as a vector of lower (``lb…``) or upper (``ub…``) bounds."""
-    arr = vector(value, name, size, dtype)
-    if np.any(arr == no_bound(name)):
-        raise ValueError(f"{name} must not contain {no_bound(name)}")
+    none = -np.inf if name.startswith("lb") else np.inf
+    arr = vector(none if value is None else value, name, size, dtype, own=own)
+    if np.any(arr == -none):
+        raise ValueError(f"{name} must not contain {-none}")
     return arr
 
 
-def penalized(name: str, weights: FloatArray, lo: FloatArray, hi: FloatArray) -> None:
-    """Raise if a bound that may be violated (a finite weight ``name``) has ``lo > hi``."""
-    if np.any(np.isfinite(weights) & (lo > hi)):
+def weights(
+    value: ArrayLike, name: str, size: int, dtype: DType = np.float64, *, own: bool = False
+) -> FloatArray:
+    """Return ``value`` as a vector of non-negative weights."""
+    arr = vector(value, name, size, dtype, own=own)
+    if np.any(arr < 0.0):
+        raise ValueError(f"{name} must be non-negative")
+    return arr
+
+
+def penalized(name: str, w: FloatArray, lo: FloatArray, hi: FloatArray) -> None:
+    """Raise if a bound that may be violated (a finite weight in ``name``) has ``lo > hi``."""
+    if np.any(np.isfinite(w) & (lo > hi)):
         raise ValueError(f"{name}: a bound that may be violated must have lower <= upper")
+
+
+def ranges(lo: FloatArray, hi: FloatArray) -> None:
+    """Raise if a soft row has an inverted range."""
+    if np.any(lo > hi):
+        raise ValueError("lbC must not exceed ubC")
 
 
 def rows(value: ArrayLike, name: str, n: int) -> FloatArray:
     """Return ``value`` as finite doubles of shape ``(k, n)``; one row may be given as a vector."""
-    arr: FloatArray = np.atleast_2d(np.asarray(require_real(value, name), dtype=np.float64))
+    arr: FloatArray = np.atleast_2d(array(value, name, finite=True))
     if arr.ndim != 2 or arr.shape[1] != n:
         raise ValueError(f"{name} must have shape (k, {n}), got {arr.shape}")
-    if not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} must be finite")
     return arr
 
 
 def change(value: ArrayLike | None, name: str, shape: tuple[int, ...]) -> FloatArray:
     """Return a change of data as finite doubles of ``shape`` (``None``: zeros, read-only)."""
-    arr = np.asarray(0.0 if value is None else require_real(value, name), dtype=np.float64)
+    arr = array(0.0 if value is None else value, name, finite=True)
     if arr.shape not in ((), shape):
         raise ValueError(f"{name} must have shape {shape}, got {arr.shape}")
-    if not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} must be finite")
     return np.broadcast_to(arr, shape)
