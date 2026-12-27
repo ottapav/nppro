@@ -5,13 +5,15 @@
 
 # NPPro
 
-[![CI](https://github.com/ottapav/nppro/actions/workflows/ci.yml/badge.svg)](https://github.com/ottapav/nppro/actions/workflows/ci.yml)
+[![CI](https://github.com/ottapav/nppro/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ottapav/nppro/actions/workflows/ci.yml?query=branch%3Amain)
+[![CodeQL](https://github.com/ottapav/nppro/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ottapav/nppro/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/ottapav/nppro/branch/main/graph/badge.svg)](https://codecov.io/gh/ottapav/nppro)
 [![PyPI](https://img.shields.io/pypi/v/nppro.svg)](https://pypi.org/project/nppro/)
 [![Python](https://img.shields.io/pypi/pyversions/nppro.svg)](https://pypi.org/project/nppro/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Typed: mypy strict](https://img.shields.io/badge/typed-mypy%20strict-2a6db2.svg)](https://mypy-lang.org/)
+[![C++: clang-tidy](https://img.shields.io/badge/C%2B%2B-clang--tidy-00599c.svg)](https://clang.llvm.org/extra/clang-tidy/)
 
 **An exact solver for small and medium quadratic programs that you solve again and again.**
 

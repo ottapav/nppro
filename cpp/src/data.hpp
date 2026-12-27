@@ -254,13 +254,13 @@ double row_dot(const M& A, Index j, const typename M::Entry* x, Index ncols) {
 // The size is summed in the wider type of size0 and the data (the reference starts it at a bound).
 template <class M, class S>
 auto row_dot_abs(const M& A, Index j, const typename M::Entry* x, Index ncols, S size0) {
-  using Size = std::common_type_t<S, typename M::Entry>;
+  using Size = Wider<S, typename M::Entry>;
   const Index end = row_end(A, j, ncols);
   SumSize<Size> out{0.0, size0};
   for (Index p = row_begin(A, j); p < end; ++p) {
     const auto t = row_val(A, j, p) * x[row_col(A, j, p)];
     out.s += wide(t);
-    out.size += std::abs(t);
+    out.size += Size(std::abs(t));
   }
   return out;
 }
@@ -313,9 +313,11 @@ double row_dot_gather(const M& A, Index j, const std::int32_t* perm, const typen
 template <class M, class S>
 void row_gather_axpy(const M& A, Index j, const std::int32_t* perm, S alpha, typename M::Entry* out,
                      Index nF) {
+  using T = typename M::Entry;
+  using Sum = Wider<S, T>;
   load_row(A, j);
   for (Index r = 0; r < nF; ++r) {
-    out[r] = static_cast<typename M::Entry>(out[r] + loaded(A, j, perm[r]) * alpha);
+    out[r] = static_cast<T>(Sum(out[r]) + Sum(loaded(A, j, perm[r])) * Sum(alpha));
   }
   unload_row(A, j);
 }
