@@ -5,7 +5,7 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
-## [1.3.0] - 2026-12-26
+## [1.3.0] - 2026-12-27
 
 A compatible release: wrong or failed solves after a stop, after infeasible data and after
 `update(H=...)` are fixed, LPs and nearly linear QPs are much faster, and the standard support vector
@@ -79,7 +79,7 @@ machine is new. Update if you use one `Solver` for many solves.
 - So is the loop of soft least-squares rows (`lbC`, `ubC`, the squared hinge of `solve_svm`),
   `soft.minimize`, with the same results to rounding. After a new `f` a solve takes 1.3 to 3.7 times
   less time (10 columns and 50 rows: 67 µs instead of 249 µs), and small problems are set up and
-  solved 2 to 3 times faster. The first factorization moved from the constructor of `Solver` into the
+  solved about twice as fast. The first factorization moved from the constructor of `Solver` into the
   first solve. The first soft solve after an install compiles for half a minute more.
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
   (also as dense arrays): on real LPs of more than 1000 variables a solve is up to three times
