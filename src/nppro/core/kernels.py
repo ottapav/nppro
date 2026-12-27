@@ -381,7 +381,8 @@ def dyadic_add_row(W: FloatArray, n: int, v: FloatArray, g: float) -> float:
     take the same rotations; ``v[n:]`` is then what the row leaves in them, with the weight
     returned.
     """
-    carry: Any = _settle(v, W.dtype.type(g))  # the weights in the precision of the factor
+    carry: Any = W.dtype.type(g)  # the weights in the precision of the factor
+    carry = _settle(v, carry)
     for i in range(n):
         a, c, m, carry, d = _rotation(v[i], carry, W[i, i])
         if a == 0.0:
