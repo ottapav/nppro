@@ -20,11 +20,11 @@ from nppro import (
     solve_qp,
     solve_svm,
 )
-from nppro._core import kernels, metric, soft
-from nppro._core._jit import FALSE
-from nppro._core.rows import RowFactor, Tree, add, readonly_rows
-from nppro._core.setup import insert, triangular_metric, withdraw
-from nppro._core.soft import SoftRows, line_search
+from nppro.core import kernels, metric, soft
+from nppro.core.jit import FALSE
+from nppro.core.rows import RowFactor, Tree, add, readonly_rows
+from nppro.core.setup import insert, triangular_metric, withdraw
+from nppro.core.soft import SoftRows, line_search
 from nppro.testing import sparse_copy
 
 INF = np.inf
@@ -138,7 +138,7 @@ def test_row_errors() -> None:
     s = Solver(Problem(None, np.zeros(2), C=C, d=d))
     for name, rows, target in (
         ("C must have shape", [[1.0]], 1.0),
-        ("C must be finite", [[np.nan, 1.0]], 1.0),
+        ("C must not contain NaN", [[np.nan, 1.0]], 1.0),
         ("d must be finite", C, [np.inf, 1.0]),
     ):
         with pytest.raises(ValueError, match=name):

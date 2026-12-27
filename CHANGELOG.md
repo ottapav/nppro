@@ -5,6 +5,37 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-27
+
+A compatible release: one fix, faster least squares, honest benchmark numbers, and a package made of
+three layers that can stand alone. What `nppro` exports is unchanged.
+
+### Fixed
+- `kkt_residuals` took a point with NaN for optimal: `max` was 0 and `is_optimal` true. It raises
+  `ValueError` now.
+
+### Changed
+- Least squares is faster: rows enter the factor four at a time. `solve_ls` takes 1.3 to 2.4 times less
+  time from 20 to 400 columns, `add_rows` with 64 rows and 100 columns half the time.
+- Rows and columns enter and leave the factor by one and the same rotation, which divides once and
+  not per entry. Large predicted solves of QPs and LPs take 3 to 5 % less time, and `float32` solves
+  compute in `float32` throughout. The last digits of results change.
+- One rule checks the arrays of every entry point: `Problem`, `Solver.update` and `kkt_residuals` name
+  a bad argument with the same message.
+- The layers are folders: `nppro.core` (the compiled core, before `nppro._core`), `nppro.convex` (the
+  solver, before the modules directly in `nppro`) and `nppro.discrete`. Each runs without the ones
+  above it. Import from `nppro`, as documented: `nppro.api`, `nppro.problem` and the other module
+  paths are gone, and objects pickled by an earlier version do not load.
+
+### Removed
+- `nppro.discrete`, a prototype, from the wheel.
+- From `nppro.testing`: the writers of the golden data, the reference of the projected path and the
+  mixed-integer families. They are in `tests/` and `nppro.discrete` of the repository.
+
+### Documentation
+- The closed-loop benchmark compares warm solvers with warm ones. It had set a warm NPPro against cold
+  starts of the others and called it the fastest; a warm DAQP is about four times faster.
+
 ## [1.3.0] - 2026-12-27
 
 A compatible release: wrong or failed solves after a stop, after infeasible data and after

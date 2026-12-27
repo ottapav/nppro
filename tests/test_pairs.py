@@ -10,7 +10,7 @@ import pytest
 
 from inside import csr as to_csr
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
-from nppro._core import pairs
+from nppro.core import pairs
 from nppro.testing import random_lp, random_psd_qp, random_qp
 
 

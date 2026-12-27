@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_12_6",
-  "nppro": "1.1.0",
+  "nppro": "1.3.0",
   "n": 12,
   "m": 6,
   "dtype": "float64",
@@ -19,16 +19,17 @@
     "ws": "ws.bin"
   },
   "status": "OPTIMAL",
-  "objective": -384.01124621160534,
+  "objective": -384.0112462116054,
   "iterations": 22,
   "phase1_iterations": 6,
   "updates": 18,
   "refactorizations": 7,
   "stats": {
     "releases": 6,
-    "zero_steps": 5,
+    "zero_steps": 4,
     "degenerate_points": 2,
     "virtual_steps": 3,
-    "prediction_solves": 0
+    "prediction_solves": 0,
+    "newton_solves": 28
   }
 }

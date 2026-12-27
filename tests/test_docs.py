@@ -4,8 +4,8 @@
   (``tools/package_layout.py``) and must match the source tree.
 * Every repository path that the README and ``docs/`` mention must exist (a glob must match),
   and every relative link must lead to a file, and to a heading of it if it names one,
-  so a renamed or removed file cannot leave a reference behind. ROADMAP, MASTER_PLAN and the
-  CHANGELOG are records of plans and history and are not checked.
+  so a renamed or removed file cannot leave a reference behind. MASTER_PLAN, the CHANGELOG and
+  docs/history.md are records of plans and history and are not checked.
 """
 
 from __future__ import annotations
@@ -19,18 +19,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tools" / "package_layout.py"
-DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
-
-# Paths that the documents name as work to come, with the document that plans them.
-PLANNED = {
-    "experiments/dual_form",  # docs/decisions/E1-node-solve.md: the S1 prototype
-}
+HISTORY = ROOT / "docs" / "history.md"
+DOCS = [ROOT / "README.md", ROOT / "ROADMAP.md", *sorted((ROOT / "docs").rglob("*.md"))]
+DOCS.remove(HISTORY)
 
 # A repository path: a top-level directory and what follows, or a module of the package.
 _PATH = re.compile(
     r"(?<![\w/.-])("
     r"(?:src|benchmarks|tests|docs|experiments|tools|\.github)/[\w./*-]*[\w/*]"
-    r"|_core/\w+\.py|nppro/[\w/]+\.py"
+    r"|core/\w+\.py|nppro/[\w/]+\.py"
     r")"
 )
 
@@ -59,7 +56,7 @@ def test_every_module_has_a_docstring_with_a_summary_line() -> None:
 
 def _exists(reference: str) -> bool:
     candidates = [reference]
-    if reference.startswith("_core/"):
+    if reference.startswith("core/"):
         candidates.append(f"src/nppro/{reference}")
     if reference.startswith("nppro/"):
         candidates.append(f"src/{reference}")
@@ -75,9 +72,7 @@ def _exists(reference: str) -> bool:
 @pytest.mark.parametrize("doc", DOCS, ids=lambda p: str(p.relative_to(ROOT)))
 def test_the_paths_a_document_names_exist(doc: Path) -> None:
     text = doc.read_text(encoding="utf-8")
-    missing = sorted(
-        {r for r in _PATH.findall(text) if r.rstrip("/") not in PLANNED and not _exists(r)}
-    )
+    missing = sorted({r for r in _PATH.findall(text) if not _exists(r)})
     assert not missing, f"{doc.relative_to(ROOT)} names paths that do not exist: {missing}"
 
 

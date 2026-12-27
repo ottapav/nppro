@@ -8,8 +8,8 @@ import pytest
 import nppro
 from inside import engine_run
 from nppro import Options, PresolvedProblem, Problem, Solver, Status, presolve, solve_ls, solve_qp
-from nppro._core import metric
-from nppro._core.setup import (
+from nppro.core import metric
+from nppro.core.setup import (
     compressed_target,
     factor_metric,
     row_factor,
@@ -51,7 +51,7 @@ def test_problem_rejects_inconsistent_factors() -> None:
         Problem(None, [0.0, 0.0], C=np.ones((3, 3)))
     with pytest.raises(ValueError, match="d must have shape"):
         Problem(None, [0.0, 0.0], C=C, d=[1.0, 2.0])
-    with pytest.raises(ValueError, match="infinite"):
+    with pytest.raises(ValueError, match="d must be finite"):
         Problem(None, [0.0, 0.0], C=C, d=[1.0, np.inf, 0.0])
     fit = Problem(None, [1.0, 0.0], C=np.zeros((3, 2)), d=[1.0, 2.0, 2.0])
     assert not fit.is_lp  # it keeps the constant ½‖d‖²

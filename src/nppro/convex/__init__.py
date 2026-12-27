@@ -1,24 +1,26 @@
-"""``nppro.convex`` – convex QP and LP: the solver as users know it (MASTER_PLAN §3).
+"""The convex solver: QP, LP, least squares and support vector machines.
 
-A **façade** over the modules of ``nppro`` that make up the convex layer today
-(``api``, ``options``, ``presolve``). It exists so that code can already import from the
-layer it belongs to; the top-level names (``from nppro import Solver``) keep working and are
-the same objects.
-
-Layering (MASTER_PLAN R1): ``convex`` imports from ``core`` and below, never from
-``discrete``; ``tests/test_architecture.py`` enforces it.
+What users import from ``nppro`` is defined here. This layer uses :mod:`nppro.core` and nothing
+else of the package.
 """
 
-from nppro._compile import compile
-from nppro.api import NodeState, Solver, solve_lp, solve_ls, solve_qp, solve_svm
-from nppro.options import Options
-from nppro.presolve import PresolvedProblem, PresolveOptions, PresolveStats, presolve
-from nppro.problem import Problem, SparseInputWarning
-from nppro.result import Result, Status
-from nppro.sparse import CsrMatrix
+from nppro.convex._compile import compile
+from nppro.convex.api import NodeState, Solver, solve_lp, solve_ls, solve_qp, solve_svm
+from nppro.convex.certificates import CertificateResiduals, certificate_residuals
+from nppro.convex.derivative import Derivative, Gradient
+from nppro.convex.kkt import KKTResiduals, kkt_residuals
+from nppro.convex.options import Options
+from nppro.convex.presolve import PresolvedProblem, PresolveOptions, PresolveStats, presolve
+from nppro.convex.problem import Problem, SparseInputWarning
+from nppro.convex.result import Result, Status
+from nppro.convex.sparse import CsrMatrix
 
 __all__ = [
+    "CertificateResiduals",
     "CsrMatrix",
+    "Derivative",
+    "Gradient",
+    "KKTResiduals",
     "NodeState",
     "Options",
     "PresolveOptions",
@@ -29,7 +31,9 @@ __all__ = [
     "Solver",
     "SparseInputWarning",
     "Status",
+    "certificate_residuals",
     "compile",
+    "kkt_residuals",
     "presolve",
     "solve_lp",
     "solve_ls",

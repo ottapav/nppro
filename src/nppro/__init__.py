@@ -7,16 +7,31 @@ Optimization Methods and Software 40(3), 525–556 (2025),
 doi:10.1080/10556788.2024.2436180.
 """
 
-from nppro._compile import compile
-from nppro.api import NodeState, Solver, solve_lp, solve_ls, solve_qp, solve_svm
-from nppro.certificates import CertificateResiduals, certificate_residuals
-from nppro.derivative import Derivative, Gradient
-from nppro.kkt import KKTResiduals, kkt_residuals
-from nppro.options import Options
-from nppro.presolve import PresolvedProblem, PresolveOptions, PresolveStats, presolve
-from nppro.problem import Problem, SparseInputWarning
-from nppro.result import Result, Status
-from nppro.sparse import CsrMatrix
+from nppro.convex import (
+    CertificateResiduals,
+    CsrMatrix,
+    Derivative,
+    Gradient,
+    KKTResiduals,
+    NodeState,
+    Options,
+    PresolvedProblem,
+    PresolveOptions,
+    PresolveStats,
+    Problem,
+    Result,
+    Solver,
+    SparseInputWarning,
+    Status,
+    certificate_residuals,
+    compile,
+    kkt_residuals,
+    presolve,
+    solve_lp,
+    solve_ls,
+    solve_qp,
+    solve_svm,
+)
 
 __all__ = [
     "CertificateResiduals",
@@ -43,4 +58,4 @@ __all__ = [
     "solve_qp",
     "solve_svm",
 ]
-__version__ = "1.3.0"
+__version__ = "1.3.1"

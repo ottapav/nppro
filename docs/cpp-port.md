@@ -1,6 +1,6 @@
 # Porting the core to C++
 
-What a C++ version of `nppro._core` has to reproduce, where the border is, and how it is tested.
+What a C++ version of `nppro.core` has to reproduce, where the border is, and how it is tested.
 The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F) are in
 [MASTER_PLAN.md](../MASTER_PLAN.md) §7.4; the measurements that led to them are in
 [ROADMAP.md](../ROADMAP.md) §11.2.
@@ -42,7 +42,7 @@ once for each set of rows outside their range. `S` is `soft.SoftRows`: the rows,
 call writes itself, so it also chooses the proximal weights, by `prox.Policy`.
 
 Nothing in them allocates memory for data or raises. The clock and the
-interrupt flag are the only contact with the outside (`_jit.clock`, `cnt[INTERRUPT]`): a callback in C++.
+interrupt flag are the only contact with the outside (`jit.clock`, `cnt[INTERRUPT]`): a callback in C++.
 
 ## What is compiled, and what is not
 
@@ -90,7 +90,9 @@ from compiling a second copy; it has no meaning for a port.
 Row-major. `W` is `n' × (n'+p)`, `[U | X]`; `n' = n + 1` (the last variable is Phase I's `κ`),
 `p = min(m, n')`. Constraints share one index, variables first; `x, lb, ub` and `y, lbA, ubA, dy` are the
 two parts of `val, lo, hi, dv`. **Aliasing is part of the design**: `kernels.dyadic_delete` gets `W`
-both as the factor and as the rows that follow, so its pointers must not be `restrict`.
+both as the factor and as the rows that follow, so its pointers must not be `restrict`. The rows of
+`kernels.dyadic_add_rows` are always an array of their own: there `restrict` is safe, and a C++ compiler
+needs it to vectorize the loop.
 
 Most vectors have a second life as scratch. Between two uses of the first meaning:
 
@@ -114,7 +116,7 @@ one solve to the next: that is the warm start.
 
 ## Tests a port reads without Python
 
-`tests/golden`, written by `nppro.testing.golden*`, JSON and raw little-endian arrays:
+`tests/golden`, written by `tests/golden_*.py`, JSON and raw little-endian arrays:
 
 | Directory | Content | Class |
 |---|---|---|
@@ -123,7 +125,7 @@ one solve to the next: that is the warm start.
 | `calls/solve.json` | the first call above for each storage, both precisions and each way a solve ends, with prediction on and off | C |
 | `calls/penalty.json` | the second call: penalized rows and variables, a QP, an LP and a fit | C |
 | `calls/soft.json` | the third call: soft rows with and without constraints, a support vector machine, each way a solve ends | C |
-| `problems` | problems with their solution, also a fit, soft rows and penalized bounds; for some the path of the engine | C, D |
+| `problems` | problems with their solution, also a fit, soft rows and penalized bounds | C, D |
 
-`python -m nppro.testing.golden_calls tests/golden/calls` records the calls again. A new record is a decision:
-it changes the specification.
+`python tests/golden_calls.py` records the calls again. A new record is a decision: it changes the
+specification.

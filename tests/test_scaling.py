@@ -1,4 +1,4 @@
-"""Scaling, the residuals of the original problem and their use (ROADMAP M7 items 3 and 5)."""
+"""Scaling, the residuals of the original problem and their use (docs/history.md M7)."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from nppro import Options, Problem, Solver, Status, certificate_residuals, kkt_residuals
-from nppro._core import scaling, settings
-from nppro.sparse import CsrMatrix
+from nppro.convex.sparse import CsrMatrix
+from nppro.core import scaling, settings
 from nppro.testing import (
     random_infeasible,
     random_lp,
@@ -152,7 +152,7 @@ def test_options_validate_tol_rel_and_cap_the_internal_primal_tolerance() -> Non
 def test_scaling_limits_are_powers_of_two() -> None:
     # _pow2 clips to the limits, so a limit that is not a power of two would make the
     # scaling inexact exactly when it binds (a cost of 1e14, ICULS1)
-    from nppro._core import scaling
+    from nppro.core import scaling
 
     for limit in (*settings.COST_LIMITS, *settings.SCALE_LIMITS):
         mantissa, _ = np.frexp(limit)

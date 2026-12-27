@@ -10,8 +10,8 @@ import pytest
 import nppro
 from inside import engine_run
 from nppro import CsrMatrix, Options, Problem, Solver, Status, presolve
-from nppro._core import face
-from nppro._core.workspace import NF, K
+from nppro.core import face
+from nppro.core.workspace import NF, K
 from nppro.testing import random_qp
 
 

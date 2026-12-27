@@ -1,30 +1,23 @@
-"""Layering of the ecosystem (MASTER_PLAN §3.3, rules R1 and R2), checked on the import graph.
+"""Layering of the package: ``core`` < ``convex`` < ``discrete``, each a folder of its own.
 
-Layers, lowest first: ``core`` (``nppro._core``, ``nppro._typing`` and the façade
-``nppro.core``), ``convex`` (everything else of today's package, façade ``nppro.convex``),
-``discrete`` (``nppro.discrete``, not written yet). Imports point downward only.
-
-The allow-lists below describe the code as it is. They may only shrink.
+``nppro`` itself and ``nppro.testing`` are on top of ``convex``. Imports point downward only, leave
+the private modules of another layer alone, and a layer runs when the ones above it are not there.
 """
 
 from __future__ import annotations
 
 import ast
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 import nppro
 
 SRC = Path(nppro.__file__).parent
-
-# modules of today's package that are shared types of the core layer (to move into it later)
-SHARED_TYPES = {
-    "nppro.problem", "nppro.result", "nppro.kkt", "nppro.certificates", "nppro.sparse",
-    "nppro._typing", "nppro._checks",
-}  # fmt: skip
-
-# R2: the façade is the one module above the core that imports its private modules
-# (`nppro._core.*`): what the package needs of the core is its contract, nppro.core.
-PRIVATE_IMPORTERS = {"nppro.core"}
 
 
 def _module_name(path: Path) -> str:
@@ -48,7 +41,7 @@ def _imports(path: Path, known: set[str]) -> set[str]:
             if node.module.split(".")[0] != "nppro":
                 continue
             found.add(node.module)
-            # `from nppro._core import engine` imports the module nppro._core.engine
+            # `from nppro.core import engine` imports the module nppro.core.engine
             found.update(f"{node.module}.{a.name}" for a in node.names
                          if f"{node.module}.{a.name}" in known)  # fmt: skip
         elif isinstance(node, ast.Import):
@@ -61,87 +54,59 @@ def _graph() -> dict[str, set[str]]:
     return {_module_name(p): _imports(p, known) for p in sorted(SRC.rglob("*.py"))}
 
 
+LAYERS = ("core", "convex", "discrete")
+
+
 def _layer(module: str) -> int:
-    """0 core, 1 convex, 2 discrete."""
-    if module.startswith("nppro._core") or module == "nppro.core" or module in SHARED_TYPES:
-        return 0
-    if module.startswith("nppro.discrete"):
-        return 2
-    return 1
+    """0 core, 1 convex, 2 discrete and what stands on convex: ``nppro``, ``nppro.testing``."""
+    part = (*module.split("."), "")[1]
+    return LAYERS.index(part) if part in LAYERS else 2
 
 
-def test_core_imports_only_core() -> None:
-    # R1: the implementation under nppro._core imports only itself and nppro._typing; the
-    # façade nppro.core and the shared types may also import the shared types
-    bad = []
-    for module, imports in _graph().items():
-        if _layer(module) != 0:
-            continue
-        internal = module.startswith("nppro._core")
-        for target in imports:
-            if not target.startswith("nppro."):
-                continue
-            ok = target.startswith("nppro._core") or target == "nppro._typing"
-            if not internal:
-                ok = ok or target == "nppro.core" or target in SHARED_TYPES
-            if not ok:
-                bad.append((module, target))
-    assert not bad, bad
-
-
-def test_imports_point_downward() -> None:
-    # R1: a module imports only from its own layer or a lower one
-    bad = [
+def _foreign_imports() -> list[tuple[str, str]]:
+    """``(module, imported module)`` across folders."""
+    return [
         (module, target)
         for module, imports in _graph().items()
         for target in imports
-        if target.startswith("nppro.") and _layer(target) > _layer(module)
+        if module.split(".")[1:2] != target.split(".")[1:2]
+    ]
+
+
+def test_imports_point_downward() -> None:
+    bad = [(m, t) for m, t in _foreign_imports() if _layer(t) >= _layer(m)]
+    assert not bad, bad
+
+
+def test_layers_use_no_private_module_of_another() -> None:
+    bad = [
+        (module, target)
+        for module, target in _foreign_imports()
+        if any(part.startswith("_") for part in target.split(".")[2:])
     ]
     assert not bad, bad
 
 
-def test_convex_does_not_import_discrete() -> None:
-    graph = _graph()
-    for module, imports in graph.items():
-        if not module.startswith("nppro.discrete"):
-            assert not any(t.startswith("nppro.discrete") for t in imports), module
-
-
-def test_only_the_facade_imports_the_private_core() -> None:
-    importers = {
-        module
-        for module, imports in _graph().items()
-        if _layer(module) != 0 and any(t.startswith("nppro._core") for t in imports)
-    }
-    importers |= {
-        m for m, imports in _graph().items()
-        if m == "nppro.core" and any(t.startswith("nppro._core") for t in imports)
-    }  # fmt: skip
-    assert importers == PRIVATE_IMPORTERS, importers ^ PRIVATE_IMPORTERS
-
-
-def test_facades_expose_the_same_objects_as_the_top_level() -> None:
-    import nppro.convex as convex
-    import nppro.core as core
-
-    for name in ("Solver", "solve_qp", "solve_lp", "Options", "presolve", "Problem", "Result"):
-        assert getattr(convex, name) is getattr(nppro, name), name
-    for name in ("Problem", "Result", "Status", "kkt_residuals", "certificate_residuals"):
-        assert getattr(core, name) is getattr(nppro, name), name
-    assert core.engine.iterate is nppro._core.engine.iterate
-    assert core.CORE_API_LEVEL == 0
-
-
-def test_facade_all_names_exist() -> None:
-    import nppro.convex as convex
-    import nppro.core as core
-
-    for module in (core, convex):
-        assert all(hasattr(module, name) for name in module.__all__), module.__name__
+@pytest.mark.parametrize("top", LAYERS)
+def test_a_layer_runs_without_the_layers_above(top: str, tmp_path: Path) -> None:
+    # a package with this layer and the ones below, and an empty __init__: every module imports
+    package = tmp_path / "nppro"
+    for layer in LAYERS[: LAYERS.index(top) + 1]:
+        shutil.copytree(SRC / layer, package / layer, ignore=shutil.ignore_patterns("__pycache__"))
+    (package / "__init__.py").touch()
+    names = [_module_name(p) for p in sorted((SRC / top).rglob("*.py"))]
+    code = f"import importlib\nfor name in {names}: importlib.import_module(name)\n"
+    code += "import nppro; print(nppro.__file__)"
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    out = subprocess.run(
+        [sys.executable, "-c", code], env=env, cwd=tmp_path, capture_output=True, text=True
+    )
+    assert out.returncode == 0, out.stderr
+    assert Path(out.stdout.strip()).parent.samefile(package)
 
 
 # floating-point constants that are no thresholds: mathematics, codes, sizes and test tools
-NOT_SETTINGS = {"INF", "_GOLDEN", "BIG_INT", "MOVING", "_SYMMETRY_RTOL", "NO_RESULT"}
+NOT_SETTINGS = {"_GOLDEN", "BIG_INT", "MOVING", "_SYMMETRY_RTOL", "NO_RESULT"}
 
 
 def _has_float(node: ast.AST) -> bool:
@@ -153,7 +118,7 @@ def test_thresholds_live_in_settings() -> None:
     bad = []
     for path in sorted(SRC.rglob("*.py")):
         module = _module_name(path)
-        if module.startswith(("nppro.testing", "nppro.discrete")) or path.stem == "settings":
+        if _layer(module) == 2 or path.stem == "settings":
             continue
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
             targets = [node.target] if isinstance(node, ast.AnnAssign) else (

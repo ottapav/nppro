@@ -55,9 +55,9 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 |---|---|
 | E0 groundwork | done (§7.1) |
 | M13 finish `convex` | partly done. Items 1–2 and least squares are recorded as done in `ROADMAP.md`; items 3–6 are not recorded as closed |
-| Since M13 | up to 1.3.0 (to be released): least-squares family (soft and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14) |
+| Since M13 | up to 1.3.1: least-squares family (soft and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14) |
 | E1 node-solve study | primal route measured; go/pivot decision open |
-| E3 sparse | done at its present scope (owner, 2026-12-26): sparse storage and data access, sparse Newton systems in the prediction (`_core/ldl.py`). The face factor stays dense |
+| E3 sparse | done at its present scope (owner, 2026-12-26): sparse storage and data access, sparse Newton systems in the prediction (`core/ldl.py`). The face factor stays dense |
 | E6 C++ translation | next phase, for the dense and sparse paths of `convex` (Q20); not started |
 | E2, E4, E5, E7 | not started |
 
@@ -98,7 +98,7 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 
 | Gap | Note |
 |---|---|
-| Setup in Python | sizes and layout of the workspace, scaling of `H` and the factor of a fit are Python around compiled loops, outside a solve. The solves are compiled: one call for a QP, an LP or a fit (`_core/refinement.py`), one for penalties (`_core/penalty.py`), one for soft rows (`_core/soft.py`) |
+| Setup in Python | sizes and layout of the workspace, scaling of `H` and the factor of a fit are Python around compiled loops, outside a solve. The solves are compiled: one call for a QP, an LP or a fit (`core/refinement.py`), one for penalties (`core/penalty.py`), one for soft rows (`core/soft.py`) |
 | Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end, with penalties and soft rows) and problems with a fit, soft rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
 
 **Ownership**
@@ -109,7 +109,7 @@ release. Releases are out and the repository records no confirmation (see also Q
 ### 0.3 Order (decided by the owner, 2026-12-26)
 
 1. Move the solve logic that is still Python into the compiled core: refinement, proximal
-   weights, the loops for penalties and for soft rows (done). Then release 1.3.0.
+   weights, the loops for penalties and for soft rows (done). Released with 1.3.0 and 1.3.1.
 2. Explicit types for accumulators; extend the golden artifacts (done).
 3. Warm-started closed-loop benchmark and a CVXPY interface, independent of 1–2.
 4. C++ translation of `convex` (E6, T1–T5), **before** `discrete` (E2, E4).
@@ -199,18 +199,18 @@ as good as those sources.
 
 | # | Asset | Where it lives | Why the layers above want it |
 |---|---|---|---|
-| A1 | **One face factor** `W = [R \| X]` plus Schur factor, dyadic (`UᵀDU`, square-root free). Each working-set change is a rank-one update, O(n_F² + n_F k + k²) | `_core/face.py`, `kernels.py` | A B&B child differs from its parent by one or a few constraints |
-| A2 | **Warm start through `face.transition`**: applies the changes one by one if `c ≤ max(1, (n_F+K)/4)`, else rebuilds | `_core/face.py` | The cost of moving between nodes is decided by one existing rule |
-| A3 | **Exact vertex-type solutions with multipliers**; verified exit (exact gradient, KKT check, active rows restored onto their bounds). `Result` already reports `primal_residual`, `dual_residual`, `duality_gap` | `_core/engine.py`, `api.py`, `result.py` | Multipliers are reduced costs and dual information; the verified gap is the base of a certified bound |
-| A4 | **Certified `INFEASIBLE` / `UNBOUNDED`** (Farkas vector, recession ray), from work already done. The start pass already computes row activity bounds `L_j`, `U_j`. Inverted bounds (`lb > ub`) are detected in the O(n+m) start | `_core/certificate.py`, `start.py` | Certified pruning of nodes; branching conflicts cost almost nothing; the activity bounds are the core of bound propagation |
+| A1 | **One face factor** `W = [R \| X]` plus Schur factor, dyadic (`UᵀDU`, square-root free). Each working-set change is a rank-one update, O(n_F² + n_F k + k²) | `core/face.py`, `kernels.py` | A B&B child differs from its parent by one or a few constraints |
+| A2 | **Warm start through `face.transition`**: applies the changes one by one if `c ≤ max(1, (n_F+K)/4)`, else rebuilds | `core/face.py` | The cost of moving between nodes is decided by one existing rule |
+| A3 | **Exact vertex-type solutions with multipliers**; verified exit (exact gradient, KKT check, active rows restored onto their bounds). `Result` already reports `primal_residual`, `dual_residual`, `duality_gap` | `core/engine.py`, `api.py`, `result.py` | Multipliers are reduced costs and dual information; the verified gap is the base of a certified bound |
+| A4 | **Certified `INFEASIBLE` / `UNBOUNDED`** (Farkas vector, recession ray), from work already done. The start pass already computes row activity bounds `L_j`, `U_j`. Inverted bounds (`lb > ub`) are detected in the O(n+m) start | `core/certificate.py`, `start.py` | Certified pruning of nodes; branching conflicts cost almost nothing; the activity bounds are the core of bound propagation |
 | A5 | **Static memory**: about 5n² numbers, no allocation in `solve()`, closed-form `estimate_footprint` | `workspace.py` | Predictable footprint per B&B worker; the basis of the embedded story |
 | A6 | **One engine** for QP, LP, Phase I and proximal passes; the only switch is the metric (`H + ρI` or identity). Variables and rows are one constraint family | `engine.py`, `rules.py` | Node solves use the same engine; new behavior enters as drivers, not mode flags |
 | A7 | **Proportioning**: all wrong-sign constraints are released at once, not one per iteration | `rules.py` | Many constraints change at once when a big-M binary flips (hypothesis H1) |
-| A8 | **Compiled core that releases the GIL**; independent solvers run in parallel threads | `_core`, M9 item 9 | Parallel tree search in the prototype |
+| A8 | **Compiled core that releases the GIL**; independent solvers run in parallel threads | `core`, M9 item 9 | Parallel tree search in the prototype |
 | A9 | **Verification infrastructure**: KKT oracle, planted-solution generators, Hypothesis state machines against a dense reference factor, qpbenchmark regression ratchet in CI, an engine trace (`NPPRO_TRACE=1`) | `tests/`, `nppro.testing`, `benchmarks/` | The same pattern extends to `discrete`, and the trace and reference factor are the seeds of the golden artifacts for the C++ translation |
-| A10 | **Exact power-of-two scaling** | `_core/scaling.py` | Integer bounds map through the scaling without rounding, so branching bounds stay exact |
+| A10 | **Exact power-of-two scaling** | `core/scaling.py` | Integer bounds map through the scaling without rounding, so branching bounds stay exact |
 | A11 | **Existing counters** in `Result`: `iterations`, `outer_iterations`, `phase1_iterations`, `restart_iterations`, `restarts`, `updates`, `refactorizations`; the `working_set` codes (0 free, −1, +1, 2 equality, 3 dependent) | `result.py` | The tree reports its work in the same units; these are the machine-independent metrics of stage P |
-| A12 | **Translation-friendly shape**: `_core` is plain functions over arrays, no Python objects, one specialization per dtype, numpy-scalar constants, documented division invariants (§11.3 of the roadmap) | D13, `tests/test_compile.py` | The code is already close to what a C++ port needs |
+| A12 | **Translation-friendly shape**: `core` is plain functions over arrays, no Python objects, one specialization per dtype, numpy-scalar constants, documented division invariants (§11.3 of the roadmap) | D13, `tests/test_compile.py` | The code is already close to what a C++ port needs |
 | A13 | **A precedent for bitwise-faithful porting**: a trial port of four factor kernels agreed with numba bitwise (same products, same summation order, no FMA contraction) and ran within 3 % of numba for n ≥ 600 | `ROADMAP.md` §11.2 | The method and arithmetic rules carry over to C++ |
 
 Measured at the baseline (README): Maros–Mészáros dense 60/62 solved at 1e-6 (47 at 1e-9), MPC 64/64,
@@ -421,16 +421,14 @@ for future planning, not a commitment:
 | R6 | Determinism: same input, same result, including search order. Parallel runs offer a deterministic batch mode | tests |
 | R7 | One public vocabulary: `Problem`, `Options`, `Result`, `Status` are extended, not forked | review |
 | R8 | A component always has a slower or simpler reference implementation that the tests compare it against (as `ReferenceFace` does for the face factor). After E6 the Python/numba code is the reference for the C++ code | tests |
-| R9 | **Written for translation.** Code in `core` and in the `discrete` node-solve path follows the rules of §7.4: pure functions over arrays and scalars; state in structs of arrays; no allocation, recursion, Python objects or exceptions inside; explicit evaluation order for sums (no library reductions); typed integer widths; no numba-only features without a C++ analogue; every function has a stated contract | review checklist, a cheap AST lint over `_core` (whitelist of numpy calls), the specification in `ROADMAP.md` |
+| R9 | **Written for translation.** Code in `core` and in the `discrete` node-solve path follows the rules of §7.4: pure functions over arrays and scalars; state in structs of arrays; no allocation, recursion, Python objects or exceptions inside; explicit evaluation order for sums (no library reductions); typed integer widths; no numba-only features without a C++ analogue; every function has a stated contract | review checklist, a cheap AST lint over `core` (whitelist of numpy calls), the specification in `ROADMAP.md` |
 
 ### 3.4 Namespace and packaging
 
-* **`nppro.core` vs today's `nppro._core`.** Decision D10 keeps `_core` private. Two steps:
-  1. *Façade* (E0): `nppro.core` re-exports the small stable subset that builders need; nothing
-     moves.
-  2. *Move* (when the contract has survived E1–E2): `_core` becomes `core`, underscore modules
-     stay private inside it. `_jit._drop_stale_cache`, which hashes the `_core` sources, and the
-     test imports change with it.
+* **The layers are folders** (since 1.3.1): `nppro/core`, `nppro/convex`, `nppro/discrete`. Each runs
+  without those above it, which `tests/test_architecture.py` checks by running it without them, so
+  each can become a distribution of its own. `Problem`, `Result` and `Status` are in `convex`: the
+  core does not need them. In 1.0 to 1.3.0 `core` and `convex` only re-exported other modules.
 * **One distribution.** Stage P: `pip install nppro`, one wheel, numpy and numba as the only runtime
   dependencies. Stage C: `pip install nppro` ships a compiled C++ extension (wheels per platform,
   built with scikit-build-core or similar) and **no numba**; the C++ library and its C ABI are also
@@ -446,7 +444,7 @@ for future planning, not a commitment:
 ```
 src/nppro/
   __init__.py            re-exports today's public names
-  core/                  ◄ today's _core + shared data and result types
+  core/                  ◄ kernels, engine and loops; the array types
     data.py              Problem, ProblemData (immutable, shareable), data access dense | CSR (M11)
     result.py            Result, Status
     workspace.py         State (per solver) and footprint formula
@@ -715,15 +713,28 @@ the `ProblemData` / `State` split, `fork`, `snapshot`, `restore`, `set_bounds`.
 ```python
 from nppro.discrete import MIProblem, solve_miqp, solve_milp, MIOptions
 
-prob = MIProblem(H, f, A=A, lb=lb, ub=ub, lbA=lbA, ubA=ubA, integer=mask)   # mask: bool[n] or index list
-res  = solve_miqp(prob, MIOptions(gap_rel=1e-6, gap_abs=1e-9, int_tol=1e-6, node_limit=...,
-                                  time_limit=..., threads=1, deterministic=True,
-                                  regularize_binaries=True, node_memory=...))
-res.status          # OPTIMAL, FEASIBLE (incumbent, gap open or unresolved nodes), INFEASIBLE,
-                    # UNBOUNDED, NODE_LIMIT, TIME_LIMIT, INTERRUPTED, NUMERICAL_ERROR
+prob = MIProblem(
+    H, f, A=A, lb=lb, ub=ub, lbA=lbA, ubA=ubA, integer=mask
+)  # mask: bool[n] or index list
+res = solve_miqp(
+    prob,
+    MIOptions(
+        gap_rel=1e-6,
+        gap_abs=1e-9,
+        int_tol=1e-6,
+        node_limit=...,
+        time_limit=...,
+        threads=1,
+        deterministic=True,
+        regularize_binaries=True,
+        node_memory=...,
+    ),
+)
+res.status  # OPTIMAL, FEASIBLE (incumbent, gap open or unresolved nodes), INFEASIBLE,
+# UNBOUNDED, NODE_LIMIT, TIME_LIMIT, INTERRUPTED, NUMERICAL_ERROR
 res.x, res.objective, res.best_bound, res.gap
 res.nodes, res.node_iterations, res.phase1_nodes, res.unresolved_nodes, res.stats
-res.certificate     # the root certificate if INFEASIBLE or UNBOUNDED
+res.certificate  # the root certificate if INFEASIBLE or UNBOUNDED
 ```
 
 `Status` gains `FEASIBLE` and `NODE_LIMIT` (R7: one enum). Rules: integer variables must have finite
@@ -877,11 +888,11 @@ Order and gates, not a calendar. Effort sizes are rough: S days, M weeks, L mont
 | **E7 1.0** | Semantic versioning of the `convex` and `discrete` user APIs over the C++ core; user guide per layer; published benchmark results; contract tests for `core`; C++ API documented | M | All gates above met; documentation complete |
 
 **E0 status (done, merged with the plan).** Delivered: the `nppro.core` and `nppro.convex`
-façades; the architecture test (R1, R2) with an exact allow-list of legacy importers of `_core`;
+façades; the architecture test (R1, R2) with an exact allow-list of legacy importers of `core`;
 `Solver.set_bounds`, `snapshot`, `restore`, `fork`, `reserve_checkpoints`, `checkpoint`,
 `rollback`; `Result.stats` (releases, zero-length steps, degenerate points, virtual steps); the R9 lint
 (numpy whitelist, no library reductions, no matrix product, no recursion); the data-access layer
-(`_core.data`: four row kernels replace the loops over a row of `A` in `rules`, `face` and
+(`core.data`: four row kernels replace the loops over a row of `A` in `rules`, `face` and
 `certificate`, same summation order; a test pins the remaining direct accesses of `A`, 20 of
 them, which E3 replaces, and block and one-at-a-time row insertion are tested to agree);
 `core.propagate` (bound tightening from row activities, integer rounding, infeasibility
@@ -911,7 +922,7 @@ passes; the compile-once test (one specialization per dtype) passes, which neede
 
 **E1 status (primal route measured; decision open).** Done: the reference tree
 (`nppro.discrete.tree`, BnB-DAQP's rules, switchable start strategy and node rules, per-node
-log), three generated families with a brute-force oracle (`nppro.testing.miqp`), S0 on them,
+log), three generated families with a brute-force oracle (`nppro.discrete.miqp`), S0 on them,
 S2 (regularization against the proximal weight) and S4 (hot start), `core.propagate` from E0
 unused so far. Result, in counts (`docs/decisions/E1-node-solve.md`): the tree is **the same**
 as BnB-DAQP's (664 / 401 / 1155 solved nodes against 664 / 401 / 1152), and the primal route
@@ -1002,14 +1013,13 @@ and is accepted deliberately (K13).
 | Row-major layout, explicit leading dimensions, packed versus full storage documented | the C++ workspace uses the same offsets |
 | No randomness; perturbations deterministic (already) | reproducible traces |
 
-**Golden artifacts** (`tests/golden/`, written by `nppro.testing.golden`, read by C++ without numpy):
+**Golden artifacts** (`tests/golden/`, written by `tests/golden_*.py`, read by C++ without numpy):
 
 | Artifact | Content | Used to test |
 |---|---|---|
 | Kernel vectors | inputs and outputs of each kernel in both precisions (JSON) | kernels, **bitwise** |
 | Solve calls | the arguments and results of `refinement.minimize_refined` for each storage, precision and outcome, and of `penalty.minimize` (JSON) | the whole core, same path |
 | Face operation sequences | seeded random sequences of `fix_var`, `free_var`, `add_row`, `remove_rows`, `reset`, with the observable `d`, `hd`, `lam` and return codes (the `ReferenceFace` data) | face, to a stated tolerance |
-| Engine traces | `NPPRO_TRACE=1` iteration logs on planted problems of several classes | engine, path equality on well-conditioned problems |
 | End-to-end problems | the 148 benchmark problems (`tests/data/benchmarks`), converted to the neutral format, with expected status, objective, residuals and iteration bands | solver, outcome level |
 | Tree traces | node sequences (id, bound, status, branching decision) for MIQPs under lexicographic rules | tree, equality up to ties |
 
@@ -1141,7 +1151,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | `nppro.core`: façade first or rename `_core` now | **Decided (owner, 2026-12-12): façade first**; move after the contract survives E1–E2 |
+| Q1 | `nppro.core`: façade first or rename `core` now | Decided (owner, 2026-12-12): façade first; move after the contract survives E1–E2. **Done in 1.3.1:** `_core` is `core`, the solver is `convex` |
 | Q2 | One distribution or several | one; stage C ships a compiled extension without numba, plus a CMake-usable C++ library |
 | Q3 | Dual-form driver inside `core` or as an experiment | experiment in E1; into `core` only if the gate says so |
 | Q4 | Tree loop in Python or compiled | **Python in stage P** (reference tree, R8), C++ in stage C (T6). **No numba tree kernel.** Settled by the delivery strategy; reverses the second revision |
@@ -1168,7 +1178,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 
 **Provenance.** Facts about the current code are taken from `README.md`, `ROADMAP.md`,
 `CHANGELOG.md`, `docs/user-guide.md`, the README of the trial kernel port, `pyproject.toml`,
-`src/nppro/api.py`, `src/nppro/result.py` and the module list of the repository at `cf23e3f`.
+`src/nppro/convex/api.py`, `src/nppro/convex/result.py` and the module list of the repository at `cf23e3f`.
 Nothing was run: no tests, no benchmarks. Designs, thresholds and effort sizes for `discrete`, for the
 new `core` services and for the C++ translation are proposals. The delivery strategy (Python
 prototype first, then C++) is the owner's decision of 2026-12-12. The footprint figure of §2.3 is

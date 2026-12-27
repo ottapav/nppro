@@ -82,7 +82,7 @@ def _klee_minty(n: int) -> Problem:
 
 @pytest.mark.parametrize("limit", [140, None])
 def test_a_stopped_solve_says_when_its_point_is_infeasible(limit: int | None) -> None:
-    """On the unscaled cube a row taken for dependent drifted 21 % past its bound (ROADMAP M13).
+    """On the unscaled cube a row taken for dependent drifted 21 % past its bound (ROADMAP §8).
 
     Whatever the point, the message agrees with it.
     """

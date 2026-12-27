@@ -1,4 +1,4 @@
-"""The sparse Newton system of the prediction (``_core/ldl.py``)."""
+"""The sparse Newton system of the prediction (``core/ldl.py``)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ import pytest
 import scipy.sparse as sp
 
 from nppro import Options, Problem, Solver, Status, kkt_residuals
-from nppro._core import data, ldl
-from nppro._typing import FloatArray
+from nppro.core import data, ldl
+from nppro.core.arrays import FloatArray
 
 
 def _random(rng: np.random.Generator, m: int, n: int, density: float) -> FloatArray:

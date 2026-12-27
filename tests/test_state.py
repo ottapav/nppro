@@ -18,8 +18,8 @@ from nppro import (
     solve_ls,
     solve_qp,
 )
-from nppro._core import start
-from nppro._core.workspace import Workspace
+from nppro.core import start
+from nppro.core.workspace import Workspace
 
 
 def random_rows(seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

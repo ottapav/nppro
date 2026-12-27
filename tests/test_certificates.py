@@ -18,7 +18,7 @@ from nppro import (
     solve_lp,
     solve_qp,
 )
-from nppro._core import certificate
+from nppro.core import certificate
 from nppro.testing import (
     add_implicit_equalities,
     random_infeasible,

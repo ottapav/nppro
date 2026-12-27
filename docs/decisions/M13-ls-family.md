@@ -9,7 +9,7 @@ constraints, the squared-hinge SVM), and both under hard constraints. Can they s
 ## Decision
 
 The metric of a tall fit is already the dyadic QR `U, D, e` of `[C | d]`. That factor is now an
-object of its own, `RowFactor` (`_core/rows.py`), and the engine reads it as `H`:
+object of its own, `RowFactor` (`core/rows.py`), and the engine reads it as `H`:
 
 | Problem | Rows in the factor |
 |---|---|
@@ -17,11 +17,11 @@ object of its own, `RowFactor` (`_core/rows.py`), and the engine reads it as `H`
 | `add_rows`, `remove_rows`, `forget` | rotated in or out by the caller; `forget` scales `D` |
 | Soft least squares, SVM | those outside their range now |
 
-* **A row in or out costs `O(n²)`**: `kernels.dyadic_add_row` (the rotation of the face
-  factor) and its inverse `kernels.dyadic_remove_row`, the general form of `ldl_downdate`. The
+* **A row in or out costs `O(n²)`**: `kernels.dyadic_add_rows` (the rotations of the face
+  factor) and its inverse `kernels.dyadic_remove_row`. The
   last pivot is the residual sum of squares, so the objective needs no data. A row leaves only
   if `α² > √ε`; otherwise the factor is built again (soft) or the call refused (`remove_rows`).
-* **Soft rows are a Newton loop around the engine** (`_core/soft.py`). The
+* **Soft rows are a Newton loop around the engine** (`core/soft.py`). The
   objective is convex and piecewise quadratic. Fit the rows outside under all hard constraints,
   then go to that point, or to the exact minimizer on the segment if rows changed sides. The
   segment is feasible, so the hard constraints never enter the line search.

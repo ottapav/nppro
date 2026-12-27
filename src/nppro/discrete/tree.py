@@ -28,8 +28,9 @@ from typing import Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nppro import NodeState, Options, Problem, Result, Solver, Status
-from nppro.problem import to_dense
+from nppro.convex import NodeState, Options, Problem, Result, Solver, Status
+from nppro.convex.problem import to_dense
+from nppro.core.arrays import Int64Array
 
 __all__ = ["NodeLog", "TreeResult", "TreeRules", "branch_and_bound"]
 
@@ -87,7 +88,7 @@ class NodeLog:
         n = len(getattr(res, "x", ()))
         self.free.append(int((ws[:n] == 0).sum()) if ws is not None else 0)
 
-    def array(self, name: str) -> NDArray[np.int64]:
+    def array(self, name: str) -> Int64Array:
         """Return the column ``name`` as an array."""
         return np.asarray(getattr(self, name), dtype=np.int64)
 

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "lp_15_9",
-  "nppro": "1.1.0",
+  "nppro": "1.3.0",
   "n": 15,
   "m": 9,
   "dtype": "float64",
@@ -18,7 +18,7 @@
     "ws": "ws.bin"
   },
   "status": "OPTIMAL",
-  "objective": 1.0602121224060976,
+  "objective": 1.0602121224060979,
   "iterations": 15,
   "phase1_iterations": 7,
   "updates": 20,
@@ -28,6 +28,7 @@
     "zero_steps": 0,
     "degenerate_points": 0,
     "virtual_steps": 0,
-    "prediction_solves": 0
+    "prediction_solves": 0,
+    "newton_solves": 22
   }
 }

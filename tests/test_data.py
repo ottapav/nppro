@@ -9,8 +9,8 @@ from typing import TypeGuard
 import numpy as np
 import pytest
 
-from nppro._core import data, face
-from nppro._core.workspace import LOWER
+from nppro.core import data, face
+from nppro.core.workspace import LOWER
 from test_face import (
     TOL,
     Harness,
@@ -19,7 +19,7 @@ from test_face import (
     random_rows,
 )
 
-CORE = Path(__file__).resolve().parent.parent / "src" / "nppro" / "_core"
+CORE = Path(__file__).resolve().parent.parent / "src" / "nppro" / "core"
 
 DATA_NAMES = {"A"}  # the name the core gives the constraint matrix (also ``w.A``)
 
@@ -46,7 +46,7 @@ def _is_data_read(node: ast.AST) -> TypeGuard[ast.expr]:
 
 _KERNEL_NAMES = {
     name
-    for name in dir(__import__("nppro._core.kernels", fromlist=["x"]))
+    for name in dir(__import__("nppro.core.kernels", fromlist=["x"]))
     if not name.startswith("_")
 }
 
@@ -81,7 +81,7 @@ def _is_metric_read(node: ast.AST) -> TypeGuard[ast.expr]:
 
 
 def _metric_reads(path: Path) -> list[str]:
-    """Return the reads of ``H`` outside :mod:`nppro._core.metric`, as ``line: code``."""
+    """Return the reads of ``H`` outside :mod:`nppro.core.metric`, as ``line: code``."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     return [f"{n.lineno}: {ast.unparse(n)}" for n in ast.walk(tree) if _is_metric_read(n)]
 

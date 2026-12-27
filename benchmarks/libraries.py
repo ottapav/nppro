@@ -163,7 +163,7 @@ def read(path: str) -> tuple[Any, Any, Any, float, float]:
 
 def workspace_gb(n: int, m: int) -> float:
     """Memory of the dense factors, in GB (``A`` and ``H`` are held sparse)."""
-    from nppro._core.workspace import Workspace
+    from nppro.core.workspace import Workspace
 
     return Workspace.nbytes(n, m, dense_a=False) / 1e9
 

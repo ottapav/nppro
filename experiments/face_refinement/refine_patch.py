@@ -166,14 +166,14 @@ def main() -> None:
     root = Path(__file__).resolve().parents[2]
     shutil.rmtree(dest, ignore_errors=True)
     shutil.copytree(root / "src", dest / "src", ignore=shutil.ignore_patterns("__pycache__"))
-    core = dest / "src" / "nppro" / "_core"
+    core = dest / "src" / "nppro" / "core"
     face = core / "face.py"
     s = face.read_text()
     s += REFINE_CODE.replace("__STEPS__", str(steps)).replace("__STATS__", str(stats))
     if "N_PARTS" not in s.split("REFINE_STEPS")[0]:
         s = s.replace(
-            "from nppro._core.workspace import (",
-            "from nppro._core.workspace import (\n    N_PARTS,",
+            "from nppro.core.workspace import (",
+            "from nppro.core.workspace import (\n    N_PARTS,",
             1,
         )
     face.write_text(s)

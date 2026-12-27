@@ -26,8 +26,8 @@ from nppro import (
     kkt_residuals,
     presolve,
 )
-from nppro._core import data, metric
-from nppro._typing import FloatArray
+from nppro.core import data, metric
+from nppro.core.arrays import FloatArray
 from nppro.testing import sparse_copy
 
 
@@ -235,7 +235,7 @@ def test_the_problem_keeps_a_canonical_copy() -> None:
     assert isinstance(p.A, CsrMatrix) and p.A.nnz == 3
     np.testing.assert_array_equal(p.A.toarray(), A.toarray())
     assert not p.A.data.flags.writeable
-    for bad, msg in ((np.nan, "NaN"), (np.inf, "infinite")):
+    for bad, msg in ((np.nan, "NaN"), (np.inf, "finite")):
         with pytest.raises(ValueError, match=msg):
             Problem(None, np.zeros(3), A=sp.csr_array([[0.0, bad, 1.0]]))
     with pytest.raises(ValueError, match="symmetric"):

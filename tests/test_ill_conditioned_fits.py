@@ -14,8 +14,8 @@ import pytest
 
 from inside import engine_run
 from nppro import Options, Problem, Result, Solver, Status, solve_ls, solve_svm
-from nppro._core import metric, prox
-from nppro._core.setup import factor_metric
+from nppro.core import metric, prox
+from nppro.core.setup import factor_metric
 
 EPS = float(np.finfo(np.float64).eps)
 N = 8

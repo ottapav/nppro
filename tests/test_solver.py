@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from nppro import Options, Problem, Solver, Status, solve_lp, solve_qp
-from nppro._core.workspace import Workspace
+from nppro.core.workspace import Workspace
 from nppro.testing import random_lp, random_qp
 
 
@@ -66,7 +66,7 @@ def test_update_returns_the_solver_and_broadcasts_scalars() -> None:
         ({"ub": [[1.0, 1.0]]}, "shape"),
         ({"lbA": [0.0, 0.0]}, "shape"),
         ({"f": [np.inf, 0.0]}, "finite"),
-        ({"f": [np.nan, 0.0]}, "finite"),
+        ({"f": [np.nan, 0.0]}, "NaN"),
         ({"lb": [np.nan, 0.0]}, "NaN"),
         ({"ubA": [np.nan]}, "NaN"),
     ],

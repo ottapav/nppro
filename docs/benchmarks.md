@@ -88,13 +88,19 @@ prediction of the working set, and with other solvers. Results:
 
 ## Closed loop
 
-`benchmarks/oscillating_masses.py` runs the paper's oscillating-masses MPC
-(horizons 5 to 50, up to 450 variables and 300 rows, 1000 steps each) and warm-starts every
-step through `Solver.update`. Warm-started NPPro has the lowest mean solve time from horizon 10
-upward: at horizon 50, 6.3 ms against 17 ms for OSQP (at its looser default tolerance), 30 ms
-for quadprog and 44 ms for DAQP, all through qpsolvers. No solver failed, and the exact
-solvers agree on the objective to 1e-13 (`benchmarks/results/oscillating_masses_20261209.*`).
-Since 0.1.3 the projected path takes every bound and row it meets in one Newton solve: the
-largest warm-started step of the 20 configurations takes 9–23 iterations, against 8–22 for a
-cold start (135–216 before), and a warm step stays 2.5–4× faster than a cold one because it
-keeps the factor (ROADMAP M12).
+`benchmarks/oscillating_masses.py` runs the paper's oscillating-masses MPC (horizons 5 to 50, 1000
+steps each, two weights). *Warm* solvers keep one object and get new data in every step, each through
+its own interface; *cold* ones get a new problem. Mean time of a step in ms, first weight, one thread:
+
+| Variables × rows | NPPro warm | DAQP warm | OSQP warm | NPPro cold | DAQP cold | OSQP cold | quadprog |
+|---|---|---|---|---|---|---|---|
+| 45 × 30 | 0.26 | **0.04** | 0.13 | 0.55 | 0.13 | 0.91 | 0.15 |
+| 180 × 120 | 0.61 | **0.14** | 0.45 | 1.88 | 2.47 | 2.46 | 2.17 |
+| 450 × 300 | 4.36 | **1.09** | 1.85 | 16.3 | 40.5 | 16.3 | 30.3 |
+
+* Warm, DAQP is 3.5 to 6.4 times faster than NPPro in all 20 configurations. OSQP is 1.1 to 3.3 times
+  faster, with objectives off by up to 1.6e-3 (its default tolerance); the other solvers agree to 1e-14.
+* A warm NPPro is 2 to 3.7 times faster than a cold one, because it keeps the factor.
+* Its longest warm step took 9 to 23 iterations, depending on the configuration. No solver failed.
+
+All results: `benchmarks/results/oscillating_masses_20261227.*`.

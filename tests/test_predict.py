@@ -1,4 +1,4 @@
-"""Prediction of the working set (``_core/predict.py``): block changes of rows and bounds."""
+"""Prediction of the working set (``core/predict.py``): block changes of rows and bounds."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ import scipy.sparse as sp
 
 import nppro
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
-from nppro._core import predict, settings
-from nppro._core.workspace import Workspace
+from nppro.core import predict, settings
+from nppro.core.workspace import Workspace
 from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp
 from planted import add_redundant_rows
 

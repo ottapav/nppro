@@ -23,7 +23,7 @@ def child(path: str, conn) -> None:  # noqa: ANN001
     from qpbenchmark import Problem as QB
     from testsets import _to_nppro
 
-    from nppro._core.invariants import KINDS
+    from nppro.core.invariants import KINDS
 
     p = _to_nppro(QB.load(path))
     buf = io.StringIO()
@@ -50,7 +50,7 @@ def main() -> None:
     from qpbenchmark import Problem as QB
     from testsets import _to_nppro
 
-    from nppro._core.invariants import KINDS
+    from nppro.core.invariants import KINDS
 
     test_set, names = sys.argv[1], sys.argv[2:]
     files = sorted((CACHE / test_set).glob("*.npz"))

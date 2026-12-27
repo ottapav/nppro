@@ -1,4 +1,4 @@
-"""nppro against the active-set solvers DAQP and quadprog on the dense test sets (ROADMAP M8).
+"""nppro against the active-set solvers DAQP and quadprog on the dense test sets.
 
 The *done when* of M8 compares, on the problems solved by both, the shifted geometric mean of
 the run time of nppro with that of the fastest active-set solver. Each (problem, solver) pair

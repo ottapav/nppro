@@ -1,4 +1,4 @@
-"""Run nppro on the qpbenchmark test sets and judge it like qpbenchmark does (ROADMAP M7, M8).
+"""Run nppro on the qpbenchmark test sets and judge it like qpbenchmark does (docs/history.md M7).
 
 Each problem runs in its own process with a wall-clock limit, so one slow or crashing problem
 cannot stop the run. The result counts as *solved* at a tolerance ``tol`` when nppro reports

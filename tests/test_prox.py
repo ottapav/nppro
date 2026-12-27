@@ -214,7 +214,7 @@ def test_passes_along_a_weakly_curved_direction_are_extrapolated() -> None:
 def test_a_numerical_error_at_the_small_weight_is_retried_with_the_safe_one(
     seed: int, n: int, m: int, rank: int, active: float
 ) -> None:
-    # cases of the stress benchmark (benchmarks/prox_rho.py) that the small weight alone fails
+    # cases of the stress benchmark of ROADMAP §6.6 that the small weight alone fails
     problem, planted = random_psd_qp(
         n, m, rank=rank, seed=seed, active_fraction=active, equality_fraction=0.2
     )

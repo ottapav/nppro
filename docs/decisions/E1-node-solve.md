@@ -2,10 +2,10 @@
 
 Status: **primal route measured; decision open until S1 (dual route) is run or the owner
 pivots.** Date 2026-12-13. Everything below is a count, not a time (stage P, MASTER_PLAN §1.1).
-Reproduce with `python benchmarks/node_study.py` (S0 needs `pip install daqp`; the DAQP version
-used was 0.12.0). The tree is `nppro.discrete.tree`, the instances `nppro.testing.miqp`.
+Measured by `node_study.py` against DAQP 0.12.0 (the script is in the release v1.2.0, folder
+`benchmarks`). The tree is `nppro.discrete.tree`, the instances `nppro.discrete.miqp`.
 
-Note (2026-12-15): the counts were taken before the box path (`_core/path.py`, PR #6) was
+Note (2026-12-15): the counts were taken before the box path (`core/path.py`, PR #6) was
 merged. That path is used only by problems without rows (`m == 0`); node QPs of problems
 with rows take the same route as measured. The study was not re-run after the merge, and a
 purely box-constrained MIQP would now behave differently from the numbers below.
@@ -98,7 +98,7 @@ A checkpoint holds the whole state: 27.8 KiB at n = 20, m = 10 and 79.8 KiB at n
   timed study in C++ says otherwise (the counts here cannot see a rebuild's time).
 * **Semidefinite policy**: global proximal weight; regularization ε = 0.01 as an option.
 * **Go/pivot (§7.3)**: primal route is above 3×. Two ways forward, in this order:
-  1. **S1, a time-boxed dual-route prototype** (`experiments/dual_form`): NPPro's box-QP
+  1. **S1, a time-boxed dual-route prototype** (not written): NPPro's box-QP
      engine on the dual of the node problem (two-sided rows and singular `A H⁻¹ Aᵀ` are the
      known costs, §6.2.1). Go only if it reaches 3× or better in iterations per node on these
      three families. **S1b**: a restart without Phase I (feasible start from a known

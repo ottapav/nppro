@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nppro._core import rules, settings, start
-from nppro._core.workspace import FIXED, FREE, LOWER, NF, UPPER, Workspace
+from nppro.core import rules, settings, start
+from nppro.core.workspace import FIXED, FREE, LOWER, NF, UPPER, Workspace
 
 INF = np.inf
 

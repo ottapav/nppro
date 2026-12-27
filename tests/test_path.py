@@ -1,14 +1,15 @@
-"""The projected path search (ROADMAP D4, §4.3; ``nppro._core.path``): box QPs and few rows."""
+"""The projected path search (ROADMAP D4, §4.3; ``nppro.core.path``): box QPs and few rows."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
+import pathref
 from nppro import Options, Problem, Solver, Status, kkt_residuals
-from nppro._core import engine, face, path
-from nppro._core.workspace import FIXED, FREE, LOWER, UPPER, Workspace, path_rows
-from nppro.testing import pathref, random_psd_qp, random_qp
+from nppro.core import engine, face, path
+from nppro.core.workspace import FIXED, FREE, LOWER, UPPER, Workspace, path_rows
+from nppro.testing import random_psd_qp, random_qp
 
 CASES = [
     (20, 0.1, 0.0, 0.0),

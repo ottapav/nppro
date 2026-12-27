@@ -26,7 +26,7 @@ START = "<!-- layout:start -->"
 END = "<!-- layout:end -->"
 FIX = "tools/package_layout.py --update"
 
-_REFERENCE = re.compile(r"\s*\((?:ROADMAP|MASTER_PLAN|E\d|D\d+|M\d+)[^()]*\)")
+_REFERENCE = re.compile(r"\s*\((?:ROADMAP|docs|MASTER_PLAN|E\d|D\d+|M\d+)[^()]*\)")
 _ROLE = re.compile(r":[a-z]+:`(~?)([\w.]+)`")
 
 

@@ -129,7 +129,7 @@ def test_checkpoint_slots_must_be_reserved() -> None:
 
 
 def test_result_stats_count_events_and_reset_every_solve() -> None:
-    from nppro.result import STAT_NAMES
+    from nppro.convex.result import STAT_NAMES
 
     solver, _ = _solver()
     r = solver.solve()

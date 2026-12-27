@@ -4,8 +4,8 @@ NPPro takes a Newton direction and follows it along the constraints with an exac
 In the thesis (P. Otta, CTU Prague, 2023, Chapter 3; paper Alg. 1) the search **projects** the
 direction onto every bound and every row it meets. Since December 2026 a second search projects
 onto the bounds only and lets the rows **count as penalties** until the active ones are known.
-This note puts the two side by side. Code: `src/nppro/_core/path.py` (thesis search) and
-`src/nppro/_core/predict.py` (new).
+This note puts the two side by side. Code: `src/nppro/core/path.py` (thesis search) and
+`src/nppro/core/predict.py` (new).
 
 ```
 minimize ½xᵀHx + fᵀx    subject to    lb ≤ x ≤ ub  (bounds),   lbA ≤ Ax ≤ ubA  (rows)

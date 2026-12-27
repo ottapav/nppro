@@ -177,7 +177,7 @@ Every problem goes through one engine and one set of kernels:
   scaled copy of `H` and the outputs, gives 42 MB (21 MB). `solve()` allocates
   no arrays inside the engine: a test counts the allocations in a compiled loop of every face
   operation.
-- **Compiled core, thin Python shell.** Everything under `nppro._core` is a plain numba
+- **Compiled core, thin Python shell.** Everything under `nppro.core` is a plain numba
   function over arrays. The Python classes own the arrays and make one compiled call per
   solve, so there is no per-iteration Python overhead. With `NUMBA_DISABLE_JIT=1` the same
   code runs as plain Python for debugging and coverage. float64 and float32 each compile once.

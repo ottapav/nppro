@@ -1,4 +1,4 @@
-"""Zero array allocation inside the compiled face operations (ROADMAP §8).
+"""Zero array allocation inside the compiled face operations (ROADMAP §5).
 
 Crossing from Python into compiled code wraps each argument array in a small
 reference-counted header (a fixed cost per call). Allocations *inside* compiled
@@ -16,8 +16,8 @@ import numba
 import numpy as np
 import pytest
 
-from nppro._core import face
-from nppro._core.workspace import FIXED, LOWER, UPPER, Workspace
+from nppro.core import face
+from nppro.core.workspace import FIXED, LOWER, UPPER, Workspace
 
 _nrt = importlib.import_module("numba.core.runtime._nrt_python")
 rtsys = importlib.import_module("numba.core.runtime").rtsys

@@ -1,4 +1,4 @@
-"""Where does a solve spend its time? (ROADMAP M7, M8)
+"""Where does a solve spend its time? (docs/history.md M7, M8)
 
 The engine carries its own timers, compiled in only with ``NPPRO_PROFILE=1``
 (``profile.timer_start``/``timer_stop``, a clock read in object mode, about 0.3 µs): the time and
@@ -13,7 +13,7 @@ Usage::
     python benchmarks/profile_engine.py --npz problem.npz
 
 The npz holds the qpsolvers form ``P q G h A b lb ub`` (empty arrays for missing parts).
-The timers cost about 1 µs per iteration in all; on small problems use ``profile_api.py``.
+The timers cost about 1 µs per iteration in all.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def load(path: str) -> Any:
 def run(path: str, profiled: bool) -> dict[str, Any]:
     """Solve ``REPS`` times from scratch; the median time and (with timers) the breakdown."""
     from nppro import Options, Solver
-    from nppro._core.profile import N_PARTS, PROFILE_PARTS
+    from nppro.core.profile import N_PARTS, PROFILE_PARTS
 
     problem = load(path)
     opts = Options()

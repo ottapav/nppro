@@ -1,0 +1,200 @@
+
+Q = 1·I, N = 5 (n = 45, m = 30, cond H = 86.6)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)          9       5.3     0.371     0.263   0.0e+00     0
+  daqp (warm)          13       5.5     0.103     0.041   7.2e-16     0
+  osqp (warm)          50      41.8     0.215     0.131   1.1e-03     0
+  nppro                 5       1.3     0.698     0.551   6.4e-16     0
+  daqp           — —     0.198     0.132   8.3e-16     0
+  osqp                 50      36.4     1.154     0.907   1.2e-03     0
+  quadprog             13       6.0     0.240     0.145   6.7e-16     0
+
+Q = 1·I, N = 10 (n = 90, m = 60, cond H = 87.5)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         10       6.5     0.710     0.338   0.0e+00     0
+  daqp (warm)          22       9.4     0.286     0.062   1.0e-15     0
+  osqp (warm)          50      29.2     1.159     0.180   1.4e-03     0
+  nppro                 5       1.5     4.356     0.785   8.4e-16     0
+  daqp           — —     3.180     0.434   9.7e-16     0
+  osqp                100      51.5     2.095     1.172   1.0e-03     0
+  quadprog             22      10.6     2.060     0.427   6.3e-16     0
+
+Q = 1·I, N = 15 (n = 135, m = 90, cond H = 87.7)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         11       7.3     0.685     0.438   0.0e+00     0
+  daqp (warm)          31      12.0     0.178     0.088   1.1e-15     0
+  osqp (warm)          50      29.9     0.449     0.262   1.4e-03     0
+  nppro                 6       1.7     1.468     1.163   6.3e-16     0
+  daqp           — —     1.495     1.165   1.0e-15     0
+  osqp                100      58.6     3.510     1.628   9.4e-04     0
+  quadprog             30      14.1     1.661     1.049   1.0e-15     0
+
+Q = 1·I, N = 20 (n = 180, m = 120, cond H = 87.8)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         13       7.7     1.078     0.614   0.0e+00     0
+  daqp (warm)          37      13.9     0.395     0.141   1.2e-15     0
+  osqp (warm)          50      35.5     0.757     0.446   1.2e-03     0
+  nppro                 6       1.8     2.420     1.877   7.7e-16     0
+  daqp           — —     2.980     2.468   7.8e-16     0
+  osqp                100      70.8     3.239     2.462   1.6e-03     0
+  quadprog             39      16.8     3.605     2.173   8.7e-16     0
+
+Q = 1·I, N = 25 (n = 225, m = 150, cond H = 87.8)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         14       8.0     1.873     0.994   0.0e+00     0
+  daqp (warm)          46      15.5     0.591     0.258   1.0e-15     0
+  osqp (warm)          50      44.6     1.894     0.825   9.8e-04     0
+  nppro                 7       2.0     4.405     3.252   8.3e-16     0
+  daqp           — —     6.354     5.102   7.9e-16     0
+  osqp                125      78.5     5.819     3.945   8.1e-04     0
+  quadprog             47      19.0     9.255     4.577   7.6e-16     0
+
+Q = 1·I, N = 30 (n = 270, m = 180, cond H = 87.8)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         13       8.3     3.289     1.421   0.0e+00     0
+  daqp (warm)          43      16.7     1.186     0.397   1.1e-15     0
+  osqp (warm)          50      49.0     1.695     1.289   4.9e-04     0
+  nppro                 7       2.1     7.186     5.185   8.1e-16     0
+  daqp           — —    11.325     9.022   9.7e-16     0
+  osqp                150      83.5     7.916     5.811   7.5e-04     0
+  quadprog             54      20.7    16.156     8.258   7.8e-16     0
+
+Q = 1·I, N = 35 (n = 315, m = 210, cond H = 87.8)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         16       8.5     4.924     1.939   0.0e+00     0
+  daqp (warm)          50      17.4     1.878     0.528   1.3e-15     0
+  osqp (warm)          50      49.9     2.906     1.576   3.5e-04     0
+  nppro                 8       2.3     9.528     7.098   8.5e-16     0
+  daqp           — —    18.473    14.030   9.7e-16     0
+  osqp                150      86.0    11.001     7.813   7.5e-04     0
+  quadprog             61      21.7    27.311    12.302   9.7e-16     0
+
+Q = 1·I, N = 40 (n = 360, m = 240, cond H = 93.3)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         14       8.6     5.578     2.412   0.0e+00     0
+  daqp (warm)          50      18.0     1.518     0.635   1.4e-15     0
+  osqp (warm)          75      33.0     3.189     1.312   8.2e-04     0
+  nppro                 8       2.4    12.975     9.025   9.0e-16     0
+  daqp           — —    26.400    20.384   1.1e-15     0
+  osqp                125      85.7    13.956     9.701   1.2e-03     0
+  quadprog             64      22.4    35.486    15.633   7.5e-16     0
+
+Q = 1·I, N = 45 (n = 405, m = 270, cond H = 119)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         16       8.8     9.807     3.606   0.0e+00     0
+  daqp (warm)          59      18.4     2.636     0.869   1.3e-15     0
+  osqp (warm)          75      42.5     4.716     2.127   1.1e-03     0
+  nppro                 8       2.5    21.937    12.861   8.2e-16     0
+  daqp           — —    42.057    32.342   1.1e-15     0
+  osqp                150      85.3    19.730    13.492   1.0e-03     0
+  quadprog             76      22.9    53.879    23.172   8.8e-16     0
+
+Q = 1·I, N = 50 (n = 450, m = 300, cond H = 146)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         17       9.5    13.503     4.362   0.0e+00     0
+  daqp (warm)          61      18.5     3.753     1.088   1.1e-15     0
+  osqp (warm)          75      29.5     6.041     1.849   1.3e-03     0
+  nppro                 9       2.4    23.462    16.287   8.2e-16     0
+  daqp           — —    53.562    40.535   8.4e-16     0
+  osqp                175      83.2    26.213    16.278   1.3e-03     0
+  quadprog             77      23.1    78.407    30.279   7.9e-16     0
+
+Q = 1000·I, N = 5 (n = 45, m = 30, cond H = 30.4)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         10       6.5     0.322     0.224   0.0e+00     0
+  daqp (warm)          20       8.4     0.101     0.036   2.4e-15     0
+  osqp (warm)          25      25.0     0.210     0.090   8.8e-06     0
+  nppro                 8       1.4     1.497     0.454   6.0e-16     0
+  daqp           — —     0.206     0.113   1.4e-15     0
+  osqp                 75      35.3     1.386     0.734   8.2e-05     0
+  quadprog             16      11.0     0.234     0.135   9.1e-16     0
+
+Q = 1000·I, N = 10 (n = 90, m = 60, cond H = 90.1)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         13       8.5     0.652     0.346   0.0e+00     0
+  daqp (warm)          31      15.2     0.164     0.069   4.9e-15     0
+  osqp (warm)          50      30.9     0.313     0.170   8.2e-05     0
+  nppro                11       2.0     1.161     0.751   7.5e-16     0
+  daqp           — —     0.605     0.427   2.8e-15     0
+  osqp                125      61.2     2.277     1.118   5.5e-05     0
+  quadprog             29      18.3     2.471     0.522   1.1e-15     0
+
+Q = 1000·I, N = 15 (n = 135, m = 90, cond H = 171)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         16       9.9     0.952     0.604   0.0e+00     0
+  daqp (warm)          44      19.1     0.315     0.138   4.0e-15     0
+  osqp (warm)          75      29.1     0.655     0.304   1.3e-03     0
+  nppro                 9       2.4     2.503     1.496   9.8e-16     0
+  daqp           — —     2.859     1.368   3.8e-15     0
+  osqp                125      75.6     4.076     2.090   9.0e-05     0
+  quadprog             40      22.6     2.376     1.550   8.0e-16     0
+
+Q = 1000·I, N = 20 (n = 180, m = 120, cond H = 284)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         17      11.2     1.520     0.896   0.0e+00     0
+  daqp (warm)          48      21.6     0.590     0.229   6.0e-15     0
+  osqp (warm)          75      29.0     1.073     0.442   1.4e-03     0
+  nppro                10       2.6     3.819     2.433   7.5e-16     0
+  daqp           — —     4.217     2.952   4.4e-15     0
+  osqp                150      84.5     5.797     3.155   1.1e-04     0
+  quadprog             53      25.6     7.207     3.238   8.5e-16     0
+
+Q = 1000·I, N = 25 (n = 225, m = 150, cond H = 443)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         20      11.6     2.888     1.380   0.0e+00     0
+  daqp (warm)          53      23.2     1.089     0.385   6.5e-15     0
+  osqp (warm)          75      25.3     1.601     0.588   1.2e-03     0
+  nppro                 8       2.9     5.603     4.001   8.4e-16     0
+  daqp           — —     8.636     5.714   3.8e-15     0
+  osqp                175      87.6     7.164     4.685   1.9e-04     0
+  quadprog             59      27.7    11.135     6.290   9.5e-16     0
+
+Q = 1000·I, N = 30 (n = 270, m = 180, cond H = 625)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         20      11.9     3.352     1.821   0.0e+00     0
+  daqp (warm)          62      24.3     1.376     0.523   7.6e-15     0
+  osqp (warm)          75      25.2     2.809     0.783   6.8e-04     0
+  nppro                 9       3.2     7.490     5.797   7.4e-16     0
+  daqp           — —    11.309     9.361   2.6e-15     0
+  osqp                175      90.4     9.948     6.435   2.1e-04     0
+  quadprog             70      29.1    19.232    10.193   8.5e-16     0
+
+Q = 1000·I, N = 35 (n = 315, m = 210, cond H = 821)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         19      12.1     5.454     2.558   0.0e+00     0
+  daqp (warm)          68      25.0     2.255     0.695   4.5e-15     0
+  osqp (warm)         100      25.2     2.977     0.944   2.0e-04     0
+  nppro                10       3.4    11.569     8.086   8.8e-16     0
+  daqp           — —    19.420    14.576   3.6e-15     0
+  osqp                225      90.1    14.756     8.490   2.4e-04     0
+  quadprog             74      29.9    32.578    15.286   8.0e-16     0
+
+Q = 1000·I, N = 40 (n = 360, m = 240, cond H = 1.05e+03)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         21      12.3     8.134     3.372   0.0e+00     0
+  daqp (warm)          69      25.6     2.725     0.854   7.5e-15     0
+  osqp (warm)          75      25.1     3.700     1.130   1.0e-04     0
+  nppro                10       3.5    15.627    10.907   8.5e-16     0
+  daqp           — —    31.284    20.766   4.0e-15     0
+  osqp                225      94.6    17.270    10.854   2.5e-04     0
+  quadprog             82      30.5    42.800    20.567   8.9e-16     0
+
+Q = 1000·I, N = 45 (n = 405, m = 270, cond H = 1.35e+03)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         22      12.5     9.121     4.575   0.0e+00     0
+  daqp (warm)          72      25.9     2.956     1.074   5.5e-15     0
+  osqp (warm)         125      25.3     4.779     1.439   3.9e-04     0
+  nppro                10       3.6    27.952    15.023   7.5e-16     0
+  daqp           — —    44.544    32.397   4.5e-15     0
+  osqp                225      95.2    29.601    14.803   2.7e-04     0
+  quadprog             85      30.8    58.841    27.812   8.4e-16     0
+
+Q = 1000·I, N = 50 (n = 450, m = 300, cond H = 1.66e+03)
+  solver         iter max iter mean    ms max   ms mean  obj diff  fail
+  nppro (warm)         23      13.0    16.212     5.559   0.0e+00     0
+  daqp (warm)          76      26.1     5.464     1.322   6.7e-15     0
+  osqp (warm)         125      25.3     9.040     1.679   1.8e-04     0
+  nppro                13       3.8    42.173    18.639   7.1e-16     0
+  daqp           — —    58.859    42.495   5.7e-15     0
+  osqp                200      96.7    29.545    17.902   2.7e-04     0
+  quadprog             89      31.0    74.026    35.578   8.8e-16     0

@@ -3,7 +3,7 @@
 The corpus in ``tests/golden/problems`` is what a C++ implementation is tested against: the
 same data, the recorded status, objective, solution, multipliers and iteration count. Here
 the Python/numba reference is held to its own record, so a change of behavior is a visible
-decision (regenerate the corpus with ``python -m nppro.testing.golden tests/golden/problems``).
+decision (regenerate the corpus with ``python tests/golden_problems.py``).
 """
 
 from __future__ import annotations
@@ -17,13 +17,14 @@ from typing import Any
 import numpy as np
 import pytest
 
+from golden_calls import Call, decode, encode
+from golden_calls import read as read_calls
+from golden_calls import replay as replay_call
+from golden_face import generate, read_face_sequence, replay
+from golden_problems import ENGINE_ONLY, FORMAT, make_corpus, read_problem, write_problem
 from nppro import Problem, Result, Solver, Status
-from nppro.core import engine
+from nppro.core import engine, kernels
 from nppro.testing import random_qp
-from nppro.testing.golden import ENGINE_ONLY, FORMAT, make_corpus, read_problem, write_problem
-from nppro.testing.golden_calls import Call, decode
-from nppro.testing.golden_calls import read as read_calls
-from nppro.testing.golden_calls import replay as replay_call
 
 CORPUS = Path(__file__).parent / "golden" / "problems"
 NAMES = sorted(p.name for p in CORPUS.iterdir() if p.is_dir()) if CORPUS.exists() else []
@@ -107,14 +108,10 @@ def test_the_face_corpus_exists() -> None:
 
 @pytest.mark.parametrize("name", FACE_NAMES)
 def test_a_recorded_face_sequence_replays_bitwise(name: str) -> None:
-    from nppro.testing.golden_face import read_face_sequence, replay
-
     assert replay(FACE / name) == len(read_face_sequence(FACE / name)[2]["ops"])
 
 
 def test_the_face_corpus_covers_every_operation_and_a_failure() -> None:
-    from nppro.testing.golden_face import read_face_sequence
-
     seen: set[tuple[str, int]] = set()
     for name in FACE_NAMES:
         seen |= {(o["op"], o["code"]) for o in read_face_sequence(FACE / name)[2]["ops"]}
@@ -124,34 +121,7 @@ def test_the_face_corpus_covers_every_operation_and_a_failure() -> None:
 
 
 def test_generated_sequences_are_deterministic(tmp_path: Path) -> None:
-    from nppro.testing.golden_face import generate
-
     assert generate(5, 8, 5, True, 30) == generate(5, 8, 5, True, 30)
-
-
-TRACED = [name for name in NAMES if (CORPUS / name / "trace.json").exists()]
-
-
-@pytest.mark.parametrize("name", TRACED)
-def test_recorded_trace_is_consistent_with_the_manifest(name: str) -> None:
-    manifest = json.loads((CORPUS / name / "manifest.json").read_text(encoding="utf-8"))
-    trace = json.loads((CORPUS / name / "trace.json").read_text(encoding="utf-8"))["trace"]
-    assert trace and len(TRACED) >= 7
-    for it, nf, kk in trace:
-        assert 0 <= it <= manifest["iterations"]
-        assert 0 <= nf <= manifest["n"] + 1 and 0 <= kk <= manifest["m"]
-
-
-@pytest.mark.skipif(
-    os.environ.get("NPPRO_GOLDEN_TRACE") != "1",
-    reason="compiles the reference with the trace in (about a minute per problem): "
-    "set NPPRO_GOLDEN_TRACE=1",
-)
-@pytest.mark.parametrize("name", TRACED)
-def test_trace_replays(name: str) -> None:
-    from nppro.testing.golden_trace import check_trace
-
-    check_trace(CORPUS / name)
 
 
 # ------------------------------------------------------------------ calls: kernels and solves
@@ -173,10 +143,9 @@ def _dtype(call: Call) -> str:
 
 
 def test_every_kernel_is_recorded() -> None:
-    from nppro.core import kernels
-
     source = ast.parse(Path(str(kernels.__file__)).read_text(encoding="utf-8"))
     functions = {f.name for f in source.body if isinstance(f, ast.FunctionDef)}
+    functions = {name for name in functions if not name.startswith("_")}  # not parts of a kernel
     assert {c["function"].split(".")[1] for c in KERNELS} == functions
 
 
@@ -249,8 +218,6 @@ def test_a_solve_takes_the_recorded_path(call: Call) -> None:
 
 
 def test_the_format_of_the_calls_holds_every_value() -> None:
-    from nppro.testing.golden_calls import encode
-
     x = np.array([[0.1, np.inf], [-np.inf, 5e-324]])
     back = decode(json.loads(json.dumps(encode(x))))
     assert back.dtype == x.dtype
