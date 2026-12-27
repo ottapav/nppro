@@ -9,6 +9,7 @@
 #include "ldl.hpp"
 #include "metric.hpp"
 #include "pairs.hpp"
+#include "prox.hpp"
 #include "rows.hpp"
 #include "workspace.hpp"
 
@@ -79,6 +80,15 @@ class Reader {
     v = nppro::workspace::carve(n, m, buffers, &sparse);
   }
 
+  void get(nppro::Params& v) {
+    all(v.tau_dep, v.tol_primal, v.tol_dual, v.tol_rel, v.gamma_x, v.gamma_y, v.refactor_every,
+        v.deadline, v.interruptible, v.predict, v.prox_floor, v.max_solves);
+  }
+  void get(nppro::prox::Weights& v) { all(v.first, v.retry, v.last); }
+  void get(nppro::prox::Policy& v) {
+    all(v.relative, v.margin, v.given, v.limit, v.proximal_limit);
+  }
+
   template <class... A>
   void all(A&... v) {
     (get(v), ...);
@@ -122,5 +132,9 @@ bool run(CoreArgs& a, F f) {
 // workspace, wset, face and ldl: face_calls.cpp
 template <class T>
 bool call_face(const char* module, const char* function, CoreArgs& a);
+
+// rules, start, engine, prox and driver: engine_calls.cpp
+template <class T>
+bool call_engine(const char* name, CoreArgs& a);
 
 }  // namespace core_calls

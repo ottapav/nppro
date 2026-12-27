@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from cpp_core import LIBRARIES, Draw, call, check, library, metrics, require_build, sparse
+from cpp_core import EACH, Draw, call, check, library, metrics, require_build, sparse
 from nppro.core import data, face, ldl, metric, workspace, wset
 from nppro.core.arrays import DType, FloatArray
 from nppro.core.data import Csr
@@ -28,7 +28,6 @@ STEPS = 10
 CHANGES = {"reset", "transition", "fix_var", "free_var", "change_metric"}
 
 BOTH = pytest.mark.parametrize("dtype", [np.float32, np.float64])
-EACH = pytest.mark.parametrize("path", LIBRARIES, ids=lambda p: p.stem.rsplit("_", 1)[1])
 
 
 # ------------------------------------------------------------------------------ the workspace

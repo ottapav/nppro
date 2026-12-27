@@ -25,7 +25,7 @@ import numpy as np
 
 from nppro.core.arrays import FloatArray
 from nppro.core.jit import jit, jit_inline, plain_int
-from nppro.core.settings import ROUNDING
+from nppro.core.settings import ROUNDING, SMALL_SQUARE, SMALL_WEIGHT
 
 _EPS64 = float(np.finfo(np.float64).eps)
 _EPS32 = float(np.finfo(np.float32).eps)
@@ -246,15 +246,32 @@ def _rotation(a: float, g: float, d: float) -> tuple[float, float, float, float,
     become ``c u + m v`` with leading 1 and ``v - a u`` with leading 0. Their dyadic sum
     ``d uᵀu + g vᵀv`` is unchanged (the paper's algorithm 4), and no weight can turn negative.
     The division is done here, not per entry. No rotation (``a = 0, c = 1, m = 0``) if ``v`` has no
-    weight or ``a`` no size: ``g a²`` may be zero by underflow, and ``d`` as well.
+    weight or ``a`` no size: ``g a²`` that underflows is zero or has lost its digits, and ``d`` may
+    be zero as well. The new weight of ``v`` cannot underflow if ``g`` went through :func:`_settle`.
     """
     number = type(a)  # the constants in the precision of the entries
     t = g * a * a
-    if not t > 0.0:
+    if not t > number(SMALL_SQUARE):
         return number(0.0), number(1.0), number(0.0), g, d
     h = t + d
     c = d / h
     return a, c, a * g / h, g * c, h
+
+
+@jit_inline
+def _settle(v: FloatArray, g: float) -> float:
+    """Move a very small weight ``g`` of the row ``v`` into its entries; return the new weight.
+
+    A row that meets a much smaller pivot goes on with a tiny weight and huge entries. Its share
+    of the sum is as large as before, but a few such pivots in a row and the weight underflows.
+    """
+    number = type(g)
+    if not (g > 0.0 and g < number(SMALL_WEIGHT)):
+        return g
+    root = np.sqrt(g)
+    for j in range(v.shape[0]):
+        v[j] *= root
+    return number(1.0)
 
 
 @jit_inline
@@ -285,6 +302,8 @@ def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: i
     g = M[p, p]
     for j in range(p, n - 1):
         M[p, j] = M[p, j + 1]
+    _settle(X[p, xc0:xc1], g)
+    g = _settle(M[p, p : n - 1], g)
     for r in range(p, n - 1):
         d = M[r + 1, r + 1]
         for j in range(r + 1, n - 1):
@@ -294,6 +313,8 @@ def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: i
         M[r + 1, r] = 0.0
         _pass_down(M[r, r + 1 : n - 1], M[r + 1, r + 1 : n - 1], a, c, m)
         _pass_down(X[r, xc0:xc1], X[r + 1, xc0:xc1], a, c, m)
+        _settle(X[r + 1, xc0:xc1], g)
+        g = _settle(M[r + 1, r + 1 : n - 1], g)
     return np.float64(g)
 
 
@@ -361,6 +382,7 @@ def dyadic_add_row(W: FloatArray, n: int, v: FloatArray, g: float) -> float:
     returned.
     """
     carry: Any = W.dtype.type(g)  # the weights in the precision of the factor
+    carry = _settle(v, carry)
     for i in range(n):
         a, c, m, carry, d = _rotation(v[i], carry, W[i, i])
         if a == 0.0:
@@ -373,6 +395,7 @@ def dyadic_add_row(W: FloatArray, n: int, v: FloatArray, g: float) -> float:
             y = rest[j]
             rest[j] = y - x * a
             row[j] = c * x + m * y
+        carry = _settle(rest, carry)
     return np.float64(carry)
 
 
@@ -387,7 +410,10 @@ def _add_four(
     rows, and the divisions are done once per rotation, not per entry. Four because the
     coefficients of four rotations fit the 16 vector registers of AVX2 (3 to 5 rows measure alike).
     """
-    g0, g1, g2, g3 = g[q], g[q + 1], g[q + 2], g[q + 3]
+    g0 = _settle(V[q, first:nc], g[q])
+    g1 = _settle(V[q + 1, first:nc], g[q + 1])
+    g2 = _settle(V[q + 2, first:nc], g[q + 2])
+    g3 = _settle(V[q + 3, first:nc], g[q + 3])
     for i in range(first, n):
         d = W[i, i]
         a0, c0, m0, g0, d = _rotation(V[q, i], g0, d)
@@ -416,6 +442,7 @@ def _add_four(
             y = v3[j]
             v3[j] = y - x * a3
             row[j] = c3 * x + m3 * y
+        g0, g1, g2, g3 = _settle(v0, g0), _settle(v1, g1), _settle(v2, g2), _settle(v3, g3)
 
 
 @jit

@@ -1004,6 +1004,7 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 | `Solver(problem or presolved, options)` | validate; scaling `D, E, c` (§7.9); allocate `Workspace`; scaled copies `H̃ = c·DHD` (always a copy, so the caller's array may change), `f̃`, `Ã → A_ext[:, :n]`, scaled bounds; two Cholesky attempts on `H̃` as the convexity check that sets `ρ` (D12), using `W` as scratch | yes, once |
 | `update(f=, lb=, ub=, lbA=, ubA=, d=)` | shape and finiteness check, copy into the owned buffers and scale (through the presolve data map, if any; `d` for least squares); keeps `x`, `ws` and the factor | no arrays (numpy temporaries of the inputs) |
 | `add_rows(C, d, forget=)`, `remove_rows(C, d)` | rows rotated into or out of the row factor (`core/rows.py`), new metric and proximal weights; keeps `x` and `ws`, the face factor is rebuilt | the metric |
+| `update(C=, d=)` | `C` checked, scaled with the `D` and `c` of the setup and factored (`setup.factor_metric`; soft rows: `SoftRows.allocate`), new proximal weights; keeps `x` and `ws`, the face factor is rebuilt | the metric |
 | `solve(x0=None)` | `x0 / D` (default: the previous `x`); `driver.minimize_with_restart`; for `OPTIMAL` the residuals in the units of the problem (`measure.residuals`) and, if they miss the tolerances, refinement re-solves (§7.9); unscale `x`, multipliers, certificate | no |
 | `memory_footprint` | `Solver.estimate_footprint(n, m, dtype, qp=, m_reduced=)`: workspace, `H̃`, `D`, `E`, output buffers, presolve state | no |
 

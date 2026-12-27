@@ -1,0 +1,40 @@
+name: macOS
+
+# The compiled tests on macOS, apart from CI: arm64 runners are scarce, and a job that GitHub cannot
+# place within 15 minutes ("not acquired by Runner of type hosted") is cancelled, which turns its
+# whole run red, whatever continue-on-error says. A cancelled run here has tested nothing.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a newer push to a pull request replaces its older run: fewer jobs queue for the runners
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_LOCKED: "1"
+
+jobs:
+  test:
+    name: test (py${{ matrix.python }}, macos-latest)
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.15"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: uv sync --python ${{ matrix.python }} --group dev
+      - name: "Test (compiled - behaviour, allocation, speed)"
+        run: uv run pytest --ignore=tests/test_compile.py

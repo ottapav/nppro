@@ -253,6 +253,7 @@ class Solver:
         ub: ArrayLike | None = None,
         lbA: ArrayLike | None = None,
         ubA: ArrayLike | None = None,
+        C: MatrixLike | None = None,
         d: ArrayLike | None = None,
         lbC: ArrayLike | None = None,
         ubC: ArrayLike | None = None,
@@ -272,18 +273,25 @@ class Solver:
         setup; the factor is built again. For a change of ``H`` of low rank see
         :meth:`update_hessian`. Not for a presolved problem.
 
-        ``d`` is the target of a least-squares problem, ``½‖Cx − d‖²``; ``C`` cannot
-        change. For a ``C`` with more rows than columns the compressed target is
+        ``d`` is the target of a least-squares problem, ``½‖Cx − d‖²``. For a ``C`` with
+        more rows than columns the compressed target is
         recomputed from ``C`` and its triangular factor in ``O(mc·n + n²)``; if ``C``
         is near rank deficient, by a QR factorization of ``[C | d]`` as at setup.
         ``lbC`` and ``ubC`` are the ranges of soft least squares, ``wx`` and ``wA`` the weights
-        of penalized bounds. To add or remove rows of
-        ``C`` use :meth:`add_rows` and :meth:`remove_rows`.
+        of penalized bounds.
+
+        A new ``C`` (Gauss-Newton: the Jacobian of the next step) keeps the solution, the
+        working set and the scaling, as a new ``H`` does, and is factored as at setup. It may
+        have another number of rows; ``d``, or ``lbC`` and ``ubC``, are then needed with it, and
+        otherwise keep their values. It replaces all rows, those of :meth:`add_rows` too. To add
+        or remove some rows use :meth:`add_rows` and :meth:`remove_rows`.
         """
         self._optimal = False
         w, n = self._eng.w, self._n
-        target = None if d is None else self._new_target(d)  # all checked before any change
-        ranges = self._new_ranges(lbC, ubC)
+        # all checked before any change
+        fit = None if C is None else self._new_fit(C, d, lbC, ubC)
+        target = None if d is None or fit is not None else self._new_target(d)
+        ranges = None if fit is not None else self._new_ranges(lbC, ubC)
         vectors = self._new_vectors(f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA)
         weights = None if wx is None and wA is None else self._new_weights(wx, wA)
         self._check_penalized(dict(vectors), weights)
@@ -311,6 +319,8 @@ class Solver:
                     np.multiply(targets[name], self._eng.E, out=targets[name])
         if remap and self._pm is not None:
             self._remap()
+        if fit is not None:
+            self._replace_fit(fit)
         if target is not None:
             self._eng.set_target(target)
         if ranges is not None:
@@ -339,6 +349,41 @@ class Solver:
         if self._eng.ls is None:
             raise ValueError("d can only be updated for a least-squares problem")
         return _checks.vector(d, "d", self._eng.ls[0].shape[0], finite=True, own=True)
+
+    def _new_fit(
+        self, C: MatrixLike, d: ArrayLike | None, lbC: ArrayLike | None, ubC: ArrayLike | None
+    ) -> Problem:
+        """Check a new ``C`` of least squares with its target or ranges; those held by default."""
+        eng = self._eng
+        if self._soft is not None:
+            if d is not None:
+                raise ValueError("soft least squares has the ranges lbC and ubC, no target d")
+            lbC = self._soft.lo if lbC is None else lbC
+            ubC = self._soft.hi if ubC is None else ubC
+        elif not isinstance(eng.H, metric.Factor):
+            raise ValueError("C can only be updated for a least-squares problem")
+        elif lbC is not None or ubC is not None:
+            raise ValueError("lbC and ubC can only be updated for soft least squares")
+        elif d is None:
+            if eng.ls is None:
+                raise ValueError("after add_rows or remove_rows a new C needs its target d")
+            d = eng.ls[1]
+        new = Problem(None, np.zeros(self._n), C=C, d=d, lbC=lbC, ubC=ubC, dtype=self._dtype)
+        assert new.C is not None
+        return new
+
+    def _replace_fit(self, new: Problem) -> None:
+        """Take the ``C`` of ``new`` with its target or ranges, in the scaling of the solver."""
+        eng = self._eng
+        assert new.C is not None
+        if self._soft is not None:
+            assert new.lbC is not None
+            assert new.ubC is not None
+            Cd = to_dense(new.C, "C")
+            self._soft = SoftRows.allocate(Cd, new.lbC, new.ubC, eng.D, math.sqrt(eng.c))
+            return
+        assert new.d is not None
+        eng.replace_fit(new.C, new.d)
 
     def _new_weights(self, wx: ArrayLike | None, wA: ArrayLike | None) -> list[FloatArray]:
         """Check new weights; the side not given keeps its values."""

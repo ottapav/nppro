@@ -358,12 +358,12 @@ def _search(
     nh = metric.rows(H)
     slope = 0.0
     curv = 0.0
+    moving = EMPTY  # variables
     for i in range(n):
         tx[i] = INF
-        if d[i] > 0.0:
-            tx[i] = (ub[i] - x[i]) / d[i]
-        elif d[i] < 0.0:
-            tx[i] = (lb[i] - x[i]) / d[i]
+        if d[i] != 0.0:
+            moving += 1
+            tx[i] = ((ub[i] if d[i] > 0.0 else lb[i]) - x[i]) / d[i]
         slope += q[i] * d[i]
         curv += hd[i] * d[i]
     for j in range(m):
@@ -376,7 +376,8 @@ def _search(
             side[j] = 1.0
         if side[j] != 0.0:
             push = _push(z, lbA[j], ubA[j], sig[j], cap[j])
-            if abs(push) >= cap[j] and not push * r < 0.0:
+            force = sig[j] * abs(_miss(z, lbA[j], ubA[j]))  # without the limit
+            if force > cap[j] or (force == cap[j] and not push * r < 0.0):
                 side[j] *= 2.0
             slope += push * r
             if abs(side[j]) == 1.0:
@@ -384,7 +385,7 @@ def _search(
         ty[j] = _next_bound(w, j, np.float64(z), side[j], sig[j])
     t = 0.0
     for _ in range(10 * (n + m) + 1):  # a row passes at most four such points
-        if slope >= 0.0:
+        if slope >= 0.0 or moving == 0:  # (without motion the slope is rounding)
             break
         nearest = INF
         e = -1
@@ -451,6 +452,7 @@ def _search(
         curv += di * (di * hee - 2.0 * he)
         d[e] = 0.0
         tx[e] = INF
+        moving -= 1
     return True
 
 
