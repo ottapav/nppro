@@ -67,6 +67,12 @@ REFINE_GAIN = 2.0
 #: on rounding.
 ROUNDING: float = 16.0
 
+#: A dyadic weight below ``SMALL_WEIGHT`` is moved into the entries of its row, and a rotation is
+#: skipped if ``g a²`` is not above ``SMALL_SQUARE``: together no weight underflows
+#: (``kernels._settle``). Both are zero in float32, which has no room for them.
+SMALL_WEIGHT: float = 1e-100
+SMALL_SQUARE: float = 1e-200
+
 # ---------------------------------------------------------------- scaling (scaling.py)
 RUIZ_ITERATIONS = 15
 RUIZ_TOL = 0.1  # stop when every row/column norm of the KKT matrix is within 10 % of one

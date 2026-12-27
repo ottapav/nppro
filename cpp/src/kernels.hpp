@@ -174,10 +174,19 @@ struct Rotation {
 template <class T>
 Rotation<T> rotation(T a, T g, T d) {
   const T t = g * a * a;
-  if (!(t > T(0))) return {T(0), T(1), T(0), g, d};
+  if (!(t > static_cast<T>(settings::SMALL_SQUARE))) return {T(0), T(1), T(0), g, d};
   const T h = t + d;
   const T c = d / h;
   return {a, c, a * g / h, g * c, h};
+}
+
+// n: the length of v.
+template <class T>
+T settle(T* v, Index n, T g) {
+  if (!(g > T(0) && g < static_cast<T>(settings::SMALL_WEIGHT))) return g;
+  const T root = std::sqrt(g);
+  for (Index j = 0; j < n; ++j) v[j] *= root;
+  return T(1);
 }
 
 template <class T>
@@ -200,6 +209,8 @@ double dyadic_delete(Matrix<T> M, Index p, Index n, Matrix<T> X, Index xc0, Inde
   }
   T g = M[p][p];
   for (Index j = p; j < n - 1; ++j) M[p][j] = M[p][j + 1];
+  settle(X[p] + xc0, xc1 - xc0, g);
+  g = settle(M[p] + p, n - 1 - p, g);
   for (Index r = p; r < n - 1; ++r) {
     T* top = M[r];
     T* bot = M[r + 1];
@@ -211,6 +222,8 @@ double dyadic_delete(Matrix<T> M, Index p, Index n, Matrix<T> X, Index xc0, Inde
     bot[r] = T(0);
     pass_down(top + r + 1, bot + r + 1, n - 2 - r, rot);
     pass_down(X[r] + xc0, X[r + 1] + xc0, xc1 - xc0, rot);
+    settle(X[r + 1] + xc0, xc1 - xc0, g);
+    g = settle(bot + r + 1, n - 2 - r, g);
   }
   return wide(g);
 }
@@ -262,7 +275,7 @@ void trmv_unit_t_add(Matrix<const T> L, const T* y, T* NPPRO_RESTRICT out) {
 // nv: the length of v, the columns that take the rotations.
 template <class T>
 double dyadic_add_row(Matrix<T> W, Index n, T* NPPRO_RESTRICT v, Index nv, double g) {
-  T carry = static_cast<T>(g);
+  T carry = settle(v, nv, static_cast<T>(g));
   for (Index i = 0; i < n; ++i) {
     T* NPPRO_RESTRICT row = W[i];
     const Rotation<T> r = rotation(v[i], carry, row[i]);
@@ -275,17 +288,21 @@ double dyadic_add_row(Matrix<T> W, Index n, T* NPPRO_RESTRICT v, Index nv, doubl
       v[j] = y - x * r.a;
       row[j] = r.c * x + r.m * y;
     }
+    carry = settle(v + i + 1, nv - i - 1, carry);
   }
   return wide(carry);
 }
 
 template <class T>
 void add_four(Matrix<T> W, Index n, Matrix<T> V, const T* g, Index q, Index nc, Index first) {
-  T g0 = g[q], g1 = g[q + 1], g2 = g[q + 2], g3 = g[q + 3];
   T* NPPRO_RESTRICT v0 = V[q];
   T* NPPRO_RESTRICT v1 = V[q + 1];
   T* NPPRO_RESTRICT v2 = V[q + 2];
   T* NPPRO_RESTRICT v3 = V[q + 3];
+  T g0 = settle(v0 + first, nc - first, g[q]);
+  T g1 = settle(v1 + first, nc - first, g[q + 1]);
+  T g2 = settle(v2 + first, nc - first, g[q + 2]);
+  T g3 = settle(v3 + first, nc - first, g[q + 3]);
   for (Index i = first; i < n; ++i) {
     T* NPPRO_RESTRICT row = W[i];
     const Rotation<T> r0 = rotation(v0[i], g0, row[i]);
@@ -313,6 +330,11 @@ void add_four(Matrix<T> W, Index n, Matrix<T> V, const T* g, Index q, Index nc, 
       v3[j] = y - x * r3.a;
       row[j] = r3.c * x + r3.m * y;
     }
+    const Index rest = nc - i - 1;
+    g0 = settle(v0 + i + 1, rest, g0);
+    g1 = settle(v1 + i + 1, rest, g1);
+    g2 = settle(v2 + i + 1, rest, g2);
+    g3 = settle(v3 + i + 1, rest, g3);
   }
 }
 

@@ -88,6 +88,8 @@ not bitwise.
 * Pure Python (`NUMBA_DISABLE_JIT=1`) gives the bits of the compiled code for `float64`. For `float32` it
   does not (NumPy keeps `float32` where numba widens), so the reference is the compiled code.
 * Divisions are safe by the invariants of ROADMAP §11.3.
+* A dyadic weight that gets close to underflow moves into the entries of its row
+  (`kernels._settle`); in `float` the thresholds are zero and it never happens.
 * `//` and `%` have non-negative operands.
 
 ## Types

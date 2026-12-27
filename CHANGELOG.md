@@ -5,6 +5,17 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- `Solver.update(C=...)`, with `d` or with `lbC` and `ubC`: a new least-squares matrix, also with
+  another number of rows, solved from the last solution and working set. This is the step of a
+  Gauss-Newton method for nonlinear least squares.
+
+### Fixed
+- **Wrong least-squares fits with tiny entries in `C`.** Entries below about 1e-70, as in the Jacobian
+  of a sum of peaks, could make `solve_ls` return `OPTIMAL` with a wrong `x`, `NUMERICAL_ERROR` or
+  `ZeroDivisionError`: the weights of the rotations underflowed. A weight that gets that small is now
+  moved into the entries of its row.
+
 ## [1.3.1] - 2026-12-27
 
 A compatible release: one fix, faster least squares, honest benchmark numbers, and a package made of
