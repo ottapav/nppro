@@ -35,6 +35,7 @@ PROBLEMS = {
     "lp": "LP",
     "fit": "Least squares",
     "recursive": "Rows added and removed",
+    "nonlinear": "Nonlinear least squares",
     "soft": "Soft fit, squared-hinge SVM",
     "penalty": "Penalties, hinge SVM",
     "derivative": "Derivatives",
@@ -52,12 +53,12 @@ BLOCKS = {
     ("Loop of", "warm runs"): ["penalty.cross", "soft.activate", "prox._ray"],
 }
 EVERY = 4  # the first blocks, which every problem runs
+ABOVE = {"nonlinear": {8}}  # its loop of warm runs is above the core, in nppro.nonlinear
 #: What is within reach: number and name, the blocks it would use as they are, what was seen.
 NEXT = [
     ("2", "Huber fit", {0, 4}, "0.5 ms, not 25"),
     ("3", "Derivative of a soft fit", {1}, "works, no API"),
-    ("4", "Nonlinear least squares", {0, 1, 2, 3, 4, 5, 6, 7, 8}, "studied"),
-    ("5", "Mixed-integer QP", {0, 1, 2, 3, 4, 5, 6, 8}, "prototype"),
+    ("4", "Mixed-integer QP", {0, 1, 2, 3, 4, 5, 6, 8}, "prototype"),
 ]
 MORE = ("1", "soft", 4)  # a block that could do more for a problem of today
 
@@ -67,7 +68,7 @@ def _problems(key: str) -> Iterator[Callable[[], object]]:
     """Yield the solves of a class; what runs before a yield is not recorded."""
     import numpy as np
 
-    from nppro import Options, Problem, Solver, solve_svm
+    from nppro import Options, Problem, Solver, solve_nls, solve_svm
     from nppro.testing import random_lp, random_psd_qp, random_qp
 
     def twice(p: Problem, o: Options, **change: Any) -> Callable[[], object]:
@@ -105,6 +106,11 @@ def _problems(key: str) -> Iterator[Callable[[], object]]:
             yield lambda s=s, C=C, d=d: s.add_rows(C[:3] + 0.1, d[:3]).solve()  # type: ignore[misc]
             if mc > n + 1:
                 yield lambda s=s, C=C, d=d: s.remove_rows(C[:1], d[:1]).solve()  # type: ignore[misc]
+        elif key == "nonlinear" and seed % 3 == 0:  # (a fit every third time: they take longer)
+            yield lambda C=C, d=d, f=f, hard=hard: solve_nls(  # type: ignore[misc]
+                lambda x: C @ x + 0.5 * np.sin(C @ x) - d, f,
+                lambda x: (1.0 + 0.5 * np.cos(C @ x))[:, None] * C, **hard,
+            )  # fmt: skip
         elif key == "soft":
             p = Problem(None, f, C=C, lbC=d - 0.3, ubC=d + 0.3, **(hard if seed % 3 else {}))
             yield twice(p, o, f=0.5 * f)
@@ -167,7 +173,8 @@ def used(ran: dict[str, set[tuple[str, int]]]) -> dict[str, set[int]]:
         return any((name.split(".")[0], k) in lines for k in functions[name])
 
     return {
-        key: {b for b, names in enumerate(BLOCKS.values()) if any(runs(s, f) for f in names)}
+        key: ABOVE.get(key, set())
+        | {b for b, names in enumerate(BLOCKS.values()) if any(runs(s, f) for f in names)}
         for key, s in ran.items()
     }
 

@@ -7,7 +7,7 @@ could still do. How the parts work is in [how-it-works.md](how-it-works.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_shared_core-dark.svg">
-  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_shared_core.svg" alt="Problems of NPPro against the building blocks of its core. Every solve runs the dyadic rotations, the face factor, the engine and the checked exit. Prediction, projected path, proximal passes, the row factor and loops of warm runs serve several problems each. Of the code that an LP runs, a QP runs 96 percent too; least squares 78, soft fits 73, penalties 93 percent. Within reach: soft fits in one pass, Huber fits, derivatives of soft fits, nonlinear least squares, mixed-integer QPs." width="640">
+  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_shared_core.svg" alt="Problems of NPPro against the building blocks of its core. Every solve runs the dyadic rotations, the face factor, the engine and the checked exit. Prediction, projected path, proximal passes, the row factor and loops of warm runs serve several problems each. Of the code that an LP runs, a QP runs 96 percent too; least squares 78, soft fits 73, penalties 93 percent. Within reach: soft fits in one pass, Huber fits, derivatives of soft fits, mixed-integer QPs." width="640">
 </picture>
 
 - [How each problem reaches the engine](#how-each-problem-reaches-the-engine)
@@ -30,6 +30,7 @@ most a short loop around the engine.
 | No feasible start (Phase I) | an LP in the same memory, with one more variable | – |
 | Least squares | the row factor `UᵀDU` of `C`, read in place of `H` | – |
 | Rows added and removed | the same factor, with rows rotated in or out | – |
+| Nonlinear least squares | the fit `½‖Jp + r‖²` of a step `p`; the trust region is a box, so it is bounds | Gauss–Newton loop above the core, `nppro/nonlinear/nls.py` |
 | Soft fit, squared-hinge SVM | the row factor of the rows outside their range | Newton loop, `core/soft.py` |
 | Penalties: `wx`, `wA`, hinge SVM, least absolute deviations | a QP or LP whose crossed bounds became a force `±w·a` in `f` | loop over the sides, `core/penalty.py` |
 | Derivatives | the face of the solution | one solve, `core/sensitivity.py` |
@@ -78,7 +79,7 @@ limits on time and solves belong to the engine run, so every problem class has t
 
 ## How much is shared
 
-Measured on 300 random problems of each class: the statements of `core` that a class runs, and how many
+Measured on 300 random problems of each class (100 nonlinear ones): the statements of `core` that a class runs, and how many
 of them a QP runs too. (Derivatives without the solve before them.)
 
 <!-- shares:start -->
@@ -89,6 +90,7 @@ of them a QP runs too. (Derivatives without the solve before them.)
 | LP | 2401 | 96% | `certificate` 41, `predict` 39, `engine` 4 |
 | Least squares | 3483 | 78% | `metric` 229, `prox` 170, `kernels` 79 |
 | Rows added and removed | 2752 | 86% | `metric` 207, `kernels` 78, `rows` 63 |
+| Nonlinear least squares | 2998 | 85% | `metric` 216, `kernels` 78, `rows` 51 |
 | Soft fit, squared-hinge SVM | 3681 | 73% | `soft` 260, `metric` 242, `prox` 168 |
 | Penalties, hinge SVM | 3114 | 93% | `penalty` 167, `predict` 46, `engine` 3 |
 | Derivatives | 262 | 62% | `sensitivity` 100 |
@@ -109,6 +111,7 @@ Parts built for one problem that then served another, with the measurements of t
 | Prediction of the working set, for QPs with many rows | LPs | 200 variables, 600 rows: 575 → 16 ms ([record](decisions/M14-block-changes.md)) |
 | Row factor of a tall fit | recursive fits | new row and solve, `n = 200`: 0.73 ms, a new `solve_ls` 76 ms ([record](decisions/M13-ls-family.md)) |
 | the same | soft fits, squared-hinge SVM | 5000 × 50: 20 ms, the dual QP 33 s |
+| Constrained fits with warm starts | nonlinear least squares | with `κ(J) = 7·10⁷` a residual of 2e-15, where steps on `JᵀJ` end at 3e-8 (measured on a prototype); a step tried again only moves bounds ([user guide](user-guide.md)) |
 | Exact penalties, for soft constraints | hinge SVM, least absolute deviations, lasso | no new solver ([record](decisions/M14-penalties.md)) |
 | Four rows per pass, for the setup of fits | `add_rows`, soft rows, the face of a fit | 64 rows at once: 2.1 times faster ([record](decisions/M14-rows-at-once.md)) |
 | Proximal passes, for semidefinite QPs | ill-conditioned and rank-deficient fits | digits as from a backward stable method up to `κ(C)` of about `10¹³` (`10¹⁰` with several active rows); before, `x` could be wrong from `10⁸` ([record](decisions/M14-ill-conditioned-fits.md)) |
@@ -129,11 +132,11 @@ of 12 random problems per size, 5 × 40 to 50 × 1000. The times of a pass are w
 | 1 | **Soft fits in one pass.** A pass of the prediction with `σ = 1` is the soft fit itself | `predict._minimize_pass` | 3 to 4 Newton solves instead of 10 to 24, the same `x` to 1e-14; 30 × 300 in a box: 0.33 ms instead of 0.69; 50 × 1000: no gain | hard rows (`σ` grows) and soft ones (`σ = 1`) in the same pass; accuracy for ill-conditioned `C`. It could replace the loop of `core/soft.py` and its own line search |
 | 2 | **Huber fits.** The same pass with the force limited to `w` | the limit that penalized rows use | 4 to 8 Newton solves, stationary to 1e-12; 30 × 300 in a box: 0.5 ms, as a QP with a variable per row 25 ms | an argument of `solve_ls`, the measures and the multipliers |
 | 3 | **Derivatives of soft fits.** The rows outside their range are a plain fit on the final face | `core/sensitivity.py` | 200 random fits against finite differences: error below 5e-10 | the interface: `Solver.gradient` refuses soft rows today |
-| 4 | **Nonlinear least squares.** Each Gauss–Newton step is a bounded fit, and a rejected step only moves bounds | all of it | with `κ(J) = 7·10⁷` a residual of 2e-15, on `JᵀJ` 3e-8 | the loop around it (a new `C` for a warm solver exists: `Solver.update`), a decision on the scope |
-| 5 | **Mixed-integer QPs.** A branch moves one bound; the factor can be saved and restored | everything but the row factor | the prototype (`nppro.discrete`) takes 3.5 to 4.1 times the iterations per node of BnB-DAQP: no advantage yet | see [MASTER_PLAN.md](../MASTER_PLAN.md) |
+| 4 | **Mixed-integer QPs.** A branch moves one bound; the factor can be saved and restored | everything but the row factor | the prototype (`nppro.discrete`) takes 3.5 to 4.1 times the iterations per node of BnB-DAQP: no advantage yet | see [MASTER_PLAN.md](../MASTER_PLAN.md) |
 
 Ideas 1 and 2 together would do more than add a class. Hard, soft, penalized and Huber rows would be four
-settings of one row, free to stand in the same problem. Today penalties and soft rows exclude each other.
+settings of one row, free to stand in the same problem. Today penalties and soft rows exclude each other. And
+`solve_nls` would get robust losses with it, because its steps are fits.
 
 ## Tried and left
 
