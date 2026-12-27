@@ -1,104 +1,11 @@
-#include "core_calls.hpp"
-
-#include <cstring>
-#include <tuple>
-
-#include "data.hpp"
+#include "arguments.hpp"
 #include "kernels.hpp"
-#include "metric.hpp"
-#include "pairs.hpp"
-#include "rows.hpp"
 
+namespace core_calls {
 namespace {
 
-using nppro::Csr;
-using nppro::Factor;
-using nppro::Index;
-using nppro::Matrix;
-using nppro::Vector;
-namespace data = nppro::data;
 namespace k = nppro::kernels;
 namespace metric = nppro::metric;
-namespace pairs = nppro::pairs;
-namespace rows = nppro::rows;
-using Int32s = const std::int32_t*;
-using rows::Rows;
-
-// Takes the arguments one after the other.
-class Reader {
- public:
-  explicit Reader(const CoreArgs& args) : a_(args) {}
-
-  void get(Index& v) { v = a_.integer[integer_++]; }
-  void get(bool& v) { v = a_.integer[integer_++] != 0; }
-  void get(double& v) { v = a_.number[number_++]; }
-  void get(float& v) { v = static_cast<float>(a_.number[number_++]); }
-  template <class E>
-  void get(E*& v) {
-    v = static_cast<E*>(a_.array[array_++]);
-  }
-  template <class E>
-  void get(Vector<E>& v) {
-    v.size = a_.rows[array_];
-    get(v.data);
-  }
-  template <class E>
-  void get(Matrix<E>& v) {
-    v.rows = a_.rows[array_];
-    v.cols = v.ld = a_.cols[array_];
-    get(v.data);
-  }
-  template <class T>
-  void get(Csr<T>& v) {
-    all(v.indptr, v.indices, v.values, v.cptr, v.crow, v.cpos, v.row, v.rows, v.cols);
-  }
-  template <class T>
-  void get(Factor<T>& v) {
-    all(v.Ct, v.g, v.d, v.e, v.b, v.cn, v.bn, v.rest, v.r, v.u, v.z, v.s, v.block, v.weights,
-        v.tri);
-  }
-  void get(rows::RowFactor& v) { all(v.W, v.scale, v.s, v.block, v.weights, v.q, v.sig); }
-  void get(rows::Tree& v) { all(v.stack, v.level); }
-
-  template <class... A>
-  void all(A&... v) {
-    (get(v), ...);
-  }
-
- private:
-  const CoreArgs& a_;
-  int array_ = 0, integer_ = 0, number_ = 0;
-};
-
-template <class N>
-void put(CoreArgs& a, N v) {
-  a.result[0] = static_cast<double>(v);
-}
-template <class T>
-void put(CoreArgs& a, pairs::Pair<T> v) {
-  a.result[0] = nppro::wide(v.hi);
-  a.result[1] = nppro::wide(v.lo);
-}
-template <class S>
-void put(CoreArgs& a, data::SumSize<S> v) {
-  a.result[0] = v.s;
-  a.result[1] = static_cast<double>(v.size);
-}
-
-// Call f with arguments of the types A.
-template <class... A, class F>
-bool run(CoreArgs& a, F f) {
-  std::tuple<A...> v;
-  std::apply([&](auto&... x) { Reader(a).all(x...); }, v);
-  if constexpr (std::is_void_v<decltype(std::apply(f, v))>) {
-    std::apply(f, v);
-  } else {
-    put(a, std::apply(f, v));
-  }
-  return true;
-}
-
-#define CALL(function) [](auto&&... x) { return function(x...); }
 
 template <class T>
 bool call_kernels(const char* name, CoreArgs& a) {
@@ -283,6 +190,8 @@ bool call(const char* name, CoreArgs& a) {
     const auto n = static_cast<std::size_t>(dot - name);
     return std::strlen(module) == n && std::strncmp(name, module, n) == 0;
   };
+  if (in("workspace") || in("wset") || in("face") || in("ldl"))
+    return call_face<T>(name, function, a);
   const char storage = a.storage;
   if (in("kernels")) return call_kernels<T>(function, a);
   if (in("rows") && sizeof(T) == 8) return call_rows(function, a);
@@ -301,11 +210,12 @@ bool call(const char* name, CoreArgs& a) {
 }
 
 }  // namespace
+}  // namespace core_calls
 
 int core_call(const char* name, CoreArgs* args) {
   args->result[0] = args->result[1] = 0.0;
-  const bool done = args->bits == 64    ? call<double, double>(name, *args)
-                    : args->single == 1 ? call<float, float>(name, *args)
-                                        : call<float, double>(name, *args);
+  const bool done = args->bits == 64    ? core_calls::call<double, double>(name, *args)
+                    : args->single == 1 ? core_calls::call<float, float>(name, *args)
+                                        : core_calls::call<float, double>(name, *args);
   return done ? 0 : 1;
 }

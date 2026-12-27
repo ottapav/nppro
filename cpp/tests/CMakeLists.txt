@@ -7,7 +7,7 @@ endif()
 
 foreach(isa ${ISAS})
   # tests/test_cpp_*.py load this one and compare it with numba on random arguments
-  add_library(core_calls_${isa} SHARED core_calls.cpp)
+  add_library(core_calls_${isa} SHARED core_calls.cpp face_calls.cpp)
   target_link_libraries(core_calls_${isa} PRIVATE nppro_core)
 
   # the recorded calls, without Python
@@ -19,6 +19,14 @@ foreach(isa ${ISAS})
              ${PROJECT_SOURCE_DIR}/tests/golden/calls/kernels_${precision}.json)
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
   endforeach()
+endforeach()
+
+add_executable(test_face test_face.cpp)
+target_link_libraries(test_face PRIVATE nppro_core)
+file(GLOB sequences CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/golden/face/*)
+foreach(sequence ${sequences})
+  cmake_path(GET sequence FILENAME name)
+  add_test(NAME ${name} COMMAND test_face ${sequence})
 endforeach()
 
 if(TARGET core_calls_avx2)

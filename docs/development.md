@@ -38,7 +38,7 @@ and `clang-tidy` for `cpp/` (job `cpp-lint`), and CodeQL for both and for the wo
 uv sync --group cpp
 cmake --preset clang
 .venv/bin/clang-format -i cpp/src/*.hpp cpp/tests/*.[ch]pp
-.venv/bin/clang-tidy -p build/clang --quiet cpp/tests/*.cpp   # under a minute
+.venv/bin/clang-tidy -p build/clang --quiet cpp/tests/*.cpp   # about two minutes
 ```
 
 A test that checks a property of machine code (allocation, speed) is marked `compiled_only`; one
