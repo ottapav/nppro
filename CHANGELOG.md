@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-28
+
+Nonlinear least squares is new, and a wrong answer of `solve_ls` is fixed: update if the entries of your
+`C` range over many orders of magnitude. Existing calls work as before. This release includes 1.3.1 below,
+which was not published on its own: read its notes on module paths and pickled objects if you come from
+1.3.0.
+
 ### Added
 - `solve_nls`: nonlinear least squares under bounds and affine constraints, a local minimum, by a
   Gauss-Newton method that never forms `JᵀJ`. All 27 nonlinear regression problems certified by NIST are
@@ -18,16 +25,16 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   yellow dot for the optimal solution.
 
 ### Fixed
+- **Wrong least-squares fits with tiny entries in `C`.** Entries below about 1e-70, as in the Jacobian
+  of a sum of peaks, could make `solve_ls` return `OPTIMAL` with a wrong `x`, `NUMERICAL_ERROR` or
+  `ZeroDivisionError`: the weights of the rotations underflowed. A weight that gets that small is now
+  moved into the entries of its row.
 - Penalized rows (`wA`: soft constraints, least absolute deviations, `solve_svm(..., loss="hinge")`)
   took far too many Newton solves since 1.2.0: the prediction mistook rows far outside their range for
   near ones. Cold solves are 1.5 to 19 times faster (hinge machine with 300 samples and 10 features:
   4.7 to 0.8 ms). Solutions are the same.
 - The prediction did not stop when every variable had met a bound, and went on with rounding errors.
   Nearly linear problems with narrow rows in a box take up to a fifth fewer Newton solves.
-- **Wrong least-squares fits with tiny entries in `C`.** Entries below about 1e-70, as in the Jacobian
-  of a sum of peaks, could make `solve_ls` return `OPTIMAL` with a wrong `x`, `NUMERICAL_ERROR` or
-  `ZeroDivisionError`: the weights of the rotations underflowed. A weight that gets that small is now
-  moved into the entries of its row.
 
 ## [1.3.1] - 2026-12-27
 
