@@ -54,7 +54,7 @@ import numpy as np
 
 from nppro._core import data, face, ldl, metric, path, rules, wset
 from nppro._core import kernels as k
-from nppro._core._jit import TRACE, clock, jit, plain_int
+from nppro._core._jit import TRACE, clock, jit, jit_inline, plain_int
 from nppro._core.data import Matrix
 from nppro._core.metric import Metric
 from nppro._core.settings import (
@@ -129,7 +129,7 @@ def _add_block(W: FloatArray, Z: FloatArray, b: int, nF: int) -> None:
                     row[c] += a * t[c]
 
 
-@jit
+@jit_inline
 def _enter(
     W: FloatArray, Z: FloatArray, weights: FloatArray, b: int, nF: int, rotate: bool
 ) -> None:

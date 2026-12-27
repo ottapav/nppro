@@ -450,13 +450,12 @@ def dyadic_add_rows(
     this kernel's own matter. The rows are zero before column ``first``. A row of weight zero
     is no row. Destroys ``V`` and ``g``; ``V`` must be a contiguous array of its own.
     """
-    q = 0
-    while q + 3 < rows:
+    grouped = rows - rows % 4
+    for q in range(0, grouped, 4):
         _add_four(W, n, V, g, q, nc, first)
-        q += 4
-    for r in range(q, rows):
-        if g[r] > 0.0:
-            dyadic_add_row(W, n, V[r, :nc], g[r])
+    for q in range(grouped, rows):
+        if g[q] > 0.0:
+            dyadic_add_row(W, n, V[q, :nc], g[q])
 
 
 @jit
