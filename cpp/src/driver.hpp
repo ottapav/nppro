@@ -1,0 +1,141 @@
+// One solve: feasible start, Phase I if needed, then the proximal loop: the port of
+// nppro/core/driver.py.
+#pragma once
+
+#include "arrays.hpp"
+#include "certificate.hpp"
+#include "engine.hpp"
+#include "face.hpp"
+#include "predict.hpp"
+#include "prox.hpp"
+#include "rules.hpp"
+#include "settings.hpp"
+#include "start.hpp"
+#include "workspace.hpp"
+
+namespace nppro::driver {
+
+using engine::Status;
+
+// Derive the working set from x; with move, put x exactly on its active rows.
+template <class H_, class A_>
+start::Rows settle(const H_& H, const Workspace<A_>& w, double rho, const Params& p, bool move) {
+  start::Rows rows = start::ROWS_OK;
+  for (Index k = 0; k < settings::SETTLE_MOVES; ++k) {
+    certificate::clear(w);
+    start::box_start(w, p.tol_primal);
+    rows = start::row_start(w, p.tol_primal);
+    if (!move || rows != start::ROWS_OK || face::transition(H, w, rho, p.tau_dep) != face::OK ||
+        !face::restore(H, w)) {
+      break;
+    }
+  }
+  return rows;
+}
+
+// The status of a problem whose certificate of infeasibility is in w.cert.
+template <class A_>
+Status infeasible(const Workspace<A_>& w, double tol) {
+  return certificate::farkas_ok(w, tol) ? engine::INFEASIBLE : engine::NUMERICAL_ERROR;
+}
+
+// Phase I: OPTIMAL if it made x feasible, else the status of the solve.
+template <class A_>
+Status phase1(const Workspace<A_>& w, const Params& p, Index max_iter) {
+  start::phase1_setup(w, p.tol_primal);
+  face::invalidate(w);
+  const Matrix<typename A_::Entry> identity{};  // the metric without rows
+  Status status = engine::iterate(identity, w, 0.0, p, max_iter, true, true, false);
+  w.cnt[workspace::PHASE1_ITER] = w.cnt[workspace::ITER];
+  w.cnt[workspace::ITER] = 0;  // those of the main run, which may not follow
+  if (status == engine::OPTIMAL && !start::phase1_feasible(w, p.tol_primal)) {
+    certificate::repair(w);  // signs on what the forcing rows fixed (still in w.cert)
+    certificate::fill_multipliers(w, p.tol_primal);
+    status = infeasible(w, p.tol_primal);
+  }
+  start::phase1_restore(w);
+  face::invalidate(w);  // it holds the identity metric
+  return status;
+}
+
+// One pass of minimize_with_restart(). The working set is predicted on the first one.
+template <class H_, class A_>
+Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p, Index max_iter,
+               bool first) {
+  const double tol = p.tol_primal;
+  certificate::clear(w);
+  for (const Index c : {workspace::ITER, workspace::PHASE1_ITER, workspace::OUTER_ITER}) {
+    w.cnt[c] = 0;
+  }
+  for (Index i = 0; i < w.n1; ++i) w.fk[i] = w.f[i];
+  if (!start::box_start(w, tol)) return engine::INFEASIBLE;
+  start::Rows rows = start::row_start(w, tol);
+  if (rows == start::ROWS_INCONSISTENT) return engine::INFEASIBLE;
+  if (rows == start::ROWS_INFEASIBLE) return infeasible(w, tol);
+  if (first && p.predict && w.m > 0 &&
+      (rows == start::ROWS_VIOLATED || !predict::has_multipliers(w))) {
+    const bool found = predict::working_set(H, w, rho, p, max_iter);
+    certificate::clear(w);
+    if (found && face::transition(H, w, rho, p.tau_dep) == face::OK) face::restore(H, w);
+    rules::row_activity(w);
+    if (found && rules::row_violation(w, w.y) == 0.0) {
+      rows = start::ROWS_OK;  // on the bounds of the predicted working set
+    } else {
+      rows = settle(H, w, rho, p, found);
+    }
+  }
+  if (rows == start::ROWS_VIOLATED) {
+    const Status status = phase1(w, p, max_iter);
+    if (status != engine::OPTIMAL) return status;
+  }
+  for (Index i = 0; i < w.n1; ++i) w.safe[i] = w.x[i];
+  const Status status = prox::minimize_proximal(H, w, rho, p, max_iter);
+  if (engine::stopped(status) && rules::pull_back(w, tol)) engine::finalize(H, w, 0.0, false);
+  if (status == engine::OPTIMAL && !certificate::is_zero(w)) certificate::repair(w);
+  return status;
+}
+
+// Whether x satisfies every row to within tol; y is computed anew.
+template <class A_>
+bool feasible(const Workspace<A_>& w, double tol) {
+  rules::row_activity(w);
+  return rules::row_violation(w, w.y) <= tol;
+}
+
+// Count the work of an attempt that ended in a numerical error and forget its factor.
+template <class A_>
+void discard(const Workspace<A_>& w) {
+  w.cnt[workspace::RESTART_ITER] += w.cnt[workspace::PHASE1_ITER] + w.cnt[workspace::ITER];
+  w.cnt[workspace::ATTEMPTS] += 1;
+  face::invalidate(w);
+}
+
+// Solve the problem held in w from the point x. A numerical error gets a restart from the last
+// iterate with the next weight, and at last, if the solve began with a prediction, from the origin.
+template <class H_, class A_>
+Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::Weights& weights,
+                             const Params& p, Index max_iter) {
+  w.cnt[workspace::RESTART_ITER] = 0;
+  w.cnt[workspace::ATTEMPTS] = 1;
+  Status status = attempt(H, w, weights.first, p, max_iter, true);
+  const auto restart = [&](double rho) { status = attempt(H, w, rho, p, max_iter, false); };
+  if (status == engine::NUMERICAL_ERROR) {
+    discard(w);
+    restart(weights.retry);
+  }
+  if (status == engine::NUMERICAL_ERROR && weights.last > 0.0) {
+    discard(w);
+    restart(weights.last);
+  }
+  if (status == engine::NUMERICAL_ERROR && w.cnt[workspace::EV_PREDICTION] != 0) {
+    discard(w);
+    for (Index i = 0; i < w.n1; ++i) w.x[i] = 0;
+    restart(weights.first);
+  }
+  if (w.cnt[workspace::ATTEMPTS] > 1) face::invalidate(w);  // it holds the weight of a restart
+  const bool outside = engine::stopped(status) && !feasible(w, p.tol_primal);
+  w.cnt[workspace::STOPPED_INFEASIBLE] = outside ? 1 : 0;
+  return status;
+}
+
+}  // namespace nppro::driver

@@ -114,20 +114,24 @@ jobs:
         run: cmake --preset clang && .venv/bin/clang-tidy -p build/clang --quiet cpp/tests/*.cpp
 
   cpp:
-    # The C++ port (docs/cpp-port.md): the recorded calls of the kernels, then random calls of every
-    # ported function against numba. Python loads a library with sanitizers if they come first.
-    name: cpp (${{ matrix.preset }})
+    # The C++ port (docs/cpp-port.md): the recorded calls, then random calls and whole solves against
+    # numba, which compiles the reference once for all builds of a job (most of its time). Python
+    # loads a library with sanitizers if they come first.
+    name: cpp (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        preset: [gcc, clang, cpp20, sanitize]
+        include:
+          - {name: release, presets: gcc clang cpp20, builds: "build/gcc:build/clang:build/cpp20"}
+          - {name: sanitize, presets: sanitize, builds: build/sanitize}
     steps:
       - uses: actions/checkout@v4
-      - name: Build
-        run: cmake --preset ${{ matrix.preset }} && cmake --build --preset ${{ matrix.preset }}
-      - name: Test against the recorded calls
-        run: ctest --preset ${{ matrix.preset }}
+      - name: Build and test against the recorded calls
+        run: |
+          for preset in ${{ matrix.presets }}; do
+            cmake --preset $preset && cmake --build --preset $preset && ctest --preset $preset
+          done
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           python-version: "3.13"
@@ -135,10 +139,10 @@ jobs:
         run: uv sync --python 3.13 --group dev
       - name: Test against numba
         env:
-          NPPRO_CPP_BUILD: build/${{ matrix.preset }}
+          NPPRO_CPP_BUILD: ${{ matrix.builds }}
           ASAN_OPTIONS: detect_leaks=0
         run: |
-          if [ ${{ matrix.preset }} = sanitize ]; then
+          if [ ${{ matrix.name }} = sanitize ]; then
             export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
           fi
           .venv/bin/pytest tests/test_cpp_*.py

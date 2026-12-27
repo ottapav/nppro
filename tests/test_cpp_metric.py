@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from cpp_core import (
-    LIBRARIES,
+    EACH,
     Draw,
     call,
     check,
@@ -192,7 +192,7 @@ def test_every_function_is_compared() -> None:
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-@pytest.mark.parametrize("path", LIBRARIES, ids=lambda p: p.stem.rsplit("_", 1)[1])
+@EACH
 def test_the_port_gives_the_bits_of_the_reference(path: Path, dtype: DType) -> None:
     lib = library(path)
     rng = np.random.default_rng(11)
@@ -201,7 +201,7 @@ def test_the_port_gives_the_bits_of_the_reference(path: Path, dtype: DType) -> N
             check(lib, module, name, args)
 
 
-@pytest.mark.parametrize("path", LIBRARIES, ids=lambda p: p.stem.rsplit("_", 1)[1])
+@EACH
 def test_the_arrays_that_are_returned(path: Path) -> None:
     lib = library(path)
     draw = Draw(np.random.default_rng(5), np.float64)

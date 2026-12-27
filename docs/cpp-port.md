@@ -8,15 +8,17 @@ The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F
 ## State
 
 The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `arrays`, `settings`,
-`kernels`, `data`, `pairs`, `rows`, `metric`, `workspace`, `wset`, `face` and `ldl`. The Python package does not use the port yet. The code is
-in `cpp/src`, one header per module of `core`, with the names of the reference.
+`kernels`, `data`, `pairs`, `rows`, `metric`, `workspace`, `wset`, `face`, `ldl`, and the solve:
+`rules`, `cycle`, `certificate`, `start`, `path`, `engine`, `prox`, `predict` and `driver`. The Python
+package does not use the port yet. The code is in `cpp/src`, one header per module of `core`, with the
+names of the reference.
 
 ```bash
 sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
 cmake --preset gcc                                # or clang, cpp20, sanitize
 cmake --build --preset gcc
 ctest --preset gcc                                # the recorded calls
-NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py   # random calls against numba
+NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py   # against numba
 ```
 
 What differs from the reference in form, not in results:
@@ -27,8 +29,10 @@ What differs from the reference in form, not in results:
   parameter: numba keeps `float32` where a caller passes one, and so does the port.
 * The workspace is a struct of pointers that `workspace::carve` finds in the buffers of the caller, in
   the layout of the reference. `A` is always `w.A` and is not passed next to it.
-* The timers (`NPPRO_PROFILE`) are not ported. Of `ldl`, what makes a plan (`make_plan`) stays in Python
-  until the setup is ported.
+* `path::search` keeps its state in a struct, where the reference passes some twenty arrays and numbers.
+* The clock is a function that the caller gives (`Params::clock`), so the core needs no Python.
+* The timers (`NPPRO_PROFILE`), the trace and the checks of `invariants` are not ported. Of `ldl`,
+  what makes a plan (`make_plan`) stays in Python until the setup is ported.
 * `cpp/src/settings.hpp` is generated: `python tools/cpp_settings.py --update` after a change of
   `core/settings.py`.
 

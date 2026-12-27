@@ -4,6 +4,8 @@ For the tests ``test_cpp_*.py``. They run where the port has been built::
 
     cmake --preset gcc && cmake --build --preset gcc
     NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py
+
+Several builds are separated as in ``PATH``: numba then compiles the reference only once.
 """
 
 from __future__ import annotations
@@ -25,13 +27,21 @@ from nppro.core.settings import FIT_BLOCK
 from nppro.core.workspace import Workspace
 
 __all__ = [
-    "LIBRARIES", "Draw", "call", "check", "library", "matrices", "metrics", "require_build",
+    "EACH", "Draw", "call", "check", "library", "matrices", "metrics", "require_build",
     "sparse", "symmetric",
 ]  # fmt: skip
 
 _BUILD = os.environ.get("NPPRO_CPP_BUILD")
-#: One library for each instruction set.
-LIBRARIES = sorted(Path(_BUILD).resolve().glob("cpp/tests/libcore_calls_*.so")) if _BUILD else []
+#: One library for each build and instruction set.
+LIBRARIES = [
+    path
+    for build in (_BUILD.split(os.pathsep) if _BUILD else [])
+    for path in sorted(Path(build).resolve().glob("cpp/tests/libcore_calls_*.so"))
+]
+#: Run a test with each of them (``path``).
+EACH = pytest.mark.parametrize(
+    "path", LIBRARIES, ids=lambda p: f"{p.parents[2].name}_{p.stem.rsplit('_', 1)[1]}"
+)
 
 
 def require_build() -> None:
@@ -51,7 +61,7 @@ class _Args(ctypes.Structure):
         ("rows", ctypes.c_ssize_t * 32),
         ("cols", ctypes.c_ssize_t * 32),
         ("integer", ctypes.c_ssize_t * 16),
-        ("number", ctypes.c_double * 8),
+        ("number", ctypes.c_double * 16),
         ("bits", ctypes.c_int),
         ("single", ctypes.c_int),
         ("storage", ctypes.c_char),

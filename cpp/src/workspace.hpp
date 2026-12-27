@@ -96,6 +96,21 @@ constexpr Counts counts(Index n, Index m, bool dense_a) {
 
 }  // namespace workspace
 
+// The scalar settings of a solve. The reference explains them.
+struct Params {
+  double tau_dep;
+  double tol_primal;
+  double tol_dual, tol_rel;
+  double gamma_x, gamma_y;
+  Index refactor_every;
+  double deadline;  // the value of clock at which the solve stops
+  bool interruptible;
+  bool predict;
+  double prox_floor;
+  Index max_solves;
+  double (*clock)();  // seconds; asked every so often if a deadline is set or it is interruptible
+};
+
 // The memory of a workspace: counts() entries, N_COUNTERS counters, and the plan of ldl.hpp.
 template <class T>
 struct Buffers {

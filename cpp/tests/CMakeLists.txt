@@ -7,7 +7,7 @@ endif()
 
 foreach(isa ${ISAS})
   # tests/test_cpp_*.py load this one and compare it with numba on random arguments
-  add_library(core_calls_${isa} SHARED core_calls.cpp face_calls.cpp)
+  add_library(core_calls_${isa} SHARED core_calls.cpp engine_calls.cpp face_calls.cpp)
   target_link_libraries(core_calls_${isa} PRIVATE nppro_core)
 
   # the recorded calls, without Python

@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from cpp_core import LIBRARIES, check, library, require_build
+from cpp_core import EACH, check, library, require_build
 from nppro.core import kernels
 from nppro.core.arrays import DType, FloatArray
 
@@ -109,7 +109,7 @@ def _tiny_rows(rng: np.random.Generator, dtype: DType) -> tuple[Any, ...]:
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-@pytest.mark.parametrize("path", LIBRARIES, ids=lambda p: p.stem.rsplit("_", 1)[1])
+@EACH
 def test_the_port_gives_the_bits_of_the_reference(path: Path, dtype: DType) -> None:
     lib = library(path)
     rng = np.random.default_rng(7)
