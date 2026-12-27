@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "fit_20x8",
-  "nppro": "1.2.0",
+  "nppro": "1.3.0",
   "n": 8,
   "m": 4,
   "dtype": "float64",
@@ -20,7 +20,7 @@
     "ws": "ws.bin"
   },
   "status": "OPTIMAL",
-  "objective": 38.07438492284118,
+  "objective": 38.07438492284119,
   "iterations": 6,
   "phase1_iterations": 0,
   "updates": 4,

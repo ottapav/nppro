@@ -237,10 +237,8 @@ def kernel_calls(dtype: DType) -> list[Call]:
         ("trmv_unit", factor(n, n).T.copy(), draw(n), draw(n)),
         ("trmv_unit_t_add", factor(n, n).T.copy(), draw(n), draw(n)),
         ("dyadic_add_row", W.copy(), n, draw(n + p), 0.5),
-        ("ldl_update", RS.copy(), p, draw(p), 2.0),
         ("dyadic_remove_row", _with_row(W, v), n, v.copy(), 1.0, draw(n), draw(n), eps),
-        ("ldl_downdate", RS.copy(), p, 0.01 * draw(p), 1.0, draw(p), draw(p), eps),
-        ("ldl_downdate", RS.copy(), p, 100.0 * draw(p), 1.0, draw(p), draw(p), eps),  # refused
+        ("dyadic_remove_row", RS.copy(), p, 100.0 * draw(p), 1.0, draw(p), draw(p), eps),  # refused
         ("scale_into", draw(p, n), np.exp2(np.arange(p)).astype(dtype), draw(n), 0.25, draw(p, n)),
         # five rows, a group of four and one more, into a factor with an empty pivot: one row of
         # weight zero; then four rows of a triangle, zero before column 2

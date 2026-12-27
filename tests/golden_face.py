@@ -28,6 +28,7 @@ import numpy as np
 
 from nppro._core import face, workspace, wset
 from nppro._core.workspace import FIXED, FREE, LOWER, Workspace
+from reference import REJECTED
 
 NF, K = workspace.NF, workspace.K
 
@@ -72,7 +73,7 @@ class _Face:
             wset.set_code(w, self.n1 + op["j"], wset.TO_UPPER)
             face._add_rows(A, w, TAU, self.hm, face.ROWS_NEW, 1, face.NO_COUNT)
             if w.rpos[op["j"]] < 0:
-                return int(face.REJECTED)
+                return REJECTED
             face._count(w)
             return int(face.OK)
         if kind == "remove":

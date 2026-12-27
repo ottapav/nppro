@@ -314,7 +314,7 @@ def _freeze(
         for q in range(kk):
             abar[q] = col[prow[q]]
         tau2 = kernels.dependent_tol2(G, kk, tau, kernels.machine_eps(G))
-        if kernels.ldl_downdate(G, kk, abar, 1.0, pv[2], pv[3], tau2) != 0:
+        if kernels.dyadic_remove_row(G, kk, abar[:kk], 1.0, pv[2], pv[3], tau2) == 0.0:
             return False
     for t in range(nF):
         if st[t] != MOVING:

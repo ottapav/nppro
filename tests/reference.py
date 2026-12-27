@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core.face import BREAKDOWN, INVALID, OK, REJECTED
+from nppro._core.face import BREAKDOWN, INVALID, OK
 from nppro._typing import FloatArray
+
+REJECTED = -1  # an insertion: the row lies in the span of the factor rows, no change
 
 
 class ReferenceFace:

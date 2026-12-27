@@ -210,7 +210,7 @@ def _update(
     for j in range(m):
         if active[j] != 0.0 and held[j] == 0.0:
             data.row_gather(A, np.int64(j), perm, nF, v)
-            kernels.ldl_update(W, nF, v, np.float64(sig[j]))
+            kernels.dyadic_add_row(W, nF, v[:nF], np.float64(sig[j]))
             held[j] = 1.0
     for i in range(n1):  # variables that leave: the row left over is not needed
         p = np.int64(pos[i])
@@ -224,7 +224,7 @@ def _update(
     for j in range(m):
         if active[j] == 0.0 and held[j] != 0.0:
             data.row_gather(A, np.int64(j), perm, nF, v)
-            if kernels.ldl_downdate(W, nF, v, np.float64(sig[j]), z, w.d, least) != 0:
+            if kernels.dyadic_remove_row(W, nF, v[:nF], np.float64(sig[j]), z, w.d, least) == 0.0:
                 return -1
             held[j] = 0.0
     for i in range(n1):  # variables that enter: a new last column

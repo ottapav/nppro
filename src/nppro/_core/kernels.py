@@ -24,9 +24,7 @@ from typing import Any
 import numpy as np
 
 from nppro._core._jit import jit, jit_inline, plain_int
-from nppro._core.settings import (
-    ROUNDING,
-)
+from nppro._core.settings import ROUNDING
 from nppro._typing import FloatArray
 
 _EPS64 = float(np.finfo(np.float64).eps)
@@ -240,53 +238,63 @@ def gemv_t_add(M: FloatArray, y: FloatArray, ncols: int, out: FloatArray) -> Non
 
 
 # ------------------------------------------------------ dyadic rotations (paper, appendix A)
+@jit_inline
+def _rotation(a: float, g: float, d: float) -> tuple[float, float, float, float, float]:
+    """Return ``a, c, m`` and both new weights of the dyadic rotation of two rows.
+
+    A row ``u`` with leading 1 (weight ``d``) and a row ``v`` with leading ``a`` (weight ``g``)
+    become ``c u + m v`` with leading 1 and ``v - a u`` with leading 0. Their dyadic sum
+    ``d uᵀu + g vᵀv`` is unchanged (the paper's algorithm 4), and no weight can turn negative.
+    The division is done here, not per entry. No rotation (``a = 0, c = 1, m = 0``) if ``v`` has no
+    weight or ``a`` no size: ``g a²`` may be zero by underflow, and ``d`` as well.
+    """
+    number = type(a)  # the constants in the precision of the entries
+    t = g * a * a
+    if not t > 0.0:
+        return number(0.0), number(1.0), number(0.0), g, d
+    h = t + d
+    c = d / h
+    return a, c, a * g / h, g * c, h
+
+
+@jit_inline
+def _pass_down(top: FloatArray, bot: FloatArray, a: float, c: float, m: float) -> None:
+    """Rotate ``bot`` (``u`` of :func:`_rotation`) and ``top`` (``v``), which change places."""
+    for j in range(top.shape[0]):
+        x = bot[j]
+        y = top[j]
+        bot[j] = y - x * a
+        top[j] = c * x + m * y
+
+
 @jit
 def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: int) -> float:
     """Delete column ``p`` of the dyadic factor ``M[:n,:n]`` and restore its form.
 
-    Row ``p`` loses its leading entry and becomes the *carry* (weight ``d_p``, leading entry
-    in column ``p``). For ``r = p .. n-2`` one dyadic rotation (the paper's algorithm 4,
-    without recursion) combines the carry (row ``r``, weight ``g_i``, leading ``a``) with
-    row ``r+1`` (leading 1, weight ``g_j``) into a factor row with leading 1 and weight
-    ``h_i = g_i a² + g_j`` and a new carry ``x_i − a x_j`` of weight ``h_j = g_i g_j / h_i``
-    with leading 0. The dyadic sum of all rows, hence ``UᵀDU`` and ``UᵀD X``, is unchanged.
-    The same rotation is applied to columns ``xc0..xc1-1`` of ``X`` (``M`` itself for the
-    right-hand block of ``W``, or an empty range). Returns the weight ``g`` of the last
-    carry, row ``n - 1``: its ``U`` part is zero, its ``X`` part ``x`` is the term that left
+    Row ``p`` loses its leading entry and becomes the *carry*. For ``r = p .. n-2`` a rotation
+    (:func:`_rotation`) combines the carry in row ``r`` with row ``r+1`` into row ``r`` of the new
+    factor and a new carry with leading 0 in row ``r+1``. ``UᵀDU`` and ``UᵀD X`` lose the column
+    and nothing else. The same rotations are applied to columns ``xc0..xc1-1`` of ``X`` (``M``
+    itself for the right-hand block of ``W``, or an empty range). Returns the weight ``g`` of the
+    last carry, row ``n - 1``: its ``U`` part is zero, its ``X`` part ``x`` is the term that left
     the Schur complement, ``XᵀDX`` lost ``g xxᵀ``.
     """
     for i in range(p):  # the rows above lose column p
         for j in range(p, n - 1):
             M[i, j] = M[i, j + 1]
-    gi = M[p, p]
+    g = M[p, p]
     for j in range(p, n - 1):
         M[p, j] = M[p, j + 1]
     for r in range(p, n - 1):
-        gj = M[r + 1, r + 1]
+        d = M[r + 1, r + 1]
         for j in range(r + 1, n - 1):
             M[r + 1, j] = M[r + 1, j + 1]
-        a = M[r, r]
-        hi = gi * a * a + gj
-        hj = gi * (gj / hi)
-        nu = a * gi
-        top = M[r, r + 1 : n - 1]
-        bot = M[r + 1, r + 1 : n - 1]
-        for j in range(top.shape[0]):
-            xi = top[j]
-            xj = bot[j]
-            bot[j] = xi - xj * a
-            top[j] = (gj * xj + nu * xi) / hi
-        M[r, r] = hi
+        a, c, m, g, d = _rotation(M[r, r], g, d)
+        M[r, r] = d
         M[r + 1, r] = 0.0
-        xtop = X[r, xc0:xc1]
-        xbot = X[r + 1, xc0:xc1]
-        for j in range(xtop.shape[0]):
-            xi = xtop[j]
-            xj = xbot[j]
-            xbot[j] = xi - xj * a
-            xtop[j] = (gj * xj + nu * xi) / hi
-        gi = hj
-    return gi  # type: ignore[no-any-return]
+        _pass_down(M[r, r + 1 : n - 1], M[r + 1, r + 1 : n - 1], a, c, m)
+        _pass_down(X[r, xc0:xc1], X[r + 1, xc0:xc1], a, c, m)
+    return np.float64(g)
 
 
 # ------------------------------------------------------- products with a unit lower triangle
@@ -342,55 +350,30 @@ def trmv_unit_t_add(L: FloatArray, y: FloatArray, out: FloatArray) -> None:
 
 
 # --------------------------------------------------------------------------- rank-one up/downdate
-@jit_inline
+@jit
 def dyadic_add_row(W: FloatArray, n: int, v: FloatArray, g: float) -> float:
-    """Rotate the row ``v`` with weight ``g`` into the factor ``W[:n, :v.size]``; destroys ``v``.
+    """Rotate the row ``v`` with weight ``g ≥ 0`` into the factor ``W[:n, :v.size]``.
 
-    The row is the carry of a chain of dyadic rotations against the rows of the factor
-    (:func:`dyadic_delete`): all weights stay non-negative. A pivot of weight zero takes
-    the rest of the row and leaves none to carry (Gentleman 1973), so the loop stops there
-    instead of dividing ``0/0`` at the next zero pivot. Columns beyond ``n`` (a right-hand
-    side) take the same rotations; ``v[n:]`` is then what the row leaves in them, with the
-    weight returned.
+    ``UᵀDU`` gains ``g vᵀv``; ``v`` is destroyed. The row is the carry of a chain of rotations
+    (:func:`_rotation`) against the rows of the factor. A pivot of weight zero takes the rest of
+    the row and leaves none to carry (Gentleman 1973). Columns beyond ``n`` (a right-hand side)
+    take the same rotations; ``v[n:]`` is then what the row leaves in them, with the weight
+    returned.
     """
+    carry: Any = W.dtype.type(g)  # the weights in the precision of the factor
     for i in range(n):
-        a = v[i]
+        a, c, m, carry, d = _rotation(v[i], carry, W[i, i])
         if a == 0.0:
             continue
-        d = W[i, i]
-        hi = g * a * a + d
-        hj = g * (d / hi)
-        nu = a * g
+        W[i, i] = d
         row = W[i, i + 1 : v.shape[0]]
-        vt = v[i + 1 :]
+        rest = v[i + 1 :]
         for j in range(row.shape[0]):
-            xi = vt[j]
-            xj = row[j]
-            vt[j] = xi - xj * a
-            row[j] = (d * xj + nu * xi) / hi
-        W[i, i] = hi
-        g = hj
-        if g == 0.0:
-            break
-    return g
-
-
-@jit_inline
-def _rotation(
-    a: float, g: float, d: float, one: float, zero: float
-) -> tuple[float, float, float, float, float]:
-    """Return ``a, c, m`` and both new weights of the rotation of :func:`dyadic_add_row`.
-
-    The factor row ``u`` (weight ``d``) and a row ``v`` (weight ``g``, leading entry ``a``) become
-    ``c u + m v`` and ``v - a u``. No rotation (``a = 0, c = 1, m = 0``) if the row has no weight
-    or its entry no size: ``g a²`` may be zero by underflow, and ``d`` as well.
-    """
-    t = g * a * a
-    if not t > 0.0:
-        return zero, one, zero, g, d
-    h = t + d
-    c = d / h
-    return a, c, a * g / h, g * c, h
+            x = row[j]
+            y = rest[j]
+            rest[j] = y - x * a
+            row[j] = c * x + m * y
+    return np.float64(carry)
 
 
 @jit
@@ -404,15 +387,13 @@ def _add_four(
     rows, and the divisions are done once per rotation, not per entry. Four because the
     coefficients of four rotations fit the 16 vector registers of AVX2 (3 to 5 rows measure alike).
     """
-    one: Any = W.dtype.type(1.0)
-    zero: Any = W.dtype.type(0.0)
     g0, g1, g2, g3 = g[q], g[q + 1], g[q + 2], g[q + 3]
     for i in range(first, n):
         d = W[i, i]
-        a0, c0, m0, g0, d = _rotation(V[q, i], g0, d, one, zero)
-        a1, c1, m1, g1, d = _rotation(V[q + 1, i], g1, d, one, zero)
-        a2, c2, m2, g2, d = _rotation(V[q + 2, i], g2, d, one, zero)
-        a3, c3, m3, g3, d = _rotation(V[q + 3, i], g3, d, one, zero)
+        a0, c0, m0, g0, d = _rotation(V[q, i], g0, d)
+        a1, c1, m1, g1, d = _rotation(V[q + 1, i], g1, d)
+        a2, c2, m2, g2, d = _rotation(V[q + 2, i], g2, d)
+        a3, c3, m3, g3, d = _rotation(V[q + 3, i], g3, d)
         if a0 == 0.0 and a1 == 0.0 and a2 == 0.0 and a3 == 0.0:
             continue
         W[i, i] = d
@@ -451,17 +432,10 @@ def dyadic_add_rows(
     for q in range(0, grouped, 4):
         _add_four(W, n, V, g, q, nc, first)
     for q in range(grouped, rows):
-        if g[q] > 0.0:
-            dyadic_add_row(W, n, V[q, :nc], g[q])
+        dyadic_add_row(W, n, V[q, :nc], np.float64(g[q]))
 
 
 @jit
-def ldl_update(RS: FloatArray, K: int, v: FloatArray, g: float) -> None:
-    """Rank-one update ``U_SᵀD_SU_S ← U_SᵀD_SU_S + g v vᵀ`` (``g > 0``). ``v[:K]`` is destroyed."""
-    dyadic_add_row(RS, K, v[:K], g)
-
-
-@jit_inline
 def dyadic_remove_row(
     W: FloatArray, n: int, v: FloatArray, g: float, q: FloatArray, sig: FloatArray, tau2: float
 ) -> float:
@@ -476,7 +450,7 @@ def dyadic_remove_row(
 
     With ``q = U⁻ᵀv`` and ``σ_k = α²/g + Σ_{j≥k} q_j²/d_j`` (sums of positive terms, from
     the last row back; Gill, Golub, Murray and Saunders 1974, method C2), the new factor is
-    ``d̄_k = d_k σ_{k+1}/σ_k`` and ``ū_k = (σ_k u_k − (q_k/d_k) y⁽ᵏ⁾)/σ_{k+1}``, where
+    ``d̄_k = d_k σ_{k+1}/σ_k`` and ``ū_k = (σ_k/σ_{k+1}) u_k − (q_k/d_k/σ_{k+1}) y⁽ᵏ⁾``, where
     ``y⁽¹⁾ = v`` and ``y⁽ᵏ⁺¹⁾ = y⁽ᵏ⁾ − q_k u_k``. Every ``d̄_k`` is a ratio of positive
     numbers: rounding cannot make it negative.
     """
@@ -503,27 +477,18 @@ def dyadic_remove_row(
         sk = sig[kk]
         sk1 = sig[kk + 1] if kk + 1 < n else last
         qk = q[kk]
-        coef = qk / dk
+        a = W.dtype.type(qk)
+        c = W.dtype.type(sk / sk1)
+        m = W.dtype.type(qk / dk / sk1)
         row = W[kk, kk + 1 : v.shape[0]]
-        yt = q[kk + 1 : v.shape[0]]
+        rest = q[kk + 1 : v.shape[0]]
         for j in range(row.shape[0]):
-            u = row[j]
-            row[j] = (sk * u - coef * yt[j]) / sk1
-            yt[j] -= qk * u
+            x = row[j]
+            y = rest[j]
+            rest[j] = y - x * a
+            row[j] = c * x - m * y
         W[kk, kk] = dk * (sk1 / sk)
     return alpha2
-
-
-@jit
-def ldl_downdate(
-    RS: FloatArray, K: int, x: FloatArray, g: float, q: FloatArray, sig: FloatArray, tau2: float
-) -> int:
-    """Rank-one downdate ``U_SᵀD_SU_S ← U_SᵀD_SU_S − g x xᵀ`` (``g > 0``).
-
-    ``x[:K]`` is read only; ``q`` and ``sig`` are scratch vectors of length ``K``. Returns
-    ``0`` on success, ``1`` with ``RS`` unchanged if :func:`dyadic_remove_row` refuses.
-    """
-    return 0 if dyadic_remove_row(RS, K, x[:K], g, q, sig, tau2) > 0.0 else 1
 
 
 @jit

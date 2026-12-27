@@ -93,7 +93,7 @@ def test_ldl_inplace_reports_the_failing_pivot() -> None:
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_ldl_update_matches_dense(dtype: Any) -> None:
+def test_dyadic_add_row_matches_dense(dtype: Any) -> None:
     rng = np.random.default_rng(3)
     n = 8
     rs = dyadic(rng, n, dtype)
@@ -101,7 +101,7 @@ def test_ldl_update_matches_dense(dtype: Any) -> None:
     g = 0.7
     expected = gram(rs, n) + g * np.outer(v, v).astype(np.float64)
     work = v.copy()
-    k.ldl_update(rs, n, work, g)
+    k.dyadic_add_row(rs, n, work, g)
     np.testing.assert_allclose(gram(rs, n), expected, rtol=TOL[dtype], atol=TOL[dtype])
     assert np.all(np.diag(rs) > 0)
 
@@ -151,9 +151,18 @@ def test_dyadic_add_rows_does_not_divide_by_an_underflow() -> None:
     np.testing.assert_array_equal(w, np.diag([0.0, 4.0]))
 
 
+def test_one_row_without_a_size_or_a_weight_changes_nothing() -> None:
+    w = np.zeros((2, 2), dtype=np.float32)
+    v = np.array([1e-30, 1.0], dtype=np.float32)  # the square of the first entry is zero
+    assert k.dyadic_add_row(w, 2, v, 1.0) == 0.0  # the second pivot takes the whole weight
+    np.testing.assert_array_equal(w, np.diag([0.0, 1.0]))
+    assert k.dyadic_add_row(w, 2, v, 0.0) == 0.0
+    np.testing.assert_array_equal(w, np.diag([0.0, 1.0]))
+
+
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("g", [1.0, 0.3])
-def test_ldl_downdate_matches_dense_and_reports_breakdown(dtype: Any, g: float) -> None:
+def test_dyadic_remove_row_matches_dense_and_reports_breakdown(dtype: Any, g: float) -> None:
     rng = np.random.default_rng(4)
     n = 8
     rs = dyadic(rng, n, dtype)
@@ -162,15 +171,15 @@ def test_ldl_downdate_matches_dense_and_reports_breakdown(dtype: Any, g: float) 
     x64 *= np.sqrt(0.5 / (g * x64 @ np.linalg.solve(s0, x64)))  # g·xᵀS⁻¹x = 0.5: legal
     x = x64.astype(dtype)
     q, sig = np.zeros(n, dtype=dtype), np.zeros(n, dtype=dtype)
-    assert k.ldl_downdate(rs, n, x, g, q, sig, 1e-8) == 0
+    assert k.dyadic_remove_row(rs, n, x, g, q, sig, 1e-8) > 0.0
     expected = s0 - g * np.outer(x, x).astype(np.float64)
     np.testing.assert_allclose(gram(rs, n), expected, rtol=TOL[dtype], atol=TOL[dtype] * 10)
     assert np.all(np.diag(rs) > 0)
-    # a downdate that destroys definiteness leaves the factor untouched and returns 1
+    # a downdate that destroys definiteness leaves the factor untouched and returns 0
     rs2 = dyadic(rng, n, dtype)
     before = rs2.copy()
     bad = (3.0 * np.sqrt(np.diag(rs2)[0]) * (np.eye(n)[0] + np.triu(rs2, 1)[0])).astype(dtype)
-    assert k.ldl_downdate(rs2, n, bad, g, q, sig, 1e-8) == 1
+    assert k.dyadic_remove_row(rs2, n, bad, g, q, sig, 1e-8) == 0.0
     np.testing.assert_array_equal(rs2, before)
 
 

@@ -18,7 +18,7 @@ object of its own, `RowFactor` (`_core/rows.py`), and the engine reads it as `H`
 | Soft least squares, SVM | those outside their range now |
 
 * **A row in or out costs `O(n²)`**: `kernels.dyadic_add_rows` (the rotations of the face
-  factor) and its inverse `kernels.dyadic_remove_row`, the general form of `ldl_downdate`. The
+  factor) and its inverse `kernels.dyadic_remove_row`. The
   last pivot is the residual sum of squares, so the objective needs no data. A row leaves only
   if `α² > √ε`; otherwise the factor is built again (soft) or the call refused (`remove_rows`).
 * **Soft rows are a Newton loop around the engine** (`_core/soft.py`). The

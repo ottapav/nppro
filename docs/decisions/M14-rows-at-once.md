@@ -7,8 +7,10 @@ times slower than LAPACK. Can the same rotations be done faster, without another
 one-row kernel in another order: at a pivot, four rows are reduced before the next pivot. Callers fill a
 block and do not see the grouping. It serves the rows of a fit wherever several enter together: setup
 and `add_rows` (`rows.rotate_in`, `rows.merge`), soft rows, the face factor of a fit
-(`metric._ldl_factor`) and the rows of its prediction (`predict._build`). QPs and LPs do not use it and
-keep their bits.
+(`metric._ldl_factor`) and the rows of its prediction (`predict._build`).
+
+The rotation itself is one function, `kernels._rotation`, for rows that enter (one or four at a time)
+and for a column that leaves (`kernels.dyadic_delete`).
 
 **Why it is faster.**
 
@@ -27,10 +29,14 @@ beyond four, and the 12 coefficients of four rotations fit the 16 vector registe
 * A Householder reflector on the dyads is as fast, but needs a square root per pivot and is 3 to 13 times
   slower for one row.
 * The Gram matrix with Cholesky is 2.5 times faster and loses half of the digits.
+* For QPs and LPs, whose working set changes by single rows and columns: a pass that lets rows enter and
+  leave together (3 to 8 % of a predicted solve, 0 to 1 % of the active-set loop), entering rows of a
+  prediction in fours (1 %), and keeping the matrix beside its factor. Each needs a second code path for
+  what one rotation does already.
 
 **Accuracy.** The error of `UᵀDU` is that of the one-row kernel (median 2 to 6 eps on random, badly
 weighted, nearly dependent and sparse rows, in both precisions). An entry whose `g a²` underflows counts as
-zero, so an empty pivot is not divided by zero; the one-row kernel lacks this guard.
+zero, so an empty pivot is not divided by zero.
 
 **Time** (ms, one thread, random data, runs of both versions in turn):
 

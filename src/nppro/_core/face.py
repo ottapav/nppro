@@ -73,9 +73,8 @@ from nppro._typing import FloatArray, Int8Array, Int32Array
 
 # Return codes.
 OK: int = 0
-REJECTED: int = 1  # an insertion: the row lies in the span of the factor rows (factor unchanged)
-BREAKDOWN: int = 2  # numerical failure: the caller must call reset()
-INVALID: int = 3  # the requested change does not match the factor state
+BREAKDOWN: int = 1  # numerical failure: the caller must call reset()
+INVALID: int = 2  # the requested change does not match the factor state
 
 
 @jit
@@ -824,11 +823,21 @@ def remove_rows(w: Workspace) -> int:
 
 
 @jit
+def _schur_loses(w: Workspace, x: FloatArray, g: float, tau: float) -> bool:
+    """Take ``g xxᵀ`` out of ``U_SᵀD_SU_S``; ``False`` and no change if too few digits are left."""
+    kk = w.cnt[K]
+    if kk == 0 or g == 0.0:
+        return True
+    tau2 = kernels.dependent_tol2(w.RS, kk, tau, eps_of(w))
+    return kernels.dyadic_remove_row(w.RS, kk, x[:kk], g, w.u, w.v, tau2) > 0.0
+
+
+@jit
 def fix_var(H: Metric, w: Workspace, i: int, tau: float) -> int:
     """Variable ``i`` becomes active (leaves the free set).
 
     Its column leaves ``U`` (dyadic rotations, :func:`kernels.dyadic_delete`); the row of
-    ``X`` left over with its weight ``g`` leaves the Schur complement (``ldl_downdate``).
+    ``X`` left over with its weight ``g`` leaves the Schur complement (``dyadic_remove_row``).
     Returns ``OK``, ``BREAKDOWN`` (the remaining active rows became dependent: the
     caller must :func:`reset`) or ``INVALID``.
     """
@@ -859,15 +868,7 @@ def fix_var(H: Metric, w: Workspace, i: int, tau: float) -> int:
     w.pos[i] = -1
     w.cnt[NF] = nF - 1
     _count(w)
-    if (
-        kk > 0
-        and kernels.ldl_downdate(
-            w.RS, kk, t, g, w.u, w.v, kernels.dependent_tol2(w.RS, kk, tau, kernels.machine_eps(W))
-        )
-        != 0
-    ):
-        return BREAKDOWN
-    return OK
+    return OK if _schur_loses(w, t, g, tau) else BREAKDOWN
 
 
 @jit
@@ -875,7 +876,7 @@ def free_var(H: Metric, A: Matrix, w: Workspace, i: int, rho: float) -> int:
     """Variable ``i`` is released: append it to the free set (position ``nF``).
 
     The new row of ``[U | X]`` has weight ``g``, the pivot of ``H̄`` bordered by the new
-    column; its ``X`` part adds ``g xxᵀ`` to the Schur complement (``ldl_update``).
+    column; its ``X`` part adds ``g xxᵀ`` to the Schur complement (``dyadic_add_row``).
     Returns ``OK``, ``BREAKDOWN`` (the new pivot is not positive; the factor is
     unchanged) or ``INVALID``.
     """
@@ -917,7 +918,7 @@ def free_var(H: Metric, A: Matrix, w: Workspace, i: int, rho: float) -> int:
     w.pos[i] = nF
     w.cnt[NF] = nF + 1
     if kk > 0:
-        kernels.ldl_update(w.RS, kk, t, g)
+        kernels.dyadic_add_row(w.RS, kk, t[:kk], g)
     _count(w)
     return OK
 
@@ -943,18 +944,14 @@ def change_metric(w: Workspace, v: FloatArray, g: float, tau: float) -> int:
         weight = kernels.dyadic_add_row(w.W, nF, row, g)
         for q in range(kk):
             w.t[q] = row[n1 + q]
-        if kk > 0 and weight > 0.0:
-            tau2 = kernels.dependent_tol2(w.RS, kk, tau, eps)
-            if kernels.ldl_downdate(w.RS, kk, w.t, weight, w.u, w.v, tau2) != 0:
-                return BREAKDOWN
-        return OK
+        return OK if _schur_loses(w, w.t, weight, tau) else BREAKDOWN
     alpha2 = kernels.dyadic_remove_row(w.W, nF, row, -g, left, w.w, np.sqrt(eps))
-    if not alpha2 > 0.0:
+    if alpha2 == 0.0:
         return BREAKDOWN
     for q in range(kk):
         w.t[q] = left[n1 + q]
     if kk > 0:
-        kernels.ldl_update(w.RS, kk, w.t, -g / alpha2)
+        kernels.dyadic_add_row(w.RS, kk, w.t[:kk], -g / alpha2)
     return OK
 
 
