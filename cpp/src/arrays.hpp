@@ -46,4 +46,8 @@ double wide(T x) {
   return static_cast<double>(x);
 }
 
+// The type of a sum that the caller starts with an S and that takes terms of type T.
+template <class S, class T>
+using Wider = std::common_type_t<S, T>;
+
 }  // namespace nppro

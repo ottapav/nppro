@@ -45,7 +45,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           python-version: "3.15"
       - name: Install (from uv.lock)
@@ -89,7 +89,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           python-version: "3.14"  # released wheels of every solver (OSQP has none for 3.15 yet)
       - name: Install (from uv.lock)
@@ -128,7 +128,7 @@ jobs:
           - { suite: miplib-mip, options: "--timeout 60 --max-n 1000" }
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           python-version: "3.14"
       - name: Install (from uv.lock)
@@ -159,7 +159,7 @@ jobs:
       contents: write  # the results commit on main
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           python-version: "3.15"
       - name: Install (from uv.lock)

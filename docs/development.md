@@ -31,13 +31,24 @@ NUMBA_DISABLE_JIT=1 .venv/bin/pytest -n auto    # every test as plain Python, ab
 .venv/bin/pytest tests/test_compile.py          # one compiled copy per type and storage
 ```
 
+CI also analyses the code without running it: `ruff` and `mypy --strict` for Python, `clang-format`
+and `clang-tidy` for `cpp/` (job `cpp-lint`), and CodeQL for both and for the workflows. For C++:
+
+```bash
+uv sync --group cpp
+cmake --preset clang
+.venv/bin/clang-format -i cpp/src/*.hpp cpp/tests/*.[ch]pp
+.venv/bin/clang-tidy -p build/clang --quiet cpp/tests/*.cpp   # about two minutes
+```
+
 A test that checks a property of machine code (allocation, speed) is marked `compiled_only`; one
 that replaces a compiled-in constant, or needs a compiled variant of its own, is marked
 `python_only` (`tests/inside.py`).
 
 CI does the same: the job `fast` runs `ruff`, `mypy --strict` and the plain Python run with
 coverage, and the compiled jobs start when it passes, on Linux for Python 3.12 to 3.15 and on
-Windows and macOS for 3.12 and 3.15. The test sets of the [benchmarks](benchmarks.md#test-sets) are
+Windows for 3.12 and 3.15. macOS has a workflow of its own (`macos.yml`), because its runners are often
+not available. The test sets of the [benchmarks](benchmarks.md#test-sets) are
 regression tests as well.
 
 ## Package layout

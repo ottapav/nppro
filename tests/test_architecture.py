@@ -99,8 +99,9 @@ def test_a_layer_runs_without_the_layers_above(top: str, tmp_path: Path) -> None
     code += "import nppro; print(nppro.__file__)"
     env = {**os.environ, "PYTHONPATH": str(tmp_path)}
     out = subprocess.run(
-        [sys.executable, "-c", code], env=env, cwd=tmp_path, capture_output=True, text=True
-    )
+        [sys.executable, "-c", code],
+        env=env, cwd=tmp_path, capture_output=True, text=True, check=False,
+    )  # fmt: skip
     assert out.returncode == 0, out.stderr
     assert Path(out.stdout.strip()).parent.samefile(package)
 

@@ -8,7 +8,7 @@ The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F
 ## State
 
 The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `arrays`, `settings`,
-`kernels`, `data`, `pairs`, `rows` and `metric`. The Python package does not use the port yet. The code is
+`kernels`, `data`, `pairs`, `rows`, `metric`, `workspace`, `wset`, `face` and `ldl`. The Python package does not use the port yet. The code is
 in `cpp/src`, one header per module of `core`, with the names of the reference.
 
 ```bash
@@ -25,6 +25,10 @@ What differs from the reference in form, not in results:
   of `metric` are one template on the accessors of `data`; `Factor` has its own.
 * A number whose type the caller chooses (a sum that it starts, a factor `alpha`) is a template
   parameter: numba keeps `float32` where a caller passes one, and so does the port.
+* The workspace is a struct of pointers that `workspace::carve` finds in the buffers of the caller, in
+  the layout of the reference. `A` is always `w.A` and is not passed next to it.
+* The timers (`NPPRO_PROFILE`) are not ported. Of `ldl`, what makes a plan (`make_plan`) stays in Python
+  until the setup is ported.
 * `cpp/src/settings.hpp` is generated: `python tools/cpp_settings.py --update` after a change of
   `core/settings.py`.
 
@@ -152,7 +156,7 @@ one solve to the next: that is the warm start.
 | Directory | Content | Class |
 |---|---|---|
 | `calls/kernels_*.json` | every kernel, both precisions: arguments, arrays written, result; read by `cpp/tests/test_kernels.cpp` | A, bitwise |
-| `face` | sequences of factor updates with every direction | B |
+| `face` | sequences of factor updates with every direction; read by `cpp/tests/test_face.cpp`, which finds the same bits | B |
 | `calls/solve.json` | the first call above for each storage, both precisions and each way a solve ends, with prediction on and off | C |
 | `calls/penalty.json` | the second call: penalized rows and variables, a QP, an LP and a fit | C |
 | `calls/soft.json` | the third call: soft rows with and without constraints, a support vector machine, each way a solve ends | C |

@@ -94,7 +94,7 @@ def clock() -> float:
     """``time.perf_counter()`` from compiled code (object mode: about 0.3 µs a call)."""
     with numba.objmode(t="float64"):
         t = time.perf_counter()
-    return t
+    return t  # noqa: RET504 - an object-mode block hands over a variable
 
 
 # numba types a Python int/bool constant passed as an argument as a *literal*, so every

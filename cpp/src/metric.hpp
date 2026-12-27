@@ -164,12 +164,12 @@ Index rows(const Factor<T>& H) {
 
 // H as a matrix for row walks. A Factor has none to walk and gives its C': nothing reads it.
 template <class M>
-const M& entries(const M& H) {
+M entries(const M& H) {
   return H;
 }
 
 template <class T>
-const Matrix<T>& entries(const Factor<T>& H) {
+Matrix<T> entries(const Factor<T>& H) {
   return H.Ct;
 }
 
@@ -275,7 +275,7 @@ void add_term(const Factor<T>& H, const T* x, T* hi, T* lo, T* a, T* b) {
     const Pair<T> s = pairs::row_dot(H.Ct, i, r, height(H, i), a, b);
     const Pair<T> t = pairs::two_sum(hi[i], s.hi);
     hi[i] = t.hi;
-    lo[i] = static_cast<T>(lo[i] + (t.lo + s.lo + column_dot(H, i, u)));
+    lo[i] = static_cast<T>(wide(lo[i]) + (wide(t.lo + s.lo) + column_dot(H, i, u)));
   }
 }
 
@@ -397,83 +397,94 @@ void prepare_abs(const Factor<T>& H, const T* x) {
 // s0 + sum_j H[i, j] x[j]
 template <class M, class S>
 auto row_dot(const M& H, Index i, const typename M::Entry* x, S s0) {
-  std::common_type_t<S, typename M::Entry> s = s0;
+  using Sum = Wider<S, typename M::Entry>;
+  Sum s = s0;
   const Index end = data::row_end(H, i, H.rows);
   for (Index p = data::row_begin(H, i); p < end; ++p) {
-    s += data::row_val(H, i, p) * x[data::row_col(H, i, p)];
+    s += Sum(data::row_val(H, i, p) * x[data::row_col(H, i, p)]);
   }
   return s;
 }
 
 template <class T, class S>
 double row_dot(const Factor<T>& H, Index i, const T*, S s0) {
-  return s0 + column_dot(H, i, H.u);  // after prepare_dot
+  return wide(s0) + column_dot(H, i, H.u);  // after prepare_dot
 }
 
 // s0 + sum_{t < count} H[i, perm[t]] v[t]
 template <class M, class S>
 auto row_gather_dot(const M& H, Index i, const std::int32_t* perm, const typename M::Entry* v,
                     Index count, S s0) {
-  std::common_type_t<S, typename M::Entry> s = s0;
+  using Sum = Wider<S, typename M::Entry>;
+  Sum s = s0;
   data::load_row(H, i);
-  for (Index t = 0; t < count; ++t) s += data::loaded(H, i, perm[t]) * v[t];
+  for (Index t = 0; t < count; ++t) s += Sum(data::loaded(H, i, perm[t]) * v[t]);
   data::unload_row(H, i);
   return s;
 }
 
 template <class T, class S>
 double row_gather_dot(const Factor<T>& H, Index i, const std::int32_t*, const T*, Index, S s0) {
-  return s0 + column_dot(H, i, H.u);  // after prepare_gather
+  return wide(s0) + column_dot(H, i, H.u);  // after prepare_gather
 }
 
 // s0 + sum_j |H[i, j] x[j]|, the rounding bound of the gradient term; Factor: |C|'G(|C||x| + |d|)
 template <class M, class S>
 auto row_abs_dot(const M& H, Index i, const typename M::Entry* x, S s0) {
-  std::common_type_t<S, typename M::Entry> s = s0;
+  using Sum = Wider<S, typename M::Entry>;
+  Sum s = s0;
   const Index end = data::row_end(H, i, H.rows);
   for (Index p = data::row_begin(H, i); p < end; ++p) {
-    s += std::abs(data::row_val(H, i, p) * x[data::row_col(H, i, p)]);
+    s += Sum(std::abs(data::row_val(H, i, p) * x[data::row_col(H, i, p)]));
   }
   return s;
 }
 
 template <class T, class S>
 auto row_abs_dot(const Factor<T>& H, Index i, const T*, S s0) {
-  std::common_type_t<S, T> s = s0 + H.e[i];  // after prepare_abs
+  using Sum = Wider<S, T>;
+  Sum s = Sum(s0) + Sum(H.e[i]);  // after prepare_abs
   const T* col = H.Ct[i];
   const Index count = height(H, i);
-  for (Index q = 0; q < count; ++q) s += std::abs(col[q]) * H.u[q];
+  for (Index q = 0; q < count; ++q) s += Sum(std::abs(col[q]) * H.u[q]);
   return s;
 }
 
 // s0 + sum_j |H[i, j]|
 template <class M, class S>
 auto row_norm1(const M& H, Index i, S s0) {
-  std::common_type_t<S, typename M::Entry> s = s0;
+  using Sum = Wider<S, typename M::Entry>;
+  Sum s = s0;
   const Index end = data::row_end(H, i, H.rows);
-  for (Index p = data::row_begin(H, i); p < end; ++p) s += std::abs(data::row_val(H, i, p));
+  for (Index p = data::row_begin(H, i); p < end; ++p) s += Sum(std::abs(data::row_val(H, i, p)));
   return s;
 }
 
 template <class T, class S>
 auto row_norm1(const Factor<T>& H, Index i, S s0) {
-  return s0 + H.bn[i];
+  using Sum = Wider<S, T>;
+  return Sum(s0) + Sum(H.bn[i]);
 }
 
 // y += alpha H[:, j]
 template <class M, class S>
 void column_axpy(const M& H, Index j, S alpha, typename M::Entry* y) {
+  using T = typename M::Entry;
+  using Sum = Wider<S, T>;
   const Index end = data::col_end(H, j);
   for (Index p = data::col_begin(H, j); p < end; ++p) {
-    auto& yi = y[data::col_row(H, j, p)];
-    yi = static_cast<typename M::Entry>(yi + alpha * data::col_val(H, j, p));
+    T& yi = y[data::col_row(H, j, p)];
+    yi = static_cast<T>(Sum(yi) + Sum(alpha) * Sum(data::col_val(H, j, p)));
   }
 }
 
 template <class T, class S>
 void column_axpy(const Factor<T>& H, Index j, S alpha, T* y) {
+  using Sum = Wider<S, T>;
   const T* col = H.Ct[j];
-  for (Index q = 0; q < H.Ct.cols; ++q) H.r[q] = static_cast<T>(alpha * H.g[q] * col[q]);
+  for (Index q = 0; q < H.Ct.cols; ++q) {
+    H.r[q] = static_cast<T>(Sum(alpha) * Sum(H.g[q]) * Sum(col[q]));
+  }
   add_apply_t(H, H.r, y);
 }
 
@@ -496,7 +507,7 @@ void gather(const M& H, const std::int32_t* perm, Index nF, double rho,
       for (Index j = i; j < nF; ++j) w[j] = data::loaded(H, perm[i], perm[j]);
       data::unload_row(H, perm[i]);
     }
-    w[i] = static_cast<T>(w[i] + rho);
+    w[i] = static_cast<T>(wide(w[i]) + rho);
     for (Index j = 0; j < i; ++j) w[j] = T(0);
   }
 }
@@ -508,7 +519,7 @@ void gather(const Factor<T>& H, const std::int32_t* perm, Index nF, double rho, 
     for (Index j = 0; j < nF; ++j) {
       w[j] = j >= i ? static_cast<T>(entry(H, perm[i], perm[j])) : T(0);
     }
-    w[i] = static_cast<T>(w[i] + rho);
+    w[i] = static_cast<T>(wide(w[i]) + rho);
   }
 }
 
