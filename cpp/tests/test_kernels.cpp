@@ -8,8 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "core_calls.hpp"
 #include "json.hpp"
-#include "kernel_calls.hpp"
 
 namespace {
 
@@ -27,7 +27,9 @@ bool same_bits(const std::vector<T>& a, const std::vector<T>& b) {
 
 template <class T>
 bool replay(const Json& call) {
-  KernelArgs args{};
+  CoreArgs args{};
+  args.bits = 8 * static_cast<int>(sizeof(T));
+  args.storage = 'd';
   std::map<std::string, std::vector<T>> arrays;
   std::map<std::string, std::size_t> place;
   std::size_t integers = 0, numbers = 0;
@@ -56,17 +58,13 @@ bool replay(const Json& call) {
   std::map<std::string, std::vector<T>> expected = arrays;  // what is not listed must not change
   for (const auto& [name, array] : call.at("after").fields) expected[name] = values<T>(array);
 
-  double result = 0.0;
-  const std::string function = call.at("function").text.substr(std::strlen("kernels."));
-  if (kernel_call(function.c_str(), 8 * static_cast<int>(sizeof(T)), &args, &result) != 0) {
-    return false;
-  }
+  if (core_call(call.at("function").text.c_str(), &args) != 0) return false;
   for (const auto& [name, array] : arrays) {
     if (!same_bits(array, expected[name])) return false;
   }
   const Json& returns = call.at("returns");
   return returns.kind == Json::Kind::null ||
-         same_bits(std::vector<double>{result}, std::vector<double>{returns.value()});
+         same_bits(std::vector<double>{args.result[0]}, std::vector<double>{returns.value()});
 }
 
 }  // namespace
