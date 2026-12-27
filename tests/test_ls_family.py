@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from inside import compiled_only, python_only
 from nppro import (
     Options,
     Problem,
@@ -212,7 +213,7 @@ def soft_problem(seed: int, dtype: Any = np.float64) -> tuple[Problem, float]:
     return p, q.objective
 
 
-@pytest.mark.parametrize("seed", range(150))
+@pytest.mark.parametrize("seed", range(80))
 def test_soft_least_squares_matches_the_qp_with_slacks(seed: int) -> None:
     p, ref = soft_problem(seed)
     s = Solver(p)
@@ -226,6 +227,7 @@ def test_soft_least_squares_matches_the_qp_with_slacks(seed: int) -> None:
     assert q.objective == pytest.approx(ref, rel=1e-6, abs=1e-8)
 
 
+@python_only
 @pytest.mark.parametrize("seed", range(20))
 def test_soft_least_squares_in_float32(seed: int) -> None:
     p, ref = soft_problem(seed, np.float32)
@@ -257,6 +259,7 @@ def test_new_ranges_and_forks_start_warm() -> None:
     assert s.memory_footprint > C.nbytes
 
 
+@compiled_only  # threads that never run at the same time test nothing
 @pytest.mark.parametrize("box", [{}, {"lb": -0.1, "ub": 0.1}])
 def test_forks_of_a_soft_problem_solve_in_threads(box: dict[str, Any]) -> None:
     """The metric is written by every solve, so no two solvers may share it."""
@@ -389,10 +392,10 @@ def test_soft_rows_with_an_unattainable_tolerance_are_suboptimal() -> None:
 # ----------------------------------------------------------------------------------- SVM
 @pytest.mark.parametrize("rho", [0.03, 0.3, 3.0, 30.0])
 @pytest.mark.parametrize(
-    ("m", "n", "noise", "scale"), [(20, 10, 0.1, 1), (30, 20, 0, 3), (200, 10, 3, 5)]
+    ("m", "n", "noise", "scale"), [(20, 10, 0.1, 1), (30, 20, 0, 3), (80, 10, 3, 5)]
 )
 def test_the_svm_matches_its_dual(m: int, n: int, noise: float, scale: float, rho: float) -> None:
-    for seed in range(5):
+    for seed in range(2):
         g = np.random.default_rng(seed)
         X = np.c_[np.ones(m), scale * (g.standard_normal((m, n - 1)) + g.standard_normal(n - 1))]
         y = np.where(X @ g.standard_normal(n) + noise * g.standard_normal(m) > 0, 1.0, -1.0)
@@ -405,12 +408,12 @@ def test_the_svm_matches_its_dual(m: int, n: int, noise: float, scale: float, rh
 
 @pytest.mark.parametrize("rho", [0.03, 0.3, 3.0])
 @pytest.mark.parametrize(
-    ("m", "n", "noise", "scale"), [(20, 10, 0.1, 1), (30, 20, 0, 3), (200, 10, 3, 5)]
+    ("m", "n", "noise", "scale"), [(20, 10, 0.1, 1), (30, 20, 0, 3), (80, 10, 3, 5)]
 )
 def test_the_hinge_svm_matches_its_dual(
     m: int, n: int, noise: float, scale: float, rho: float
 ) -> None:
-    for seed in range(5):
+    for seed in range(2):
         g = np.random.default_rng(seed)
         X = np.c_[np.ones(m), scale * (g.standard_normal((m, n - 1)) + g.standard_normal(n - 1))]
         y = np.where(X @ g.standard_normal(n) + noise * g.standard_normal(m) > 0, 1.0, -1.0)

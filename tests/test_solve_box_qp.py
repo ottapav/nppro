@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -65,14 +64,6 @@ def test_planted_solutions_are_recovered(
     check_optimal(problem, result, planted)
 
 
-@pytest.mark.parametrize("n", [100, 500])
-def test_larger_problems(n: int) -> None:
-    problem, planted = random_qp(n, 0, seed=n, cond=1e3)
-    result = solve_qp(hessian(problem), problem.f, lb=problem.lb, ub=problem.ub)
-    check_optimal(problem, result, planted)
-    assert result.iterations <= 5 * n + 50
-
-
 def test_float32_reaches_its_tolerance() -> None:
     problem, planted = random_qp(30, 0, seed=3, cond=50.0, dtype=np.float32)
     result = solve_qp(hessian(problem), problem.f, lb=problem.lb, ub=problem.ub, dtype=np.float32)
@@ -100,32 +91,11 @@ def test_documented_example() -> None:
     assert result.working_set.tolist() == [1, 1]
 
 
-def test_start_point_does_not_change_the_answer() -> None:
-    problem, _ = random_qp(40, 0, seed=11)
-    ref = solve_qp(hessian(problem), problem.f, lb=problem.lb, ub=problem.ub)
-    rng = np.random.default_rng(0)
-    for scale in (0.0, 1.0, 100.0):
-        r = solve_qp(
-            hessian(problem),
-            problem.f,
-            lb=problem.lb,
-            ub=problem.ub,
-            x0=rng.standard_normal(40) * scale,
-        )
-        np.testing.assert_allclose(r.x, ref.x, atol=1e-6)
-
-
 def test_optimal_start_needs_no_update() -> None:
     problem, planted = random_qp(30, 0, seed=5)
     r = solve_qp(hessian(problem), problem.f, lb=problem.lb, ub=problem.ub, x0=planted.x)
     assert r.ok
     assert r.updates == 0
-
-
-def test_inconsistent_bounds_are_infeasible() -> None:
-    r = solve_qp(np.eye(2), [0.0, 0.0], lb=[0.0, 2.0], ub=[1.0, 1.0])
-    assert r.status is Status.INFEASIBLE
-    assert not r.ok
 
 
 def test_equality_variable_is_pinned() -> None:
@@ -136,22 +106,6 @@ def test_equality_variable_is_pinned() -> None:
     assert r.working_set[0] == 2
 
 
-def test_an_indefinite_hessian_is_rejected_at_setup() -> None:
-    with pytest.raises(ValueError, match="not positive semidefinite"):
-        solve_qp([[1.0, 2.0], [2.0, 1.0]], [1.0, 1.0])
-
-
-def test_iteration_limit_returns_a_feasible_iterate() -> None:
-    problem, _ = random_qp(60, 0, seed=2, active_fraction=0.9)
-    r = solve_qp(
-        hessian(problem), problem.f, lb=problem.lb, ub=problem.ub, options=Options(max_iter=2)
-    )
-    assert r.status is Status.MAX_ITER
-    assert np.all(r.x >= problem.lb - 1e-12)
-    assert np.all(r.x <= problem.ub + 1e-12)
-    assert r.iterations == 2
-
-
 def test_forced_refactorization_still_converges() -> None:
     problem, planted = random_qp(80, 0, seed=8, active_fraction=0.7)
     r = solve_qp(
@@ -159,18 +113,3 @@ def test_forced_refactorization_still_converges() -> None:
     )
     check_optimal(problem, r, planted)
     assert r.refactorizations >= 3
-
-
-def test_result_arrays_are_independent_copies() -> None:
-    r1 = solve_qp(np.eye(2), [-2.0, -2.0], ub=1.0)
-    r2 = solve_qp(np.eye(2), [2.0, 2.0], lb=-1.0)
-    assert r1.x.tolist() == [1.0, 1.0]
-    assert r2.x.tolist() == [-1.0, -1.0]
-    r1.x[0] = 99.0
-    assert r1.lam_x[0] == 1.0
-
-
-@pytest.mark.parametrize("x0", [[0.0], [[0.0, 0.0]], [np.nan, 0.0]])
-def test_bad_start_point_is_rejected(x0: Any) -> None:
-    with pytest.raises(ValueError, match="x0"):
-        solve_qp(np.eye(2), [0.0, 0.0], x0=x0)

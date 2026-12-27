@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import nppro
-from inside import engine_run
+from inside import engine_run, python_only
 from nppro import Options, PresolvedProblem, Problem, Solver, Status, presolve, solve_ls, solve_qp
 from nppro.core import metric
 from nppro.core.setup import (
@@ -301,9 +301,12 @@ def test_presolved_least_squares_keeps_the_factor(tmp_path: object) -> None:
     assert r.ok and r.objective == pytest.approx(2.0 / 3.0)  # x = d − 2/3
 
 
-@pytest.mark.parametrize("dtype", [np.float64, np.float32])
 @pytest.mark.parametrize("mc", [2, 5, 20])  # low-rank, wide, tall (compressed to a triangle)
-@pytest.mark.parametrize("form", ["dense", "sparse", "presolved"])
+@pytest.mark.parametrize(
+    ("dtype", "form"),
+    [(np.float64, "dense"), (np.float64, "sparse"), (np.float64, "presolved"),
+     (np.float32, "dense"), pytest.param(np.float32, "sparse", marks=python_only)],
+)  # fmt: skip
 def test_update_d_agrees_with_a_new_solver(dtype: type, mc: int, form: str) -> None:
     rng = np.random.default_rng(5)
     C = rng.standard_normal((mc, 8))

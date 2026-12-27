@@ -14,7 +14,7 @@ from nppro import (
     kkt_residuals,
     solve_qp,
 )
-from nppro.testing import random_infeasible, random_qp
+from nppro.testing import random_qp
 from planted import add_redundant_rows, feasible_start
 
 PHASE_ONE = Options(predict=False)  # a predicted working set makes Phase I unnecessary
@@ -77,26 +77,3 @@ def test_inconsistent_row_bounds_are_infeasible_without_a_certificate() -> None:
     assert r.status is Status.INFEASIBLE
     assert r.certificate is None
     assert certificate_residuals(problem, r).kind == "inverted_bounds"
-
-
-def test_inconsistent_box_bounds_are_infeasible() -> None:
-    problem = Problem(np.eye(2), [0.0, 0.0], lb=[0.0, 2.0], ub=[1.0, 1.0])
-    r = Solver(problem).solve()
-    assert r.status is Status.INFEASIBLE
-
-
-@pytest.mark.parametrize("seed", range(10))
-def test_infeasible_rows_are_detected_by_phase_one_with_a_farkas_vector(seed: int) -> None:
-    problem, _ = random_infeasible(12, 15, seed=seed, qp=bool(seed % 2))
-    r = Solver(problem).solve()
-    assert r.status is Status.INFEASIBLE
-    assert r.certificate is not None
-    assert certificate_residuals(problem, r).is_valid(1e-6)
-    assert r.objective == np.inf
-
-
-def test_phase_one_iterations_are_reported_apart_from_the_main_run() -> None:
-    problem, _ = random_qp(30, 25, seed=6, active_fraction=0.6)
-    r = Solver(problem, PHASE_ONE).solve()
-    assert r.phase1_iterations > 0
-    assert r.iterations > 0

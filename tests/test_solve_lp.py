@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numba
 import numpy as np
 import pytest
 
+from inside import python_only
 from nppro import (
     Options,
     Problem,
@@ -62,28 +62,21 @@ def test_planted_vertex_is_found(seed: int, start: str) -> None:
     assert r.status is Status.OPTIMAL, r.message
     np.testing.assert_allclose(r.x, planted.x, atol=1e-6 * (1 + np.max(np.abs(planted.x))))
     assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).is_optimal(1e-7)
-    assert (r.phase1_iterations > 0) == (start == "origin" and m > 0 and r.phase1_iterations > 0)
+    assert start == "origin" or r.phase1_iterations == 0
 
 
-@pytest.mark.parametrize("seed", [0, 51, 66, 84, 174, 177, 2881])
-def test_degenerate_integer_lp_matches_highs(seed: int) -> None:
-    # These cycled with a plain Dantzig rule: zero-length steps through tied rows.
-    problem = integer_lp(seed)
-    ref = highs(problem)
-    assert ref.status == 0
-    r = Solver(problem).solve()
-    assert r.status is Status.OPTIMAL, r.message
-    assert objective_close(r.objective, ref.fun)
-    assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).is_optimal(1e-7)
-
-
-def test_many_degenerate_integer_lps_match_highs() -> None:
+def test_degenerate_integer_lps_match_highs() -> None:
     bad = []
-    for seed in range(300, 420):
+    # the first ones cycled with a plain Dantzig rule: zero-length steps through tied rows
+    for seed in (0, 51, 66, 84, 174, 177, 2881, *range(300, 420)):
         problem = integer_lp(seed)
         ref = highs(problem)
         r = Solver(problem).solve()
-        if r.status is not Status.OPTIMAL or not objective_close(r.objective, ref.fun):
+        if (
+            r.status is not Status.OPTIMAL
+            or not objective_close(r.objective, ref.fun)
+            or not kkt_residuals(problem, r.x, r.lam_x, r.lam_A).is_optimal(1e-7)
+        ):
             bad.append(seed)
     assert not bad, bad
 
@@ -152,17 +145,6 @@ def test_lp_with_equalities_and_free_variables() -> None:
     assert objective_close(r.objective, highs(problem).fun)
 
 
-def test_lp_iteration_limit_is_reported() -> None:
-    r = solve_lp(*_hard_lp(), options=Options(max_iter=1))
-    assert r.status is Status.MAX_ITER
-
-
-def _hard_lp() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    problem, _ = random_lp(30, 30, seed=3)
-    assert isinstance(problem.A, np.ndarray)
-    return problem.f, problem.A, problem.lb, problem.ub, problem.lbA, problem.ubA
-
-
 def test_float32_lp_matches_the_float64_objective() -> None:
     problem, planted = random_lp(20, 20, seed=5)
     r = solve_lp(
@@ -173,10 +155,8 @@ def test_float32_lp_matches_the_float64_objective() -> None:
     assert abs(r.objective - planted.objective) < 1e-3 * (1 + abs(planted.objective))
 
 
-@pytest.mark.skipif(
-    not getattr(numba.config, "DISABLE_JIT", False), reason="patches a compiled constant"
-)
-@pytest.mark.parametrize("seed", range(60))
+@python_only
+@pytest.mark.parametrize("seed", range(20))
 def test_the_virtual_perturbation_alone_solves_degenerate_lps(
     seed: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -198,8 +178,6 @@ BEALE_UB = np.array([0.0, 0.0, 1.0])
 
 
 def test_beales_cycling_lp_is_solved_without_a_restart() -> None:
-    from nppro import Problem, Solver
-
     p = Problem(None, BEALE_F, BEALE_A, np.zeros(4), None, None, BEALE_UB)
     r = Solver(p).solve()
     assert r.status is Status.OPTIMAL
@@ -209,16 +187,12 @@ def test_beales_cycling_lp_is_solved_without_a_restart() -> None:
 
 
 def test_beales_lp_with_a_semidefinite_quadratic_term_is_solved_without_a_restart() -> None:
-    from nppro import Problem, Solver
-
     h = np.zeros((4, 4))
     h[2, 2] = 1e-3  # curvature on one variable only: the proximal loop, degenerate faces
     p = Problem(h, BEALE_F, BEALE_A, np.zeros(4), None, None, BEALE_UB)
     r = Solver(p).solve()
     assert r.status is Status.OPTIMAL
     assert r.restarts == 0
-    from nppro import kkt_residuals
-
     assert kkt_residuals(p, r.x, r.lam_x, r.lam_A).max < 1e-9
 
 

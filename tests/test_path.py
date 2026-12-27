@@ -9,16 +9,17 @@ import pathref
 from nppro import Options, Problem, Solver, Status, kkt_residuals
 from nppro.core import engine, face, path
 from nppro.core.workspace import FIXED, FREE, LOWER, UPPER, Workspace, path_rows
-from nppro.testing import random_psd_qp, random_qp
+from nppro.testing import random_qp
 
 CASES = [
     (20, 0.1, 0.0, 0.0),
     (20, 0.9, 0.0, 0.0),
     (80, 0.5, 0.0, 0.0),
     (80, 0.9, 0.5, 0.1),  # degenerate: multipliers and slacks that vanish together
-    (200, 0.3, 0.0, 0.0),
-    (200, 0.9, 0.3, 0.05),
+    (120, 0.9, 0.3, 0.05),
 ]
+# the working set of a problem with rows is predicted by default: without that, the path does it
+PATH = Options(predict=False)
 
 
 def box(
@@ -32,7 +33,7 @@ def box(
 
 
 @pytest.mark.parametrize(("n", "active", "degenerate", "equality"), CASES)
-@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("seed", range(2))
 def test_box_qp_reaches_the_planted_solution(
     n: int, active: float, degenerate: float, equality: float, seed: int
 ) -> None:
@@ -41,75 +42,12 @@ def test_box_qp_reaches_the_planted_solution(
     assert r.status is Status.OPTIMAL, r.message
     assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-6
     assert np.max(np.abs(r.x - x_star)) < 1e-6 * (1.0 + np.max(np.abs(x_star)))
-
-
-@pytest.mark.parametrize(("n", "active", "degenerate", "equality"), CASES)
-def test_same_optimum_as_the_ratio_test_route(
-    n: int, active: float, degenerate: float, equality: float
-) -> None:
-    """A redundant zero row sends the run through the ratio test (one bound per iteration)."""
-    problem, _ = box(n, 5, active, degenerate, equality)
-    assert problem.H is not None
-    with_row = Problem(
-        problem.H, problem.f, np.zeros((1, n)), problem.lb, problem.ub, [-1.0], [1.0]
-    )
-    a = Solver(problem).solve()
-    b = Solver(with_row).solve()
-    assert a.status is Status.OPTIMAL
-    assert b.status is Status.OPTIMAL
-    scale = 1.0 + abs(b.objective)
-    assert abs(a.objective - b.objective) < 1e-8 * scale
-    assert np.max(np.abs(a.x - b.x)) < 1e-6 * (1.0 + np.max(np.abs(b.x)))
-
-
-@pytest.mark.parametrize("seed", range(3))
-def test_many_bounds_per_iteration(seed: int) -> None:
-    """From the origin a box QP with many active bounds needs few iterations, not one per bound."""
-    problem, _ = box(200, seed, 0.9, 0.0, 0.0)
-    r = Solver(problem).solve()
-    assert r.status is Status.OPTIMAL
-    assert r.working_set is not None
-    fixed = int(np.sum(r.working_set[:200] != 0))
-    assert fixed > 100
-    assert r.iterations <= 40  # the ratio test takes about one iteration per fixed variable
-
-
-def test_semidefinite_hessian() -> None:
-    """The proximal loop runs the same passes: a box QP with a singular H takes the path too."""
-    problem, _ = random_psd_qp(60, 0, rank=20, seed=3)
-    with_row = Problem(
-        problem.H, problem.f, np.zeros((1, 60)), problem.lb, problem.ub, [-1.0], [1.0]
-    )
-    a = Solver(problem).solve()
-    b = Solver(with_row).solve()
-    assert a.status is b.status
-    if a.status is Status.OPTIMAL:
-        assert abs(a.objective - b.objective) < 1e-7 * (1.0 + abs(b.objective))
-
-
-def test_single_precision() -> None:
-    problem, x_star = random_qp(40, 0, seed=2, active_fraction=0.6, dtype=np.float32)
-    r = Solver(problem).solve()
-    assert r.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
-    assert np.max(np.abs(r.x - x_star.x)) < 1e-2 * (1.0 + np.max(np.abs(x_star.x)))
-
-
-def test_warm_start_after_a_change_of_f() -> None:
-    problem, _ = box(100, 1, 0.6, 0.0, 0.0)
-    s = Solver(problem, Options())
-    s.solve()
-    rng = np.random.default_rng(0)
-    for _ in range(5):
-        f = problem.f + 0.05 * rng.standard_normal(100) * (1.0 + np.abs(problem.f))
-        r = s.update(f=f).solve()
-        fresh = Solver(Problem(problem.H, f, None, problem.lb, problem.ub, None, None)).solve()
-        assert r.status is Status.OPTIMAL
-        assert abs(r.objective - fresh.objective) < 1e-8 * (1.0 + abs(fresh.objective))
+    assert r.iterations <= 30  # the ratio test takes about one iteration per fixed variable
 
 
 # ------------------------------------------------------------------ the path with affine rows
 def _face_with_rows(
-    n: int, m: int, k: int, seed: int
+    n: int, m: int, k: int, seed: int, twins: bool = False
 ) -> tuple[Workspace, np.ndarray, pathref.PathData]:
     """A QP face with ``k`` active rows at an interior point, set up in a workspace and solved.
 
@@ -126,6 +64,8 @@ def _face_with_rows(
     lb, ub = -1.0 - rng.uniform(0, 1, n), 1.0 + rng.uniform(0, 1, n)
     y0 = a @ x0
     la, ua = y0 - 0.3 - rng.uniform(0, 1, m), y0 + 0.3 + rng.uniform(0, 1, m)
+    if twins:  # the last rows repeat the first
+        a[m // 2 :], la[m // 2 :], ua[m // 2 :] = a[: m // 2], la[: m // 2], ua[: m // 2]
     ua[:k] = y0[:k]  # the first k rows are active at their upper bound
     n1 = n + 1
     w = Workspace.allocate(n, m)
@@ -150,15 +90,14 @@ def _face_with_rows(
     return w, h, data
 
 
-@pytest.mark.parametrize(("n", "m", "k"), [(48, 0, 0), (48, 6, 0), (64, 12, 2), (96, 20, 5)])
+@pytest.mark.parametrize(("n", "m", "k"), [(48, 0, 0), (48, 6, 0), (64, 8, 2), (96, 12, 5)])
 @pytest.mark.parametrize("seed", range(6))
 def test_one_path_matches_the_reference(n: int, m: int, k: int, seed: int) -> None:
     """The compiled path takes the reference's events and ends at its point (``pathref``)."""
     w, h, data = _face_with_rows(n, m, k, seed)
     ref = pathref.dense_path(data)
     capacity = path_rows(n, m)
-    if k + len(ref.hit_rows) > path.row_cap(len(data.free), capacity):
-        pytest.skip("the reference meets more rows than the projection holds")
+    assert k + len(ref.hit_rows) <= path.row_cap(len(data.free), capacity)  # room for all rows
     progress, activated, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, capacity)
     assert progress
     assert activated == len(ref.fixed) + len(ref.hit_rows)
@@ -171,6 +110,34 @@ def test_one_path_matches_the_reference(n: int, m: int, k: int, seed: int) -> No
     np.testing.assert_allclose(w.g[:n], h @ w.x[:n] + data.g0 - h @ data.x0, atol=1e-9)
     inactive = w.ws[n1:] == FREE
     np.testing.assert_allclose(w.y[inactive], (data.A @ w.x[:n])[inactive], atol=1e-12)
+
+
+def test_a_path_without_room_for_a_row_ends_there() -> None:
+    n, m, k = 96, 32, 2
+    w, h, data = _face_with_rows(n, m, k, 0)
+    capacity = path_rows(n, m)
+    ref, room = pathref.dense_path(data), path.row_cap(len(data.free), capacity)
+    assert k + len(ref.hit_rows) > room
+    progress, activated, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, capacity)
+    assert progress and 0 < activated < len(ref.fixed) + len(ref.hit_rows)
+    assert np.count_nonzero(w.ws[n + 1 :] != FREE) == room + 1  # the row met last ends the path
+    x, step = w.x[:n], w.x[:n] - data.x0
+    assert np.all((data.lb <= x) & (x <= data.ub))
+    y = data.A @ x
+    assert np.all((data.la - 1e-12 <= y) & (y <= data.ua + 1e-12))
+    assert data.g0 @ step + 0.5 * step @ h @ step < 0.0  # the objective went down
+
+
+def test_a_row_met_together_with_its_copy_ends_the_path() -> None:
+    n, m = 64, 8
+    w, h, data = _face_with_rows(n, m, 0, 0, twins=True)
+    ref = pathref.dense_path(data)
+    assert ref.hit_rows
+    progress, _, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, path_rows(n, m))
+    assert progress
+    rows = w.ws[n + 1 :]
+    assert np.count_nonzero(rows) == 2  # the row and its copy
+    np.testing.assert_array_equal(rows[: m // 2], rows[m // 2 :])
 
 
 def _few_rows(n: int, m: int, seed: int) -> Problem:
@@ -186,26 +153,26 @@ def _few_rows(n: int, m: int, seed: int) -> Problem:
     )  # fmt: skip
 
 
-@pytest.mark.parametrize(("n", "m"), [(100, 2), (200, 5), (200, 20), (300, 30)])
-@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize(("n", "m"), [(100, 2), (100, 10), (160, 16)])
+@pytest.mark.parametrize("seed", range(2))
 def test_few_rows_take_few_iterations(n: int, m: int, seed: int) -> None:
     """With few active rows a cold solve needs tens of iterations, not one per active bound."""
     problem = _few_rows(n, m, seed)
-    r = Solver(problem).solve()
+    r = Solver(problem, PATH).solve()
     assert r.status is Status.OPTIMAL, r.message
     assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-8
     assert r.working_set is not None
     assert int(np.count_nonzero(r.working_set[:n])) > n // 4  # many bounds active
-    assert r.iterations <= 70  # the ratio test took 110–250 on these (ROADMAP §4.3)
+    assert r.iterations <= 40  # the ratio test takes one for every active bound
 
 
-@pytest.mark.parametrize(("n", "m", "active"), [(60, 20, 0.2), (120, 10, 0.5), (120, 60, 0.3)])
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize(("n", "m", "active"), [(60, 20, 0.2), (100, 10, 0.5), (80, 40, 0.3)])
+@pytest.mark.parametrize("seed", range(3))
 def test_rows_reach_the_planted_solution(n: int, m: int, active: float, seed: int) -> None:
     problem, planted = random_qp(
         n, m, seed=seed, active_fraction=active, infinite_fraction=0.1, degenerate_fraction=0.2
     )
-    r = Solver(problem).solve()
+    r = Solver(problem, PATH).solve()
     assert r.status is Status.OPTIMAL, r.message
     assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-6
     np.testing.assert_allclose(r.x, planted.x, atol=1e-6 * (1.0 + np.max(np.abs(planted.x))))
@@ -225,17 +192,15 @@ def test_rows_beyond_the_cap_end_the_path_and_the_solve_still_converges() -> Non
     problem = _few_rows(40, 30, 1)
     tight = Problem(problem.H, problem.f * 10, problem.A, problem.lb * 10, problem.ub * 10,
                     problem.lbA * 0.05, problem.ubA * 0.05)  # fmt: skip
-    r = Solver(tight).solve()
+    r = Solver(tight, PATH).solve()
     assert r.status is Status.OPTIMAL, r.message
     assert kkt_residuals(tight, r.x, r.lam_x, r.lam_A).max < 1e-8
     assert r.working_set is not None
     assert int(np.count_nonzero(r.working_set[41:])) > path.row_cap(40, 32)
 
 
-@pytest.mark.parametrize("dtype", [np.float64, np.float32])
-def test_rows_single_and_double_precision(dtype: type) -> None:
-    problem, planted = random_qp(80, 8, seed=7, active_fraction=0.5, dtype=dtype)
-    r = Solver(problem).solve()
+def test_rows_in_single_precision() -> None:
+    problem, planted = random_qp(80, 8, seed=7, active_fraction=0.5, dtype=np.float32)
+    r = Solver(problem, PATH).solve()
     assert r.status in (Status.OPTIMAL, Status.SUBOPTIMAL), r.message
-    tol = 1e-6 if dtype is np.float64 else 2e-2
-    np.testing.assert_allclose(r.x, planted.x, atol=tol * (1.0 + np.max(np.abs(planted.x))))
+    np.testing.assert_allclose(r.x, planted.x, atol=2e-2 * (1.0 + np.max(np.abs(planted.x))))

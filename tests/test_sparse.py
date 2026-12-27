@@ -16,7 +16,7 @@ import pytest
 import scipy.sparse as sp
 
 import nppro
-from inside import csr, engine_run
+from inside import csr, engine_run, python_only
 from nppro import (
     CsrMatrix,
     PresolvedProblem,
@@ -159,11 +159,15 @@ def _given(p: Problem, how: str) -> Problem:
 
 
 @pytest.mark.parametrize("kind", ["qp", "equality", "lp", "infeasible", "least_squares"])
-@pytest.mark.parametrize("dtype", [np.float64, np.float32])
-@pytest.mark.parametrize("how", ["scipy", "csr", "only_A", "only_H"])
+@pytest.mark.parametrize(
+    ("dtype", "how"),
+    [(np.float64, "scipy"), (np.float64, "csr"), (np.float64, "only_A"),
+     pytest.param(np.float64, "only_H", marks=python_only),
+     pytest.param(np.float32, "csr", marks=python_only)],
+)  # fmt: skip
 def test_solves_agree_bitwise(kind: str, dtype: type, how: str) -> None:
-    if how.startswith("only") and (kind == "least_squares" or dtype is np.float32):
-        pytest.skip("one mixed compilation is enough; least squares gives C, not H")
+    if how.startswith("only") and kind == "least_squares":
+        how = "csr"  # it gives C, not H
     for seed in range(3):
         p = _problem(kind, seed, dtype)
         q = _given(p, how)
@@ -172,6 +176,7 @@ def test_solves_agree_bitwise(kind: str, dtype: type, how: str) -> None:
         _same(Solver(p).solve(), Solver(q).solve())
 
 
+@python_only  # a sparse H with a dense A
 def test_presolve_fork_and_update_agree_bitwise() -> None:
     p = _problem("qp", 4)
     q = sparse_copy(p)

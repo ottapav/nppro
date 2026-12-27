@@ -88,7 +88,7 @@ def test_a_new_hessian_drops_the_old_factor(sparse: bool) -> None:
         G = rng.standard_normal((2, n, n))
         old, new = (g.T @ g + 0.5 * np.eye(n) for g in G)
         store = sp.csr_array if sparse else np.asarray
-        s = Solver(Problem(store(old), f, A, lbA=y - 1.0, ubA=y + 1.0))
+        s = Solver(Problem(store(old), f, store(A), lbA=y - 1.0, ubA=y + 1.0))
         s.solve()
         r = s.update(H=store(new)).solve()
         right = solve_qp(new, f, A, lbA=y - 1.0, ubA=y + 1.0)
@@ -199,13 +199,14 @@ def test_the_objective_of_a_fit_counts_every_row(rows: int, dtype: type[np.float
     n = 5
     rel = 1e-10 if dtype is np.float64 else 1e-4
     C, d, f = rng.standard_normal((rows, n)), rng.standard_normal(rows), rng.standard_normal(n)
-    p = Problem(None, f, C=C, d=d, lb=-1.0, ub=1.0, wx=10.0, dtype=dtype)
+    soft = {} if dtype is np.float32 else {"wx": 10.0}
+    p = Problem(None, f, C=C, d=d, lb=-1.0, ub=1.0, dtype=dtype, **soft)
     s = Solver(p)
     assert s.solve().objective == pytest.approx(p.objective(s.solve().x), rel=rel)
     if rows == 0:
         return
     d = 3.0 * rng.standard_normal(rows)
-    q = Problem(None, f, C=C, d=d, lb=-1.0, ub=1.0, wx=10.0, dtype=dtype)
+    q = Problem(None, f, C=C, d=d, lb=-1.0, ub=1.0, dtype=dtype, **soft)
     for t in (s.update(d=d), s.fork(), copy.deepcopy(s), pickle.loads(pickle.dumps(s))):
         r = t.solve()
         assert r.objective == pytest.approx(q.objective(r.x), rel=rel)

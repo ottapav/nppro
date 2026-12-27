@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +21,7 @@ from golden_calls import read as read_calls
 from golden_calls import replay as replay_call
 from golden_face import generate, read_face_sequence, replay
 from golden_problems import ENGINE_ONLY, FORMAT, make_corpus, read_problem, write_problem
+from inside import JIT, python_only
 from nppro import Problem, Result, Solver, Status
 from nppro.core import engine, kernels
 from nppro.testing import random_qp
@@ -152,7 +152,7 @@ def test_every_kernel_is_recorded() -> None:
 @pytest.mark.parametrize("call", KERNELS, ids=lambda c: f"{_name(c)}_{_dtype(c)}")
 def test_a_kernel_gives_the_recorded_bits(call: Call) -> None:
     """Acceptance class A: the same arithmetic in the same order."""
-    if _dtype(call) == "float32" and os.environ.get("NUMBA_DISABLE_JIT") == "1":
+    if _dtype(call) == "float32" and not JIT:
         pytest.skip("NumPy keeps float32 where the compiled code widens")
     assert replay_call(call) == call
 
@@ -192,9 +192,14 @@ def _report(call: Call) -> tuple[dict[str, Any], float]:
     return report["fields"], shift
 
 
-@pytest.mark.parametrize(
-    "call", SOLVES + PENALIZED + SOFT, ids=lambda c: f"{c['function']}-{_name(c)}"
-)
+def _case(call: Call) -> Any:
+    """The call as a test case; the soft loop in float32 is compiled in ``test_compile.py`` only."""
+    single = call["args"]["w"]["fields"]["f"]["dtype"] == "float32"
+    marks = [python_only] if single and call in SOFT else []
+    return pytest.param(call, id=f"{call['function']}-{_name(call)}", marks=marks)
+
+
+@pytest.mark.parametrize("call", [_case(c) for c in SOLVES + PENALIZED + SOFT])
 def test_a_solve_takes_the_recorded_path(call: Call) -> None:
     """Acceptance class C: the same verdict, working set and counts, the numbers to rounding."""
     got = replay_call(call)
