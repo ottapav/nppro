@@ -47,7 +47,8 @@ that replaces a compiled-in constant, or needs a compiled variant of its own, is
 
 CI does the same: the job `fast` runs `ruff`, `mypy --strict` and the plain Python run with
 coverage, and the compiled jobs start when it passes, on Linux for Python 3.12 to 3.15 and on
-Windows and macOS for 3.12 and 3.15. The test sets of the [benchmarks](benchmarks.md#test-sets) are
+Windows for 3.12 and 3.15. macOS has a workflow of its own (`macos.yml`), because its runners are often
+not available. The test sets of the [benchmarks](benchmarks.md#test-sets) are
 regression tests as well.
 
 ## Package layout
