@@ -106,7 +106,7 @@ r = solver.update_hessian([y, H @ s], [1 / (y @ s), -1 / (s @ H @ s)]).solve()  
 ```
 
 `update` changes `f`, `lb`, `ub`, `lbA`, `ubA` and, for least squares, the target `d` or the
-ranges `lbC`, `ubC` (for the rows of `C` see [Least squares](#least-squares)). A solve starts
+ranges `lbC`, `ubC` (for `C` and its rows see [Least squares](#least-squares)). A solve starts
 from the previous solution and working set; an infeasible start triggers a prediction of the
 working set, or Phase I if that fails. Nothing is allocated after construction (checked by the
 test suite).
@@ -138,10 +138,14 @@ for c, y in stream:
 ```
 
 * The weight `g` of a row is `√g` times the row and its target or range.
+* `solver.update(C=…, d=…)` replaces the whole fit and starts from the last solution and working
+  set: the step of a Gauss-Newton method, with the Jacobian as `C`, minus the residual as `d` and
+  the trust region in `lb` and `ub`. A step tried again in a smaller region is `update(lb=…, ub=…)`,
+  without a new factorization of `C`. The number of rows may change if `d` comes with it.
 * A new row costs `O(n²)`, independent of the rows before it, and rows are not stored. To
   start without data give no rows, `C=np.zeros((0, n)), d=[]` (until there are enough, `x` is one of
   many solutions), or a small ridge, `C=δ·I, d=0`. After the first `add_rows` or
-  `remove_rows` the target `d` can no longer be updated.
+  `remove_rows` the target `d` can only be updated together with a new `C`.
 * `remove_rows` takes the rows as they were added and trusts you that they are in the fit. It
   refuses (`ValueError`, nothing changed) if the rows left would not have full column rank.
 * Rows cannot be added to a soft problem yet; build a new `Solver`.

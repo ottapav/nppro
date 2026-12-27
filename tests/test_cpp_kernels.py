@@ -81,6 +81,24 @@ def test_every_kernel_with_arrays_is_compared() -> None:
     assert set(_cases(np.random.default_rng(0), np.float64)) == names
 
 
+def _cases_with_small_weights(rng: np.random.Generator) -> dict[str, tuple[Any, ...]]:
+    """The kernels that rotate, with weights that would underflow (``kernels._settle``)."""
+    cases = _cases(rng, np.float64)
+    W, n = cases["dyadic_delete"][0].copy(), cases["dyadic_delete"][2]
+    size = 10.0 ** -rng.uniform(0, 95, n)
+    W[np.arange(n), np.arange(n)] = 1.0
+    W[:n] *= 1.0 / size[:, None]  # rows of ordinary size with small leading entries
+    W[np.arange(n), np.arange(n)] = size**2
+    _, k, _, _, begin, end = cases["dyadic_delete"]
+    _, _, V, g, rows, nc, first = cases["dyadic_add_rows"]
+    small = 10.0 ** -rng.uniform(0, 140, rows)
+    return {
+        "dyadic_delete": (W, k, n, W, begin, end),
+        "dyadic_add_row": (W, n, V[0] / small[0], float(small[0] ** 2)),
+        "dyadic_add_rows": (W, n, V / small[:, None], g * small**2, rows, nc, first),
+    }
+
+
 def _tiny_rows(rng: np.random.Generator, dtype: DType) -> tuple[Any, ...]:
     """A call of ``dyadic_add_rows`` with entries down to where their squares underflow."""
     n, rows = int(rng.integers(2, 20)), int(rng.integers(1, 9))
@@ -99,3 +117,6 @@ def test_the_port_gives_the_bits_of_the_reference(path: Path, dtype: DType) -> N
         for name, args in _cases(rng, dtype).items():
             check(lib, kernels, name, args)
         check(lib, kernels, "dyadic_add_rows", _tiny_rows(rng, dtype))
+        if dtype is np.float64:
+            for name, args in _cases_with_small_weights(rng).items():
+                check(lib, kernels, name, args)
