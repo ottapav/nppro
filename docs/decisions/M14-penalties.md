@@ -44,6 +44,40 @@ One thread, cold solve (`runs`: engine runs until the sides are right).
 100 random problems (hard, soft, equality rows; soft variables; LPs) agree with the slack
 formulation (`tests/test_penalty.py`).
 
+## The search of the prediction (2026-12-27)
+
+Two errors in `predict._search` made most of the Newton solves of a prediction useless. The results were
+right, because the engine starts from the point and computes `Ax` anew.
+
+* A row farther out than the reach of its quadratic part, and on its way back, was taken for a row on that
+  part. The slope was wrong, and when a variable stopped and turned the row around, `Ax` was overwritten with
+  the value at the reach. Now the distance decides, and the direction only at the reach itself.
+* When the last moving variable had met its bound, the search went on with the rounding error of the rates.
+  Now it ends there.
+
+A pass is exact now: with `σ = 1` it minimizes the Huber cost over a box in 3 to 9 Newton solves
+(`tests/test_predict.py`).
+
+Cold solves, one thread, median of 9 random problems, before → after:
+
+| Problem | Newton solves | ms |
+|---|---|---|
+| Least absolute deviations, 200 × 5 | 1389 → 20 | 8.9 → 0.46 |
+| 1000 × 10 | 1519 → 30 | 31 → 2.9 |
+| 5000 × 20 | 1712 → 38 | 278 → 44 |
+| Hinge SVM, 300 samples, 10 features | 406 → 32 | 4.7 → 0.84 |
+| 2000 samples, 20 features | 398 → 44 | 26 → 10 |
+| QP, 20 variables, 40 soft rows | 257 → 34 | 1.4 → 0.44 |
+| QP, 100 variables, 80 soft rows | 266 → 56 | 5.4 → 2.6 |
+| QP, 200 variables, 300 rows, half of them soft | 391 → 106 | 43 → 29 |
+
+300 random penalized problems (QPs, LPs, least absolute deviations, hinge SVMs) end with the same objective.
+
+The second correction also changes some problems without penalties. Of 2000 random ones (400 each, solutions
+equal to 3e-14, no status changed) the Newton solves went from 2664 to 2655 for QPs, 7344 to 7215 for LPs,
+4818 to 4813 for semidefinite QPs, 8401 to 8186 for LPs with narrow rows in a box, and 10 126 to 8040 for
+nearly linear QPs with narrow rows in a box. The worst single case took 1.44 times as many.
+
 ## Open
 
 * Variables with a penalty and rows with one in the same QP: no prediction, only runs.

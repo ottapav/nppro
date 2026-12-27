@@ -10,7 +10,7 @@ import pytest
 import scipy.sparse as sp
 
 import nppro
-from inside import compiled_only
+from inside import compiled_only, engine_run, python_only
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
 from nppro.core import predict, settings
 from nppro.core.workspace import Workspace
@@ -122,6 +122,48 @@ def test_every_storage(kind: str) -> None:
     assert r.status is ref.status is Status.OPTIMAL
     assert r.events["prediction_solves"] > 0
     np.testing.assert_allclose(r.x, ref.x, atol=tol)
+
+
+@python_only  # one function of the core, which every compiled solve has inside
+@pytest.mark.parametrize("seed", range(20))
+def test_a_pass_with_limited_multipliers_is_exact(seed: int) -> None:
+    """The cost of a penalized row is that of Huber: quadratic near its range, linear farther out.
+
+    From a start far outside, where most rows are on the linear part, the pass ends at the
+    minimizer over the box, and ``y`` has followed ``x``.
+    """
+    rng = np.random.default_rng(seed)
+    n, m, limit = 6, 50, 0.5
+    A, H = rng.normal(size=(m, n)), 0.01 * np.eye(n)
+    d = A @ rng.normal(size=n) + 0.3 * rng.normal(size=m)
+    d[:6] += 8.0 * rng.normal(size=6)
+    e = engine_run(Solver(Problem(H, np.zeros(n), A, -1.0, 1.0, d, d), Options(scaling=False)))
+    w = e.w
+    w.x[:] = 0.0
+    w.fk[:] = 0.0
+    w.cap[:] = limit
+    sig, shift = np.ones(m), np.zeros(m)
+    solves = predict._minimize_pass(
+        e.H, w, 0.0, e.params, sig, shift, np.zeros(m), np.zeros(m), 1e-10, 1e-10, 100
+    )
+    x = w.x[:n]
+    np.testing.assert_allclose(w.y, A @ x, atol=1e-12)
+    g = H @ x + A.T @ np.clip(A @ x - d, -limit, limit)
+    np.testing.assert_allclose(x, np.clip(x - g, -1.0, 1.0), atol=1e-10)
+    assert 0 < solves <= 15
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_penalized_rows_far_outside_cost_few_newton_solves(seed: int) -> None:
+    """Least absolute deviations: at the start nearly every row is on the linear part."""
+    rng = np.random.default_rng(seed)
+    A = rng.normal(size=(100, 10))
+    d = A @ rng.normal(size=10) + rng.standard_t(2, size=100)
+    problem = Problem(None, np.zeros(10), A, lbA=d, ubA=d, wA=1.0)
+    a, b = Solver(problem).solve(), Solver(problem, OFF).solve()
+    assert a.status is b.status is Status.OPTIMAL
+    assert a.objective == pytest.approx(b.objective, rel=1e-9)
+    assert a.events["newton_solves"] < 60
 
 
 def test_a_warm_start_that_violates_rows_needs_no_phase_one() -> None:
