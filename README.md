@@ -115,9 +115,9 @@ better.
   <img src="docs/assets/maros_meszaros_profile.svg" alt="Performance profile of NPPro and 15 other solvers on the Maros–Mészáros problems at absolute tolerance 1e-9">
 </picture>
 
-These are single solves from a cold start, where PIQP and DAQP are often faster. NPPro is built for
-the closed loop: in model predictive control with 450 variables and 300 rows it takes 6.3 ms per
-step on average, against 17 ms for OSQP, 30 ms for quadprog and 44 ms for DAQP. How all this is
+These are single solves from a cold start, where PIQP and DAQP are often faster. In closed-loop
+model predictive control with 450 variables and 300 rows, a warm-started NPPro takes 4.4 ms per step
+on average, a quarter of a cold start; a warm-started DAQP takes 1.1 ms. How all this is
 measured, and how many problems of QPLIB and MIPLIB 2017 it solves: [benchmarks](docs/benchmarks.md).
 
 ## How it works
@@ -145,7 +145,7 @@ The [full description](docs/how-it-works.md) covers the method, the factorizatio
 - [How it works](docs/how-it-works.md): the method and its implementation
 - [Benchmarks](docs/benchmarks.md): results and how they are measured
 - [Development](docs/development.md): setup, tests, package layout
-- [Roadmap](ROADMAP.md) and [changelog](CHANGELOG.md): design decisions, open work, changes
+- [Design and open work](ROADMAP.md), [milestones](docs/history.md), [changelog](CHANGELOG.md)
 
 ## Citing
 

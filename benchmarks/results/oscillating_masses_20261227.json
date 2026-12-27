@@ -1,0 +1,1272 @@
+{
+ "meta": {
+  "date": "2026-12-27T03:51:29.831827+00:00",
+  "machine": "x86_64",
+  "python": "3.13.18",
+  "nppro": "1.3.0",
+  "steps": 1000,
+  "seed": 0
+ },
+ "results": [
+  {
+   "horizon": 5,
+   "q": 1.0,
+   "n": 45,
+   "m": 30,
+   "cond_H": 86.59346463360698,
+   "nppro (warm)": {
+    "iter_max": 9.0,
+    "iter_mean": 5.305,
+    "time_max_ms": 0.37146600016058073,
+    "time_mean_ms": 0.2630775160014309,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 13.0,
+    "iter_mean": 5.471,
+    "time_max_ms": 0.1025080000545131,
+    "time_mean_ms": 0.041025570997589966,
+    "gap_max": 7.201354755244059e-16,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 41.825,
+    "time_max_ms": 0.21469200009960332,
+    "time_mean_ms": 0.13144679901142808,
+    "gap_max": 0.0011187840791294645,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 5.0,
+    "iter_mean": 1.33,
+    "time_max_ms": 0.6980630000725796,
+    "time_mean_ms": 0.5514368400076819,
+    "gap_max": 6.429176353836785e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 0.19809700006589992,
+    "time_mean_ms": 0.13215994299616796,
+    "gap_max": 8.328121348919864e-16,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 50.0,
+    "iter_mean": 36.375,
+    "time_max_ms": 1.154326000232686,
+    "time_mean_ms": 0.9071444419928412,
+    "gap_max": 0.0011835702823615286,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 13.0,
+    "iter_mean": 5.989,
+    "time_max_ms": 0.23957200028235093,
+    "time_mean_ms": 0.14522866500328746,
+    "gap_max": 6.7275259712060155e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 10,
+   "q": 1.0,
+   "n": 90,
+   "m": 60,
+   "cond_H": 87.5289588767758,
+   "nppro (warm)": {
+    "iter_max": 10.0,
+    "iter_mean": 6.486,
+    "time_max_ms": 0.7095380001373996,
+    "time_mean_ms": 0.33798505299819226,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 22.0,
+    "iter_mean": 9.407,
+    "time_max_ms": 0.2859460000763647,
+    "time_mean_ms": 0.06151862600745517,
+    "gap_max": 1.0317971137084115e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 29.175,
+    "time_max_ms": 1.1589539999476983,
+    "time_mean_ms": 0.17968172599648824,
+    "gap_max": 0.0014088006378025568,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 5.0,
+    "iter_mean": 1.452,
+    "time_max_ms": 4.355611999926623,
+    "time_mean_ms": 0.7846311879998211,
+    "gap_max": 8.438375876425141e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 3.1799469998077257,
+    "time_mean_ms": 0.4336788900081956,
+    "gap_max": 9.748410788078208e-16,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 100.0,
+    "iter_mean": 51.45,
+    "time_max_ms": 2.095213999837142,
+    "time_mean_ms": 1.1724293399943235,
+    "gap_max": 0.0010388359637300635,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 22.0,
+    "iter_mean": 10.593,
+    "time_max_ms": 2.0595699998011696,
+    "time_mean_ms": 0.42740473599269535,
+    "gap_max": 6.328781907318856e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 15,
+   "q": 1.0,
+   "n": 135,
+   "m": 90,
+   "cond_H": 87.71585385179,
+   "nppro (warm)": {
+    "iter_max": 11.0,
+    "iter_mean": 7.327,
+    "time_max_ms": 0.6846860001132882,
+    "time_mean_ms": 0.43824962899316233,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 31.0,
+    "iter_mean": 11.996,
+    "time_max_ms": 0.17751099994711694,
+    "time_mean_ms": 0.08781428999327545,
+    "gap_max": 1.1118790029900167e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 29.925,
+    "time_max_ms": 0.4491750000852335,
+    "time_mean_ms": 0.26226459000281466,
+    "gap_max": 0.001402752401143598,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 6.0,
+    "iter_mean": 1.676,
+    "time_max_ms": 1.4678080001431226,
+    "time_mean_ms": 1.163237883002239,
+    "gap_max": 6.346055085880807e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 1.4947010004107142,
+    "time_mean_ms": 1.1652190849949875,
+    "gap_max": 1.0246420408384967e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 100.0,
+    "iter_mean": 58.6,
+    "time_max_ms": 3.510096000354679,
+    "time_mean_ms": 1.6275135329974546,
+    "gap_max": 0.0009431444856140996,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 30.0,
+    "iter_mean": 14.061,
+    "time_max_ms": 1.6612999997960287,
+    "time_mean_ms": 1.0489126990059958,
+    "gap_max": 1.007496782211266e-15,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 20,
+   "q": 1.0,
+   "n": 180,
+   "m": 120,
+   "cond_H": 87.78231153832155,
+   "nppro (warm)": {
+    "iter_max": 13.0,
+    "iter_mean": 7.685,
+    "time_max_ms": 1.0784239998429257,
+    "time_mean_ms": 0.6138280189970828,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 37.0,
+    "iter_mean": 13.891,
+    "time_max_ms": 0.3951520002374309,
+    "time_mean_ms": 0.14064077799957886,
+    "gap_max": 1.1580897524897561e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 35.525,
+    "time_max_ms": 0.7570220000161498,
+    "time_mean_ms": 0.44579584998655264,
+    "gap_max": 0.001163110289653699,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 6.0,
+    "iter_mean": 1.824,
+    "time_max_ms": 2.419522999844048,
+    "time_mean_ms": 1.8774451349909214,
+    "gap_max": 7.720598349931708e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 2.9801390001011896,
+    "time_mean_ms": 2.467662687993652,
+    "gap_max": 7.778648706445669e-16,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 100.0,
+    "iter_mean": 70.775,
+    "time_max_ms": 3.2389039997724467,
+    "time_mean_ms": 2.4620548459961356,
+    "gap_max": 0.0015953258535921907,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 39.0,
+    "iter_mean": 16.819,
+    "time_max_ms": 3.604528999858303,
+    "time_mean_ms": 2.1732464529977733,
+    "gap_max": 8.746006352138531e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 25,
+   "q": 1.0,
+   "n": 225,
+   "m": 150,
+   "cond_H": 87.8134693609544,
+   "nppro (warm)": {
+    "iter_max": 14.0,
+    "iter_mean": 8.036,
+    "time_max_ms": 1.8734489999587822,
+    "time_mean_ms": 0.9940201870090277,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 46.0,
+    "iter_mean": 15.517,
+    "time_max_ms": 0.5908789999011788,
+    "time_mean_ms": 0.2583707289927588,
+    "gap_max": 1.0429618608349706e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 44.65,
+    "time_max_ms": 1.8937290001304063,
+    "time_mean_ms": 0.8247466230077407,
+    "gap_max": 0.0009807741096592337,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 7.0,
+    "iter_mean": 2.001,
+    "time_max_ms": 4.404708000038227,
+    "time_mean_ms": 3.2520482970003286,
+    "gap_max": 8.325281130135603e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 6.354113000270445,
+    "time_mean_ms": 5.102052589991672,
+    "gap_max": 7.928664785257025e-16,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 125.0,
+    "iter_mean": 78.55,
+    "time_max_ms": 5.819379000058689,
+    "time_mean_ms": 3.9451540409941117,
+    "gap_max": 0.0008094213661411933,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 47.0,
+    "iter_mean": 19.041,
+    "time_max_ms": 9.255402999770013,
+    "time_mean_ms": 4.576680923993081,
+    "gap_max": 7.581700341998968e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 30,
+   "q": 1.0,
+   "n": 270,
+   "m": 180,
+   "cond_H": 87.83053625101527,
+   "nppro (warm)": {
+    "iter_max": 13.0,
+    "iter_mean": 8.284,
+    "time_max_ms": 3.2893170000534155,
+    "time_mean_ms": 1.4212037080014852,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 43.0,
+    "iter_mean": 16.701,
+    "time_max_ms": 1.1864849998346472,
+    "time_mean_ms": 0.39720043099941904,
+    "gap_max": 1.0955059922749842e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 49.0,
+    "time_max_ms": 1.6952089999904274,
+    "time_mean_ms": 1.2885736919984083,
+    "gap_max": 0.0004943390937895319,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 7.0,
+    "iter_mean": 2.108,
+    "time_max_ms": 7.185595000009926,
+    "time_mean_ms": 5.185248634989875,
+    "gap_max": 8.143647733451677e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 11.325315000249248,
+    "time_mean_ms": 9.02215972799786,
+    "gap_max": 9.749621064299248e-16,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 150.0,
+    "iter_mean": 83.55,
+    "time_max_ms": 7.916339000075823,
+    "time_mean_ms": 5.811191673001304,
+    "gap_max": 0.0007511148476159903,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 54.0,
+    "iter_mean": 20.656,
+    "time_max_ms": 16.155973999957496,
+    "time_mean_ms": 8.258344882991878,
+    "gap_max": 7.779829943163653e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 35,
+   "q": 1.0,
+   "n": 315,
+   "m": 210,
+   "cond_H": 87.84089164283591,
+   "nppro (warm)": {
+    "iter_max": 16.0,
+    "iter_mean": 8.53,
+    "time_max_ms": 4.92407000001549,
+    "time_mean_ms": 1.9386301370018373,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 17.355,
+    "time_max_ms": 1.8777139998746861,
+    "time_mean_ms": 0.5284459479967154,
+    "gap_max": 1.2883903488795666e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 49.925,
+    "time_max_ms": 2.9064570003356494,
+    "time_mean_ms": 1.576218606000566,
+    "gap_max": 0.0003514177532681628,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 8.0,
+    "iter_mean": 2.252,
+    "time_max_ms": 9.528323999802524,
+    "time_mean_ms": 7.097615568999117,
+    "gap_max": 8.492766318611714e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 18.472643999757565,
+    "time_mean_ms": 14.030305362003219,
+    "gap_max": 9.697364171101592e-16,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 150.0,
+    "iter_mean": 86.05,
+    "time_max_ms": 11.000757000147132,
+    "time_mean_ms": 7.8129390999934,
+    "gap_max": 0.0007462874385691479,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 61.0,
+    "iter_mean": 21.682,
+    "time_max_ms": 27.310737000334484,
+    "time_mean_ms": 12.302319304004413,
+    "gap_max": 9.687222017971708e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 40,
+   "q": 1.0,
+   "n": 360,
+   "m": 240,
+   "cond_H": 93.30055459735975,
+   "nppro (warm)": {
+    "iter_max": 14.0,
+    "iter_mean": 8.649,
+    "time_max_ms": 5.5775050000193005,
+    "time_mean_ms": 2.4124600209947857,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 17.967,
+    "time_max_ms": 1.5175290000115638,
+    "time_mean_ms": 0.6351087760035625,
+    "gap_max": 1.4448160913620316e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 75.0,
+    "iter_mean": 33.025,
+    "time_max_ms": 3.188916999988578,
+    "time_mean_ms": 1.311812474000817,
+    "gap_max": 0.0008213776808348312,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 8.0,
+    "iter_mean": 2.37,
+    "time_max_ms": 12.975078999716061,
+    "time_mean_ms": 9.025089196008139,
+    "gap_max": 9.008723602669534e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 26.399664000109624,
+    "time_mean_ms": 20.383883420993698,
+    "gap_max": 1.0836120685215237e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 125.0,
+    "iter_mean": 85.65,
+    "time_max_ms": 13.955613999769412,
+    "time_mean_ms": 9.701135825994243,
+    "gap_max": 0.0012300669811151441,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 64.0,
+    "iter_mean": 22.418,
+    "time_max_ms": 35.48591199978546,
+    "time_mean_ms": 15.633118401001411,
+    "gap_max": 7.486029900747113e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 45,
+   "q": 1.0,
+   "n": 405,
+   "m": 270,
+   "cond_H": 119.09445722059135,
+   "nppro (warm)": {
+    "iter_max": 16.0,
+    "iter_mean": 8.805,
+    "time_max_ms": 9.807388999888644,
+    "time_mean_ms": 3.605975437991674,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 59.0,
+    "iter_mean": 18.373,
+    "time_max_ms": 2.6359710000178893,
+    "time_mean_ms": 0.868993833996683,
+    "gap_max": 1.2963813426370012e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 75.0,
+    "iter_mean": 42.475,
+    "time_max_ms": 4.716305999863835,
+    "time_mean_ms": 2.1268601630040394,
+    "gap_max": 0.0011384648679591055,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 8.0,
+    "iter_mean": 2.478,
+    "time_max_ms": 21.93741700011742,
+    "time_mean_ms": 12.860966409993125,
+    "gap_max": 8.215109782872045e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 42.05681299981734,
+    "time_mean_ms": 32.34224674300276,
+    "gap_max": 1.109999934855711e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 150.0,
+    "iter_mean": 85.3,
+    "time_max_ms": 19.730276000245794,
+    "time_mean_ms": 13.491585666996343,
+    "gap_max": 0.0010154741571103336,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 76.0,
+    "iter_mean": 22.876,
+    "time_max_ms": 53.87930100005178,
+    "time_mean_ms": 23.17175693800027,
+    "gap_max": 8.842227075852113e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 50,
+   "q": 1.0,
+   "n": 450,
+   "m": 300,
+   "cond_H": 146.42688410080845,
+   "nppro (warm)": {
+    "iter_max": 17.0,
+    "iter_mean": 9.454,
+    "time_max_ms": 13.502814000275976,
+    "time_mean_ms": 4.362134360992059,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 61.0,
+    "iter_mean": 18.549,
+    "time_max_ms": 3.752931999770226,
+    "time_mean_ms": 1.0876684439958808,
+    "gap_max": 1.1009325134392179e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 75.0,
+    "iter_mean": 29.475,
+    "time_max_ms": 6.041482999989967,
+    "time_mean_ms": 1.848504224010867,
+    "gap_max": 0.0013227814122220983,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 9.0,
+    "iter_mean": 2.438,
+    "time_max_ms": 23.462156999812578,
+    "time_mean_ms": 16.28732448100436,
+    "gap_max": 8.174575514760282e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 53.56157100004566,
+    "time_mean_ms": 40.53523611300216,
+    "gap_max": 8.415256287231904e-16,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 175.0,
+    "iter_mean": 83.15,
+    "time_max_ms": 26.21255000030942,
+    "time_mean_ms": 16.27812528500226,
+    "gap_max": 0.0013305109837116853,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 77.0,
+    "iter_mean": 23.124,
+    "time_max_ms": 78.40744800023458,
+    "time_mean_ms": 30.27911976799487,
+    "gap_max": 7.916761056971516e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 5,
+   "q": 1000.0,
+   "n": 45,
+   "m": 30,
+   "cond_H": 30.35335829021954,
+   "nppro (warm)": {
+    "iter_max": 10.0,
+    "iter_mean": 6.532,
+    "time_max_ms": 0.3216479999537114,
+    "time_mean_ms": 0.22379615199315595,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 20.0,
+    "iter_mean": 8.408,
+    "time_max_ms": 0.10103700014951755,
+    "time_mean_ms": 0.036336983991986926,
+    "gap_max": 2.429945073506232e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 25.0,
+    "iter_mean": 25.0,
+    "time_max_ms": 0.20969900015188614,
+    "time_mean_ms": 0.09006388099533069,
+    "gap_max": 8.751390860956692e-06,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 8.0,
+    "iter_mean": 1.405,
+    "time_max_ms": 1.4968089999456424,
+    "time_mean_ms": 0.4544985450011154,
+    "gap_max": 5.975188341336053e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 0.206359000003431,
+    "time_mean_ms": 0.11332044599475921,
+    "gap_max": 1.3527091012821376e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 75.0,
+    "iter_mean": 35.275,
+    "time_max_ms": 1.386241000091104,
+    "time_mean_ms": 0.7339300510043358,
+    "gap_max": 8.214333847167779e-05,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 16.0,
+    "iter_mean": 11.043,
+    "time_max_ms": 0.23427399992215214,
+    "time_mean_ms": 0.1350306160047694,
+    "gap_max": 9.115247703774376e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 10,
+   "q": 1000.0,
+   "n": 90,
+   "m": 60,
+   "cond_H": 90.11287480710972,
+   "nppro (warm)": {
+    "iter_max": 13.0,
+    "iter_mean": 8.486,
+    "time_max_ms": 0.6520850001834333,
+    "time_mean_ms": 0.34616397099580354,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 31.0,
+    "iter_mean": 15.214,
+    "time_max_ms": 0.16405599990321207,
+    "time_mean_ms": 0.0687865779977983,
+    "gap_max": 4.938054698674081e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 50.0,
+    "iter_mean": 30.85,
+    "time_max_ms": 0.3125580001324124,
+    "time_mean_ms": 0.1695954230112875,
+    "gap_max": 8.23366011647467e-05,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 11.0,
+    "iter_mean": 1.964,
+    "time_max_ms": 1.1613299998316506,
+    "time_mean_ms": 0.7510340019994146,
+    "gap_max": 7.532773484433645e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 0.6047329998182249,
+    "time_mean_ms": 0.4267579770039447,
+    "gap_max": 2.8312503904572896e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 125.0,
+    "iter_mean": 61.175,
+    "time_max_ms": 2.2766530000808416,
+    "time_mean_ms": 1.1175759290003953,
+    "gap_max": 5.529675746421357e-05,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 29.0,
+    "iter_mean": 18.332,
+    "time_max_ms": 2.470504000029905,
+    "time_mean_ms": 0.5221869599981801,
+    "gap_max": 1.1011875839655966e-15,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 15,
+   "q": 1000.0,
+   "n": 135,
+   "m": 90,
+   "cond_H": 171.40748504717195,
+   "nppro (warm)": {
+    "iter_max": 16.0,
+    "iter_mean": 9.941,
+    "time_max_ms": 0.9517650000816502,
+    "time_mean_ms": 0.6044241509885069,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 44.0,
+    "iter_mean": 19.123,
+    "time_max_ms": 0.31532200000583543,
+    "time_mean_ms": 0.13813358300149048,
+    "gap_max": 4.027871942047078e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 75.0,
+    "iter_mean": 29.05,
+    "time_max_ms": 0.6551289998242282,
+    "time_mean_ms": 0.30417384100701383,
+    "gap_max": 0.0013040897112286936,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 9.0,
+    "iter_mean": 2.44,
+    "time_max_ms": 2.5026779999279825,
+    "time_mean_ms": 1.495912561993464,
+    "gap_max": 9.8357687498678e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 2.859444000023359,
+    "time_mean_ms": 1.3678252880013133,
+    "gap_max": 3.78372817582694e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 125.0,
+    "iter_mean": 75.625,
+    "time_max_ms": 4.075931999977911,
+    "time_mean_ms": 2.089980314003242,
+    "gap_max": 9.039838610121697e-05,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 40.0,
+    "iter_mean": 22.575,
+    "time_max_ms": 2.3760250001032546,
+    "time_mean_ms": 1.549897957007488,
+    "gap_max": 7.963280196938934e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 20,
+   "q": 1000.0,
+   "n": 180,
+   "m": 120,
+   "cond_H": 283.5141954221096,
+   "nppro (warm)": {
+    "iter_max": 17.0,
+    "iter_mean": 11.174,
+    "time_max_ms": 1.519776000350248,
+    "time_mean_ms": 0.8956341219964088,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 48.0,
+    "iter_mean": 21.551,
+    "time_max_ms": 0.5899600000702776,
+    "time_mean_ms": 0.2291162859924043,
+    "gap_max": 6.008625711568491e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 75.0,
+    "iter_mean": 29.025,
+    "time_max_ms": 1.0732760001701536,
+    "time_mean_ms": 0.4421660970110679,
+    "gap_max": 0.0014052723792229058,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 10.0,
+    "iter_mean": 2.63,
+    "time_max_ms": 3.818882999894413,
+    "time_mean_ms": 2.432570718995521,
+    "gap_max": 7.501488810822741e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 4.216700999677414,
+    "time_mean_ms": 2.951719690988284,
+    "gap_max": 4.369909608413448e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 150.0,
+    "iter_mean": 84.475,
+    "time_max_ms": 5.797393999728229,
+    "time_mean_ms": 3.155151807000948,
+    "gap_max": 0.00010919605699826119,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 53.0,
+    "iter_mean": 25.625,
+    "time_max_ms": 7.206818999748066,
+    "time_mean_ms": 3.2383828010024445,
+    "gap_max": 8.4993205792267e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 25,
+   "q": 1000.0,
+   "n": 225,
+   "m": 150,
+   "cond_H": 442.6488827940343,
+   "nppro (warm)": {
+    "iter_max": 20.0,
+    "iter_mean": 11.593,
+    "time_max_ms": 2.8884499997730018,
+    "time_mean_ms": 1.3797212339964062,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 53.0,
+    "iter_mean": 23.166,
+    "time_max_ms": 1.0886559998652956,
+    "time_mean_ms": 0.38456056899894975,
+    "gap_max": 6.466023874331048e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 75.0,
+    "iter_mean": 25.275,
+    "time_max_ms": 1.6014299999369541,
+    "time_mean_ms": 0.5878912669895726,
+    "gap_max": 0.0011930870547446626,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 8.0,
+    "iter_mean": 2.886,
+    "time_max_ms": 5.602892000297288,
+    "time_mean_ms": 4.001384724002037,
+    "gap_max": 8.405648487593718e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 8.63578200005577,
+    "time_mean_ms": 5.714293391001775,
+    "gap_max": 3.8372736078830116e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 175.0,
+    "iter_mean": 87.625,
+    "time_max_ms": 7.16405700040923,
+    "time_mean_ms": 4.68538597701172,
+    "gap_max": 0.00019009690295136814,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 59.0,
+    "iter_mean": 27.744,
+    "time_max_ms": 11.134894999941025,
+    "time_mean_ms": 6.290042548991096,
+    "gap_max": 9.499363928257233e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 30,
+   "q": 1000.0,
+   "n": 270,
+   "m": 180,
+   "cond_H": 625.0960205025871,
+   "nppro (warm)": {
+    "iter_max": 20.0,
+    "iter_mean": 11.851,
+    "time_max_ms": 3.3517849997224403,
+    "time_mean_ms": 1.8213566970034663,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 62.0,
+    "iter_mean": 24.316,
+    "time_max_ms": 1.3756079997619963,
+    "time_mean_ms": 0.5233475169893609,
+    "gap_max": 7.585328258571031e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 75.0,
+    "iter_mean": 25.225,
+    "time_max_ms": 2.8090369996789377,
+    "time_mean_ms": 0.7827628130075936,
+    "gap_max": 0.0006811621091781454,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 9.0,
+    "iter_mean": 3.189,
+    "time_max_ms": 7.489853000151925,
+    "time_mean_ms": 5.796922734002237,
+    "gap_max": 7.372610287838985e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 11.309124000035808,
+    "time_mean_ms": 9.361236207001184,
+    "gap_max": 2.6333293813647896e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 175.0,
+    "iter_mean": 90.375,
+    "time_max_ms": 9.947917999852507,
+    "time_mean_ms": 6.434699630005525,
+    "gap_max": 0.00021293712330338038,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 70.0,
+    "iter_mean": 29.073,
+    "time_max_ms": 19.231979999858595,
+    "time_mean_ms": 10.193474925004466,
+    "gap_max": 8.46310694783643e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 35,
+   "q": 1000.0,
+   "n": 315,
+   "m": 210,
+   "cond_H": 821.1330324113022,
+   "nppro (warm)": {
+    "iter_max": 19.0,
+    "iter_mean": 12.111,
+    "time_max_ms": 5.454263000046922,
+    "time_mean_ms": 2.558387139000388,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 68.0,
+    "iter_mean": 25.024,
+    "time_max_ms": 2.2547460002897424,
+    "time_mean_ms": 0.6951868619980814,
+    "gap_max": 4.518357936213362e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 100.0,
+    "iter_mean": 25.225,
+    "time_max_ms": 2.976607000164222,
+    "time_mean_ms": 0.9439690220019656,
+    "gap_max": 0.00019745308773673158,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 10.0,
+    "iter_mean": 3.39,
+    "time_max_ms": 11.568800000077317,
+    "time_mean_ms": 8.086451532002684,
+    "gap_max": 8.782171199896892e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 19.41997799985984,
+    "time_mean_ms": 14.576036063999254,
+    "gap_max": 3.5625718449701395e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 225.0,
+    "iter_mean": 90.075,
+    "time_max_ms": 14.756336000118608,
+    "time_mean_ms": 8.490499983015525,
+    "gap_max": 0.00023874538435736688,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 74.0,
+    "iter_mean": 29.91,
+    "time_max_ms": 32.577772000422556,
+    "time_mean_ms": 15.286353998995764,
+    "gap_max": 7.998492156018635e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 40,
+   "q": 1000.0,
+   "n": 360,
+   "m": 240,
+   "cond_H": 1052.082353264715,
+   "nppro (warm)": {
+    "iter_max": 21.0,
+    "iter_mean": 12.338,
+    "time_max_ms": 8.134096000048885,
+    "time_mean_ms": 3.3723343779856805,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 69.0,
+    "iter_mean": 25.6,
+    "time_max_ms": 2.7245119999861345,
+    "time_mean_ms": 0.8539062919912794,
+    "gap_max": 7.49577185447591e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 75.0,
+    "iter_mean": 25.125,
+    "time_max_ms": 3.6995229997955903,
+    "time_mean_ms": 1.1302938799990443,
+    "gap_max": 0.0001043120007465153,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 10.0,
+    "iter_mean": 3.512,
+    "time_max_ms": 15.62654700001076,
+    "time_mean_ms": 10.907299279011113,
+    "gap_max": 8.479796400455722e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 31.28414499997234,
+    "time_mean_ms": 20.76573045000623,
+    "gap_max": 3.957232321028031e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 225.0,
+    "iter_mean": 94.6,
+    "time_max_ms": 17.27027300012196,
+    "time_mean_ms": 10.853801819001546,
+    "gap_max": 0.0002469609030750238,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 82.0,
+    "iter_mean": 30.515,
+    "time_max_ms": 42.79989399992701,
+    "time_mean_ms": 20.567283901999417,
+    "gap_max": 8.912677044704483e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 45,
+   "q": 1000.0,
+   "n": 405,
+   "m": 270,
+   "cond_H": 1345.631520993842,
+   "nppro (warm)": {
+    "iter_max": 22.0,
+    "iter_mean": 12.545,
+    "time_max_ms": 9.120700000039506,
+    "time_mean_ms": 4.574815692005814,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 72.0,
+    "iter_mean": 25.904,
+    "time_max_ms": 2.955764000034833,
+    "time_mean_ms": 1.0741006660023231,
+    "gap_max": 5.480003889326648e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 125.0,
+    "iter_mean": 25.275,
+    "time_max_ms": 4.779294999934791,
+    "time_mean_ms": 1.4392129530069724,
+    "gap_max": 0.0003898003127969324,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 10.0,
+    "iter_mean": 3.628,
+    "time_max_ms": 27.951611999924353,
+    "time_mean_ms": 15.02320609599974,
+    "gap_max": 7.493953701610918e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 44.54437799995503,
+    "time_mean_ms": 32.39703314499775,
+    "gap_max": 4.482572793849224e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 225.0,
+    "iter_mean": 95.175,
+    "time_max_ms": 29.6010740003112,
+    "time_mean_ms": 14.802658577988495,
+    "gap_max": 0.0002658791027243566,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 85.0,
+    "iter_mean": 30.823,
+    "time_max_ms": 58.84112700005062,
+    "time_mean_ms": 27.81190177599956,
+    "gap_max": 8.425756077481865e-16,
+    "failures": 0
+   }
+  },
+  {
+   "horizon": 50,
+   "q": 1000.0,
+   "n": 450,
+   "m": 300,
+   "cond_H": 1656.6862436136507,
+   "nppro (warm)": {
+    "iter_max": 23.0,
+    "iter_mean": 13.034,
+    "time_max_ms": 16.21214000033433,
+    "time_mean_ms": 5.558725479003897,
+    "gap_max": 0.0,
+    "failures": 0
+   },
+   "daqp (warm)": {
+    "iter_max": 76.0,
+    "iter_mean": 26.112,
+    "time_max_ms": 5.4642019999846525,
+    "time_mean_ms": 1.3216123559900552,
+    "gap_max": 6.7137520100117536e-15,
+    "failures": 0
+   },
+   "osqp (warm)": {
+    "iter_max": 125.0,
+    "iter_mean": 25.3,
+    "time_max_ms": 9.040067000114504,
+    "time_mean_ms": 1.6787026879992482,
+    "gap_max": 0.00017677222194645834,
+    "failures": 0
+   },
+   "nppro": {
+    "iter_max": 13.0,
+    "iter_mean": 3.76,
+    "time_max_ms": 42.17340399964087,
+    "time_mean_ms": 18.639063645004626,
+    "gap_max": 7.053896418200977e-16,
+    "failures": 0
+   },
+   "daqp": {
+    "iter_max": null,
+    "iter_mean": null,
+    "time_max_ms": 58.858668000084435,
+    "time_mean_ms": 42.49503799999002,
+    "gap_max": 5.669390586232147e-15,
+    "failures": 0
+   },
+   "osqp": {
+    "iter_max": 200.0,
+    "iter_mean": 96.725,
+    "time_max_ms": 29.545283000061318,
+    "time_mean_ms": 17.902101103004497,
+    "gap_max": 0.00026643216497404076,
+    "failures": 0
+   },
+   "quadprog": {
+    "iter_max": 89.0,
+    "iter_mean": 31.016,
+    "time_max_ms": 74.02571500006161,
+    "time_mean_ms": 35.57786592600678,
+    "gap_max": 8.758621896460469e-16,
+    "failures": 0
+   }
+  }
+ ]
+}

@@ -14,10 +14,12 @@ plant is driven by NPPro's input; the others solve the same QPs). Reported per h
 maximum and mean iterations (where the solver reports them) and solve time, and the largest
 relative objective difference to NPPro (a check that all solve the same problems).
 
-NPPro runs warm (one ``Solver``, ``update`` of ``f`` and the row bounds per step, the
-embedded use) and cold (a new problem every step, through qpsolvers like the others).
-Times of the qpsolvers rows include its data conversion; OSQP, Clarabel and HiGHS get CSC
-matrices built outside the timing.
+*Warm*: one solver object for the whole run, new ``f`` and row bounds in every step, the
+embedded use. NPPro, DAQP and OSQP can do it, each through its own interface with its default
+tolerances (OSQP's are looser, see the objective difference). *Cold*: a new problem in every
+step, NPPro through ``solve_qp``, the others through qpsolvers. The times include the conversion
+of the data; OSQP, Clarabel and HiGHS get CSC matrices built outside the timing. Compare warm
+with warm.
 
 Usage::
 
@@ -33,11 +35,14 @@ import json
 import platform
 import time
 import warnings
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import daqp
 import numpy as np
+import osqp
 import qpsolvers
 import scipy.sparse as sp
 from scipy.linalg import expm
@@ -108,7 +113,7 @@ def objective(H: np.ndarray, f: np.ndarray, z: np.ndarray) -> float:
     return float(0.5 * z @ H @ z + f @ z)
 
 
-def _iterations(sol: qpsolvers.Solution, solver: str) -> float:
+def _iterations(sol: qpsolvers.Solution) -> float:
     ex = sol.extras or {}
     for key in ("iter", "iterations", "num_iter"):
         if key in ex:
@@ -121,56 +126,101 @@ def _iterations(sol: qpsolvers.Solution, solver: str) -> float:
     return float("nan")
 
 
+# A warm solver: (f, lbA, ubA) -> (solution or None if it failed, iterations)
+Step = Callable[[np.ndarray, np.ndarray, np.ndarray], tuple[np.ndarray | None, float]]
+
+
+def warm_nppro(c: Condensed, f: np.ndarray, lbA: np.ndarray, ubA: np.ndarray) -> Step:
+    solver = nppro.Solver(nppro.Problem(c.H, f, c.A, c.lb, c.ub, lbA, ubA))
+
+    def step(f, lbA, ubA):
+        r = solver.update(f=f, lbA=lbA, ubA=ubA).solve()
+        return (r.x.copy() if r.status is nppro.Status.OPTIMAL else None), r.iterations
+
+    return step
+
+
+def warm_daqp(c: Condensed, f: np.ndarray, lbA: np.ndarray, ubA: np.ndarray) -> Step:
+    model = daqp.Model()
+    model.setup(c.H, f, c.A, np.r_[c.ub, ubA], np.r_[c.lb, lbA])
+
+    def step(f, lbA, ubA):
+        model.update(f=f, bupper=np.r_[c.ub, ubA], blower=np.r_[c.lb, lbA])
+        x, _, flag, info = model.solve()
+        return (x if flag > 0 else None), info["iterations"]
+
+    return step
+
+
+def warm_osqp(c: Condensed, f: np.ndarray, lbA: np.ndarray, ubA: np.ndarray) -> Step:
+    model = osqp.OSQP()
+    rows = sp.csc_matrix(np.vstack([np.eye(c.H.shape[0]), c.A]))
+    P = sp.csc_matrix(np.triu(c.H))
+    model.setup(P, f, rows, np.r_[c.lb, lbA], np.r_[c.ub, ubA], verbose=False)
+
+    def step(f, lbA, ubA):
+        model.update(q=f, l=np.r_[c.lb, lbA], u=np.r_[c.ub, ubA])
+        r = model.solve(raise_error=False)
+        return (r.x if r.info.status == "solved" else None), r.info.iter
+
+    return step
+
+
+WARM = {"nppro": warm_nppro, "daqp": warm_daqp, "osqp": warm_osqp}
+
+
 def run(n_hor: int, q: float, steps: int, solvers: tuple[str, ...], seed: int) -> dict[str, Any]:
     cq = Condensed(n_hor, q)
     ad, bd = plant()
     rng = np.random.default_rng(seed)
     x = rng.uniform(-2.0, 2.0, 12) * np.r_[np.ones(6), np.zeros(6)]
-    f, lbA, ubA = cq.data(x)
-    warm = nppro.Solver(nppro.Problem(cq.H, f, cq.A, cq.lb, cq.ub, lbA, ubA))
+    warm = {s: start(cq, *cq.data(x)) for s, start in WARM.items()}
     rows: dict[str, dict[str, list[float]]] = {
         s: {"iter": [], "time": [], "gap": [], "fail": []}
-        for s in ("nppro (warm)", "nppro", *solvers)
+        for s in (*(f"{s} (warm)" for s in warm), "nppro", *solvers)
     }
+
+    def record(name: str, seconds: float, iterations: float, z: np.ndarray | None) -> None:
+        rec = rows[name]
+        rec["time"].append(seconds)
+        rec["iter"].append(iterations)
+        rec["fail"].append(float(z is None))
+        gap = np.nan if z is None else abs(objective(cq.H, f, z) - ref) / max(1.0, abs(ref))
+        rec["gap"].append(gap)
+
     G = np.vstack([cq.A, -cq.A])
     Hs, Gs = sp.csc_matrix(cq.H), sp.csc_matrix(G)
-    for step in range(steps):
+    for _ in range(steps):
         f, lbA, ubA = cq.data(x)
-        t0 = time.perf_counter()
-        warm.update(f=f, lbA=lbA, ubA=ubA)
-        r = warm.solve()
-        t1 = time.perf_counter()
-        ok = r.status is nppro.Status.OPTIMAL
-        z = r.x.copy()
-        ref = objective(cq.H, f, z)
-        rec = rows["nppro (warm)"]
-        rec["iter"].append(r.iterations)
-        rec["time"].append(t1 - t0)
-        rec["gap"].append(0.0)
-        rec["fail"].append(0.0 if ok else 1.0)
+        ref, plan = 0.0, None
+        for s, step in warm.items():  # nppro first: its solution drives the plant
+            t0 = time.perf_counter()
+            z, iterations = step(f, lbA, ubA)
+            t1 = time.perf_counter()
+            if plan is None:
+                if z is None:
+                    raise RuntimeError("nppro failed: no input for the plant")
+                plan, ref = z, objective(cq.H, f, z)
+            record(f"{s} (warm)", t1 - t0, iterations, z)
         h = np.r_[ubA, -lbA]
         dense = qpsolvers.Problem(cq.H, f, G, h, lb=cq.lb, ub=cq.ub)
         sparse = qpsolvers.Problem(Hs, f, Gs, h, lb=cq.lb, ub=cq.ub)
-        for s in ("nppro", *solvers):
+        t0 = time.perf_counter()
+        r = nppro.solve_qp(cq.H, f, cq.A, cq.lb, cq.ub, lbA, ubA)
+        t1 = time.perf_counter()
+        solved = r.status is nppro.Status.OPTIMAL
+        record("nppro", t1 - t0, r.iterations, r.x if solved else None)
+        for s in solvers:
             problem = sparse if s in SPARSE else dense
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 t0 = time.perf_counter()
                 sol = qpsolvers.solve_problem(problem, solver=s)
                 t1 = time.perf_counter()
-            rec = rows[s]
-            rec["time"].append(t1 - t0)
-            rec["iter"].append(_iterations(sol, s))
-            if sol.found and sol.x is not None:
-                rec["gap"].append(abs(objective(cq.H, f, sol.x) - ref) / max(1.0, abs(ref)))
-                rec["fail"].append(0.0)
-            else:
-                rec["gap"].append(float("nan"))
-                rec["fail"].append(1.0)
+            record(s, t1 - t0, _iterations(sol), sol.x if sol.found else None)
         # plant: first input of the plan, disturbance on the displacements
         w = np.r_[rng.uniform(-W_MAX, W_MAX, 6), np.zeros(6)]
-        x = ad @ x + bd @ z[:3] + w
-        del step
+        x = ad @ x + bd @ plan[:3] + w
     out: dict[str, Any] = {"horizon": n_hor, "q": q, "n": cq.H.shape[0], "m": cq.A.shape[0]}
     out["cond_H"] = float(np.linalg.cond(cq.H))
     for s, rec in rows.items():
@@ -224,7 +274,7 @@ def main() -> None:
                 f"  {'solver':14s} {'iter max':>8s} {'iter mean':>9s} {'ms max':>9s} "
                 f"{'ms mean':>9s} {'obj diff':>9s} {'fail':>5s}"
             )
-            for s in ("nppro (warm)", "nppro", *solvers):
+            for s in (*(f"{s} (warm)" for s in WARM), "nppro", *solvers):
                 r = res[s]
                 print(
                     f"  {s:14s} {_fmt(r['iter_max'], '8.0f')} {_fmt(r['iter_mean'], '9.1f')} "
