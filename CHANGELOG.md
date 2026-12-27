@@ -6,7 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Changed
-- New project icon: thin contours and the pentagon in CTU blue, a line tangent to a contour, and a
+- New project icon in CTU blue: a pentagon with thin contours, a line tangent to one of them, and a
   yellow dot for the optimal solution.
 
 ## [1.3.1] - 2026-12-27
