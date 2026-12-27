@@ -5,6 +5,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed
+- New project icon: thin contours and the pentagon in CTU blue, a line tangent to a contour, and a
+  yellow dot for the optimal solution.
+
 ## [1.3.1] - 2026-12-27
 
 A compatible release: one fix, faster least squares, honest benchmark numbers, and a package made of

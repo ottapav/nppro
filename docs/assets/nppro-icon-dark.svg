@@ -1,8 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="10 9.56 80 80" width="512" height="512" role="img" aria-label="nppro">
   <title>nppro</title>
-  <!-- inverted for dark backgrounds -->
-  <polygon points="50,17 84.24,41.88 71.16,82.12 28.84,82.12 15.76,41.88" fill="#FFFFFF"/>
-  <path d="M28.84 82.12 L64.84 82.12 A36 36 0 0 0 17.72 47.88 Z" fill="#1C1C1C"/>
-  <path d="M28.84 82.12 L52.84 82.12 A24 24 0 0 0 21.42 59.30 Z" fill="#FFFFFF"/>
-  <path d="M28.84 82.12 L40.84 82.12 A12 12 0 0 0 25.13 70.71 Z" fill="#1C1C1C"/>
+  <!-- same as nppro-icon.svg: the blue reads on dark backgrounds too -->
+  <!-- one line, CTU blue (Pantone 300) -->
+  <g fill="none" stroke="#0065BD" stroke-width="2.6" stroke-linejoin="round">
+    <!-- feasible set: a 5-edge polytope -->
+    <polygon points="50,17 84.24,41.88 71.16,82.12 28.84,82.12 15.76,41.88"/>
+    <!-- contours of the quadratic objective -->
+    <path d="M40.84 82.12 A12 12 0 0 0 25.13 70.71"/>
+    <path d="M52.84 82.12 A24 24 0 0 0 21.42 59.30"/>
+    <path d="M64.84 82.12 A36 36 0 0 0 17.72 47.88"/>
+    <!-- line through the center, tangent to the outer contour -->
+    <path d="M25.23 35.00 L74.77 71.00"/>
+  </g>
+  <!-- optimal solution: the point of the line on the lowest contour -->
+  <circle cx="50" cy="53" r="5" fill="#FFC800"/>
 </svg>
