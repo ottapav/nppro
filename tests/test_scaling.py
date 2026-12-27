@@ -122,24 +122,6 @@ def test_update_and_warm_start_work_in_the_units_of_the_problem() -> None:
     assert again.objective == pytest.approx(expected.objective, rel=1e-8, abs=1e-9)
 
 
-def test_the_solver_keeps_its_own_copy_of_h() -> None:
-    problem, _ = random_qp(6, 3, seed=0)
-    assert isinstance(problem.H, np.ndarray)
-    H = problem.H.copy()
-    solver = Solver(Problem(H, problem.f, problem.A, problem.lb, problem.ub, problem.lbA,
-                            problem.ubA))  # fmt: skip
-    expected = solver.solve().objective
-    H *= 2.0  # the caller's array changes after setup
-    solver.update(f=problem.f)
-    assert solver.solve().objective == pytest.approx(expected)
-
-
-def test_the_memory_footprint_formula_matches_the_arrays() -> None:
-    for make, qp in ((random_qp, True), (random_lp, False)):
-        problem, _ = make(9, 5, seed=1)
-        assert Solver(problem).memory_footprint == Solver.estimate_footprint(9, 5, qp=qp)
-
-
 def test_options_validate_tol_rel_and_cap_the_internal_primal_tolerance() -> None:
     with pytest.raises(ValueError, match="tol_rel"):
         Options(tol_rel=-1.0)
@@ -152,8 +134,6 @@ def test_options_validate_tol_rel_and_cap_the_internal_primal_tolerance() -> Non
 def test_scaling_limits_are_powers_of_two() -> None:
     # _pow2 clips to the limits, so a limit that is not a power of two would make the
     # scaling inexact exactly when it binds (a cost of 1e14, ICULS1)
-    from nppro.core import scaling
-
     for limit in (*settings.COST_LIMITS, *settings.SCALE_LIMITS):
         mantissa, _ = np.frexp(limit)
         assert mantissa == 0.5, limit

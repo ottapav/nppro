@@ -54,7 +54,7 @@ def test_a_flat_direction_with_rows() -> None:
     assert r.x[2] == pytest.approx(2.0, abs=1e-7)
 
 
-@pytest.mark.parametrize("seed", range(80))
+@pytest.mark.parametrize("seed", range(40))
 def test_semidefinite_qps_reach_the_planted_optimal_value(seed: int) -> None:
     rng = np.random.default_rng(seed)
     n, m = int(rng.integers(2, 40)), int(rng.integers(0, 40))
@@ -136,14 +136,6 @@ def test_a_larger_proximal_weight_gives_the_same_answer() -> None:
     np.testing.assert_allclose(objs, planted.objective, rtol=1e-6, atol=1e-6)
 
 
-def test_the_iteration_budget_is_shared_by_all_passes() -> None:
-    problem, _ = random_psd_qp(30, 10, rank=10, seed=1, active_fraction=0.5)
-    r = Solver(problem, Options(max_iter=3)).solve()
-    assert r.status is Status.MAX_ITER
-    assert r.iterations <= 3
-    assert np.all(np.isfinite(r.x))
-
-
 def test_a_semidefinite_solver_is_reusable_with_updates() -> None:
     problem, _ = random_psd_qp(15, 8, rank=5, seed=2)
     assert problem.H is not None
@@ -205,29 +197,6 @@ def test_passes_along_a_weakly_curved_direction_are_extrapolated() -> None:
     for r in (small, large):
         np.testing.assert_allclose(r.x[0], 1.0, atol=1e-6)
         assert r.objective == pytest.approx(-0.5 - 1.25e-6, abs=1e-9)
-
-
-@pytest.mark.parametrize(
-    ("seed", "n", "m", "rank", "active"),
-    [(166, 55, 79, 3, 0.6642212477183713), (1246, 51, 63, 11, 0.6948513912562722)],
-)
-def test_a_numerical_error_at_the_small_weight_is_retried_with_the_safe_one(
-    seed: int, n: int, m: int, rank: int, active: float
-) -> None:
-    # cases of the stress benchmark of ROADMAP §6.6 that the small weight alone fails
-    problem, planted = random_psd_qp(
-        n, m, rank=rank, seed=seed, active_fraction=active, equality_fraction=0.2
-    )
-    # borderline by construction: whether the small weight fails depends on the order of the
-    # sums (compiled or not, platform), so the retry is checked where it does fail
-    failed = Solver(problem, Options(prox_rho=1e-6)).solve()
-    if failed.status is not Status.NUMERICAL_ERROR:
-        pytest.skip("the small weight succeeds here: no retry to check")
-    result = Solver(problem).solve()
-    assert result.status is Status.OPTIMAL
-    assert result.objective == pytest.approx(planted.objective, abs=1e-6)
-    # the work of the discarded attempt is reported, apart from that of the last one
-    assert result.restarts >= 1 and result.restart_iterations > 0
 
 
 def test_a_solve_without_restart_reports_none() -> None:

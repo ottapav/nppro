@@ -526,3 +526,35 @@ def test_a_rebuild_keeps_the_rows_the_updates_chose(hmetric: bool, seed: int) ->
         assert rebuilt.free_set() == h.free_set()
         assert rebuilt.row_set() == h.row_set()
         assert _dependent(rebuilt) == _dependent(h)
+
+
+@pytest.mark.parametrize("hmetric", [True, False])
+@pytest.mark.parametrize("seed", range(6))
+def test_rows_inserted_as_a_block_or_one_at_a_time_agree(hmetric: bool, seed: int) -> None:
+    # ROADMAP §11.1 item 4: ``_add_rows`` inserts a block (rebuild) or a single row
+    # (``transition``); both give the same factor rows and the same directions
+    rng = np.random.default_rng(300 + seed)
+    n, m = 10, 6
+    H = random_psd_inverse_pair(rng, n, 30.0) if hmetric else None
+    A = random_rows(rng, m, n + 1, 0.0)
+    g = rng.standard_normal(n + 1)
+    g[n] = 0.0
+
+    block = Harness.build(H, A, np.float64)
+    block.w.ws[[0, 3]] = LOWER
+    for j in range(m):
+        block.activate(j)
+    assert block.reset() == face.OK
+
+    single = Harness.build(H, A, np.float64)
+    single.w.ws[[0, 3]] = LOWER
+    assert single.reset() == face.OK
+    for j in range(m):
+        single.activate(j)
+        assert single.add(j) == face.OK
+
+    assert single.free_set() == block.free_set()
+    assert single.row_set() == block.row_set()
+    a, b = block.solve(g), single.solve(g)
+    for u, v, what in zip(a, b, ("d", "Hd", "lambda"), strict=True):
+        assert_close(v, u, TOL[np.float64], what)

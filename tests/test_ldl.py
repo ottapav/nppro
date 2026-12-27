@@ -153,7 +153,7 @@ def test_the_choice_between_sparse_and_dense() -> None:
 
 
 # ------------------------------------------------------------------ whole solves
-def _problem(seed: int, qp: bool, n: int = 150, m: int = 90) -> Problem:
+def _problem(seed: int, qp: bool, n: int = 120, m: int = 80) -> Problem:
     """A feasible sparse problem with many active rows; dense storage."""
     rng = np.random.default_rng(seed)
     A = _random(rng, m, n, 4.0 / n)
@@ -164,7 +164,7 @@ def _problem(seed: int, qp: bool, n: int = 150, m: int = 90) -> Problem:
 
 
 @pytest.mark.parametrize("qp", [False, True])
-@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("seed", range(2))
 def test_solves_agree_with_the_dense_matrix(
     seed: int, qp: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:

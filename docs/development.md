@@ -21,8 +21,23 @@ The test suite checks
 * the factor updates, operation by operation, against a dense reference factor;
 * random problems and operation sequences (Hypothesis), in float64 and float32.
 
-CI runs it on Linux and Windows for Python 3.12 to 3.15 and on macOS for 3.12 and 3.15, with
-`ruff` and `mypy --strict`. The test sets of the [benchmarks](benchmarks.md#test-sets) are
+Nearly all of a compiled run goes into compiling the core, once after every change of a core
+source; the tests themselves take less than a minute. So develop without the compiler, and run the
+compiled suite before a release or after a change of types:
+
+```bash
+NUMBA_DISABLE_JIT=1 .venv/bin/pytest -n auto    # every test as plain Python, about a minute
+.venv/bin/pytest --ignore=tests/test_compile.py # the compiled core
+.venv/bin/pytest tests/test_compile.py          # one compiled copy per type and storage
+```
+
+A test that checks a property of machine code (allocation, speed) is marked `compiled_only`; one
+that replaces a compiled-in constant, or needs a compiled variant of its own, is marked
+`python_only` (`tests/inside.py`).
+
+CI does the same: the job `fast` runs `ruff`, `mypy --strict` and the plain Python run with
+coverage, and the compiled jobs start when it passes, on Linux for Python 3.12 to 3.15 and on
+Windows and macOS for 3.12 and 3.15. The test sets of the [benchmarks](benchmarks.md#test-sets) are
 regression tests as well.
 
 ## Package layout

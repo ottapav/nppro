@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import importlib
 from typing import Any
 
-import numba
 import numpy as np
 import pytest
 
@@ -418,74 +416,3 @@ def test_memory_footprint_of_a_presolved_solver_is_known_and_constant() -> None:
     assert expected < Solver(problem).memory_footprint + presolve_map.state_nbytes(
         11, problem.m, pre.m_reduced, np.float64
     )
-
-
-# --------------------------------------------------------------------- allocation
-_nrt = importlib.import_module("numba.core.runtime._nrt_python")
-rtsys = importlib.import_module("numba.core.runtime").rtsys
-_nrt.memsys_enable_stats()
-
-jit_only = pytest.mark.skipif(
-    getattr(numba.config, "DISABLE_JIT", False), reason="allocation is a property of compiled code"
-)
-
-
-def runtime_allocations() -> int:
-    return int(rtsys.get_allocation_stats().alloc)
-
-
-@jit_only
-def test_solving_a_presolved_problem_allocates_a_fixed_amount() -> None:
-    def count(seed: int) -> tuple[int, int]:
-        problem, planted = random_lp(40, 25, seed=seed)
-        problem, _ = add_reducible_rows(problem, planted, np.random.default_rng(seed))
-        solver = Solver(presolve(problem), Options(predict=False))  # many iterations
-        before = runtime_allocations()
-        r = solver.solve()
-        assert r.status is Status.OPTIMAL
-        return runtime_allocations() - before, r.iterations
-
-    count(0)  # compile
-    results = [count(s) for s in range(1, 8)]
-    assert len({c for c, _ in results}) == 1, results
-    assert max(i for _, i in results) > min(i for _, i in results) + 3
-
-
-@jit_only
-def test_the_data_map_and_postsolve_allocate_a_fixed_amount() -> None:
-    def per_call(seed: int, infeasible: bool) -> list[int]:
-        problem, planted = random_qp(30, 20, seed=seed)
-        problem, planted = add_reducible_rows(
-            problem, planted, np.random.default_rng(seed), parallel=6
-        )
-        pre = presolve(problem)
-        n, mr, m = problem.n, pre.m_reduced, problem.m
-        ms = presolve_map.MapState.allocate(n, mr)
-        lb, ub = problem.lb.copy(), problem.ub.copy()
-        lbA, ubA = problem.lbA.copy(), problem.ubA.copy()
-        if infeasible:
-            lb[0], ub[0] = 1.0, 0.0
-        olb, oub, olbA, oubA = np.empty(n), np.empty(n), np.empty(mr), np.empty(mr)
-        vx, vy = np.zeros(n), np.zeros(mr)
-        ox, oy, ws = np.zeros(n), np.zeros(m), np.zeros(m + n, dtype=np.int8)
-        ws_red = np.zeros(n + 1 + mr, dtype=np.int8)
-        dep_red = np.zeros(mr, dtype=np.int8)
-        calls = (
-            lambda: presolve_map.apply(pre.map, ms, lb, ub, lbA, ubA, olb, oub, olbA, oubA, 1e-9),
-            lambda: presolve_map.farkas(pre.map, ms, lbA, 2, 0, n, np.zeros(n + m)),
-            lambda: presolve_map.postsolve_dual(pre.map, ms, vx, vy, ox, oy),
-            lambda: presolve_map.postsolve_ray(pre.map, vx, vy, ox, oy),
-            lambda: presolve_map.postsolve_ws(
-                pre.map, ms, lb, ub, lbA, ubA, ws_red, dep_red, n + 1, ws
-            ),
-        )
-        out = []
-        for call in calls:
-            call()
-            before = runtime_allocations()
-            call()
-            out.append(runtime_allocations() - before)
-        return out
-
-    first = per_call(0, False)
-    assert per_call(1, False) == first == per_call(2, True)

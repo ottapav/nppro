@@ -6,46 +6,28 @@ Each is solved at the two accuracies of qpbenchmark and judged as qpbenchmark ju
 absolute primal residual, dual residual and duality gap below the tolerance. The objective must
 also match the reference.
 
-Known failures are listed in ``XFAIL`` (strict: a fix that makes one pass must remove it).
 With the JIT disabled (the coverage run) only the problems with ``n + m <= 40`` run.
 """
 
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
+from inside import JIT
 from nppro import Options, Problem, Solver, Status, kkt_residuals
 
 DATA = Path(__file__).parent / "data" / "benchmarks"
 INDEX = json.loads((DATA / "index.json").read_text())
-JIT_OFF = os.environ.get("NUMBA_DISABLE_JIT", "0") == "1"
 
-# (problem, accuracy) pairs that do not pass. All four ask for an absolute duality gap or
-# stationarity of 1e-9 where the problem's scale puts the rounding floor above it: objectives
-# of 8e6 to 2.7e7 (QISRAEL, QPCBOEI2, QSCAGR7: a relative gap of 1e-16), entries of H up to
-# 3e9 (ICULS0). The solver returns SUBOPTIMAL with the residuals at that floor.
-# Not strict: at the floor, the outcome depends on the rounding of the platform (QISRAEL
-# reaches 1e-9 on the Linux CI machines, not on others).
-XFAIL: set[tuple[str, str]] = {
-    ("ICULS0", "high"),
-    ("QISRAEL", "high"),
-    ("QPCBOEI2", "high"),
-    ("QSCAGR7", "high"),
-}
-# Pairs whose outcome depends on the platform's rounding through the choice of DEPENDENT rows
-# (docs/history.md M9 item 5): QADLITTL at 1e-9 ends with a gap of 2e-8 on macOS, 1e-10 on Linux.
-PATH_SENSITIVE: set[tuple[str, str]] = {
-    ("QADLITTL", "high"),
-    # duality gap 1.2e-8 = stationarity 5.5e-10 (below 1e-9) times |x|: relative gap 5e-13
-    # (objective scale 2.4e4); the face basis decides on which side of 1e-9 it ends
-    ("QSHARE2B", "high"),
-}
+# Problems that may miss an absolute 1e-9: the scale of the problem puts the rounding floor near or
+# above it, so the platform decides. The solver returns SUBOPTIMAL with the residuals at that floor.
+# Objectives are up to 2.7e7 (a relative gap of 1e-16), entries of H up to 3e9 (ICULS0).
+AT_THE_FLOOR = {"ICULS0", "QADLITTL", "QISRAEL", "QPCBOEI2", "QSCAGR7", "QSHARE2B"}
 
 ACCURACY = {"mid": 1e-6, "high": 1e-9}
 
@@ -70,11 +52,9 @@ def cases() -> list[Any]:
     for name, info in sorted(INDEX.items()):
         for accuracy in ACCURACY:
             marks = []
-            if (name, accuracy) in XFAIL:
-                marks.append(pytest.mark.xfail(strict=False, reason="below the rounding floor"))
-            if (name, accuracy) in PATH_SENSITIVE:
-                marks.append(pytest.mark.xfail(strict=False, reason="path sensitive (M9 item 5)"))
-            if JIT_OFF and info["n"] + info["m"] > 40:
+            if accuracy == "high" and name in AT_THE_FLOOR:
+                marks.append(pytest.mark.xfail(strict=False, reason="at the rounding floor"))
+            if not JIT and info["n"] + info["m"] > 40:
                 marks.append(pytest.mark.skip(reason="too slow without the JIT"))
             out.append(pytest.param(name, accuracy, marks=marks, id=f"{name}-{accuracy}"))
     return out
