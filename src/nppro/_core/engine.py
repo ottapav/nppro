@@ -72,6 +72,7 @@ from nppro._core.settings import (
     ENGINE_N_VIRTUAL,
     ENGINE_ROW_VIOLATION,
     ENGINE_TIME_CHECK,
+    INF,
     ROUNDING,
 )
 from nppro._core.workspace import (
@@ -96,8 +97,6 @@ from nppro._core.workspace import (
     eps_of,
     n_vars,
 )
-
-INF = float("inf")
 
 # Engine status codes (mapped to ``nppro.Status`` by the API).
 OPTIMAL: int = 0

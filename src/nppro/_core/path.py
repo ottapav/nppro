@@ -54,14 +54,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import data, metric
-from nppro._core import kernels as k
+from nppro._core import data, kernels, metric
 from nppro._core._jit import jit
 from nppro._core.data import Matrix
-from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.rules import breakpoint_of, made_progress, objective
 from nppro._core.settings import (
+    INF,
     PATH_ROW_SHARE,
     PATH_VANISHED,
     ROUNDING,
@@ -78,10 +77,7 @@ from nppro._core.workspace import (
     n_vars,
 )
 from nppro._core.wset import set_code, toward
-from nppro._typing import FloatArray
-
-INF = float("inf")
-
+from nppro._typing import FloatArray, Int32Array
 
 # State of a position: still moving (else LOWER or UPPER, the bound it froze at).
 MOVING: int = FREE
@@ -152,7 +148,7 @@ def views(w: Workspace) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]
 
 
 @jit
-def state_views(w: Workspace) -> tuple[IntArray, IntArray]:
+def state_views(w: Workspace) -> tuple[Int32Array, Int32Array]:
     """Carve ``st`` and ``log`` from the tail of ``ibuf`` (``workspace.path_ints``).
 
     ``st`` is the state of each position: ``MOVING``, or the bound it froze at; ``log`` the
@@ -164,7 +160,7 @@ def state_views(w: Workspace) -> tuple[IntArray, IntArray]:
 
 
 @jit
-def explicit_views(w: Workspace) -> tuple[FloatArray, FloatArray, IntArray]:
+def explicit_views(w: Workspace) -> tuple[FloatArray, FloatArray, Int32Array]:
     """Carve the arrays of the explicit state: ``Z`` (m×c), ``pv`` (4×c) and ``prow`` (c).
 
     ``Z = AĀᵀ`` on the inactive rows; ``pv`` holds ``Δμ``, a column of ``Ā`` and the two
@@ -187,7 +183,7 @@ def explicit_views(w: Workspace) -> tuple[FloatArray, FloatArray, IntArray]:
 @jit
 def _materialize(
     H: Metric, rho: float, a_cur: float, frozen: int | np.integer, nF: int,
-    perm: IntArray, st: IntArray, d: FloatArray, hd: FloatArray, gs: FloatArray,
+    perm: Int32Array, st: Int32Array, d: FloatArray, hd: FloatArray, gs: FloatArray,
     g: FloatArray, dv: FloatArray, pa: FloatArray, pb: FloatArray,
 ) -> None:  # fmt: skip
     """Switch from the lazy to the explicit state at path parameter ``a_cur``.
@@ -228,8 +224,8 @@ def _materialize(
 @jit
 def _border(
     A: Matrix, tau: float, j: int | np.integer, q: int | np.integer, nF: int,
-    perm: IntArray, st: IntArray, pa: FloatArray, z: FloatArray, G: FloatArray,
-    prow: IntArray,
+    perm: Int32Array, st: Int32Array, pa: FloatArray, z: FloatArray, G: FloatArray,
+    prow: Int32Array,
 ) -> bool:  # fmt: skip
     """Make row ``j`` column ``q`` of the Gram factor ``UᵀDU = ĀĀᵀ`` (on the moving positions).
 
@@ -250,11 +246,11 @@ def _border(
         return False
     for qq in range(q):
         z[qq] = data.row_dot_gather(A, np.int64(prow[qq]), perm, pa, nF)
-    k.trsv_unit_t(G, q, z)
+    kernels.trsv_unit_t(G, q, z)
     delta = gamma
     for qq in range(q):
         delta -= z[qq] * z[qq] / G[qq, qq]
-    if not (delta > k.dependent_tol2(G, q, tau, k.machine_eps(G)) * gamma):
+    if not (delta > kernels.dependent_tol2(G, q, tau, kernels.machine_eps(G)) * gamma):
         return False
     for qq in range(q):
         G[qq, q] = z[qq] / G[qq, qq]
@@ -266,8 +262,8 @@ def _border(
 @jit
 def _columns(
     H: Metric, A: Matrix, rho: float, q: int | np.integer, nF: int,
-    perm: IntArray, st: IntArray, pa: FloatArray, N: FloatArray, Z: FloatArray,
-    thr: FloatArray, prow: IntArray,
+    perm: Int32Array, st: Int32Array, pa: FloatArray, N: FloatArray, Z: FloatArray,
+    thr: FloatArray, prow: Int32Array,
 ) -> None:  # fmt: skip
     """Build column ``q`` of ``N`` and ``Z`` for row ``prow[q]`` on the current ``S``.
 
@@ -296,9 +292,9 @@ def _columns(
 @jit
 def _freeze(
     H: Metric, A: Matrix, tau: float, r: int | np.integer, kk: int | np.integer,
-    nz: int | np.integer, nF: int, perm: IntArray, st: IntArray, d: FloatArray,
+    nz: int | np.integer, nF: int, perm: Int32Array, st: Int32Array, d: FloatArray,
     hd: FloatArray, dy: FloatArray, thr: FloatArray, col: FloatArray, pv: FloatArray,
-    G: FloatArray, N: FloatArray, Z: FloatArray, prow: IntArray,
+    G: FloatArray, N: FloatArray, Z: FloatArray, prow: Int32Array,
 ) -> bool:  # fmt: skip
     """Explicit state: position ``r`` (marked frozen) leaves ``S``.
 
@@ -317,8 +313,8 @@ def _freeze(
     if kk > 0:
         for q in range(kk):
             abar[q] = col[prow[q]]
-        tau2 = k.dependent_tol2(G, kk, tau, k.machine_eps(G))
-        if k.ldl_downdate(G, kk, abar, 1.0, pv[2], pv[3], tau2) != 0:
+        tau2 = kernels.dependent_tol2(G, kk, tau, kernels.machine_eps(G))
+        if kernels.ldl_downdate(G, kk, abar, 1.0, pv[2], pv[3], tau2) != 0:
             return False
     for t in range(nF):
         if st[t] != MOVING:
@@ -342,14 +338,14 @@ def _freeze(
 
 @jit
 def _project(
-    A: Matrix, kk: int | np.integer, nF: int, perm: IntArray, st: IntArray,
-    d: FloatArray, pa: FloatArray, dmu: FloatArray, G: FloatArray, prow: IntArray,
+    A: Matrix, kk: int | np.integer, nF: int, perm: Int32Array, st: Int32Array,
+    d: FloatArray, pa: FloatArray, dmu: FloatArray, G: FloatArray, prow: Int32Array,
 ) -> None:  # fmt: skip
     """Restore ``Ā d = 0``: ``Δμ = −(ĀĀᵀ)⁻¹Ā d`` from the exact residual, ``d += ĀᵀΔμ``."""
     kk = int(kk)
     for q in range(kk):
         dmu[q] = -data.row_dot_gather(A, np.int64(prow[q]), perm, d, nF)  # d is 0 off S
-    k.ldl_solve(G, kk, dmu)
+    kernels.ldl_solve(G, kk, dmu)
     for q in range(kk):
         data.row_gather(A, np.int64(prow[q]), perm, nF, pa)
         mq = dmu[q]
@@ -360,7 +356,7 @@ def _project(
 
 @jit
 def _follow(
-    kk: int | np.integer, nF: int, st: IntArray, hd: FloatArray, dy: FloatArray,
+    kk: int | np.integer, nF: int, st: Int32Array, hd: FloatArray, dy: FloatArray,
     thr: FloatArray, dmu: FloatArray, N: FloatArray, Z: FloatArray,
 ) -> None:  # fmt: skip
     """``H̃d`` and the rates follow the correction: ``hd += NΔμ``, ``dy += ZΔμ``."""
@@ -385,7 +381,7 @@ def _follow(
 
 @jit
 def _advance(
-    t: float, nF: int, perm: IntArray, st: IntArray, d: FloatArray,
+    t: float, nF: int, perm: Int32Array, st: Int32Array, d: FloatArray,
     hd: FloatArray, dv: FloatArray, gs: FloatArray,
 ) -> None:  # fmt: skip
     """Explicit state: move along the current segment by ``t`` (displacement, gradient on ``S``)."""
@@ -458,7 +454,7 @@ def _activate_row(w: Workspace, thr: FloatArray, j: int | np.integer) -> None:
 
 @jit
 def _var_breakpoint(
-    nF: int, perm: IntArray, x: FloatArray, dv: FloatArray, lb: FloatArray, ub: FloatArray,
+    nF: int, perm: Int32Array, x: FloatArray, dv: FloatArray, lb: FloatArray, ub: FloatArray,
     d: FloatArray, t_best: float,
 ) -> tuple[float, int]:  # fmt: skip
     """Explicit state: the nearest bound of a moving variable from ``x + Δx``, if before ``t_best``.
@@ -503,9 +499,9 @@ def _segment(
 # --------------------------------------------------------------------------- the search
 @jit
 def _lazy(
-    H: Metric, A: Matrix, rho: float, n1: int, nF: int, k0: int, perm: IntArray,
-    pos: IntArray, x: FloatArray, g: FloatArray, lb: FloatArray, ub: FloatArray, d: FloatArray,
-    hd: FloatArray, gs: FloatArray, st: IntArray, log: IntArray, dy: FloatArray,
+    H: Metric, A: Matrix, rho: float, n1: int, nF: int, k0: int, perm: Int32Array,
+    pos: Int32Array, x: FloatArray, g: FloatArray, lb: FloatArray, ub: FloatArray, d: FloatArray,
+    hd: FloatArray, gs: FloatArray, st: Int32Array, log: Int32Array, dy: FloatArray,
     thr: FloatArray, y: FloatArray, lbA: FloatArray, ubA: FloatArray, col: FloatArray,
     slope: float, curv: float,
 ) -> tuple[int, float, int, int, int, float, float, float, float]:  # fmt: skip
@@ -585,7 +581,7 @@ def _lazy(
 @jit
 def _explicit(
     H: Metric, w: Workspace, rho: float, tol_primal: float, tau: float, capacity: int,
-    thr: FloatArray, col: FloatArray, pa: FloatArray, pb: FloatArray, st: IntArray, ev: int,
+    thr: FloatArray, col: FloatArray, pa: FloatArray, pb: FloatArray, st: Int32Array, ev: int,
     a_cur: float,
     frozen: int, moving: int, events: int, decrease: float, length: float, dd0: float,
 ) -> tuple[int, float, float]:  # fmt: skip
@@ -791,7 +787,7 @@ def _finish(
     H: Metric,
     w: Workspace,
     thr: FloatArray,
-    st: IntArray,
+    st: Int32Array,
     rho: float,
     tol_primal: float,
     tol_dual: float,

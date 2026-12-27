@@ -13,6 +13,7 @@ active constraint is always the bound it sits at: callers pass the side, equalit
 from __future__ import annotations
 
 from nppro._core._jit import jit, plain_int
+from nppro._core.settings import INF
 from nppro._core.workspace import (
     DEP_BLOCKED,
     DEP_FLOOR,
@@ -27,8 +28,6 @@ from nppro._core.workspace import (
     Workspace,
     n_vars,
 )
-
-INF = float("inf")
 
 # The codes as numpy scalars, for constant arguments of set_code (a Python int constant would
 # compile one copy of it per value: see engine.P_*).

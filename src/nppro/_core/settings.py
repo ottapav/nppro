@@ -17,6 +17,9 @@ solver defines a floating-point constant of its own.
 
 from __future__ import annotations
 
+#: A bound that is absent, a step without an end.
+INF = float("inf")
+
 # ---------------------------------------------------------------- defaults of nppro.Options
 #: ``tol_primal`` and ``tol_dual``; the primal decisions never use a looser one.
 TOLERANCE = {"float64": 1e-9, "float32": 1e-4}

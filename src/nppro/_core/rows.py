@@ -23,18 +23,15 @@ import math
 from typing import NamedTuple, Self
 
 import numpy as np
-from numpy.typing import NDArray
 
 from nppro._core import kernels
 from nppro._core._jit import jit
 from nppro._core.settings import FIT_BLOCK, FIT_LEAF
-from nppro._typing import FloatArray
+from nppro._typing import FloatArray, Int64Array
 
 # A row may leave the factor if α² > √ε: the rounding of the update is amplified by 1/α², so at
 # least half of the digits are kept. Otherwise the caller builds the factor again.
 MIN_ALPHA2 = math.sqrt(np.finfo(np.float64).eps)
-
-IndexArray = NDArray[np.int64]
 
 
 class RowFactor(NamedTuple):
@@ -71,7 +68,7 @@ class Tree(NamedTuple):
     """Scratch of :func:`rotate_in_tree` for a known number of rows (:meth:`allocate`)."""
 
     stack: FloatArray  # triangles that wait for a partner
-    level: IndexArray  # how many leaves (2^level) each stands for
+    level: Int64Array  # how many leaves (2^level) each stands for
 
     @classmethod
     def allocate(cls, rows: int, n: int) -> Self:
@@ -83,7 +80,7 @@ class Tree(NamedTuple):
 
 @jit
 def rotate_in(
-    W: FloatArray, C: FloatArray, d: FloatArray, rows: IndexArray, scale: FloatArray, s: float,
+    W: FloatArray, C: FloatArray, d: FloatArray, rows: Int64Array, scale: FloatArray, s: float,
     V: FloatArray, g: FloatArray,
 ) -> None:  # fmt: skip
     """Rotate the rows ``s·[C[i]·scale | d[i]]`` into ``W``; ``V`` and ``g`` are a scratch block."""
@@ -118,8 +115,8 @@ def merge(W: FloatArray, S: FloatArray, V: FloatArray, g: FloatArray) -> None:
 
 @jit
 def rotate_in_tree(
-    W: FloatArray, C: FloatArray, d: FloatArray, rows: IndexArray, scale: FloatArray, s: float,
-    V: FloatArray, g: FloatArray, leaf: int, stack: FloatArray, level: IndexArray,
+    W: FloatArray, C: FloatArray, d: FloatArray, rows: Int64Array, scale: FloatArray, s: float,
+    V: FloatArray, g: FloatArray, leaf: int, stack: FloatArray, level: Int64Array,
 ) -> None:  # fmt: skip
     """:func:`rotate_in` as a binary tree: triangles of ``leaf`` rows, merged in pairs.
 
@@ -150,7 +147,7 @@ def rotate_in_tree(
 
 @jit
 def rotate_out(
-    W: FloatArray, C: FloatArray, d: FloatArray, rows: IndexArray, scale: FloatArray, s: float,
+    W: FloatArray, C: FloatArray, d: FloatArray, rows: Int64Array, scale: FloatArray, s: float,
     v: FloatArray, q: FloatArray, sig: FloatArray, tau2: float,
 ) -> bool:  # fmt: skip
     """Take the rows out of ``W``; ``False`` if one of them would leave it singular."""
@@ -183,7 +180,7 @@ def forget(R: RowFactor, factor: float) -> None:
 
 
 @jit
-def add(R: RowFactor, C: FloatArray, d: FloatArray, rows: IndexArray, tree: Tree) -> None:
+def add(R: RowFactor, C: FloatArray, d: FloatArray, rows: Int64Array, tree: Tree) -> None:
     """Rotate the ``rows`` of ``[C | d]`` in.
 
     More than ``FIT_LEAF·(n + 1)`` rows go in as a tree (:func:`rotate_in_tree`), for which
@@ -199,7 +196,7 @@ def add(R: RowFactor, C: FloatArray, d: FloatArray, rows: IndexArray, tree: Tree
 
 
 @jit
-def remove(R: RowFactor, C: FloatArray, d: FloatArray, rows: IndexArray) -> bool:
+def remove(R: RowFactor, C: FloatArray, d: FloatArray, rows: Int64Array) -> bool:
     """Take ``rows`` out. ``False``: the factor broke down on the way and must be rebuilt."""
     return rotate_out(R.W, C, d, rows, R.scale, R.s, R.block[0], R.q, R.sig, MIN_ALPHA2)
 

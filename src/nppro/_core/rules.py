@@ -23,6 +23,7 @@ from nppro._core.data import Matrix
 from nppro._core.kernels import rounding_gamma
 from nppro._core.metric import Metric
 from nppro._core.settings import (
+    INF,
     ROUNDING,
     VIRTUAL_LEVEL,
     VIRTUAL_NOISE,
@@ -45,8 +46,6 @@ from nppro._core.workspace import (
 )
 from nppro._core.wset import TO_FREE, TO_LOWER, TO_UPPER, at_bound, margin, set_code, toward
 from nppro._typing import FloatArray
-
-INF = float("inf")
 
 
 @jit

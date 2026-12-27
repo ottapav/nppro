@@ -35,13 +35,10 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from numpy.typing import NDArray
 
-from nppro._core import data, metric
-from nppro._core import kernels as k
+from nppro._core import data, kernels, metric
 from nppro._core._jit import FALSE, TRUE, jit, plain_int
 from nppro._core.data import Matrix
-from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro._core.settings import (
@@ -72,9 +69,7 @@ from nppro._core.workspace import (
     eps_of,
     n_vars,
 )
-from nppro._typing import FloatArray
-
-type DepArray = NDArray[np.int8]
+from nppro._typing import FloatArray, Int8Array, Int32Array
 
 # Return codes.
 OK: int = 0
@@ -130,7 +125,7 @@ def forget_measured(w: Workspace) -> None:
 
 
 @jit
-def any_measured(dep: DepArray) -> bool:
+def any_measured(dep: Int8Array) -> bool:
     """Whether some row is ``DEP_MEASURED`` (the array alone: cheap to call every iteration)."""
     for j in range(dep.shape[0]):  # noqa: SIM110  (a loop: no generator, no allocation)
         if dep[j] == DEP_MEASURED:
@@ -180,9 +175,9 @@ def prove(H: Metric, A: Matrix, w: Workspace) -> int:
             have_e = True
         data.row_gather(A, np.int64(j), w.perm, nF, z)
         if hm:
-            k.trsv_unit_t(w.W, nF, z)
-        k.gemv_xt(w.W, nF, kk, z, c)
-        k.ldl_solve(w.RS, kk, c)
+            kernels.trsv_unit_t(w.W, nF, z)
+        kernels.gemv_xt(w.W, nF, kk, z, c)
+        kernels.ldl_solve(w.RS, kk, c)
         carried = own * sa  # what the measured error of d can move a dependent row by
         for q in range(kk):
             carried += abs(c[q]) * (PROVE_MARGIN * abs(e[q]) + own * ea[q])
@@ -203,7 +198,7 @@ NO_COLS = plain_int(0)  # empty column range of dyadic_delete (int64: see profil
 # --------------------------------------------------------------------------- internal operations
 @jit
 def _block_y(
-    A: Matrix, W: FloatArray, zb: FloatArray, perm: IntArray, rows: IntArray, K0: int,
+    A: Matrix, W: FloatArray, zb: FloatArray, perm: Int32Array, rows: Int32Array, K0: int,
     b: int, nF: int, hm: bool,
 ) -> None:  # fmt: skip
     """``Y = U⁻ᵀĀᵀ`` for the block's ``b`` rows ``rows[K0:K0+b]``, in ``zb`` (by position).
@@ -341,7 +336,7 @@ def _extreme_weights(RS: FloatArray, K0: int) -> tuple[float, float]:
 
 @jit
 def _next_pivot(
-    res2: FloatArray, znorm2: FloatArray, acc: IntArray, b: int, pivot: bool
+    res2: FloatArray, znorm2: FloatArray, acc: Int32Array, b: int, pivot: bool
 ) -> int:  # fmt: skip
     """Return the column left with the largest relative pivot ``res2[c]/znorm2[c]``.
 
@@ -373,14 +368,14 @@ def _pivot_floor(
         return eps
     kappa = math.sqrt(dmax / dmin)
     if dep == DEP_BLOCKED:  # evidence: it blocked a step
-        return k.evidenced_tol2(kappa, eps)
-    return k.dependent_tol2_from_kappa(kappa, tau, eps)
+        return kernels.evidenced_tol2(kappa, eps)
+    return kernels.dependent_tol2_from_kappa(kappa, tau, eps)
 
 
 @jit
 def _block_ldl(
-    RS: FloatArray, sb: FloatArray, znorm2: FloatArray, res2: FloatArray, acc: IntArray,
-    rows: IntArray, dep: DepArray, K0: int, b: int, budget: int, pivot: bool, tau: float,
+    RS: FloatArray, sb: FloatArray, znorm2: FloatArray, res2: FloatArray, acc: Int32Array,
+    rows: Int32Array, dep: Int8Array, K0: int, b: int, budget: int, pivot: bool, tau: float,
     eps: float,
 ) -> int:  # fmt: skip
     """Pivoted ``LDLᵀ`` of the block's Schur complement with the rank test of each pivot.
@@ -566,7 +561,7 @@ def _block_project(
 @jit
 def _block_pivot(
     W: FloatArray, RS: FloatArray, rb: FloatArray, sb: FloatArray, znorm2: FloatArray,
-    res2: FloatArray, acc: IntArray, scratch: FloatArray, rows: IntArray, dep: DepArray,
+    res2: FloatArray, acc: Int32Array, scratch: FloatArray, rows: Int32Array, dep: Int8Array,
     K0: int, b: int, budget: int, pivot: bool, tau: float, eps: float, nF: int, hm: bool,
 ) -> int:  # fmt: skip
     """Pivoted Gram–Schmidt of the block's residuals with the rank test of each pivot.
@@ -626,7 +621,7 @@ def _block_pivot(
 @jit
 def _block_write(
     W: FloatArray, RS: FloatArray, zb: FloatArray, tb: FloatArray, sb: FloatArray,
-    acc: IntArray, cand: IntArray, rows: IntArray, rpos: IntArray, dep: DepArray, K0: int,
+    acc: Int32Array, cand: Int32Array, rows: Int32Array, rpos: Int32Array, dep: Int8Array, K0: int,
     b: int, accepted: int, nF: int, hm: bool, sym: bool,
 ) -> None:  # fmt: skip
     """Write the accepted columns into the factor at ``K0, K0+1, …``, in the order of acceptance.
@@ -802,7 +797,7 @@ def remove_rows(w: Workspace) -> int:
             keep[q] = 1
             continue
         keep[q] = 0
-        k.dyadic_delete(w.RS, q, kk, w.RS, NO_COLS, NO_COLS)
+        kernels.dyadic_delete(w.RS, q, kk, w.RS, NO_COLS, NO_COLS)
         kk -= 1
         removed += 1
         _count(w)
@@ -847,7 +842,7 @@ def fix_var(H: Metric, w: Workspace, i: int, tau: float) -> int:
         return INVALID
     t = w.t
     if hm:
-        g = k.dyadic_delete(W, p, nF, W, n1, n1 + kk)
+        g = kernels.dyadic_delete(W, p, nF, W, n1, n1 + kk)
         for q in range(kk):
             t[q] = W[nF - 1, n1 + q]
     else:
@@ -866,8 +861,8 @@ def fix_var(H: Metric, w: Workspace, i: int, tau: float) -> int:
     _count(w)
     if (
         kk > 0
-        and k.ldl_downdate(
-            w.RS, kk, t, g, w.u, w.v, k.dependent_tol2(w.RS, kk, tau, k.machine_eps(W))
+        and kernels.ldl_downdate(
+            w.RS, kk, t, g, w.u, w.v, kernels.dependent_tol2(w.RS, kk, tau, kernels.machine_eps(W))
         )
         != 0
     ):
@@ -897,15 +892,15 @@ def free_var(H: Metric, A: Matrix, w: Workspace, i: int, rho: float) -> int:
         u = w.tmp  # U⁻ᵀ h = D u (u the new column of U)
         for r in range(nF):
             u[r] = metric.entry(H, w.perm[r], i)
-        k.trsv_unit_t(W, nF, u)
+        kernels.trsv_unit_t(W, nF, u)
         d0 = metric.entry(H, i, i) + rho
         uu = 0.0
         for r in range(nF):
             uu += u[r] * u[r] / W[r, r]
         g = metric.join_pivot(H, i, w.perm, nF, W, u, rho, d0 - uu)
-        if not (d0 > 0.0 and g > metric.rank_floor(H, k.machine_eps(W)) * d0):
+        if not (d0 > 0.0 and g > metric.rank_floor(H, kernels.machine_eps(W)) * d0):
             return BREAKDOWN
-        k.gemv_xt(W, nF, kk, u, t)  # XᵀD u
+        kernels.gemv_xt(W, nF, kk, u, t)  # XᵀD u
         for r in range(nF):
             W[r, nF] = u[r] / W[r, r]
         W[nF, nF] = g
@@ -922,7 +917,7 @@ def free_var(H: Metric, A: Matrix, w: Workspace, i: int, rho: float) -> int:
     w.pos[i] = nF
     w.cnt[NF] = nF + 1
     if kk > 0:
-        k.ldl_update(w.RS, kk, t, g)
+        kernels.ldl_update(w.RS, kk, t, g)
     _count(w)
     return OK
 
@@ -945,21 +940,21 @@ def change_metric(w: Workspace, v: FloatArray, g: float, tau: float) -> int:
         row[r] = 0.0
     eps = eps_of(w)
     if g > 0.0:
-        weight = k.dyadic_add_row(w.W, nF, row, g)
+        weight = kernels.dyadic_add_row(w.W, nF, row, g)
         for q in range(kk):
             w.t[q] = row[n1 + q]
         if kk > 0 and weight > 0.0:
-            tau2 = k.dependent_tol2(w.RS, kk, tau, eps)
-            if k.ldl_downdate(w.RS, kk, w.t, weight, w.u, w.v, tau2) != 0:
+            tau2 = kernels.dependent_tol2(w.RS, kk, tau, eps)
+            if kernels.ldl_downdate(w.RS, kk, w.t, weight, w.u, w.v, tau2) != 0:
                 return BREAKDOWN
         return OK
-    alpha2 = k.dyadic_remove_row(w.W, nF, row, -g, left, w.w, np.sqrt(eps))
+    alpha2 = kernels.dyadic_remove_row(w.W, nF, row, -g, left, w.w, np.sqrt(eps))
     if not alpha2 > 0.0:
         return BREAKDOWN
     for q in range(kk):
         w.t[q] = left[n1 + q]
     if kk > 0:
-        k.ldl_update(w.RS, kk, w.t, -g / alpha2)
+        kernels.ldl_update(w.RS, kk, w.t, -g / alpha2)
     return OK
 
 
@@ -1206,9 +1201,9 @@ def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
         ww[r] = -g[w.perm[r]]
     _forward(W, ww, lam, nF, kk, hm)
     if kk > 0:
-        k.ldl_solve(w.RS, kk, lam)  # λ = (XᵀDX)⁻¹Xᵀy
+        kernels.ldl_solve(w.RS, kk, lam)  # λ = (XᵀDX)⁻¹Xᵀy
         _project(W, ww, lam, d, t, nF, kk, hm)
-        k.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
+        kernels.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
         for q in range(kk):
             lam[q] += t[q]
     else:
@@ -1255,11 +1250,11 @@ def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
             off = True
     if not off:
         return False
-    k.ldl_solve(w.RS, kk, t)
+    kernels.ldl_solve(w.RS, kk, t)
     v = w.w
-    k.gemv_x(w.W, nF, kk, t, v)
+    kernels.gemv_x(w.W, nF, kk, t, v)
     if metric.rows(H) > 0:
-        k.trsv_unit(w.W, nF, v)
+        kernels.trsv_unit(w.W, nF, v)
     for r in range(nF):
         i = w.perm[r]
         xi = w.x[i] + v[r]

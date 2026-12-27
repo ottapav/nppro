@@ -27,7 +27,6 @@ from __future__ import annotations
 from typing import NamedTuple, Self
 
 import numpy as np
-from numpy.typing import NDArray
 
 from nppro._core import data, driver, engine, predict, refinement, rules, wset
 from nppro._core._jit import FALSE, TRUE, jit
@@ -36,7 +35,7 @@ from nppro._core.metric import Metric
 from nppro._core.prox import Weights
 from nppro._core.refinement import Report
 from nppro._core.scaling import Scaling
-from nppro._core.settings import PENALTY_PROGRESS, PENALTY_ROUNDING
+from nppro._core.settings import INF, PENALTY_PROGRESS, PENALTY_ROUNDING
 from nppro._core.workspace import (
     DEPENDENT,
     FIXED,
@@ -48,9 +47,7 @@ from nppro._core.workspace import (
     eps_of,
     n_vars,
 )
-from nppro._typing import FloatArray
-
-INF = float("inf")
+from nppro._typing import FloatArray, Int8Array, Int64Array
 
 
 class Penalties(NamedTuple):
@@ -61,8 +58,8 @@ class Penalties(NamedTuple):
     """
 
     weights: FloatArray  # (n'+m) by constraint of the workspace, scaled; inf for a hard one
-    soft: NDArray[np.int64]
-    side: NDArray[np.int8]  # -1 below, 0 inside, 1 above
+    soft: Int64Array
+    side: Int8Array  # -1 below, 0 inside, 1 above
     lo: FloatArray  # the range of the problem
     hi: FloatArray
     f: FloatArray  # (n') its linear term

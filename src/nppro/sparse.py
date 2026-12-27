@@ -14,9 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from nppro._checks import require_real
-from nppro._typing import DType, FloatArray
-
-Int64Array = NDArray[np.int64]
+from nppro._typing import DType, FloatArray, Int64Array
 
 
 class SupportsToCsr(Protocol):

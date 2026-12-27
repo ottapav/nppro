@@ -32,7 +32,7 @@ from nppro._core.soft import SoftRows
 from nppro._core.workspace import Workspace
 from nppro._engine_run import NO_RESULT, EngineRun
 from nppro._interrupt import sigint_flag
-from nppro._typing import DType, FloatArray
+from nppro._typing import DType, FloatArray, Int8Array
 from nppro.derivative import Derivative, Gradient, loss_gradient, solution_change
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem
@@ -55,7 +55,7 @@ class NodeState(NamedTuple):
     """
 
     x: FloatArray
-    ws: NDArray[np.int8]
+    ws: Int8Array
 
 
 # the event counters of a solve (Result.stats)

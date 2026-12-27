@@ -23,7 +23,7 @@ from nppro._core.measure import Measures, Output
 from nppro._core.metric import Metric
 from nppro._core.prox import Weights
 from nppro._core.scaling import Scaling
-from nppro._core.settings import REFINE_CUT, REFINE_GAIN, REFINE_MARGIN, REFINE_TRIES
+from nppro._core.settings import INF, REFINE_CUT, REFINE_GAIN, REFINE_MARGIN, REFINE_TRIES
 from nppro._core.workspace import (
     ATTEMPTS,
     EV_SOLVES,
@@ -35,8 +35,6 @@ from nppro._core.workspace import (
     Workspace,
 )
 from nppro._typing import FloatArray
-
-INF = float("inf")
 
 
 class Counts(NamedTuple):

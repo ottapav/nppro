@@ -26,22 +26,18 @@ from functools import partial
 from typing import Any, NamedTuple, Self
 
 import numpy as np
-from numpy.typing import NDArray
 
 from nppro._core import engine, face, kernels, metric, prox, refinement, rows
 from nppro._core._jit import FALSE, TRUE, clock, jit
 from nppro._core.measure import Measures, Output
 from nppro._core.refinement import Report
-from nppro._core.rows import IndexArray, RowFactor, Tree
+from nppro._core.rows import RowFactor, Tree
 from nppro._core.scaling import Scaling
-from nppro._core.settings import FACTOR_RANK, ROUNDING
-from nppro._core.workspace import EV_SOLVES, INTERRUPT, Params, Workspace, n_vars
-from nppro._typing import FloatArray
+from nppro._core.settings import FACTOR_RANK, INF, ROUNDING
+from nppro._core.workspace import EV_SOLVES, INTERRUPT, Params, Workspace, eps_of, n_vars
+from nppro._typing import FloatArray, Int8Array, Int64Array
 
-INF = float("inf")
 RAY_NOISE = float(np.sqrt(np.finfo(np.float64).eps))
-
-type FlagArray = NDArray[np.int8]
 
 
 class SoftRows(NamedTuple):
@@ -51,13 +47,13 @@ class SoftRows(NamedTuple):
     lo: FloatArray  # (mc,)
     hi: FloatArray
     R: RowFactor  # of the active rows, with their targets
-    active: FlagArray  # (mc,) 1: the row is fitted
+    active: Int8Array  # (mc,) 1: the row is fitted
     target: FloatArray  # (mc,) its target: the bound it violates (0 if it is not fitted)
-    fresh: IndexArray  # (1,) 1: the factor was built from its rows, 0: rows came and went since
+    fresh: Int64Array  # (1,) 1: the factor was built from its rows, 0: rows came and went since
     # scratch, float64
-    on: FlagArray  # (mc,) the rows to fit next, and their targets
+    on: Int8Array  # (mc,) the rows to fit next, and their targets
     aim: FloatArray
-    pick: IndexArray  # (mc,) row numbers
+    pick: Int64Array  # (mc,) row numbers
     f: FloatArray  # (n,) the linear term of the problem
     x: FloatArray  # (n,) the current point, and y = C x
     y: FloatArray
@@ -97,7 +93,7 @@ class SoftRows(NamedTuple):
     @classmethod
     def restore(
         cls, C: FloatArray, lo: FloatArray, hi: FloatArray, scale: FloatArray, s: float,
-        W: FloatArray, active: FlagArray, target: FloatArray, fresh: IndexArray,
+        W: FloatArray, active: Int8Array, target: FloatArray, fresh: Int64Array,
     ) -> Self:  # fmt: skip
         """Return the rows with a copy of the :meth:`state` of others."""
         new = cls.allocate(C, lo, hi, scale, s)
@@ -412,7 +408,7 @@ def _gradient_error(w: Workspace, S: SoftRows, scaling: Scaling, room: float) ->
         worst = max(worst, S.grad[i])
     if worst <= room:
         return worst
-    eps, eps_x = kernels.machine_eps(S.R.W), kernels.machine_eps(w.W)  # of C and of x
+    eps, eps_x = kernels.machine_eps(S.R.W), eps_of(w)  # of C and of x
     for i in range(n):
         S.p[i] = 0.0
     for q in range(mc):

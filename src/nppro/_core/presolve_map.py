@@ -27,14 +27,12 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import numpy as np
-from numpy.typing import NDArray
 
 from nppro._core._jit import jit
+from nppro._core.settings import INF
 from nppro._core.workspace import DEPENDENT, FIXED, FREE, LOWER, UPPER
 from nppro._core.wset import public_code
-from nppro._typing import DType, FloatArray
-
-INF = float("inf")
+from nppro._typing import DType, FloatArray, Int8Array, Int32Array
 
 EMPTY: int = 0
 KEPT: int = 1
@@ -51,18 +49,18 @@ BAD_GROUP: int = 4  # parallel rows with disjoint bounds (index: the reduced row
 class PresolveMap(NamedTuple):
     """Structure of a presolved problem: what happened to each original row."""
 
-    kind: NDArray[np.int8]  # (m,) EMPTY, KEPT or SINGLE
-    target: NDArray[np.int32]  # (m,) reduced row (KEPT) or column (SINGLE)
+    kind: Int8Array  # (m,) EMPTY, KEPT or SINGLE
+    target: Int32Array  # (m,) reduced row (KEPT) or column (SINGLE)
     scale: FloatArray  # (m,) KEPT: A_j = scale·R_r; SINGLE: the coefficient a
 
 
 class MapState(NamedTuple):
     """The constraint that supplies each reduced bound (set by :func:`apply`)."""
 
-    src_lo_x: NDArray[np.int32]  # (n,) original row of the lower bound of x_k, −1: the box
-    src_hi_x: NDArray[np.int32]  # (n,)
-    src_lo_r: NDArray[np.int32]  # (m_red,) original row of the lower bound of reduced row r
-    src_hi_r: NDArray[np.int32]  # (m_red,)
+    src_lo_x: Int32Array  # (n,) original row of the lower bound of x_k, −1: the box
+    src_hi_x: Int32Array  # (n,)
+    src_lo_r: Int32Array  # (m_red,) original row of the lower bound of reduced row r
+    src_hi_r: Int32Array  # (m_red,)
 
     @classmethod
     def allocate(cls, n: int, m_red: int) -> MapState:
@@ -292,10 +290,10 @@ def postsolve_ws(
     ub: FloatArray,
     lbA: FloatArray,
     ubA: FloatArray,
-    ws_red: NDArray[np.int8],
-    dep_red: NDArray[np.int8],
+    ws_red: Int8Array,
+    dep_red: Int8Array,
     n1: int,
-    out: NDArray[np.int8],
+    out: Int8Array,
 ) -> None:
     """Working set of the original problem (variables first, then rows).
 

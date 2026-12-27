@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from nppro._core import certificate, data, rules, wset
 from nppro._core._jit import FALSE, TRUE, jit
+from nppro._core.settings import INF
 from nppro._core.workspace import (
     FIXED,
     FREE,
@@ -18,8 +19,6 @@ from nppro._core.workspace import (
     n_vars,
 )
 from nppro._core.wset import margin
-
-INF = float("inf")
 
 
 @jit

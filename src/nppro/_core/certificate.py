@@ -22,14 +22,13 @@ from __future__ import annotations
 from nppro._core import data, metric, wset
 from nppro._core._jit import jit
 from nppro._core.metric import Metric
+from nppro._core.settings import INF
 from nppro._core.workspace import (
     NF,
     Workspace,
     n_vars,
 )
 from nppro._typing import FloatArray
-
-INF = float("inf")
 
 
 @jit

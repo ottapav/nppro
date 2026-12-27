@@ -5,9 +5,8 @@ from dataclasses import dataclass, replace
 from typing import Self
 
 import numpy as np
-from numpy.typing import NDArray
 
-from nppro._typing import FloatArray
+from nppro._typing import FloatArray, Int8Array, Int64Array
 
 __all__ = ["STAT_NAMES", "Result", "Status"]
 
@@ -134,8 +133,8 @@ class Result:
     phase1_iterations: int = 0
     restart_iterations: int = 0
     restarts: int = 0
-    working_set: NDArray[np.int8] | None = None
-    stats: NDArray[np.int64] | None = None
+    working_set: Int8Array | None = None
+    stats: Int64Array | None = None
     certificate: FloatArray | None = None
     primal_residual: float = float("inf")
     dual_residual: float = float("inf")

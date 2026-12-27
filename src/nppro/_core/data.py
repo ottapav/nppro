@@ -38,14 +38,10 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import numpy as np
-from numpy.typing import NDArray
 
 from nppro._core import kernels
 from nppro._core._jit import by_storage, jit, jit_inline
-from nppro._core.kernels import IntArray
-from nppro._typing import FloatArray
-
-Int64Array = NDArray[np.int64]  # positions: nnz may pass 2³¹
+from nppro._typing import FloatArray, Int32Array, Int64Array
 
 
 class Csr(NamedTuple):
@@ -569,7 +565,7 @@ def row_norm1(A: Matrix, j: Index, ncols: int) -> float:
 
 @jit
 def row_dot_gather_abs(
-    A: Matrix, j: Index, perm: IntArray, v: FloatArray, nF: int
+    A: Matrix, j: Index, perm: Int32Array, v: FloatArray, nF: int
 ) -> tuple[float, float]:
     """Return ``(s, sabs)`` over the free set: ``s = Σ_{r<nF} A[j, perm[r]] v[r]``, ``sabs = Σ|·|``.
 
@@ -587,7 +583,7 @@ def row_dot_gather_abs(
 
 
 @jit
-def row_gather(A: Matrix, j: Index, perm: IntArray, nF: int, out: FloatArray) -> None:
+def row_gather(A: Matrix, j: Index, perm: Int32Array, nF: int, out: FloatArray) -> None:
     """``out[r] = A[j, perm[r]]`` for ``r < nF``: the row of ``A`` on the free set."""
     load_row(A, j)
     for r in range(nF):
@@ -596,7 +592,7 @@ def row_gather(A: Matrix, j: Index, perm: IntArray, nF: int, out: FloatArray) ->
 
 
 @jit
-def row_dot_gather(A: Matrix, j: Index, perm: IntArray, v: FloatArray, nF: int) -> float:
+def row_dot_gather(A: Matrix, j: Index, perm: Int32Array, v: FloatArray, nF: int) -> float:
     """``Σ_{r<nF} A[j, perm[r]] v[r]``: a row of ``A`` on the free set times ``v`` (by position)."""
     s = 0.0
     load_row(A, j)
@@ -608,7 +604,7 @@ def row_dot_gather(A: Matrix, j: Index, perm: IntArray, v: FloatArray, nF: int) 
 
 @jit
 def row_gather_axpy(
-    A: Matrix, j: Index, perm: IntArray, alpha: float, out: FloatArray, nF: int
+    A: Matrix, j: Index, perm: Int32Array, alpha: float, out: FloatArray, nF: int
 ) -> None:
     """``out[r] += A[j, perm[r]]·alpha`` for ``r < nF`` (``out`` by factor position)."""
     load_row(A, j)
@@ -626,7 +622,7 @@ def column(A: Matrix, i: Index, out: FloatArray) -> None:
 
 
 @jit
-def column_abs_dot(A: Matrix, i: Index, rows: IntArray, v: FloatArray, count: int) -> float:
+def column_abs_dot(A: Matrix, i: Index, rows: Int32Array, v: FloatArray, count: int) -> float:
     """``Σ_{q<count} |A[rows[q], i]·v[q]|``: column ``i`` on the listed rows, absolute."""
     s = 0.0
     for q in range(count):

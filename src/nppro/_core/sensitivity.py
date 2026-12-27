@@ -15,11 +15,11 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
-from nppro._core import data, face, metric
-from nppro._core import kernels as k
+from nppro._core import data, face, kernels, metric
 from nppro._core._jit import jit
 from nppro._core.metric import Metric
 from nppro._core.settings import (
+    INF,
     SENSITIVITY_REFINEMENTS,
 )
 from nppro._core.workspace import (
@@ -51,11 +51,11 @@ def _correct(w: Workspace, hm: bool, b: FloatArray, r: FloatArray) -> None:
     face._forward(w.W, w.w, w.lam, nF, kk, hm)
     for q in range(kk):
         w.lam[q] -= r[w.rows[q]]
-    k.ldl_solve(w.RS, kk, w.lam)
+    kernels.ldl_solve(w.RS, kk, w.lam)
     face._project(w.W, w.w, w.lam, w.d, t, nF, kk, hm)
     for q in range(kk):
         t[q] -= r[w.rows[q]]
-    k.ldl_solve(w.RS, kk, t)
+    kernels.ldl_solve(w.RS, kk, t)
     for q in range(kk):
         w.lam[q] += t[q]
     face._backward(w.W, w.d, t, nF, kk, hm)
@@ -91,7 +91,7 @@ def solve_face(
     for j in range(m):
         mu[j] = 0.0
         rr[j] = r[j]
-    last = float("inf")
+    last = INF
     if size == 0.0:
         return 0.0
     enough = 4.0 * eps_of(w)

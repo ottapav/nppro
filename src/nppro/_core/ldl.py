@@ -31,27 +31,25 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import numpy as np
-from numpy.typing import NDArray
 
 from nppro._core import data, metric
 from nppro._core._jit import jit, jit_inline
 from nppro._core.data import Matrix
-from nppro._core.kernels import IntArray, machine_eps
+from nppro._core.kernels import machine_eps
 from nppro._core.metric import Metric
 from nppro._core.settings import (
+    INF,
     LDL_ENTRY_COST,
     LDL_MAX_REFINE,
     LDL_REFINE_GAIN,
     ROUNDING,
 )
-from nppro._typing import FloatArray
+from nppro._typing import FloatArray, Int32Array, Int64Array
 
 HEADER: int = 4  # N = n + m, the entries of L below the diagonal, those of the system, n
 NODE_ARRAYS: int = 9  # integers per node in a plan
 NODE_VECTORS: int = 7  # floats per node next to L in the buffer W
 NONE: int = -1
-
-Int64Array = NDArray[np.int64]
 
 
 # --------------------------------------------------------------------------- the pattern
@@ -78,7 +76,7 @@ def _count(M: Matrix, A: Matrix, nh: int, n: int, m: int, size: Int64Array) -> i
 @jit
 def _fill(
     M: Matrix, A: Matrix, nh: int, n: int, m: int, start: Int64Array, size: Int64Array,
-    adj: IntArray,
+    adj: Int32Array,
 ) -> None:  # fmt: skip
     """Put the neighbours of node ``v`` into ``adj[start[v] : start[v] + size[v]]``."""
     at = np.int64(0)
@@ -106,7 +104,7 @@ def _fill(
 # --------------------------------------------------------------------------- the ordering
 @jit
 def _compress(
-    N: int, start: Int64Array, size: Int64Array, adj: IntArray, tmp: Int64Array,
+    N: int, start: Int64Array, size: Int64Array, adj: Int32Array, tmp: Int64Array,
     used: int | np.integer,
 ) -> int:  # fmt: skip
     """Move the lists that are in use to the front of ``adj``; return the end of the last one."""
@@ -133,7 +131,7 @@ def _compress(
 
 @jit
 def _minimum_degree(
-    N: int, start: Int64Array, size: Int64Array, adj: IntArray, used: int, order: IntArray,
+    N: int, start: Int64Array, size: Int64Array, adj: Int32Array, used: int, order: Int32Array,
     work: Int64Array,
 ) -> None:  # fmt: skip
     """Approximate minimum degree ordering of the graph ``adj`` (destroyed): ``order[k]`` is k-th.
@@ -272,22 +270,22 @@ class Plan(NamedTuple):
     ``t`` counts the nodes in the order of elimination.
     """
 
-    node: IntArray  # the variable that is eliminated at t, or n + j for row j
-    parent: IntArray  # of the elimination tree
-    begin: IntArray  # column t of L has room in Li, Lx from begin[t] on
-    filled: IntArray  # and holds this many entries now
-    first: IntArray  # row t of the system: first[t] to split[t] from A, on to first[t + 1] from H
-    split: IntArray
-    flag: IntArray  # scratch
-    stack: IntArray  # scratch
-    on: IntArray  # whether the node takes part in this solve
-    Li: IntArray  # row indices of L
-    Ki: IntArray  # the entries of the system up to the diagonal: their column
-    at: IntArray  # and their place in data.values
+    node: Int32Array  # the variable that is eliminated at t, or n + j for row j
+    parent: Int32Array  # of the elimination tree
+    begin: Int32Array  # column t of L has room in Li, Lx from begin[t] on
+    filled: Int32Array  # and holds this many entries now
+    first: Int32Array  # row t of the system: first[t] to split[t] from A, on to first[t + 1] from H
+    split: Int32Array
+    flag: Int32Array  # scratch
+    stack: Int32Array  # scratch
+    on: Int32Array  # whether the node takes part in this solve
+    Li: Int32Array  # row indices of L
+    Ki: Int32Array  # the entries of the system up to the diagonal: their column
+    at: Int32Array  # and their place in data.values
 
 
 @jit_inline
-def _views(plan: IntArray) -> Plan:
+def _views(plan: Int32Array) -> Plan:
     """Take a plan apart, to pass it on as an argument.
 
     The function that calls this must not write to the views itself: next to an accessor of
@@ -308,8 +306,8 @@ def _views(plan: IntArray) -> Plan:
 
 @jit
 def _tree(
-    start: Int64Array, size: Int64Array, adj: IntArray, order: IntArray, rank: IntArray,
-    parent: IntArray, flag: IntArray, column: IntArray, most: float,
+    start: Int64Array, size: Int64Array, adj: Int32Array, order: Int32Array, rank: Int32Array,
+    parent: Int32Array, flag: Int32Array, column: Int32Array, most: float,
 ) -> float:  # fmt: skip
     """Find ``rank`` (the inverse of ``order``), the elimination tree and the columns of ``L``.
 
@@ -335,7 +333,7 @@ def _tree(
                 flag[i] = t
                 i = np.int64(parent[i])
         if entries > most:
-            return float("inf")
+            return INF
     work = 0.0
     for t in range(N):
         work += np.float64(column[t]) * np.float64(column[t])
@@ -343,7 +341,7 @@ def _tree(
 
 
 @jit
-def _place(M: Matrix, A: Matrix, nh: int, n: int, m: int, rank: IntArray, P: Plan) -> None:
+def _place(M: Matrix, A: Matrix, nh: int, n: int, m: int, rank: Int32Array, P: Plan) -> None:
     """Find the entries of the system up to the diagonal, by rows in the order ``rank``."""
     N = n + m
     for t in range(N + 1):
@@ -381,7 +379,7 @@ def _place(M: Matrix, A: Matrix, nh: int, n: int, m: int, rank: IntArray, P: Pla
                 P.flag[t] += 1
 
 
-def make_plan(H: Metric, A: Matrix, n: int, room: int) -> IntArray:
+def make_plan(H: Metric, A: Matrix, n: int, room: int) -> Int32Array:
     """Return the plan for the scaled ``H`` and ``A`` (``n`` variables), empty if dense is cheaper.
 
     ``room``: the size of the buffer ``W``, where ``L`` and the vectors have to fit.
@@ -391,7 +389,7 @@ def make_plan(H: Metric, A: Matrix, n: int, room: int) -> IntArray:
     and factoring the dense matrix. ``Σ c² ≥ (Σ c)²/N`` with at least the entries of the
     system: dense data are recognized before anything is ordered.
     """
-    none: IntArray = np.zeros(0, dtype=np.int32)
+    none: Int32Array = np.zeros(0, dtype=np.int32)
     m = A.shape[0]
     N = n + m
     if isinstance(H, metric.Factor) or m == 0:  # without rows nothing is predicted
@@ -417,7 +415,7 @@ def make_plan(H: Metric, A: Matrix, n: int, room: int) -> IntArray:
         return none
     entries = int(column.sum(dtype=np.int64))
     nnz = total // 2 + nh  # room for a full diagonal of H
-    plan: IntArray = np.zeros(HEADER + NODE_ARRAYS * N + 1 + entries + 2 * nnz, dtype=np.int32)
+    plan: Int32Array = np.zeros(HEADER + NODE_ARRAYS * N + 1 + entries + 2 * nnz, dtype=np.int32)
     plan[0], plan[1], plan[2], plan[3] = N, entries, nnz, n
     P = _views(plan)
     P.node[:], P.parent[:] = order, parent
@@ -549,7 +547,7 @@ def _residual(
 
 @jit
 def newton(
-    H: Metric, A: Matrix, W: FloatArray, plan: IntArray, rho: float, sig: FloatArray,
+    H: Metric, A: Matrix, W: FloatArray, plan: Int32Array, rho: float, sig: FloatArray,
     active: FloatArray, g: FloatArray, d: FloatArray,
 ) -> bool:  # fmt: skip
     """Solve ``(H_F + ρI + Σ σ_j a_j a_jᵀ) d = −g`` for the free variables and the active rows.
@@ -589,7 +587,7 @@ def _step(
             diag[t] = -1.0 / sig[i - n] if active[i - n] != 0.0 else 0.0
     if not _factor(P, n, Av, Hv, diag, Lx, D, y):
         return False
-    last = float("inf")
+    last = INF
     floor = ROUNDING * machine_eps(W)
     for _ in range(LDL_MAX_REFINE):
         for t in range(N):
@@ -598,7 +596,7 @@ def _step(
         for t in range(N):
             x[t] += e[t]
         error = _residual(P, Av, Hv, diag, b, x, r, y)
-        if not error < float("inf"):
+        if not error < INF:
             return False
         if error <= floor or not error <= last / LDL_REFINE_GAIN:
             break

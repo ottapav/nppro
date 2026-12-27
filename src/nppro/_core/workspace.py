@@ -40,7 +40,8 @@ from nppro._core._jit import jit_inline
 from nppro._core.data import Matrix
 from nppro._core.kernels import machine_eps
 from nppro._core.profile import N_PARTS
-from nppro._typing import DType, FloatArray
+from nppro._core.settings import INF
+from nppro._typing import DType, FloatArray, Int8Array, Int32Array, Int64Array
 
 # Working-set codes (int8, one entry per variable and per affine row).
 FREE: int = 0
@@ -165,7 +166,7 @@ class Params(NamedTuple):
     gamma_x: float  # proportioning parameters of the paper
     gamma_y: float
     refactor_every: int  # updates between rebuilds of the factor
-    deadline: float = float("inf")  # time.perf_counter() value at which the solve stops
+    deadline: float = INF  # time.perf_counter() value at which the solve stops
     interruptible: bool = False  # poll Workspace.cnt[INTERRUPT] (Solver.solve on the main thread)
     predict: bool = True  # predict the working set before a run (predict.py)
     prox_floor: float = 1.0  # the proximal loop may shrink its weight to this fraction of it
@@ -216,29 +217,29 @@ class Workspace(NamedTuple):
     rb: FloatArray  # (n', ROW_BLOCK) residuals of the block's columns against X (face._add_rows)
     cb: FloatArray  # (p, ROW_BLOCK) their coefficients in X, then the correction of T
     # bookkeeping
-    perm: NDArray[np.int32]  # factor position -> variable
-    pos: NDArray[np.int32]  # variable -> factor position (-1 if not free)
-    rows: NDArray[np.int32]  # X column -> affine row
-    rpos: NDArray[np.int32]  # affine row -> X column (-1 if not in the factor)
-    order: NDArray[np.int32]  # (p,) scratch: the rows of the factor before a rebuild (face.reset)
-    block: NDArray[np.int32]  # (2, ROW_BLOCK) rows being inserted, order of acceptance (face)
-    dep: NDArray[np.int8]  # (m,) DEP_* of the active rows (meaningless for inactive ones)
-    ws: NDArray[np.int8]  # (n'+m) working set
-    wk: NDArray[np.int8]  # (n'+m) working set at the proximal centre (prox.finish_fit)
+    perm: Int32Array  # factor position -> variable
+    pos: Int32Array  # variable -> factor position (-1 if not free)
+    rows: Int32Array  # X column -> affine row
+    rpos: Int32Array  # affine row -> X column (-1 if not in the factor)
+    order: Int32Array  # (p,) scratch: the rows of the factor before a rebuild (face.reset)
+    block: Int32Array  # (2, ROW_BLOCK) rows being inserted, order of acceptance (face)
+    dep: Int8Array  # (m,) DEP_* of the active rows (meaningless for inactive ones)
+    ws: Int8Array  # (n'+m) working set
+    wk: Int8Array  # (n'+m) working set at the proximal centre (prox.finish_fit)
     snap_x: FloatArray  # (n',) iterate at the cycle-detection snapshot
     safe: FloatArray  # (n',) last point verified feasible (rules.keep_feasible)
-    snap_ws: NDArray[np.int8]  # (n'+m) working set at the snapshot
-    cnt: NDArray[np.int64]  # counters, see the index constants (int64: one compiled signature)
+    snap_ws: Int8Array  # (n'+m) working set at the snapshot
+    cnt: Int64Array  # counters, see the index constants (int64: one compiled signature)
     prof: FloatArray  # (2·N_PARTS,) float64: time and calls of the engine parts (NPPRO_PROFILE)
-    plan: NDArray[np.int32]  # pattern of the sparse Newton systems (ldl.make_plan), or empty
+    plan: Int32Array  # pattern of the sparse Newton systems (ldl.make_plan), or empty
     # outputs
     lam_x: FloatArray  # (n,)
     lam_A: FloatArray  # (m,)
     cert: FloatArray  # (n'+m): certificate in the unified index (ROADMAP §6.7)
     # the three buffers every array above (except cnt, prof and plan) is a view of
     fbuf: FloatArray
-    ibuf: NDArray[np.int32]
-    bbuf: NDArray[np.int8]
+    ibuf: Int32Array
+    bbuf: Int8Array
 
     @classmethod
     def allocate(cls, n: int, m: int, dtype: DType = np.float64, *, dense_a: bool = True) -> Self:
@@ -256,14 +257,14 @@ class Workspace(NamedTuple):
             np.zeros(nb, dtype=np.int8), np.zeros(N_COUNTERS, dtype=np.int64),
             np.zeros(2 * N_PARTS), dense_a,
         )  # fmt: skip
-        w.cap[:] = np.inf
+        w.cap[:] = INF
         return w
 
     @classmethod
     def _carve(
-        cls, n: int, m: int, fbuf: FloatArray, ibuf: NDArray[np.int32], bbuf: NDArray[np.int8],
-        cnt: NDArray[np.int64], prof: FloatArray, dense_a: bool = True,
-        plan: NDArray[np.int32] | None = None,
+        cls, n: int, m: int, fbuf: FloatArray, ibuf: Int32Array, bbuf: Int8Array,
+        cnt: Int64Array, prof: FloatArray, dense_a: bool = True,
+        plan: Int32Array | None = None,
     ) -> Self:  # fmt: skip
         """Build the arrays as views of the three buffers (one layout for allocate and copy)."""
         n1, p = sizes(n, m)
@@ -280,10 +281,10 @@ class Workspace(NamedTuple):
         def z(*shape: int) -> FloatArray:
             return take(0, fbuf, shape)
 
-        def i32(*shape: int) -> NDArray[np.int32]:
+        def i32(*shape: int) -> Int32Array:
             return take(1, ibuf, shape)
 
-        def i8(*shape: int) -> NDArray[np.int8]:
+        def i8(*shape: int) -> Int8Array:
             return take(2, bbuf, shape)
 
         val, lo, hi, dv = z(n1 + m), z(n1 + m), z(n1 + m), z(n1 + m)
@@ -316,8 +317,8 @@ class Workspace(NamedTuple):
 
     @classmethod
     def _restore(
-        cls, n: int, m: int, fbuf: FloatArray, ibuf: NDArray[np.int32], bbuf: NDArray[np.int8],
-        cnt: NDArray[np.int64], prof: FloatArray, A: Matrix | None, plan: NDArray[np.int32],
+        cls, n: int, m: int, fbuf: FloatArray, ibuf: Int32Array, bbuf: Int8Array,
+        cnt: Int64Array, prof: FloatArray, A: Matrix | None, plan: Int32Array,
     ) -> Self:  # fmt: skip
         """Undo :meth:`__reduce__`."""
         saved = ibuf.copy()  # _carve initialises the position maps

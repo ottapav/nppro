@@ -23,14 +23,13 @@ import numpy as np
 from nppro._core import data
 from nppro._core._jit import jit
 from nppro._core.data import Matrix
-from nppro._core.kernels import IntArray
-from nppro._typing import FloatArray
+from nppro._core.settings import INF
+from nppro._typing import FloatArray, Int32Array
 
 UNCHANGED = 0
 TIGHTENED = 1
 INFEASIBLE = 2
 
-INF = float("inf")
 BIG_INT = 4.5e15  # above this every float is an integer (2**52)
 
 
@@ -128,7 +127,7 @@ def _gains(new: float, old: float, inf: float, min_gain: float, integer: bool, u
 
 
 @jit
-def _done(changed: IntArray, ntight: int, sweeps: int, status: int) -> int:
+def _done(changed: Int32Array, ntight: int, sweeps: int, status: int) -> int:
     """Report the bounds tightened and the sweeps made in ``changed``; return ``status``."""
     changed[0] = ntight
     changed[1] = sweeps
@@ -142,11 +141,11 @@ def propagate(
     ubA: FloatArray,
     lb: FloatArray,
     ub: FloatArray,
-    is_int: IntArray,
+    is_int: Int32Array,
     passes: int,
     slack: float,
     min_gain: float,
-    changed: IntArray,
+    changed: Int32Array,
 ) -> int:
     """Tighten ``lb`` and ``ub`` in place; return ``UNCHANGED``, ``TIGHTENED`` or ``INFEASIBLE``.
 

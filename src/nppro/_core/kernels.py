@@ -22,15 +22,12 @@ import math
 from typing import Any
 
 import numpy as np
-from numpy.typing import NDArray
 
 from nppro._core._jit import jit, jit_inline, plain_int
 from nppro._core.settings import (
     ROUNDING,
 )
 from nppro._typing import FloatArray
-
-IntArray = NDArray[np.int32]
 
 _EPS64 = float(np.finfo(np.float64).eps)
 _EPS32 = float(np.finfo(np.float32).eps)

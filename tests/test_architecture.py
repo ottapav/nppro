@@ -66,7 +66,7 @@ def test_imports_point_downward() -> None:
 
 
 # floating-point constants that are no thresholds: mathematics, codes, sizes and test tools
-NOT_SETTINGS = {"INF", "_GOLDEN", "BIG_INT", "MOVING", "_SYMMETRY_RTOL", "NO_RESULT"}
+NOT_SETTINGS = {"_GOLDEN", "BIG_INT", "MOVING", "_SYMMETRY_RTOL", "NO_RESULT"}
 
 
 def _has_float(node: ast.AST) -> bool:

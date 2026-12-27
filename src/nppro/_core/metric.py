@@ -49,16 +49,14 @@ from typing import NamedTuple
 
 import numpy as np
 
-from nppro._core import data, pairs
-from nppro._core import kernels as k
+from nppro._core import data, kernels, pairs
 from nppro._core._jit import by_storage, jit, jit_inline
 from nppro._core.data import Csr
-from nppro._core.kernels import IntArray
 from nppro._core.settings import (
     FACTOR_DIRECT_MARGIN,
     FACTOR_RANK,
 )
-from nppro._typing import FloatArray
+from nppro._typing import FloatArray, Int32Array
 
 
 class Factor(NamedTuple):
@@ -204,7 +202,7 @@ def _entry_dense(H: FloatArray, i: int | np.integer, j: int | np.integer) -> flo
 
 @jit_inline
 def _gradient_term_dense(H: FloatArray, x: FloatArray, out: FloatArray) -> None:
-    k.gemv(H, x, H.shape[0], out)
+    kernels.gemv(H, x, H.shape[0], out)
 
 
 @jit_inline
@@ -246,7 +244,7 @@ def _refines_by_step_dense(H: FloatArray) -> bool:
 
 @jit_inline
 def _mul_add_dense(H: FloatArray, x: FloatArray, out: FloatArray) -> None:
-    k.gemv_t_add(H, x, H.shape[0], out)
+    kernels.gemv_t_add(H, x, H.shape[0], out)
 
 
 @jit_inline
@@ -259,7 +257,7 @@ def _row_dot_dense(H: FloatArray, i: int | np.integer, x: FloatArray, s0: float)
 
 @jit_inline
 def _row_gather_dot_dense(
-    H: FloatArray, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
+    H: FloatArray, i: int | np.integer, perm: Int32Array, v: FloatArray, count: int, s0: float
 ) -> float:
     s = s0
     for t in range(count):
@@ -295,13 +293,13 @@ def _prepare_dot_dense(H: FloatArray, x: FloatArray) -> None:
 
 
 @jit_inline
-def _prepare_gather_dense(H: FloatArray, perm: IntArray, v: FloatArray, count: int) -> None:
+def _prepare_gather_dense(H: FloatArray, perm: Int32Array, v: FloatArray, count: int) -> None:
     return None
 
 
 @jit_inline
 def _join_pivot_dense(
-    H: FloatArray, i: int | np.integer, perm: IntArray, nF: int, W: FloatArray,
+    H: FloatArray, i: int | np.integer, perm: Int32Array, nF: int, W: FloatArray,
     u: FloatArray, rho: float, g: float,
 ) -> float:  # fmt: skip
     return g
@@ -311,7 +309,7 @@ CHOL_BLOCK = 8  # rows of the pivot block of the dense factor
 
 
 @jit
-def _gather_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray) -> None:
+def _gather_dense(H: FloatArray, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> None:
     empty = H.shape[0] == 0  # an LP: H = 0
     for i in range(nF):
         pi = perm[i]
@@ -323,7 +321,7 @@ def _gather_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatAr
 
 
 @jit
-def _ldl_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+def _ldl_dense(H: FloatArray, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> int:
     """Write the dyadic factor ``U, D`` of ``H[F,F] + rho I`` into ``W[:nF,:nF]``.
 
     ``F = perm[:nF]``; ``U`` is unit upper triangular, its diagonal holds ``D``. Returns
@@ -340,13 +338,13 @@ def _ldl_dense(H: FloatArray, perm: IntArray, nF: int, rho: float, W: FloatArray
 
 
 @jit
-def eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+def eliminate(H: Metric, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> int:
     """Factor ``W[:nF,:nF]``, filled by :func:`gather` (or more, as ``predict._build``), in place.
 
     The elimination of :func:`_ldl_dense` (any storage of ``H`` that fills ``W``: the
     pivot test reads the diagonal of ``H``).
     """
-    eps = k.machine_eps(W)
+    eps = kernels.machine_eps(W)
     nh = rows(H)
     b = CHOL_BLOCK
     i0 = 0
@@ -406,7 +404,7 @@ def eliminate(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> 
 
 @jit
 def _definiteness_dense(
-    H: FloatArray, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
+    H: FloatArray, perm: Int32Array, shift_strict: float, shift: float, W: FloatArray
 ) -> int:
     n = H.shape[0]
     for i in range(n):
@@ -448,18 +446,18 @@ def _apply(H: Factor, x: FloatArray, out: FloatArray) -> None:
     for q in range(out.shape[0]):
         out[q] = 0.0
     if H.tri:
-        k.trmv_unit_t_add(H.Ct, x, out)
+        kernels.trmv_unit_t_add(H.Ct, x, out)
     else:
-        k.gemv_t_add(H.Ct, x, H.Ct.shape[1], out)
+        kernels.gemv_t_add(H.Ct, x, H.Ct.shape[1], out)
 
 
 @jit_inline
 def _apply_t(H: Factor, y: FloatArray, out: FloatArray) -> None:
     """``out = Cᵀ y``."""
     if H.tri:
-        k.trmv_unit(H.Ct, y, out)
+        kernels.trmv_unit(H.Ct, y, out)
     else:
-        k.gemv(H.Ct, y, H.Ct.shape[1], out)
+        kernels.gemv(H.Ct, y, H.Ct.shape[1], out)
 
 
 @jit_inline
@@ -587,7 +585,7 @@ def _prepare_dot_factor(H: Factor, x: FloatArray) -> None:
 
 
 @jit_inline
-def _prepare_gather_factor(H: Factor, perm: IntArray, v: FloatArray, count: int) -> None:
+def _prepare_gather_factor(H: Factor, perm: Int32Array, v: FloatArray, count: int) -> None:
     u = H.u  # u = G Σ_t C[:, perm[t]] v[t]
     for q in range(u.shape[0]):
         u[q] = 0.0
@@ -624,7 +622,7 @@ def _row_dot_factor(H: Factor, i: int | np.integer, x: FloatArray, s0: float) ->
 
 @jit_inline
 def _row_gather_dot_factor(
-    H: Factor, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
+    H: Factor, i: int | np.integer, perm: Int32Array, v: FloatArray, count: int, s0: float
 ) -> float:
     return s0 + _column_dot(H, i, H.u)  # after prepare_gather
 
@@ -653,7 +651,7 @@ def _column_axpy_factor(H: Factor, j: int | np.integer, alpha: float, y: FloatAr
 
 
 @jit
-def _gather_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -> None:
+def _gather_factor(H: Factor, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> None:
     for i in range(nF):
         for j in range(nF):
             W[i, j] = _entry_factor(H, perm[i], perm[j]) if j >= i else 0.0
@@ -661,7 +659,7 @@ def _gather_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray
 
 
 @jit
-def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+def _ldl_factor(H: Factor, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> int:
     """Write the dyadic QR of ``[G^½C[:, F]; √ρ I]`` into ``W[:nF, :nF]`` (``UᵀDU = H_F + ρI``).
 
     Starts from ``U = I, D = ρ`` and rotates the rows of ``C`` in with their weights
@@ -670,7 +668,7 @@ def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -
     ``i + 1`` if pivot ``i`` is not positive relative to ``H[F_i, F_i] + ρ`` (the columns
     are dependent to working precision, :func:`rank_floor`), as the dense factor does.
     """
-    floor = _rank_floor_factor(H, k.machine_eps(W))
+    floor = _rank_floor_factor(H, kernels.machine_eps(W))
     if rho == 0.0 and nF > H.Ct.shape[1]:
         return int(H.Ct.shape[1]) + 1  # more columns than rows
     for i in range(nF):
@@ -686,7 +684,7 @@ def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -
                 V[q, r] = col[begin + q]
         for q in range(count):
             g[q] = H.g[begin + q]
-        k.dyadic_add_rows(W, nF, V, g, count, nF, k.FULL_ROWS)
+        kernels.dyadic_add_rows(W, nF, V, g, count, nF, kernels.FULL_ROWS)
     for i in range(nF):
         d0 = H.cn[perm[i]] + rho
         if not (d0 > 0.0 and W[i, i] > floor * d0):
@@ -696,7 +694,7 @@ def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -
 
 @jit
 def _join_pivot_factor(
-    H: Factor, i: int | np.integer, perm: IntArray, nF: int, W: FloatArray,
+    H: Factor, i: int | np.integer, perm: Int32Array, nF: int, W: FloatArray,
     u: FloatArray, rho: float, g: float,
 ) -> float:  # fmt: skip
     """Return the pivot of variable ``i`` joining the factor, ``‖r‖² + ρ‖z‖² + ρ``.
@@ -711,8 +709,8 @@ def _join_pivot_factor(
     mc = Ct.shape[1]
     for t in range(nF):
         z[t] = u[t]
-    k.div_diag(W, nF, z)
-    k.trsv_unit(W, nF, z)
+    kernels.div_diag(W, nF, z)
+    kernels.trsv_unit(W, nF, z)
     for step in range(2):
         for q in range(mc):  # r = c − C_F z
             r[q] = Ct[i, q]
@@ -731,7 +729,7 @@ def _join_pivot_factor(
             for q in range(mc):
                 v += col[q] * r[q]
             s[t] = v
-        k.ldl_solve(W, nF, s)
+        kernels.ldl_solve(W, nF, s)
         for t in range(nF):
             z[t] += s[t]
     out = rho
@@ -744,7 +742,7 @@ def _join_pivot_factor(
 
 @jit
 def _definiteness_factor(
-    H: Factor, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
+    H: Factor, perm: Int32Array, shift_strict: float, shift: float, W: FloatArray
 ) -> int:
     """``0`` if the QR of ``C`` (``ρ = 0``) has every pivot ``d_i > 100·ε·‖C[:, i]‖²``, else ``1``.
 
@@ -758,7 +756,7 @@ def _definiteness_factor(
     """
     n = H.Ct.shape[0]
     if H.tri:  # C = U is its own QR: the pivots are the weights
-        eps = k.machine_eps(W)
+        eps = kernels.machine_eps(W)
         for i in range(n):
             if not H.g[i] > FACTOR_DIRECT_MARGIN * eps * H.cn[i]:
                 return 1
@@ -767,7 +765,7 @@ def _definiteness_factor(
         perm[i] = i
     if _ldl_factor(H, perm, n, 0.0, W) != 0:
         return 1
-    eps = k.machine_eps(W)
+    eps = kernels.machine_eps(W)
     for i in range(n):
         if not W[i, i] > FACTOR_DIRECT_MARGIN * eps * H.cn[i]:
             return 1
@@ -862,7 +860,7 @@ def _row_dot_csr(H: Csr, i: int | np.integer, x: FloatArray, s0: float) -> float
 
 @jit_inline
 def _row_gather_dot_csr(
-    H: Csr, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
+    H: Csr, i: int | np.integer, perm: Int32Array, v: FloatArray, count: int, s0: float
 ) -> float:
     data.csr_load(H, np.int64(i))
     s = s0
@@ -900,20 +898,20 @@ def _prepare_dot_csr(H: Csr, x: FloatArray) -> None:
 
 
 @jit_inline
-def _prepare_gather_csr(H: Csr, perm: IntArray, v: FloatArray, count: int) -> None:
+def _prepare_gather_csr(H: Csr, perm: Int32Array, v: FloatArray, count: int) -> None:
     return None
 
 
 @jit_inline
 def _join_pivot_csr(
-    H: Csr, i: int | np.integer, perm: IntArray, nF: int, W: FloatArray,
+    H: Csr, i: int | np.integer, perm: Int32Array, nF: int, W: FloatArray,
     u: FloatArray, rho: float, g: float,
 ) -> float:  # fmt: skip
     return g
 
 
 @jit
-def _gather_csr(H: Csr, perm: IntArray, nF: int, rho: float, W: FloatArray) -> None:
+def _gather_csr(H: Csr, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> None:
     """:func:`_gather_dense` of a CSR ``H``: each row of the block is loaded once."""
     for i in range(nF):
         pi = np.int64(perm[i])
@@ -927,14 +925,14 @@ def _gather_csr(H: Csr, perm: IntArray, nF: int, rho: float, W: FloatArray) -> N
 
 
 @jit
-def _ldl_csr(H: Csr, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+def _ldl_csr(H: Csr, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> int:
     _gather_csr(H, perm, nF, rho, W)
     return eliminate(H, perm, nF, rho, W)
 
 
 @jit
 def _definiteness_csr(
-    H: Csr, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
+    H: Csr, perm: Int32Array, shift_strict: float, shift: float, W: FloatArray
 ) -> int:
     n = H.shape[0]
     for i in range(n):
@@ -1144,7 +1142,7 @@ def prepare_dot(H: Metric, x: FloatArray) -> None:
 
 
 @by_storage(_prepare_gather_dense, (Factor, _prepare_gather_factor), (Csr, _prepare_gather_csr))
-def prepare_gather(H: Metric, perm: IntArray, v: FloatArray, count: int) -> None:
+def prepare_gather(H: Metric, perm: Int32Array, v: FloatArray, count: int) -> None:
     """Prepare :func:`row_gather_dot` against ``v`` on ``perm[:count]``."""
     if isinstance(H, Csr):
         return _prepare_gather_csr(H, perm, v, count)
@@ -1175,7 +1173,7 @@ def row_dot(H: Metric, i: int | np.integer, x: FloatArray, s0: float) -> float:
 
 @by_storage(_row_gather_dot_dense, (Factor, _row_gather_dot_factor), (Csr, _row_gather_dot_csr))
 def row_gather_dot(
-    H: Metric, i: int | np.integer, perm: IntArray, v: FloatArray, count: int, s0: float
+    H: Metric, i: int | np.integer, perm: Int32Array, v: FloatArray, count: int, s0: float
 ) -> float:
     """``s0 + Σ_{t<count} H[i, perm[t]] v[t]``, ``t`` ascending (after ``prepare_gather``)."""
     if isinstance(H, Csr):
@@ -1220,7 +1218,7 @@ def column_axpy(H: Metric, j: int | np.integer, alpha: float, y: FloatArray) -> 
 
 
 @by_storage(_gather_dense, (Factor, _gather_factor), (Csr, _gather_csr))
-def gather(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> None:
+def gather(H: Metric, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> None:
     """Write the upper triangle of ``H[F,F] + ρI`` into ``W[:nF,:nF]`` (``F = perm[:nF]``)."""
     if isinstance(H, Csr):
         _gather_csr(H, perm, nF, rho, W)
@@ -1231,7 +1229,7 @@ def gather(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> Non
 
 
 @by_storage(_ldl_dense, (Factor, _ldl_factor), (Csr, _ldl_csr))
-def ldl_inplace(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -> int:
+def ldl_inplace(H: Metric, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> int:
     """Write the dyadic factor ``U, D`` of ``H[F,F] + rho I`` into ``W[:nF,:nF]``.
 
     ``F = perm[:nF]``; ``U`` is unit upper triangular, its diagonal holds ``D``. Returns
@@ -1248,7 +1246,7 @@ def ldl_inplace(H: Metric, perm: IntArray, nF: int, rho: float, W: FloatArray) -
 
 @by_storage(_join_pivot_dense, (Factor, _join_pivot_factor), (Csr, _join_pivot_csr))
 def join_pivot(
-    H: Metric, i: int | np.integer, perm: IntArray, nF: int, W: FloatArray,
+    H: Metric, i: int | np.integer, perm: Int32Array, nF: int, W: FloatArray,
     u: FloatArray, rho: float, g: float,
 ) -> float:  # fmt: skip
     """Return the pivot of variable ``i`` joining the factor of ``H[F,F] + ρI`` (``F = perm[:nF]``).
@@ -1265,7 +1263,7 @@ def join_pivot(
 
 @by_storage(_definiteness_dense, (Factor, _definiteness_factor), (Csr, _definiteness_csr))
 def definiteness(
-    H: Metric, perm: IntArray, shift_strict: float, shift: float, W: FloatArray
+    H: Metric, perm: Int32Array, shift_strict: float, shift: float, W: FloatArray
 ) -> int:
     """Classify ``H`` by two factorization attempts on the scratch ``W`` (``perm`` set to identity).
 

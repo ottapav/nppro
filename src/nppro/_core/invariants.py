@@ -28,6 +28,7 @@ import numpy as np
 from nppro._core import data
 from nppro._core._jit import jit
 from nppro._core.face import wants_factor
+from nppro._core.settings import INF
 from nppro._core.workspace import (
     DEP_NONE,
     FIXED,
@@ -110,8 +111,8 @@ def check(w: Workspace, tol: float, it: int) -> int:
             _note(count, worst, arg, Y_DRIFT, drift / tol, j)
         lo = w.lbA[j]
         hi = w.ubA[j]
-        dlo = abs(s - lo) / max(1.0, abs(lo)) if lo > -np.inf else np.inf
-        dhi = abs(s - hi) / max(1.0, abs(hi)) if hi < np.inf else np.inf
+        dlo = abs(s - lo) / max(1.0, abs(lo)) if lo > -INF else INF
+        dhi = abs(s - hi) / max(1.0, abs(hi)) if hi < INF else INF
         if active:
             d = dhi if c == UPPER else dlo
             if c == FIXED:  # an equality, or pinned at one bound

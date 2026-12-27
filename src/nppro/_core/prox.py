@@ -58,12 +58,12 @@ import numpy as np
 
 from nppro._core import certificate, data, engine, face, kernels, metric, rules, wset
 from nppro._core._jit import FALSE, TRACE, TRUE, jit, jit_inline
-from nppro._core.kernels import IntArray
 from nppro._core.metric import Metric
 from nppro._core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
 from nppro._core.settings import (
     DIRECT_MARGIN_GIVEN,
     ENGINE_MAX_REFINE,
+    INF,
     PROX_FINISH,
     PROX_RAISE,
     PROX_SHRINK,
@@ -84,9 +84,7 @@ from nppro._core.workspace import (
     eps_of,
     n_vars,
 )
-from nppro._typing import FloatArray
-
-INF = float("inf")
+from nppro._typing import FloatArray, Int32Array
 
 
 class Weights(NamedTuple):
@@ -109,7 +107,7 @@ class Policy(NamedTuple):
 
 @jit
 def choose_weights(
-    H: Metric, policy: Policy, unit: float, definite: bool, perm: IntArray, W: FloatArray
+    H: Metric, policy: Policy, unit: float, definite: bool, perm: Int32Array, W: FloatArray
 ) -> tuple[Weights, float, bool]:
     """Return the weights for ``H``, their unit ``max|H|``, and whether ``H`` is convex.
 

@@ -15,16 +15,14 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import numpy as np
-from numpy.typing import NDArray
 
 from nppro._core import certificate, metric, pairs, rules, scaling, wset
 from nppro._core._jit import jit
 from nppro._core.metric import Metric
 from nppro._core.scaling import Scaling
+from nppro._core.settings import INF
 from nppro._core.workspace import Workspace
-from nppro._typing import FloatArray
-
-INF = float("inf")
+from nppro._typing import FloatArray, Int8Array
 
 
 class Output(NamedTuple):
@@ -38,7 +36,7 @@ class Output(NamedTuple):
     lam_x: FloatArray
     lam_A: FloatArray
     cert: FloatArray
-    ws: NDArray[np.int8]
+    ws: Int8Array
 
 
 class Measures(NamedTuple):

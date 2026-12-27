@@ -52,12 +52,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import data, face, ldl, metric, path, rules, wset
-from nppro._core import kernels as k
+from nppro._core import data, face, kernels, ldl, metric, path, rules, wset
 from nppro._core._jit import TRACE, clock, jit, jit_inline, plain_int
 from nppro._core.data import Matrix
 from nppro._core.metric import Metric
 from nppro._core.settings import (
+    INF,
     PREDICT_EASY,
     PREDICT_FAST_GROWTH,
     PREDICT_GROWTH,
@@ -89,11 +89,10 @@ from nppro._core.workspace import (
     ROW_BLOCK,
     Params,
     Workspace,
+    eps_of,
     n_vars,
 )
 from nppro._typing import FloatArray
-
-INF = float("inf")
 
 NO_FACTOR, EMPTY = plain_int(-1), plain_int(0)  # counts, not literals (jit)
 
@@ -135,7 +134,7 @@ def _enter(
 ) -> None:
     """Add the ``b`` rows of ``Z`` with their weights to the factor ``W``, or to the matrix."""
     if rotate:
-        k.dyadic_add_rows(W, nF, Z, weights, b, nF, k.FULL_ROWS)
+        kernels.dyadic_add_rows(W, nF, Z, weights, b, nF, kernels.FULL_ROWS)
         return
     for q in range(b):
         s = np.sqrt(weights[q])
@@ -205,18 +204,18 @@ def _update(
             changes += 1
     if PREDICT_UPDATE_COST * changes > nF // 3 + count:
         return -1
-    least = PREDICT_PIVOT * k.machine_eps(W)
+    least = PREDICT_PIVOT * kernels.machine_eps(W)
     nh = metric.rows(H)
     v, z = work[:n1], work[n1 : 2 * n1]
     for j in range(m):
         if active[j] != 0.0 and held[j] == 0.0:
             data.row_gather(A, np.int64(j), perm, nF, v)
-            k.ldl_update(W, nF, v, np.float64(sig[j]))
+            kernels.ldl_update(W, nF, v, np.float64(sig[j]))
             held[j] = 1.0
     for i in range(n1):  # variables that leave: the row left over is not needed
         p = np.int64(pos[i])
         if p >= 0 and free[i] == 0.0:
-            k.dyadic_delete(W, p, nF, W, n1, n1)  # type: ignore[arg-type]
+            kernels.dyadic_delete(W, p, nF, W, n1, n1)  # type: ignore[arg-type]
             for r in range(p, nF - 1):
                 perm[r] = perm[r + 1]
                 pos[perm[r]] = r
@@ -225,7 +224,7 @@ def _update(
     for j in range(m):
         if active[j] == 0.0 and held[j] != 0.0:
             data.row_gather(A, np.int64(j), perm, nF, v)
-            if k.ldl_downdate(W, nF, v, np.float64(sig[j]), z, w.d, least) != 0:
+            if kernels.ldl_downdate(W, nF, v, np.float64(sig[j]), z, w.d, least) != 0:
                 return -1
             held[j] = 0.0
     for i in range(n1):  # variables that enter: a new last column
@@ -240,7 +239,7 @@ def _update(
                 if a != 0.0:
                     data.row_gather_axpy(A, np.int64(j), perm, sig[j] * a, v, nF)
                     dd += sig[j] * a * a
-        k.trsv_unit_t(W, nF, v)
+        kernels.trsv_unit_t(W, nF, v)
         g = dd
         for r in range(nF):
             g -= v[r] * v[r] / W[r, r]
@@ -284,7 +283,7 @@ def _dense_newton(
             held[j] = 1.0 if active[j] != 0.0 else 0.0
     for r in range(nF):
         t[r] = -g[perm[r]]
-    k.ldl_solve(w.W, nF, t)
+    kernels.ldl_solve(w.W, nF, t)
     for i in range(n1):
         d[i] = 0.0
     for r in range(nF):
@@ -471,7 +470,7 @@ def _minimize_pass(
     m = w.A.shape[0]
     A, x, lb, ub = w.A, w.x, w.lb, w.ub
     q, g, d, hd, tx = w.g, w.tmp, w.dv[:n1], w.hd, w.w
-    eps = k.machine_eps(w.W)
+    eps = eps_of(w)
     held, ty, _, _ = path.views(w)
     work = w.rb.reshape(n1 * ROW_BLOCK)
     metric.gradient_term(H, x, q)
@@ -614,7 +613,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
     nh = metric.rows(H)
     lam, sig, shift, side, col = w.lam_A, w.r, w.mu[n1:], w.vside[n1:], w.vslack[n1:]
     _, _, x0, x_pass = path.views(w)
-    eps = k.machine_eps(w.W)
+    eps = eps_of(w)
     warm = has_multipliers(w)
     for i in range(n1):
         x0[i] = w.x[i]
