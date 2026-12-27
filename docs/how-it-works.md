@@ -2,7 +2,8 @@
 
 The method first, then how it is implemented. The problem and the interface are in the
 [user guide](user-guide.md); what differs from the published algorithm is in
-[paper-differences.md](paper-differences.md).
+[paper-differences.md](paper-differences.md), and what the problem classes share, with measurements and
+ideas, in [shared-core.md](shared-core.md).
 
 - [The method](#the-method)
 - [From start to result](#from-start-to-result)
@@ -151,7 +152,8 @@ for the box), one activation, one release and one virtual perturbation serve bot
 
 ## Least squares, soft rows and penalties
 
-Every problem goes through one engine and one set of kernels:
+Every problem goes through one engine and one set of kernels (which parts each problem uses:
+[shared-core.md](shared-core.md)):
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_architecture-dark.svg">

@@ -6,6 +6,8 @@
   and every relative link must lead to a file, and to a heading of it if it names one,
   so a renamed or removed file cannot leave a reference behind. MASTER_PLAN, the CHANGELOG and
   docs/history.md are records of plans and history and are not checked.
+* The figures of ``docs/shared-core.md`` are drawn by ``tools/shared_core.py``, which looks for
+  functions of the core by name: they must exist.
 * ``cpp/src/settings.hpp`` is generated from ``core/settings.py`` (``tools/cpp_settings.py``).
 """
 
@@ -59,6 +61,12 @@ def test_every_module_has_a_docstring_with_a_summary_line() -> None:
 def test_the_settings_of_the_port_are_those_of_the_reference() -> None:
     tool = _tool("cpp_settings")
     assert tool.HEADER.read_text(encoding="utf-8") == tool.header(), f"run python {tool.FIX}"
+
+
+def test_the_functions_that_mark_a_building_block_exist() -> None:
+    tool = _tool("shared_core")
+    marks = {name for names in tool.BLOCKS.values() for name in names}
+    assert marks <= set(tool._functions())
 
 
 def _exists(reference: str) -> bool:

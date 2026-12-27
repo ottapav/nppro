@@ -9,6 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - New project icon in CTU blue: a pentagon with thin contours, a line tangent to one of them, and a
   yellow dot for the optimal solution.
 
+### Documentation
+- [One core, many problems](docs/shared-core.md): what the problem classes share in the implementation, how
+  much (measured by `tools/shared_core.py`), what each gained from the others, and what is within reach.
+
 ## [1.3.1] - 2026-12-27
 
 A compatible release: one fix, faster least squares, honest benchmark numbers, and a package made of

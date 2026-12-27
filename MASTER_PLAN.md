@@ -274,7 +274,8 @@ on the C++ build, or a decision to stop (§7.3).
 
 What is specific to NPPro, why it is a strength (evidence in the code or the roadmap), and where the
 plan uses it. This section drives the priorities of E1 and E2. Statements marked *to test* are
-reasoning, not measurements.
+reasoning, not measurements. What the problem classes share in the core, measured, and five ideas that
+follow from it are in [docs/shared-core.md](docs/shared-core.md).
 
 | # | Strength | Evidence | Where to exploit it | Plan reference |
 |---|---|---|---|---|
