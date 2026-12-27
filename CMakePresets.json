@@ -6,7 +6,8 @@
       "hidden": true,
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
-      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_COMPILE_WARNING_AS_ERROR": "ON"}
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
+                         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"}
     },
     {"name": "gcc", "inherits": "base", "cacheVariables": {"CMAKE_CXX_COMPILER": "g++"}},
     {"name": "clang", "inherits": "base", "cacheVariables": {"CMAKE_CXX_COMPILER": "clang++"}},
