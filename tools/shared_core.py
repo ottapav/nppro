@@ -71,7 +71,12 @@ def _problems(key: str) -> Iterator[Callable[[], object]]:
     from nppro.testing import random_lp, random_psd_qp, random_qp
 
     def twice(p: Problem, o: Options, **change: Any) -> Callable[[], object]:
-        return lambda: (s := Solver(p, o)).solve() and s.update(**change).solve()
+        def solve() -> object:
+            s = Solver(p, o)
+            s.solve()
+            return s.update(**change).solve()
+
+        return solve
 
     for seed in range(SEEDS):
         r = np.random.default_rng(seed)
