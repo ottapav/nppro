@@ -5,6 +5,23 @@ The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F
 [MASTER_PLAN.md](../MASTER_PLAN.md) §7.4; the measurements that led to them are in
 [ROADMAP.md](../ROADMAP.md) §11.2.
 
+## State
+
+The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `kernels`. The Python
+package does not use the port yet. The code is in `cpp/src`, one header per module of `core`, with the
+names of the reference.
+
+```bash
+sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
+cmake --preset gcc                                # or clang, cpp20, sanitize
+cmake --build --preset gcc
+ctest --preset gcc                                # the recorded calls
+NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_kernels.py   # random calls against numba
+```
+
+Every test runs twice, on code for plain x86-64 and for AVX2. Both give the same bits, so a library
+can hold both and choose at run time.
+
 ## The border
 
 One call solves a QP, an LP or a least-squares problem completely:
@@ -120,7 +137,7 @@ one solve to the next: that is the warm start.
 
 | Directory | Content | Class |
 |---|---|---|
-| `calls/kernels_*.json` | every kernel, both precisions: arguments, arrays written, result | A, bitwise |
+| `calls/kernels_*.json` | every kernel, both precisions: arguments, arrays written, result; read by `cpp/tests/test_kernels.cpp` | A, bitwise |
 | `face` | sequences of factor updates with every direction | B |
 | `calls/solve.json` | the first call above for each storage, both precisions and each way a solve ends, with prediction on and off | C |
 | `calls/penalty.json` | the second call: penalized rows and variables, a QP, an LP and a fit | C |
