@@ -27,8 +27,10 @@ import nppro
 # Functions allowed a second specialization, with the reason.
 ALLOWED = {
     # face.X·lam runs on the strided block W[:nF, n1:n1+K] (layout "A"); the products with
-    # H and A run on whole C-contiguous matrices. Two layouts, two machine codes.
-    "kernels.gemv": 2,
+    # H and A run on whole C-contiguous matrices. Two layouts, two machine codes. The rows of a
+    # soft fit are the read-only C of the problem, which numba types apart from a writeable array.
+    "kernels.gemv": 3,
+    "kernels.gemv_t_add": 2,
 }
 
 SCRIPT = textwrap.dedent(
@@ -83,6 +85,7 @@ SCRIPT = textwrap.dedent(
                     s = Solver(p)
                     s.solve()
                     s.update(lbC=d - 0.5).solve()
+                    Solver(sparse_copy(p)).solve()
             for p, _ in (  # H and A sparse: stored by compressed rows
                 random_qp(12, 8, seed=seed, dtype=dt, equality_fraction=0.3),
                 random_psd_qp(12, 8, rank=4, seed=seed, dtype=dt),

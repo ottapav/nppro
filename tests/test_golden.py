@@ -159,6 +159,7 @@ CALLS = Path(__file__).parent / "golden" / "calls"
 KERNELS = [c for t in ("float64", "float32") for c in read_calls(CALLS / f"kernels_{t}.json")]
 SOLVES = read_calls(CALLS / "solve.json")
 PENALIZED = read_calls(CALLS / "penalty.json")
+SOFT = read_calls(CALLS / "soft.json")
 
 
 def _name(call: Call) -> str:
@@ -210,6 +211,11 @@ def test_the_penalized_solves_cover_the_ends() -> None:
     assert codes >= {engine.OPTIMAL, engine.MAX_ITER, engine.INFEASIBLE, engine.UNBOUNDED}
 
 
+def test_the_soft_solves_cover_the_ends() -> None:
+    codes = {c["returns"]["fields"]["code"] for c in SOFT}
+    assert codes >= {engine.OPTIMAL, engine.MAX_ITER, engine.INFEASIBLE, engine.UNBOUNDED}
+
+
 def _report(call: Call) -> tuple[dict[str, Any], float]:
     """The report of a call that solves a problem, and the constant of the penalties (or 0)."""
     returns = call["returns"]
@@ -217,7 +223,9 @@ def _report(call: Call) -> tuple[dict[str, Any], float]:
     return report["fields"], shift
 
 
-@pytest.mark.parametrize("call", SOLVES + PENALIZED, ids=lambda c: f"{c['function']}-{_name(c)}")
+@pytest.mark.parametrize(
+    "call", SOLVES + PENALIZED + SOFT, ids=lambda c: f"{c['function']}-{_name(c)}"
+)
 def test_a_solve_takes_the_recorded_path(call: Call) -> None:
     """Acceptance class C: the same verdict, working set and counts, the numbers to rounding."""
     got = replay_call(call)
@@ -225,6 +233,9 @@ def test_a_solve_takes_the_recorded_path(call: Call) -> None:
     assert (have["code"], have["has_cert"]) == (want["code"], want["has_cert"])
     assert have["counts"] == want["counts"]
     assert got["after"]["w"] == call["after"]["w"]
+    if "S" in call["after"]:  # the soft rows that are fitted, and their targets
+        assert got["after"]["S"]["active"] == call["after"]["S"]["active"]
+        assert got["after"]["S"]["target"] == call["after"]["S"]["target"]
     digits = 1e-9 if call["args"]["w"]["fields"]["f"]["dtype"] == "float64" else 1e-3
     out, expected = decode(got["after"]["out"]), decode(call["after"]["out"])
     for name in ("x", "lam_x", "lam_A", "cert"):

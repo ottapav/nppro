@@ -2,8 +2,9 @@
 
 A port is tested bottom-up (MASTER_PLAN §7.4), and at both ends the border is a function call
 with plain data: the kernels (class A: the same bits), and the calls that solve a problem (class
-C: the same path), ``refinement.minimize_refined`` and, with bounds crossed at a price,
-``penalty.minimize``. They have one format, one JSON file per group:
+C: the same path), ``refinement.minimize_refined`` and around it ``penalty.minimize`` (bounds
+crossed at a price) and ``soft.minimize`` (soft rows of a fit). They have one format, one JSON
+file per group:
 
 * ``{"format": 1, "calls": [...]}``, each call with ``name``, ``function`` (module and name in
   ``nppro.core``), ``args`` (by parameter name), ``after`` (the arrays that the call wrote, by
@@ -12,7 +13,8 @@ C: the same path), ``refinement.minimize_refined`` and, with bounds crossed at a
   ``{"struct": "Csr", "fields": {...}}`` with the fields of the class of that name;
 * numbers are the shortest decimals that give the same double, infinities ``"inf"`` and ``"-inf"``.
 
-A workspace is written as the problem it holds (:data:`STATE`): a port allocates its own.
+A workspace is written as the problem it holds (:data:`STATE`) and soft rows as the rows and their
+factor (``SoftRows.state``), without the scratch: a port allocates its own.
 
 ``python -m nppro.testing.golden_calls tests/golden/calls`` records the corpus again.
 """
@@ -33,6 +35,7 @@ from nppro.api import Solver
 from nppro.core import (
     Penalties,
     Problem,
+    SoftRows,
     Workspace,
     data,
     kernels,
@@ -42,6 +45,7 @@ from nppro.core import (
     prox,
     refinement,
     scaling,
+    soft,
 )
 from nppro.core import workspace as ws
 from nppro.options import Options
@@ -55,7 +59,8 @@ from nppro.testing import (
 )
 
 __all__ = [
-    "FORMAT", "corpus", "kernel_calls", "penalty_calls", "read", "replay", "solve_calls", "write",
+    "FORMAT", "corpus", "kernel_calls", "penalty_calls", "read", "replay", "soft_calls",
+    "solve_calls", "write",
 ]  # fmt: skip
 
 FORMAT = 1
@@ -71,7 +76,7 @@ _STRUCTS: dict[str, Any] = {
     c.__name__: c
     for c in (
         data.Csr, metric.Factor, prox.Weights, scaling.Scaling, measure.Output, measure.Measures,
-        refinement.Counts, refinement.Report, ws.Params, Penalties,
+        refinement.Counts, refinement.Report, ws.Params, Penalties, prox.Policy,
     )
 }  # fmt: skip
 
@@ -95,6 +100,9 @@ def encode(v: Any) -> Any:
     if isinstance(v, Workspace):
         fields = {k: encode(getattr(v, k)) for k in STATE}
         return {"struct": "Workspace", "fields": fields}
+    if isinstance(v, SoftRows):
+        fields = {k: encode(x) for k, x in v.state().items()}
+        return {"struct": "SoftRows", "fields": fields}
     if hasattr(v, "_asdict"):
         fields = {k: encode(x) for k, x in v._asdict().items()}
         return {"struct": type(v).__name__, "fields": fields}
@@ -116,6 +124,8 @@ def decode(v: Any) -> Any:
         convert = float if dtype.kind == "f" else int
         return np.array([convert(x) for x in v["data"]], dtype=dtype).reshape(v["shape"])
     fields = {k: decode(x) for k, x in v["fields"].items()}
+    if v["struct"] == "SoftRows":
+        return SoftRows.restore(**fields)
     if v["struct"] != "Workspace":
         return _STRUCTS[v["struct"]](**fields)
     f, A = fields["f"], fields["A"]
@@ -155,6 +165,8 @@ def _written(before: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     for k, v in args.items():
         if isinstance(v, Workspace):
             after[k] = {name: encode(getattr(v, name)) for name in RESULT}
+        elif isinstance(v, SoftRows):
+            after[k] = {"active": encode(v.active), "target": encode(v.target)}
         elif isinstance(v, (np.ndarray, measure.Output)) and encode(v) != before[k]:
             after[k] = encode(v)
     return after
@@ -179,7 +191,7 @@ def record(name: str, module: Any, function: str, *args: Any) -> Call:
 def replay(call: Call) -> Call:
     """Make the recorded call again and return the new record."""
     module, function = call["function"].split(".")
-    owner = {"kernels": kernels, "refinement": refinement, "penalty": penalty}[module]
+    owner = {"kernels": kernels, "refinement": refinement, "penalty": penalty, "soft": soft}[module]
     return record(call["name"], owner, function, *(decode(v) for v in call["args"].values()))
 
 
@@ -330,6 +342,47 @@ def penalty_calls() -> list[Call]:
     return calls
 
 
+def soft_calls() -> list[Call]:
+    """Fits of soft rows: with and without constraints, from nothing and from a given start."""
+    rng = np.random.default_rng(9)
+    C, mid = rng.standard_normal((16, 5)), 2.0 * rng.standard_normal(16)
+    kind = np.arange(16) % 4  # both bounds, upper, lower, an ordinary row of least squares
+    lo = np.where(kind == 1, -np.inf, mid - 0.3 * (kind != 3))
+    hi = np.where(kind == 2, np.inf, mid + 0.3 * (kind != 3))
+    f, A = 0.2 * rng.standard_normal(5), rng.standard_normal((3, 5))
+    margin = np.r_[np.zeros(5), np.ones(16)]  # a support vector machine: rows 0 and y·x ≥ 1
+    machine = np.vstack([0.3 * np.eye(5), C])
+    above = np.r_[np.zeros(5), np.full(16, np.inf)]
+    hard: dict[str, Any] = {"A": A, "lbA": -0.2, "ubA": 0.3, "lb": -0.5, "ub": 0.6}
+
+    def fit(C: FloatArray, lo: FloatArray, hi: FloatArray, **more: Any) -> Problem:
+        return Problem(None, more.pop("f", f), C=C, lbC=lo, ubC=hi, **more)
+
+    engine_only = Options(predict=False)
+    cases: dict[str, tuple[Problem, Options | None, bool]] = {
+        "free": (fit(C, lo, hi), None, False),
+        "free_started": (fit(C, lo, hi), None, True),
+        "free_float32": (fit(C, lo, hi, dtype=np.float32), None, False),
+        "svm": (fit(machine, margin, above, f=np.zeros(5)), None, False),
+        "constrained": (fit(C, lo, hi, **hard), None, False),
+        "constrained_started": (fit(C, lo, hi, **hard), None, True),
+        "constrained_no_prediction": (fit(C, lo, hi, **hard), engine_only, False),
+        "few_rows": (fit(C[:3], lo[:3], hi[:3], lb=-0.5, ub=0.6), None, False),
+        "unbounded": (fit(C[:3], lo[:3], hi[:3]), None, False),
+        "infeasible": (fit(C, lo, hi, A=A[[0, 0]], lbA=[1, -9], ubA=[9, 0]), None, False),
+        "iteration_limit": (fit(C, lo, hi, **hard), Options(max_iter=2), False),
+    }
+    calls = []
+    for name, (problem, options, warm) in cases.items():
+        s = Solver(problem, options)
+        e = s._eng
+        if warm:
+            e.w.x[:] = 0.4
+        args = (e.H, e.H0, e.w, s._soft, e.policy, e.run_params, e.scaling, e.raw, *e.tol_user)
+        calls.append(record(name, soft, "minimize", *args, warm))
+    return calls
+
+
 def _sparse(p: Problem) -> Problem:
     """Return ``p`` with the diagonal of ``H`` and a third of the entries of ``A``, held sparse."""
     A = np.asarray(p.A) * (np.add.outer(np.arange(p.m), np.arange(p.n)) % 3 == 0)
@@ -346,6 +399,7 @@ def corpus() -> dict[str, Callable[[], list[Call]]]:
         "kernels_float32": lambda: kernel_calls(np.float32),
         "solve": solve_calls,
         "penalty": penalty_calls,
+        "soft": soft_calls,
     }
 
 

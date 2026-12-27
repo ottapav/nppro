@@ -91,9 +91,10 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
         # soft rows, without and with hard constraints
         constraints: tuple[dict[str, Any], ...] = ({}, {"A": A, "ubA": [1.0, 1.0], "lb": lb})
         for hard in constraints:
-            soft = Solver(Problem(None, f, C=np.vstack([C, C]), lbC=0.5, ubC=2.0, dtype=dt, **hard))
-            soft.solve()
-            soft.update(lbC=1.0).solve()
+            soft = Problem(None, f, C=np.vstack([C, C]), lbC=0.5, ubC=2.0, dtype=dt, **hard)
+            Solver(soft).solve()
+            if sparse and hard:  # (a sparse A; C is held dense)
+                Solver(sparse_copy(soft)).solve()
     return time.perf_counter() - t0
 
 

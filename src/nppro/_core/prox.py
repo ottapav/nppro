@@ -97,19 +97,28 @@ class Weights(NamedTuple):
     last: float  # after the retry failed too (0: no such attempt)
 
 
+class Policy(NamedTuple):
+    """How a new ``H`` is to be solved: what the options say, whatever ``H`` is."""
+
+    relative: Weights  # in units of max|H|
+    margin: float  # H is solved directly if H − margin·max|H|·I factors
+    given: bool  # the user set the weight (Options.prox_rho)
+    limit: int  # iterations of an engine run without a proximal weight
+    proximal_limit: int  # and with one: every pass costs a few
+
+
 @jit
 def choose_weights(
-    H: Metric, relative: Weights, margin: float, given: bool, unit: float, definite: bool,
-    perm: IntArray, W: FloatArray,
-) -> tuple[Weights, float, bool]:  # fmt: skip
+    H: Metric, policy: Policy, unit: float, definite: bool, perm: IntArray, W: FloatArray
+) -> tuple[Weights, float, bool]:
     """Return the weights for ``H``, their unit ``max|H|``, and whether ``H`` is convex.
 
-    ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, ρ_3)``: ``relative`` times
-    ``max|H|``. Two Cholesky attempts (ROADMAP D12): ``H + ρ_2 I`` decides whether ``H`` is convex
-    to within the tolerance, ``H − margin·max|H|·I`` whether it is positive definite enough to be
-    solved without a proximal term (a numerical error falls back to the proximal loop).
-    ``given``, a weight that the user set: the margin is ``DIRECT_MARGIN_GIVEN·ρ_2``, and there is
-    one restart at most. A least-squares factor has a test of its own
+    ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, ρ_3)``: those of ``policy``
+    times ``max|H|``. Two Cholesky attempts (ROADMAP D12): ``H + ρ_2 I`` decides whether ``H`` is
+    convex to within the tolerance, ``H − margin·max|H|·I`` whether it is positive definite enough
+    to be solved without a proximal term (a numerical error falls back to the proximal loop).
+    If the user set the weight (``policy.given``), the margin is ``DIRECT_MARGIN_GIVEN·ρ_2``, and
+    there is one restart at most. A least-squares factor has a test of its own
     (``settings.FACTOR_DIRECT_MARGIN``), and its proximal loop ends without the weight
     (:func:`finish_fit`).
 
@@ -117,6 +126,7 @@ def choose_weights(
     keeps the size it had. ``definite`` skips both attempts: ``H`` is solved directly. ``perm``
     and ``W`` (at least ``n``, ``n × n``) are scratch.
     """
+    relative, given = policy.relative, policy.given
     largest = np.float64(metric.max_abs(H))
     if largest > 0.0:
         unit = largest
@@ -124,7 +134,7 @@ def choose_weights(
     retry = max(first, relative.retry * unit)
     kind = 0
     if not definite:
-        strict = DIRECT_MARGIN_GIVEN * retry if given else margin * unit
+        strict = DIRECT_MARGIN_GIVEN * retry if given else policy.margin * unit
         kind = metric.definiteness(H, perm, -strict, retry, W)
     if kind != 0:
         return Weights(first, retry, relative.last * unit), unit, kind == 1
