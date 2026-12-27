@@ -7,17 +7,29 @@ The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F
 
 ## State
 
-The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `kernels`. The Python
-package does not use the port yet. The code is in `cpp/src`, one header per module of `core`, with the
-names of the reference.
+The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `arrays`, `settings`,
+`kernels`, `data`, `pairs`, `rows` and `metric`. The Python package does not use the port yet. The code is
+in `cpp/src`, one header per module of `core`, with the names of the reference.
 
 ```bash
 sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
 cmake --preset gcc                                # or clang, cpp20, sanitize
 cmake --build --preset gcc
 ctest --preset gcc                                # the recorded calls
-NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_kernels.py   # random calls against numba
+NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py   # random calls against numba
 ```
+
+What differs from the reference in form, not in results:
+
+* A choice of storage (`jit.by_storage`) is an overload. The dense and the sparse version of a function
+  of `metric` are one template on the accessors of `data`; `Factor` has its own.
+* A number whose type the caller chooses (a sum that it starts, a factor `alpha`) is a template
+  parameter: numba keeps `float32` where a caller passes one, and so does the port.
+* `cpp/src/settings.hpp` is generated: `python tools/cpp_settings.py --update` after a change of
+  `core/settings.py`.
+
+A change of a ported function in `core` needs the same change in `cpp/src`: the job `cpp` in CI compares
+the two.
 
 Every test runs twice, on code for plain x86-64 and for AVX2. Both give the same bits, so a library
 can hold both and choose at run time.

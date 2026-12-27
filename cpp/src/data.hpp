@@ -1,0 +1,352 @@
+// Data access, every read of A by the core: the port of nppro/core/data.py.
+//
+// Two storages, a dense Matrix and a Csr. Where the reference chooses between two versions of an
+// accessor by the type of its argument, there are two overloads here. A row is walked as
+//
+//   for (Index p = row_begin(A, j); p < row_end(A, j, ncols); ++p)
+//     ... row_col(A, j, p) ... row_val(A, j, p) ...
+//
+// and everything else is written once, for any storage M with these accessors.
+#pragma once
+
+#include <cmath>
+#include <utility>
+
+#include "arrays.hpp"
+#include "kernels.hpp"
+
+namespace nppro {
+
+// Compressed rows with a column index into the same values.
+template <class T>
+struct Csr {
+  using Entry = T;
+  const std::int64_t *indptr, *indices;
+  T* values;
+  const std::int64_t *cptr, *crow, *cpos;
+  T* row;  // scratch of load_row, zero between uses
+  Index rows, cols;
+};
+
+namespace data {
+
+// ------------------------------------------------------------------------ the accessors, dense
+
+template <class E>
+Index row_begin(const Matrix<E>&, Index) {
+  return 0;
+}
+
+template <class E>
+Index row_end(const Matrix<E>&, Index, Index ncols) {
+  return ncols;
+}
+
+template <class E>
+Index row_col(const Matrix<E>&, Index, Index p) {
+  return p;
+}
+
+template <class E>
+E row_val(const Matrix<E>& A, Index j, Index p) {
+  return A[j][p];
+}
+
+template <class E>
+E* values(const Matrix<E>& A) {
+  return A.data;
+}
+
+template <class E>
+Index place(const Matrix<E>& A, Index j, Index p) {
+  return j * A.ld + p;
+}
+
+template <class E>
+Index col_begin(const Matrix<E>&, Index) {
+  return 0;
+}
+
+template <class E>
+Index col_end(const Matrix<E>& A, Index) {
+  return A.rows;
+}
+
+template <class E>
+Index col_row(const Matrix<E>&, Index, Index p) {
+  return p;
+}
+
+template <class E>
+E col_val(const Matrix<E>& A, Index i, Index p) {
+  return A[p][i];
+}
+
+template <class E>
+E entry(const Matrix<E>& A, Index j, Index i) {
+  return A[j][i];
+}
+
+template <class E>
+void load_row(const Matrix<E>&, Index) {}
+
+template <class E>
+E loaded(const Matrix<E>& A, Index j, Index i) {
+  return A[j][i];
+}
+
+template <class E>
+void unload_row(const Matrix<E>&, Index) {}
+
+template <class E>
+E kappa(const Matrix<E>& A, Index j) {
+  return A[j][A.cols - 1];
+}
+
+template <class T>
+void set_kappa(const Matrix<T>& A, Index j, double value) {
+  A[j][A.cols - 1] = static_cast<T>(value);
+}
+
+template <class E, class T>
+void mul(const Matrix<E>& A, const T* x, Index ncols, T* out) {
+  kernels::gemv(read_only(A), x, ncols, out);
+}
+
+template <class E, class T>
+void mul_t_add(const Matrix<E>& A, const T* y, Index ncols, T* out) {
+  kernels::gemv_t_add(read_only(A), y, ncols, out);
+}
+
+// -------------------------------------------------------------------------- the accessors, CSR
+
+template <class T>
+Index row_begin(const Csr<T>& A, Index j) {
+  return A.indptr[j];
+}
+
+// Among the columns below ncols: they are ascending, so the tail is dropped.
+template <class T>
+Index row_end(const Csr<T>& A, Index j, Index ncols) {
+  const Index begin = A.indptr[j];
+  Index end = A.indptr[j + 1];
+  while (end > begin && A.indices[end - 1] >= ncols) --end;
+  return end;
+}
+
+template <class T>
+Index row_col(const Csr<T>& A, Index, Index p) {
+  return A.indices[p];
+}
+
+template <class T>
+T row_val(const Csr<T>& A, Index, Index p) {
+  return A.values[p];
+}
+
+template <class T>
+T* values(const Csr<T>& A) {
+  return A.values;
+}
+
+template <class T>
+Index place(const Csr<T>&, Index, Index p) {
+  return p;
+}
+
+template <class T>
+Index col_begin(const Csr<T>& A, Index i) {
+  return A.cptr[i];
+}
+
+template <class T>
+Index col_end(const Csr<T>& A, Index i) {
+  return A.cptr[i + 1];
+}
+
+template <class T>
+Index col_row(const Csr<T>& A, Index, Index p) {
+  return A.crow[p];
+}
+
+template <class T>
+T col_val(const Csr<T>& A, Index, Index p) {
+  return A.values[A.cpos[p]];
+}
+
+template <class T>
+T entry(const Csr<T>& A, Index j, Index i) {
+  Index lo = A.indptr[j];
+  Index hi = A.indptr[j + 1];
+  while (lo < hi) {
+    const Index mid = (lo + hi) / 2;
+    if (A.indices[mid] < i) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo < A.indptr[j + 1] && A.indices[lo] == i ? A.values[lo] : T(0);
+}
+
+template <class T>
+void load_row(const Csr<T>& A, Index j) {
+  for (Index p = A.indptr[j]; p < A.indptr[j + 1]; ++p) A.row[A.indices[p]] = A.values[p];
+}
+
+template <class T>
+T loaded(const Csr<T>& A, Index, Index i) {
+  return A.row[i];
+}
+
+template <class T>
+void unload_row(const Csr<T>& A, Index j) {
+  for (Index p = A.indptr[j]; p < A.indptr[j + 1]; ++p) A.row[A.indices[p]] = T(0);
+}
+
+template <class T>
+T kappa(const Csr<T>& A, Index j) {
+  return A.values[A.indptr[j + 1] - 1];
+}
+
+template <class T>
+void set_kappa(const Csr<T>& A, Index j, double value) {
+  A.values[A.indptr[j + 1] - 1] = static_cast<T>(value);
+}
+
+template <class T>
+void mul(const Csr<T>& A, const T* x, Index ncols, T* out) {
+  for (Index j = 0; j < A.rows; ++j) {
+    const Index end = row_end(A, j, ncols);
+    double s = 0.0;
+    for (Index p = A.indptr[j]; p < end; ++p) s += wide(A.values[p] * x[A.indices[p]]);
+    out[j] = static_cast<T>(s);
+  }
+}
+
+template <class T>
+void mul_t_add(const Csr<T>& A, const T* y, Index ncols, T* out) {
+  for (Index j = 0; j < A.rows; ++j) {
+    const T yj = y[j];
+    if (yj == T(0)) continue;
+    const Index end = row_end(A, j, ncols);
+    for (Index p = A.indptr[j]; p < end; ++p) out[A.indices[p]] += A.values[p] * yj;
+  }
+}
+
+// ------------------------------------------------------------------- the kernels, any storage
+
+// A sum s and the sum of the magnitudes of its terms.
+template <class S>
+struct SumSize {
+  double s;
+  S size;
+};
+
+template <class M>
+double row_dot(const M& A, Index j, const typename M::Entry* x, Index ncols) {
+  const Index end = row_end(A, j, ncols);
+  double s = 0.0;
+  for (Index p = row_begin(A, j); p < end; ++p) s += wide(row_val(A, j, p) * x[row_col(A, j, p)]);
+  return s;
+}
+
+// The size is summed in the wider type of size0 and the data (the reference starts it at a bound).
+template <class M, class S>
+auto row_dot_abs(const M& A, Index j, const typename M::Entry* x, Index ncols, S size0) {
+  using Size = std::common_type_t<S, typename M::Entry>;
+  const Index end = row_end(A, j, ncols);
+  SumSize<Size> out{0.0, size0};
+  for (Index p = row_begin(A, j); p < end; ++p) {
+    const auto t = row_val(A, j, p) * x[row_col(A, j, p)];
+    out.s += wide(t);
+    out.size += std::abs(t);
+  }
+  return out;
+}
+
+template <class M>
+SumSize<double> row_dot_abs0(const M& A, Index j, const typename M::Entry* x, Index ncols) {
+  return row_dot_abs(A, j, x, ncols, 0.0);
+}
+
+template <class M>
+double row_norm1(const M& A, Index j, Index ncols) {
+  const Index end = row_end(A, j, ncols);
+  double s = 0.0;
+  for (Index p = row_begin(A, j); p < end; ++p) s += wide(std::abs(row_val(A, j, p)));
+  return s;
+}
+
+template <class M>
+SumSize<double> row_dot_gather_abs(const M& A, Index j, const std::int32_t* perm,
+                                   const typename M::Entry* v, Index nF) {
+  SumSize<double> out{0.0, 0.0};
+  load_row(A, j);
+  for (Index r = 0; r < nF; ++r) {
+    const auto t = loaded(A, j, perm[r]) * v[r];
+    out.s += wide(t);
+    out.size += wide(std::abs(t));
+  }
+  unload_row(A, j);
+  return out;
+}
+
+template <class M>
+void row_gather(const M& A, Index j, const std::int32_t* perm, Index nF, typename M::Entry* out) {
+  load_row(A, j);
+  for (Index r = 0; r < nF; ++r) out[r] = loaded(A, j, perm[r]);
+  unload_row(A, j);
+}
+
+template <class M>
+double row_dot_gather(const M& A, Index j, const std::int32_t* perm, const typename M::Entry* v,
+                      Index nF) {
+  double s = 0.0;
+  load_row(A, j);
+  for (Index r = 0; r < nF; ++r) s += wide(loaded(A, j, perm[r]) * v[r]);
+  unload_row(A, j);
+  return s;
+}
+
+// The product and the sum are rounded in the wider type of alpha and the data.
+template <class M, class S>
+void row_gather_axpy(const M& A, Index j, const std::int32_t* perm, S alpha, typename M::Entry* out,
+                     Index nF) {
+  load_row(A, j);
+  for (Index r = 0; r < nF; ++r) {
+    out[r] = static_cast<typename M::Entry>(out[r] + loaded(A, j, perm[r]) * alpha);
+  }
+  unload_row(A, j);
+}
+
+template <class M>
+void column(const M& A, Index i, typename M::Entry* out) {
+  for (Index j = 0; j < A.rows; ++j) out[j] = 0;
+  const Index end = col_end(A, i);
+  for (Index p = col_begin(A, i); p < end; ++p) out[col_row(A, i, p)] = col_val(A, i, p);
+}
+
+template <class M>
+double column_abs_dot(const M& A, Index i, const std::int32_t* rows, const typename M::Entry* v,
+                      Index count) {
+  double s = 0.0;
+  for (Index q = 0; q < count; ++q) s += wide(std::abs(entry(A, rows[q], i) * v[q]));
+  return s;
+}
+
+template <class M>
+double max_abs(const M& A) {
+  typename M::Entry out = 0;
+  for (Index j = 0; j < A.rows; ++j) {
+    const Index end = row_end(A, j, A.cols);
+    for (Index p = row_begin(A, j); p < end; ++p) {
+      const auto a = std::abs(row_val(A, j, p));
+      if (a > out) out = a;
+    }
+  }
+  return wide(out);
+}
+
+}  // namespace data
+}  // namespace nppro

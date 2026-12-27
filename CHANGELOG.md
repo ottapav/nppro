@@ -10,6 +10,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   another number of rows, solved from the last solution and working set. This is the step of a
   Gauss-Newton method for nonlinear least squares.
 
+### Changed
+- New project icon in CTU blue: a pentagon with thin contours, a line tangent to one of them, and a
+  yellow dot for the optimal solution.
+
 ### Fixed
 - **Wrong least-squares fits with tiny entries in `C`.** Entries below about 1e-70, as in the Jacobian
   of a sum of peaks, could make `solve_ls` return `OPTIMAL` with a wrong `x`, `NUMERICAL_ERROR` or

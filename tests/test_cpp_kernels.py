@@ -1,67 +1,25 @@
 """The kernels of the C++ port against the compiled reference, on random arguments (class A).
 
 The recorded calls (``cpp/tests/test_kernels.cpp``) hold every kernel at one size. Here the sizes
-vary, so that every remainder of the unrolled loops occurs. Runs where the port has been built::
-
-    cmake --preset gcc && cmake --build --preset gcc
-    NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_kernels.py
+vary, so that every remainder of the unrolled loops occurs. How to run it: ``cpp_core.py``.
 """
 
 from __future__ import annotations
 
-import ctypes
 import inspect
-import os
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
+from cpp_core import LIBRARIES, check, library, require_build
 from nppro.core import kernels
 from nppro.core.arrays import DType, FloatArray
 
-BUILD = os.environ.get("NPPRO_CPP_BUILD")
-if BUILD is None:
-    pytest.skip("NPPRO_CPP_BUILD does not name a build of the C++ port", allow_module_level=True)
-if os.environ.get("NUMBA_DISABLE_JIT") == "1":
-    pytest.skip("the compiled code is the reference", allow_module_level=True)
+require_build()
 
 ROUNDS = 150
-LIBRARIES = sorted(Path(BUILD).resolve().glob("cpp/tests/libkernel_calls_*.so"))
-
-
-class KernelArgs(ctypes.Structure):
-    """``KernelArgs`` of ``cpp/tests/kernel_calls.hpp``."""
-
-    _fields_ = [
-        ("array", ctypes.c_void_p * 4),
-        ("rows", ctypes.c_ssize_t * 4),
-        ("cols", ctypes.c_ssize_t * 4),
-        ("integer", ctypes.c_ssize_t * 4),
-        ("number", ctypes.c_double * 3),
-    ]
-
-
-def _call(library: ctypes.CDLL, name: str, args: tuple[Any, ...]) -> float:
-    c = KernelArgs()
-    arrays = integers = numbers = 0
-    bits = 64
-    for a in args:
-        if isinstance(a, np.ndarray):
-            c.array[arrays] = a.ctypes.data
-            c.rows[arrays], c.cols[arrays] = a.shape if a.ndim == 2 else (a.size, 1)
-            bits = 8 * a.itemsize
-            arrays += 1
-        elif isinstance(a, int):
-            c.integer[integers] = a
-            integers += 1
-        else:
-            c.number[numbers] = a
-            numbers += 1
-    result = ctypes.c_double()
-    assert library.kernel_call(name.encode(), bits, ctypes.byref(c), ctypes.byref(result)) == 0
-    return result.value
 
 
 def _cases(rng: np.random.Generator, dtype: DType) -> dict[str, tuple[Any, ...]]:
@@ -113,6 +71,16 @@ def _cases(rng: np.random.Generator, dtype: DType) -> dict[str, tuple[Any, ...]]
     }
 
 
+def test_every_kernel_with_arrays_is_compared() -> None:
+    names = {
+        name
+        for name, f in vars(kernels).items()
+        if hasattr(f, "py_func") and not name.startswith("_")
+        if "FloatArray" in str(inspect.signature(f.py_func))
+    }
+    assert set(_cases(np.random.default_rng(0), np.float64)) == names
+
+
 def _cases_with_small_weights(rng: np.random.Generator) -> dict[str, tuple[Any, ...]]:
     """The kernels that rotate, with weights that would underflow (``kernels._settle``)."""
     cases = _cases(rng, np.float64)
@@ -131,39 +99,24 @@ def _cases_with_small_weights(rng: np.random.Generator) -> dict[str, tuple[Any, 
     }
 
 
-def _copies(args: tuple[Any, ...]) -> tuple[Any, ...]:
-    """Copy the arrays; one that occurs twice stays one."""
-    copies = {id(a): a.copy() for a in args if isinstance(a, np.ndarray)}
-    return tuple(copies.get(id(a), a) for a in args)
-
-
-def test_every_kernel_with_arrays_is_compared() -> None:
-    names = {
-        name
-        for name, f in vars(kernels).items()
-        if hasattr(f, "py_func") and not name.startswith("_")
-        if "FloatArray" in str(inspect.signature(f.py_func))
-    }
-    assert set(_cases(np.random.default_rng(0), np.float64)) == names
-
-
-def test_the_build_has_the_libraries() -> None:
-    assert LIBRARIES, f"no library of kernel calls in {BUILD}"
+def _tiny_rows(rng: np.random.Generator, dtype: DType) -> tuple[Any, ...]:
+    """A call of ``dyadic_add_rows`` with entries down to where their squares underflow."""
+    n, rows = int(rng.integers(2, 20)), int(rng.integers(1, 9))
+    low = -30 if dtype is np.float32 else -200
+    V = rng.standard_normal((rows, n)) * 10.0 ** rng.uniform(low, 0, (rows, n))
+    W = np.eye(n) * 10.0 ** rng.uniform(low, 0, n)
+    return W.astype(dtype), n, V.astype(dtype), np.ones(rows, dtype), rows, n, 0
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("path", LIBRARIES, ids=lambda p: p.stem.rsplit("_", 1)[1])
 def test_the_port_gives_the_bits_of_the_reference(path: Path, dtype: DType) -> None:
-    library = ctypes.CDLL(str(path))
+    lib = library(path)
     rng = np.random.default_rng(7)
-    for i in range(2 * ROUNDS):
-        small = i >= ROUNDS and dtype is np.float64
-        cases = _cases_with_small_weights(rng) if small else _cases(rng, dtype)
-        for name, args in cases.items():
-            ours, theirs = _copies(args), _copies(args)
-            returned = getattr(kernels, name)(*ours)
-            result = _call(library, name, theirs)
-            assert returned is None or returned == result, name
-            for a, b in zip(ours, theirs, strict=True):
-                if isinstance(a, np.ndarray):
-                    assert a.tobytes() == b.tobytes(), name
+    for _ in range(ROUNDS):
+        for name, args in _cases(rng, dtype).items():
+            check(lib, kernels, name, args)
+        check(lib, kernels, "dyadic_add_rows", _tiny_rows(rng, dtype))
+        if dtype is np.float64:
+            for name, args in _cases_with_small_weights(rng).items():
+                check(lib, kernels, name, args)

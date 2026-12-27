@@ -4,39 +4,20 @@
 // the same order and the same precision, so the results have the same bits (docs/cpp-port.md): a
 // product of two entries is a T, and a sum that starts at 0.0 in Python is a double, for float too.
 //
-// NPPRO_RESTRICT marks arrays that never overlap. dyadic_delete gets one matrix as M and as X.
+// dyadic_delete gets one matrix as M and as X, so these two are not NPPRO_RESTRICT.
 #pragma once
 
 #include <cmath>
-#include <cstddef>
 #include <limits>
 
+#include "arrays.hpp"
 #include "settings.hpp"
 
-#if defined(_MSC_VER)
-#define NPPRO_RESTRICT __restrict
-#else
-#define NPPRO_RESTRICT __restrict__
-#endif
-
 namespace nppro {
-
-using Index = std::ptrdiff_t;
-
-// View of a row-major matrix: rows, cols, and the distance ld between two rows.
-template <class T>
-struct Matrix {
-  T* data;
-  Index rows, cols, ld;
-  T* operator[](Index i) const { return data + i * ld; }
-};
-
 namespace kernels {
 
-template <class T>
-double wide(T x) {
-  return static_cast<double>(x);
-}
+// first of dyadic_add_rows for rows without leading zeros
+constexpr Index FULL_ROWS = 0;
 
 template <class T>
 double machine_eps() {
