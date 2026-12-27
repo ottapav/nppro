@@ -412,7 +412,7 @@ def _gradient_error(w: Workspace, S: SoftRows, scaling: Scaling, room: float) ->
         worst = max(worst, S.grad[i])
     if worst <= room:
         return worst
-    eps, eps_x = kernels.machine_eps(S.C), kernels.machine_eps(w.x)
+    eps, eps_x = kernels.machine_eps(S.R.W), kernels.machine_eps(w.W)  # of C and of x
     for i in range(n):
         S.p[i] = 0.0
     for q in range(mc):
