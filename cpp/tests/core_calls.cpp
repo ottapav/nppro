@@ -22,7 +22,7 @@ namespace metric = nppro::metric;
 namespace pairs = nppro::pairs;
 namespace rows = nppro::rows;
 using Int32s = const std::int32_t*;
-using Rows = rows::Rows;
+using rows::Rows;
 
 // Takes the arguments one after the other.
 class Reader {
@@ -76,8 +76,8 @@ void put(CoreArgs& a, N v) {
 }
 template <class T>
 void put(CoreArgs& a, pairs::Pair<T> v) {
-  a.result[0] = v.hi;
-  a.result[1] = v.lo;
+  a.result[0] = nppro::wide(v.hi);
+  a.result[1] = nppro::wide(v.lo);
 }
 template <class S>
 void put(CoreArgs& a, data::SumSize<S> v) {

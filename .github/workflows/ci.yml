@@ -103,6 +103,21 @@ jobs:
           uv pip install --python /tmp/clean dist/*.whl
           cd /tmp && /tmp/clean/bin/python -I -c "import nppro; print(nppro.solve_lp([-1.0, -1.0], lb=0.0, ub=1.0).x)"
 
+  cpp-lint:
+    # Format and static analysis of the C++ port. The tools are pinned by uv.lock.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: uv sync --python 3.13 --only-group cpp
+      - name: Format
+        run: .venv/bin/clang-format --dry-run -Werror cpp/src/*.hpp cpp/tests/*.[ch]pp
+      - name: clang-tidy
+        run: cmake --preset clang && .venv/bin/clang-tidy -p build/clang --quiet cpp/tests/*.cpp
+
   cpp:
     # The C++ port (docs/cpp-port.md): the recorded calls of the kernels, then random calls of every
     # ported function against numba. Python loads a library with sanitizers if they come first.

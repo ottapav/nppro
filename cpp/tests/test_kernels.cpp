@@ -74,7 +74,7 @@ int main(int argc, char** argv) {
 #if defined(NEEDS_AVX2)
   if (!__builtin_cpu_supports("avx2")) return 77;  // skipped
 #endif
-  std::ifstream file(argv[1]);
+  const std::ifstream file(argv[1]);
   std::stringstream text;
   text << file.rdbuf();
   const std::string source = text.str();

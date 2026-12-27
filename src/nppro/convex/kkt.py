@@ -206,8 +206,8 @@ def _sums(
     right: list[list[float]] = [[float(v[i]) for v in vectors] for i in range(size)]
     for M, v in products:
         for a, b, (row, values) in zip(left, right, _rows(M, v), strict=True):
-            a += row
-            b += values
+            a.extend(row)
+            b.extend(values)
     return np.array([sumprod(a, b) for a, b in zip(left, right, strict=True)], dtype=np.float64)
 
 

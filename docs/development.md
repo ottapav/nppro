@@ -31,6 +31,16 @@ NUMBA_DISABLE_JIT=1 .venv/bin/pytest -n auto    # every test as plain Python, ab
 .venv/bin/pytest tests/test_compile.py          # one compiled copy per type and storage
 ```
 
+CI also analyses the code without running it: `ruff` and `mypy --strict` for Python, `clang-format`
+and `clang-tidy` for `cpp/` (job `cpp-lint`), and CodeQL for both and for the workflows. For C++:
+
+```bash
+uv sync --group cpp
+cmake --preset clang
+.venv/bin/clang-format -i cpp/src/*.hpp cpp/tests/*.[ch]pp
+.venv/bin/clang-tidy -p build/clang --quiet cpp/tests/*.cpp   # under a minute
+```
+
 A test that checks a property of machine code (allocation, speed) is marked `compiled_only`; one
 that replaces a compiled-in constant, or needs a compiled variant of its own, is marked
 `python_only` (`tests/inside.py`).
