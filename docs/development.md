@@ -96,11 +96,14 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     miqp.py          Mixed-integer test families and a brute-force oracle
     propagate.py     Bound propagation from row activities, for the tree search to come
     tree.py          Reference branch and bound over the node operations of nppro.Solver
+  nonlinear/         Nonlinear least squares, as a sequence of the fits that nppro.convex solves
+    nls.py           Nonlinear least squares under bounds and affine constraints: min ½‖r(x)‖²
 ```
 <!-- layout:end -->
 
-The package has three layers, each a folder that runs without the ones above it: `core` (compiled
-with numba), `convex` (the solver) and `discrete` (a prototype, not in the released wheel). A layer
+The package has layers, each a folder that runs without the ones above it: `core` (compiled
+with numba), `convex` (the solver) and, side by side on top of it, `nonlinear` (nonlinear least
+squares) and `discrete` (a prototype, not in the released wheel). A layer
 imports only from the ones below, and none of their modules with a leading underscore.
 `tests/test_architecture.py` checks both. The block above is generated from the module docstrings
 (`python tools/package_layout.py --update`); a test fails when it is stale.

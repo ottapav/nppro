@@ -75,7 +75,7 @@ solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0], from the last solution
 | Linear support vector machine, squared hinge loss | `solve_svm(X, y, rho)` |
 | Linear support vector machine, standard hinge loss | `solve_svm(X, y, rho, loss="hinge")` |
 | Data that arrive over time (recursive least squares) | `solver.add_rows(c, y, forget=0.99)` |
-| Nonlinear least squares, one Gauss-Newton step | `solver.update(C=J, d=-r, lb=…, ub=…)` |
+| Nonlinear least squares with constraints, a local minimum | `solve_nls(residual, x0, jacobian, lb=…, A=…, ubA=…)` |
 | New matrices, warm start | `solver.update(H=…, A=…)`, `solver.update_hessian(V, g)` |
 | Derivatives of the solution | `solver.gradient(v)` |
 

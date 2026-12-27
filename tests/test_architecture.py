@@ -1,6 +1,6 @@
-"""Layering of the package: ``core`` < ``convex`` < ``discrete``, each a folder of its own.
+"""Layering of the package: ``core`` < ``convex`` < ``discrete`` and ``nonlinear``, each a folder.
 
-``nppro`` itself and ``nppro.testing`` are on top of ``convex``. Imports point downward only, leave
+``nppro`` itself and ``nppro.testing`` are on top. Imports point downward only, leave
 the private modules of another layer alone, and a layer runs when the ones above it are not there.
 """
 
@@ -54,13 +54,17 @@ def _graph() -> dict[str, set[str]]:
     return {_module_name(p): _imports(p, known) for p in sorted(SRC.rglob("*.py"))}
 
 
-LAYERS = ("core", "convex", "discrete")
+#: The folders and what each stands on; the last two stand side by side
+LAYERS = {
+    "core": (), "convex": ("core",),
+    "discrete": ("core", "convex"), "nonlinear": ("core", "convex"),
+}  # fmt: skip
 
 
 def _layer(module: str) -> int:
-    """0 core, 1 convex, 2 discrete and what stands on convex: ``nppro``, ``nppro.testing``."""
+    """0 core, 1 convex, 2 what stands on it, 3 on top: ``nppro``, ``nppro.testing``."""
     part = (*module.split("."), "")[1]
-    return LAYERS.index(part) if part in LAYERS else 2
+    return len(LAYERS[part]) if part in LAYERS else 3
 
 
 def _foreign_imports() -> list[tuple[str, str]]:
@@ -91,7 +95,7 @@ def test_layers_use_no_private_module_of_another() -> None:
 def test_a_layer_runs_without_the_layers_above(top: str, tmp_path: Path) -> None:
     # a package with this layer and the ones below, and an empty __init__: every module imports
     package = tmp_path / "nppro"
-    for layer in LAYERS[: LAYERS.index(top) + 1]:
+    for layer in (*LAYERS[top], top):
         shutil.copytree(SRC / layer, package / layer, ignore=shutil.ignore_patterns("__pycache__"))
     (package / "__init__.py").touch()
     names = [_module_name(p) for p in sorted((SRC / top).rglob("*.py"))]
@@ -118,7 +122,7 @@ def test_thresholds_live_in_settings() -> None:
     bad = []
     for path in sorted(SRC.rglob("*.py")):
         module = _module_name(path)
-        if _layer(module) == 2 or path.stem == "settings":
+        if _layer(module) >= 2 or path.stem == "settings":
             continue
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
             targets = [node.target] if isinstance(node, ast.AnnAssign) else (
