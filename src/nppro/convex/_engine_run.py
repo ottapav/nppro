@@ -13,7 +13,7 @@ import math
 import numpy as np
 
 from nppro.convex.options import Options
-from nppro.convex.problem import Matrix
+from nppro.convex.problem import Matrix, to_dense
 from nppro.core import (
     data,
     engine,
@@ -154,14 +154,23 @@ class EngineRun:
 
     def fit_rows(self, R: RowFactor) -> None:
         """Make the least-squares rows in ``R`` the Hessian."""
+        self.change_metric(setup.triangular_metric(R, self.dtype))
+
+    def change_metric(self, H: metric.Factor) -> None:
+        """Make the fit ``H`` the Hessian and drop the face factor of the old one."""
         self.metric_version += 1
         face.invalidate(self.w)
-        self.set_metric(setup.triangular_metric(R, self.dtype))
+        self.set_metric(H)
 
     def replace_rows(self, R: RowFactor) -> None:
         """Take the rows of ``R`` as the least-squares problem; the data ``(C, d)`` are dropped."""
         self.rows, self.ls = R, None
         self.fit_rows(R)
+
+    def replace_fit(self, C: Matrix, d: FloatArray) -> None:
+        """Take ``(C, d)`` as the least-squares problem, in the scaling of the solver."""
+        self.rows, self.ls = None, (C, d)
+        self.change_metric(setup.factor_metric(to_dense(C, "C"), d, self.D, self.c, self.dtype))
 
     def set_target(self, d: FloatArray) -> None:
         """Replace the target ``d`` of least squares."""

@@ -84,16 +84,16 @@ of them a QP runs too. (Derivatives without the solve before them.)
 <!-- shares:start -->
 | Problem | Statements it runs | A QP runs them too | Where the others are |
 |---|---|---|---|
-| QP | 2971 | 100% | – |
-| QP, semidefinite H | 3183 | 93% | `prox` 121, `cycle` 33, `predict` 23 |
-| LP | 2417 | 96% | `predict` 56, `certificate` 41, `engine` 4 |
-| Least squares | 3468 | 78% | `metric` 229, `prox` 170, `kernels` 75 |
-| Rows added and removed | 2737 | 86% | `metric` 207, `kernels` 74, `rows` 63 |
-| Soft fit, squared-hinge SVM | 3666 | 73% | `soft` 260, `metric` 242, `prox` 168 |
-| Penalties, hinge SVM | 3125 | 92% | `penalty` 167, `predict` 64, `engine` 6 |
+| QP | 2980 | 100% | – |
+| QP, semidefinite H | 3192 | 93% | `prox` 121, `cycle` 33, `predict` 23 |
+| LP | 2426 | 96% | `predict` 56, `certificate` 41, `engine` 4 |
+| Least squares | 3481 | 78% | `metric` 229, `prox` 170, `kernels` 79 |
+| Rows added and removed | 2750 | 86% | `metric` 207, `kernels` 78, `rows` 63 |
+| Soft fit, squared-hinge SVM | 3679 | 73% | `soft` 260, `metric` 242, `prox` 168 |
+| Penalties, hinge SVM | 3134 | 92% | `penalty` 167, `predict` 64, `engine` 6 |
 | Derivatives | 262 | 62% | `sensitivity` 100 |
 
-1773 statements run in every one of these solves (all rows but the last).
+1782 statements run in every one of these solves (all rows but the last).
 <!-- shares:end -->
 
 Statements are not time. Half of the QPs start without a prediction and may need Phase I, which is an LP;
@@ -129,7 +129,7 @@ of 12 random problems per size, 5 × 40 to 50 × 1000. The times of a pass are w
 | 1 | **Soft fits in one pass.** A pass of the prediction with `σ = 1` is the soft fit itself | `predict._minimize_pass` | 3 to 4 Newton solves instead of 10 to 24, the same `x` to 1e-14; 30 × 300 in a box: 0.33 ms instead of 0.69; 50 × 1000: no gain | hard rows (`σ` grows) and soft ones (`σ = 1`) in the same pass; accuracy for ill-conditioned `C`. It could replace the loop of `core/soft.py` and its own line search |
 | 2 | **Huber fits.** The same pass with the force limited to `w` | the limit that penalized rows use | 4 to 8 Newton solves, stationary to 1e-12; 30 × 300 in a box: 0.5 ms, as a QP with a variable per row 25 ms | an argument of `solve_ls`, the measures and the multipliers |
 | 3 | **Derivatives of soft fits.** The rows outside their range are a plain fit on the final face | `core/sensitivity.py` | 200 random fits against finite differences: error below 5e-10 | the interface: `Solver.gradient` refuses soft rows today |
-| 4 | **Nonlinear least squares.** Each Gauss–Newton step is a bounded fit, and a rejected step only moves bounds | all of it | with `κ(J) = 7·10⁷` a residual of 2e-15, on `JᵀJ` 3e-8 | a new `C` for a warm solver, the loop, a decision on the scope |
+| 4 | **Nonlinear least squares.** Each Gauss–Newton step is a bounded fit, and a rejected step only moves bounds | all of it | with `κ(J) = 7·10⁷` a residual of 2e-15, on `JᵀJ` 3e-8 | the loop around it (a new `C` for a warm solver exists: `Solver.update`), a decision on the scope |
 | 5 | **Mixed-integer QPs.** A branch moves one bound; the factor can be saved and restored | everything but the row factor | the prototype (`nppro.discrete`) takes 3.5 to 4.1 times the iterations per node of BnB-DAQP: no advantage yet | see [MASTER_PLAN.md](../MASTER_PLAN.md) |
 
 Ideas 1 and 2 together would do more than add a class. Hard, soft, penalized and Huber rows would be four
