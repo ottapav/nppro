@@ -6,18 +6,18 @@
 extern "C" {
 
 // The arguments of a call by kind, each in the order of the reference's signature. A struct (Csr,
-// Factor, RowFactor, Tree, Plan, Params, Weights, Policy) stands as its fields, a Workspace as n,
-// m, its A if that is a Csr, and its buffers fbuf, ibuf, bbuf, cnt and plan.
+// Factor, RowFactor, Tree, Plan, Params, Weights, Policy, Scaling, Output) stands as its fields, a
+// Workspace as n, m, its A if that is a Csr, and its buffers fbuf, ibuf, bbuf, cnt and plan.
 struct CoreArgs {
-  void* array[32];
-  std::ptrdiff_t rows[32], cols[32];  // the last two dimensions; cols = 1 for a vector
+  void* array[40];
+  std::ptrdiff_t rows[40], cols[40];  // the last two dimensions; cols = 1 for a vector
   std::ptrdiff_t integer[16];         // and booleans
   double number[16];
-  int bits;        // 32 or 64: the precision of the arrays
-  int single;      // 1: numbers whose type the caller chooses are given in single precision
-  char storage;    // of the first argument, if it is H or A: 'd' dense, 's' Csr, 'f' Factor
-  char storage_a;  // of A, if H comes first or A is in a Workspace
-  double result[2];
+  int bits;           // 32 or 64: the precision of the arrays
+  int single;         // 1: numbers whose type the caller chooses are given in single precision
+  char storage;       // of the first argument, if it is H or A: 'd' dense, 's' Csr, 'f' Factor
+  char storage_a;     // of A, if H comes first or A is in a Workspace
+  double result[16];  // the numbers of a struct in its order
 };
 
 // Returns 0, or 1 if there is no such function ("module.name") for these arguments.

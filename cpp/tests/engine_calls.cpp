@@ -2,6 +2,7 @@
 
 #include "arguments.hpp"
 #include "driver.hpp"
+#include "refinement.hpp"
 
 namespace core_calls {
 namespace {
@@ -9,6 +10,7 @@ namespace {
 namespace driver = nppro::driver;
 namespace engine = nppro::engine;
 namespace prox = nppro::prox;
+namespace refinement = nppro::refinement;
 using nppro::Params;
 using nppro::Workspace;
 
@@ -27,6 +29,17 @@ bool call_solve(const char* name, CoreArgs& a) {
         a, [](const H& h, Empty, const W& w, const prox::Weights& weights, Params p, Index limit) {
           p.clock = seconds;
           return driver::minimize_with_restart(h, w, weights, p, limit);
+        });
+  }
+  if (is("refinement.minimize_refined")) {
+    using T = typename A::Entry;
+    using Scale = nppro::Scaling<T>;
+    using Output = nppro::measure::Output<T>;
+    return run<H, Empty, W, prox::Weights, Params, Index, Scale, Output, refinement::Tolerances>(
+        a, [](const H& h, Empty, const W& w, const prox::Weights& weights, Params p, Index limit,
+              const Scale& scale, const Output& out, const refinement::Tolerances& wanted) {
+          p.clock = seconds;
+          return refinement::minimize_refined(h, w, weights, p, limit, scale, out, wanted);
         });
   }
   if (is("engine.iterate")) {

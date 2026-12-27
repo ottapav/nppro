@@ -9,15 +9,16 @@ The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F
 
 The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `arrays`, `settings`,
 `kernels`, `data`, `pairs`, `rows`, `metric`, `workspace`, `wset`, `face`, `ldl`, and the solve:
-`rules`, `cycle`, `certificate`, `start`, `path`, `engine`, `prox`, `predict` and `driver`. The Python
-package does not use the port yet. The code is in `cpp/src`, one header per module of `core`, with the
-names of the reference.
+`rules`, `cycle`, `certificate`, `start`, `path`, `engine`, `prox`, `predict`, `driver`, `measure`,
+`refinement`, and of `scaling` the way back to the units of the caller. With them the first call,
+`refinement::minimize_refined`, is complete. The Python package does not use the port yet. The code is
+in `cpp/src`, one header per module of `core`, with the names of the reference.
 
 ```bash
 sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
 cmake --preset gcc                                # or clang, cpp20, sanitize
 cmake --build --preset gcc
-ctest --preset gcc                                # the recorded calls
+ctest --preset gcc                                # the recorded calls and solves
 NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py   # against numba
 ```
 
@@ -161,7 +162,7 @@ one solve to the next: that is the warm start.
 |---|---|---|
 | `calls/kernels_*.json` | every kernel, both precisions: arguments, arrays written, result; read by `cpp/tests/test_kernels.cpp` | A, bitwise |
 | `face` | sequences of factor updates with every direction; read by `cpp/tests/test_face.cpp`, which finds the same bits | B |
-| `calls/solve.json` | the first call above for each storage, both precisions and each way a solve ends, with prediction on and off | C |
+| `calls/solve.json` | the first call above for each storage, both precisions and each way a solve ends, with prediction on and off; read by `cpp/tests/test_solve.cpp` | C |
 | `calls/penalty.json` | the second call: penalized rows and variables, a QP, an LP and a fit | C |
 | `calls/soft.json` | the third call: soft rows with and without constraints, a support vector machine, each way a solve ends | C |
 | `problems` | problems with their solution, also a fit, soft rows and penalized bounds | C, D |

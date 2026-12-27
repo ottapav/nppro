@@ -9,7 +9,7 @@
 #include "ldl.hpp"
 #include "metric.hpp"
 #include "pairs.hpp"
-#include "prox.hpp"
+#include "refinement.hpp"
 #include "rows.hpp"
 #include "workspace.hpp"
 
@@ -89,6 +89,16 @@ class Reader {
     all(v.relative, v.margin, v.given, v.limit, v.proximal_limit);
   }
 
+  template <class T>
+  void get(nppro::Scaling<T>& v) {
+    all(v.D, v.E, v.c);
+  }
+  template <class T>
+  void get(nppro::measure::Output<T>& v) {
+    all(v.x, v.lam_x, v.lam_A, v.cert, v.ws);
+  }
+  void get(nppro::refinement::Tolerances& v) { all(v.tol, v.rel); }
+
   template <class... A>
   void all(A&... v) {
     (get(v), ...);
@@ -113,6 +123,18 @@ void put(CoreArgs& a, data::SumSize<S> v) {
   a.result[0] = v.s;
   a.result[1] = static_cast<double>(v.size);
 }
+inline void put(CoreArgs& a, const nppro::refinement::Report& v) {
+  const auto& [code, q, has_cert, n] = v;
+  double* at = a.result;
+  for (const double x : {q.primal, q.dual, q.gap, q.dual_scale, q.gap_scale, q.objective}) {
+    *++at = x;
+  }
+  a.result[0] = static_cast<double>(code);
+  *++at = has_cert ? 1.0 : 0.0;
+  for (const Index x : {n.iterations, n.passes, n.phase1, n.discarded, n.restarts}) {
+    *++at = static_cast<double>(x);
+  }
+}
 
 // Call f with arguments of the types A.
 template <class... A, class F>
@@ -133,7 +155,7 @@ bool run(CoreArgs& a, F f) {
 template <class T>
 bool call_face(const char* module, const char* function, CoreArgs& a);
 
-// rules, start, engine, prox and driver: engine_calls.cpp
+// rules, start, engine, prox, driver and refinement: engine_calls.cpp
 template <class T>
 bool call_engine(const char* name, CoreArgs& a);
 
