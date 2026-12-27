@@ -15,9 +15,10 @@ import nppro
 import nppro.testing
 
 PROBLEM = "f A lb ub lbA ubA"
-NAMES = """CertificateResiduals CsrMatrix Derivative Gradient KKTResiduals NodeState Options
-PresolveOptions PresolveStats PresolvedProblem Problem Result Solver SparseInputWarning Status
-certificate_residuals compile kkt_residuals presolve solve_lp solve_ls solve_qp solve_svm"""
+NAMES = """CertificateResiduals CsrMatrix Derivative Gradient KKTResiduals NodeState NonlinearFit
+Options PresolveOptions PresolveStats PresolvedProblem Problem Result Solver
+SparseInputWarning Status certificate_residuals compile kkt_residuals presolve solve_lp
+solve_ls solve_nls solve_qp solve_svm"""
 
 
 def _signature(function: Callable[..., Any]) -> tuple[list[str], set[str]]:
@@ -29,7 +30,7 @@ def _signature(function: Callable[..., Any]) -> tuple[list[str], set[str]]:
 
 def test_names() -> None:
     assert sorted(nppro.__all__) == sorted(NAMES.split())
-    assert nppro.convex.__all__ == nppro.__all__
+    assert sorted(nppro.convex.__all__ + nppro.nonlinear.__all__) == sorted(nppro.__all__)
 
 
 def test_signatures() -> None:
@@ -41,6 +42,7 @@ def test_signatures() -> None:
         nppro.solve_lp: (PROBLEM, one_shot | weights),
         nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot | weights | {"lbC", "ubC"}),
         nppro.solve_svm: ("X y rho lb ub", {"loss", "x0", "options", "dtype"}),
+        nppro.solve_nls: ("residual x0 jacobian A lb ub lbA ubA", {"tol", "max_iter"}),
         nppro.Solver: ("problem options", set()),
         nppro.Solver.solve: ("x0", set()),
         nppro.Solver.update: (
@@ -69,6 +71,9 @@ def test_fields_and_statuses() -> None:
     refactorizations phase1_iterations restart_iterations restarts working_set stats
     certificate primal_residual dual_residual duality_gap solve_time message"""
     assert [f.name for f in dataclasses.fields(nppro.Result)] == result.split()
+    fit = """status x residual jacobian lam_x lam_A objective optimality iterations evaluations
+    message"""
+    assert [f.name for f in dataclasses.fields(nppro.NonlinearFit)] == fit.split()
     status = (
         "OPTIMAL SUBOPTIMAL INFEASIBLE UNBOUNDED MAX_ITER TIME_LIMIT NUMERICAL_ERROR INTERRUPTED"
     )

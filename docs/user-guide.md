@@ -139,8 +139,8 @@ for c, y in stream:
 
 * The weight `g` of a row is `√g` times the row and its target or range.
 * `solver.update(C=…, d=…)` replaces the whole fit and starts from the last solution and working
-  set: the step of a Gauss-Newton method, with the Jacobian as `C`, minus the residual as `d` and
-  the trust region in `lb` and `ub`. A step tried again in a smaller region is `update(lb=…, ub=…)`,
+  set: the step of a Gauss-Newton method ([`solve_nls`](#nonlinear-least-squares) does the rest),
+  with the Jacobian as `C`, minus the residual as `d` and the trust region in `lb` and `ub`. A step tried again in a smaller region is `update(lb=…, ub=…)`,
   without a new factorization of `C`. The number of rows may change if `d` comes with it.
 * A new row costs `O(n²)`, independent of the rows before it, and rows are not stored. To
   start without data give no rows, `C=np.zeros((0, n)), d=[]` (until there are enough, `x` is one of
@@ -151,6 +151,37 @@ for c, y in stream:
 * Rows cannot be added to a soft problem yet; build a new `Solver`.
 * Soft rows reach the multiplier convention below through `Cᵀr`, with `r` the distance of `Cx`
   to its range (signed). A dual residual below the rounding error of `Cᵀr` counts as zero.
+
+## Nonlinear least squares
+
+`solve_nls(residual, x0, jacobian)` minimizes `½‖r(x)‖²` under the hard constraints of a QP:
+
+```python
+t, y = ...                                        # data
+def residual(b): return b[0] * np.exp(-b[1] * t) + b[2] - y
+
+fit = solve_nls(residual, [1.0, 1.0, 0.0], lb=0.0, A=[[1.0, 0.0, 1.0]], ubA=5.0)
+fit.x, fit.status, fit.optimality
+```
+
+* **The result is a local minimum**, and which one depends on `x0`. `OPTIMAL` means a stationary point.
+  If several minima are possible, start from several points and compare `objective`.
+* It is a Gauss-Newton method with a trust region. Each step is a `solve_ls` with the Jacobian as `C`, so
+  `JᵀJ` is never formed and ill-conditioned models keep their digits. Fits with a small residual
+  converge in a few steps. With a large residual and a strongly curved model it can take hundreds,
+  because second derivatives are neglected.
+* `optimality` is the part of `‖r‖` that the linearized fit could still remove; the method stops below
+  `tol`. The message says if rounding was the limit instead.
+* Give a `jacobian` if you can: without one, each step calls `residual` `n` times more, `2n` near the end.
+* `x0` is moved to the nearest point that satisfies the constraints, and `residual` is only called at such
+  points (the bounds exactly, the rows to 1e-9). A value that is not finite shortens the step.
+* A wrong `jacobian` usually shows as `SUBOPTIMAL`.
+* Nonlinear constraints are not supported, and neither are sparse Jacobians.
+
+Checked on the 27 certified regression problems of NIST from both starts each: all 54 runs end at the
+certified fit. On problems with a few parameters SciPy's `least_squares` is two to three times faster (the
+time is Python around the steps); with 60 and 150 parameters and active bounds `solve_nls` took half
+its time.
 
 ## Bounds that may be violated: exact penalties
 
@@ -285,7 +316,8 @@ releases, which may add arguments, attributes and names.
 
 Not covered, and free to change in any release:
 
-* the modules under `nppro.core`, `nppro.convex` and `nppro.discrete`: import from `nppro`;
+* the modules under `nppro.core`, `nppro.convex`, `nppro.nonlinear` and `nppro.discrete`: import from
+  `nppro`;
 * the node operations of `Solver` (`set_bounds`, `snapshot`, `restore`, `fork`,
   `reserve_checkpoints`, `checkpoint`, `rollback`) and `NodeState`: **provisional**, they serve
   the branch-and-bound layer under development;
