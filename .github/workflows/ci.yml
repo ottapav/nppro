@@ -104,8 +104,8 @@ jobs:
           cd /tmp && /tmp/clean/bin/python -I -c "import nppro; print(nppro.solve_lp([-1.0, -1.0], lb=0.0, ub=1.0).x)"
 
   cpp:
-    # The C++ port (docs/cpp-port.md): the recorded calls of the kernels, then random ones against
-    # numba. A build with sanitizers cannot be loaded into Python, so it replays the record only.
+    # The C++ port (docs/cpp-port.md): the recorded calls of the kernels, then random calls of every
+    # ported function against numba. Python loads a library with sanitizers if they come first.
     name: cpp (${{ matrix.preset }})
     runs-on: ubuntu-latest
     strategy:
@@ -119,11 +119,16 @@ jobs:
       - name: Test against the recorded calls
         run: ctest --preset ${{ matrix.preset }}
       - uses: astral-sh/setup-uv@v6
-        if: matrix.preset != 'sanitize'
         with:
           python-version: "3.13"
+      - name: Install
+        run: uv sync --python 3.13 --group dev
       - name: Test against numba
-        if: matrix.preset != 'sanitize'
         env:
           NPPRO_CPP_BUILD: build/${{ matrix.preset }}
-        run: uv run --python 3.13 --group dev pytest tests/test_cpp_kernels.py
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          if [ ${{ matrix.preset }} = sanitize ]; then
+            export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
+          fi
+          .venv/bin/pytest tests/test_cpp_*.py

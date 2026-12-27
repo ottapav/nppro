@@ -6,6 +6,7 @@
   and every relative link must lead to a file, and to a heading of it if it names one,
   so a renamed or removed file cannot leave a reference behind. MASTER_PLAN, the CHANGELOG and
   docs/history.md are records of plans and history and are not checked.
+* ``cpp/src/settings.hpp`` is generated from ``core/settings.py`` (``tools/cpp_settings.py``).
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ from types import ModuleType
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-TOOL = ROOT / "tools" / "package_layout.py"
 HISTORY = ROOT / "docs" / "history.md"
 DOCS = [ROOT / "README.md", ROOT / "ROADMAP.md", *sorted((ROOT / "docs").rglob("*.md"))]
 DOCS.remove(HISTORY)
@@ -31,11 +31,13 @@ _PATH = re.compile(
     r")"
 )
 
-pytestmark = pytest.mark.skipif(not TOOL.exists(), reason="tools/ is not in this distribution")
+pytestmark = pytest.mark.skipif(
+    not (ROOT / "tools").exists(), reason="tools/ is not in this distribution"
+)
 
 
-def _tool() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("package_layout", TOOL)
+def _tool(name: str = "package_layout") -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -52,6 +54,11 @@ def test_every_module_has_a_docstring_with_a_summary_line() -> None:
     tool = _tool()
     for path in sorted((ROOT / "src" / "nppro").rglob("*.py")):
         assert tool.summary(path), path
+
+
+def test_the_settings_of_the_port_are_those_of_the_reference() -> None:
+    tool = _tool("cpp_settings")
+    assert tool.HEADER.read_text(encoding="utf-8") == tool.header(), f"run python {tool.FIX}"
 
 
 def _exists(reference: str) -> bool:
