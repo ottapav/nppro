@@ -179,7 +179,7 @@ memory and run time. The ecosystem aims at that sweet spot and extends it from c
 mixed-integer problems. It does not try to beat interior-point or first-order codes on large sparse
 problems, or commercial codes on general MIP.
 
-**Non-goals.** Nonconvex and global optimization (removed from this plan on 2026-12-12; the layering
+**Non-goals.** Nonconvex and global optimization, except nonlinear least squares (Q19; removed from this plan on 2026-12-12; the layering
 leaves room for a module above `convex` later, and a future name cannot be `nppro.global`, because
 `global` is a Python keyword), conic programming (SOCP, SDP), general NLP and MINLP, large-scale
 sparse MIP with the full cut and heuristic machinery of commercial codes, GPU solvers. A class is
@@ -425,7 +425,8 @@ for future planning, not a commitment:
 
 ### 3.4 Namespace and packaging
 
-* **The layers are folders** (since 1.3.1): `nppro/core`, `nppro/convex`, `nppro/discrete`. Each runs
+* **The layers are folders** (since 1.3.1): `nppro/core`, `nppro/convex`, `nppro/discrete` and, beside
+  it, `nppro/nonlinear`. Each runs
   without those above it, which `tests/test_architecture.py` checks by running it without them, so
   each can become a distribution of its own. `Problem`, `Result` and `Status` are in `convex`: the
   core does not need them. In 1.0 to 1.3.0 `core` and `convex` only re-exported other modules.
@@ -660,6 +661,7 @@ Discrete    the same, plus  xᵢ ∈ ℤ  for i ∈ I   (binary: lbᵢ = 0, ub�
 | C5 | Box-constrained QP, NNLS, bounded-variable least squares, SVM duals | signal processing, learning | ✅ (the M2 box-QP case of the engine); candidate for a tuned fast path and a showcase benchmark |
 | C6 | Sparse QP and LP | medium-size MPC, finance, Maros–Mészáros sparse set (138 problems) | ✅ within limits: sparse data and a sparse prediction, a dense face factor (§0); translated to C++ with the rest (E6, Q12) |
 | C7 | Least-squares form `‖Cx − d‖²` without forming `CᵀC` | estimation, regression | 🔧 optional; avoids squared conditioning |
+| C9 | Nonlinear least squares `½‖r(x)‖²` under box and affine constraints, local minima (`nppro.nonlinear`, above `convex`) | curve fitting, calibration, estimation | ✅ since 2026-12-27; no nonlinear constraints |
 | C8 | QP subproblems of SQP (the Hessian changes every call, often by low rank) | NLP solvers | 🔬 optional; needs Hessian updates in the factor |
 
 ### 5.3 Discrete (`nppro.discrete`)
@@ -1169,7 +1171,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | Q16 | Optional T0 kernel spike before E5 | recommended: cheap, and it validates the cost model that checkpoint 1 relies on |
 | Q17 | Checkpoint pool: on by default, and its size | on by default in the Python tree with `D_max` capped by memory; 0 for embedded builds unless E1 S4 and T7 show it fits; settled by E1 S4 |
 | Q18 | Is path-following (homotopy) pursued | no (§2.4.4); revisit only if Phase I nodes dominate the node cost in E1 S0 |
-| Q19 | Nonconvex extension | out of scope; keep §2.4.5 as the record and keep the data model open to single-row updates |
+| Q19 | Nonconvex extension | **Nonlinear least squares is in (owner, 2026-12-27):** its step is a constrained fit, consecutive steps are related, and it touches nothing below `convex`. The rest is out of scope; keep §2.4.5 as the record and keep the data model open to single-row updates |
 | Q20 | Translate the convex solver to C++ before `discrete` (§0.3) | **Decided (owner, 2026-12-26): yes.** `convex` is released and stable; sparse is closed at its present scope |
 
 ---

@@ -32,6 +32,7 @@ from nppro.convex import (
     solve_qp,
     solve_svm,
 )
+from nppro.nonlinear import NonlinearFit, solve_nls
 
 __all__ = [
     "CertificateResiduals",
@@ -40,6 +41,7 @@ __all__ = [
     "Gradient",
     "KKTResiduals",
     "NodeState",
+    "NonlinearFit",
     "Options",
     "PresolveOptions",
     "PresolveStats",
@@ -55,6 +57,7 @@ __all__ = [
     "presolve",
     "solve_lp",
     "solve_ls",
+    "solve_nls",
     "solve_qp",
     "solve_svm",
 ]

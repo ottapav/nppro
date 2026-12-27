@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Added
+- `solve_nls`: nonlinear least squares under bounds and affine constraints, a local minimum, by a
+  Gauss-Newton method that never forms `JᵀJ`. All 27 nonlinear regression problems certified by NIST are
+  solved from both starts.
 - `Solver.update(C=...)`, with `d` or with `lbC` and `ubC`: a new least-squares matrix, also with
   another number of rows, solved from the last solution and working set. This is the step of a
   Gauss-Newton method for nonlinear least squares.
