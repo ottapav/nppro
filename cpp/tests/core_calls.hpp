@@ -6,15 +6,17 @@
 extern "C" {
 
 // The arguments of a call by kind, each in the order of the reference's signature. A struct (Csr,
-// Factor, RowFactor, Tree) stands as its fields.
+// Factor, RowFactor, Tree, Plan) stands as its fields, a Workspace as n, m, its A if that is a Csr,
+// and its buffers fbuf, ibuf, bbuf, cnt and plan.
 struct CoreArgs {
   void* array[32];
   std::ptrdiff_t rows[32], cols[32];  // the last two dimensions; cols = 1 for a vector
   std::ptrdiff_t integer[16];         // and booleans
   double number[8];
-  int bits;      // 32 or 64: the precision of the arrays
-  int single;    // 1: numbers whose type the caller chooses are given in single precision
-  char storage;  // of the first argument, if it is H or A: 'd' dense, 's' Csr, 'f' Factor
+  int bits;        // 32 or 64: the precision of the arrays
+  int single;      // 1: numbers whose type the caller chooses are given in single precision
+  char storage;    // of the first argument, if it is H or A: 'd' dense, 's' Csr, 'f' Factor
+  char storage_a;  // of A, if H comes first or A is in a Workspace
   double result[2];
 };
 
