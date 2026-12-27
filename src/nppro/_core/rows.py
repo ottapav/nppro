@@ -4,7 +4,7 @@
 target): ``D`` on the diagonal, the unit upper triangle ``U`` above it and the rotated target
 ``e`` in the last column, so ``½‖C̃x − d̃‖² = ½‖D^½(Ux − e)‖² + ½ rss`` with the residual sum of
 squares ``rss`` as the last pivot. The rows themselves are not kept: a row costs ``O(n²)`` to
-enter (:func:`kernels.dyadic_add_row`) or to leave (:func:`kernels.dyadic_remove_row`), and
+enter (:func:`kernels.dyadic_add_rows`) or to leave (:func:`kernels.dyadic_remove_row`), and
 forgetting scales ``D``. Many rows at once are reduced as a tree
 (:func:`rotate_in_tree`), so that the rounding error does not grow with their number.
 
@@ -27,7 +27,7 @@ from numpy.typing import NDArray
 
 from nppro._core import kernels
 from nppro._core._jit import jit
-from nppro._core.settings import FIT_LEAF
+from nppro._core.settings import FIT_BLOCK, FIT_LEAF
 from nppro._typing import FloatArray
 
 # A row may leave the factor if α² > √ε: the rounding of the update is amplified by 1/α², so at
@@ -43,7 +43,8 @@ class RowFactor(NamedTuple):
     W: FloatArray  # (n+1, n+1), float64 whatever the solver works in
     scale: FloatArray  # (n,)
     s: float
-    v: FloatArray  # (n+1,) scratch: the row on its way in or out
+    block: FloatArray  # (FIT_BLOCK, n+1) scratch: rows on their way in or out
+    weights: FloatArray  # (FIT_BLOCK,) scratch: their weights
     q: FloatArray  # (n+1,) scratch
     sig: FloatArray  # (n,) scratch
 
@@ -52,8 +53,8 @@ class RowFactor(NamedTuple):
         """Return the factor of no row."""
         n1 = scale.size + 1
         return cls(
-            np.zeros((n1, n1)), np.array(scale, dtype=np.float64), float(s), np.zeros(n1),
-            np.zeros(n1), np.zeros(n1 - 1),
+            np.zeros((n1, n1)), np.array(scale, dtype=np.float64), float(s),
+            np.zeros((FIT_BLOCK, n1)), np.zeros(FIT_BLOCK), np.zeros(n1), np.zeros(n1 - 1),
         )  # fmt: skip
 
     def copy(self) -> RowFactor:
@@ -83,35 +84,42 @@ class Tree(NamedTuple):
 @jit
 def rotate_in(
     W: FloatArray, C: FloatArray, d: FloatArray, rows: IndexArray, scale: FloatArray, s: float,
-    v: FloatArray,
+    V: FloatArray, g: FloatArray,
 ) -> None:  # fmt: skip
-    """Rotate the rows ``s·[C[i]·scale | d[i]]`` into ``W``."""
+    """Rotate the rows ``s·[C[i]·scale | d[i]]`` into ``W``; ``V`` and ``g`` are a scratch block."""
     n = C.shape[1]
-    for i in rows:
-        for j in range(n):
-            v[j] = s * C[i, j] * scale[j]
-        v[n] = s * d[i]
-        kernels.dyadic_add_row(W, n + 1, v, 1.0)
+    for begin in range(0, rows.shape[0], V.shape[0]):
+        count = min(V.shape[0], rows.shape[0] - begin)
+        for q in range(count):
+            i = rows[begin + q]
+            v = V[q]
+            for j in range(n):
+                v[j] = s * C[i, j] * scale[j]
+            v[n] = s * d[i]
+            g[q] = 1.0
+        kernels.dyadic_add_rows(W, n + 1, V, g, count, n + 1, kernels.FULL_ROWS)
 
 
 @jit
-def merge(W: FloatArray, S: FloatArray, v: FloatArray) -> None:
+def merge(W: FloatArray, S: FloatArray, V: FloatArray, g: FloatArray) -> None:
     """Rotate the rows of the triangle ``S``, with their weights, into ``W``."""
     n1 = W.shape[0]
-    for i in range(n1):
-        g = S[i, i]
-        if g == 0.0:
-            continue
-        for j in range(n1):
-            v[j] = S[i, j] if j > i else 0.0
-        v[i] = 1.0
-        kernels.dyadic_add_row(W, n1, v, g)
+    for begin in range(0, n1, V.shape[0]):
+        count = min(V.shape[0], n1 - begin)
+        for q in range(count):
+            i = begin + q
+            v = V[q]
+            for j in range(n1):
+                v[j] = S[i, j] if j > i else 0.0
+            v[i] = 1.0
+            g[q] = S[i, i]
+        kernels.dyadic_add_rows(W, n1, V, g, count, n1, begin)
 
 
 @jit
 def rotate_in_tree(
     W: FloatArray, C: FloatArray, d: FloatArray, rows: IndexArray, scale: FloatArray, s: float,
-    v: FloatArray, leaf: int, stack: FloatArray, level: IndexArray,
+    V: FloatArray, g: FloatArray, leaf: int, stack: FloatArray, level: IndexArray,
 ) -> None:  # fmt: skip
     """:func:`rotate_in` as a binary tree: triangles of ``leaf`` rows, merged in pairs.
 
@@ -127,17 +135,17 @@ def rotate_in_tree(
         for i in range(T.shape[0]):
             for j in range(T.shape[1]):
                 T[i, j] = 0.0
-        rotate_in(T, C, d, rows[begin : begin + leaf], scale, s, v)
+        rotate_in(T, C, d, rows[begin : begin + leaf], scale, s, V, g)
         level[top] = 0
         top += 1
         while top > 1 and level[top - 2] == level[top - 1]:
-            merge(stack[top - 2], stack[top - 1], v)
+            merge(stack[top - 2], stack[top - 1], V, g)
             level[top - 2] += 1
             top -= 1
     while top > 1:  # the odd ones out, the smallest first
-        merge(stack[top - 2], stack[top - 1], v)
+        merge(stack[top - 2], stack[top - 1], V, g)
         top -= 1
-    merge(W, stack[0], v)
+    merge(W, stack[0], V, g)
 
 
 @jit
@@ -183,15 +191,17 @@ def add(R: RowFactor, C: FloatArray, d: FloatArray, rows: IndexArray, tree: Tree
     """
     leaf = FIT_LEAF * R.W.shape[0]
     if rows.shape[0] <= leaf:
-        rotate_in(R.W, C, d, rows, R.scale, R.s, R.v)
+        rotate_in(R.W, C, d, rows, R.scale, R.s, R.block, R.weights)
     else:
-        rotate_in_tree(R.W, C, d, rows, R.scale, R.s, R.v, leaf, tree.stack, tree.level)
+        rotate_in_tree(
+            R.W, C, d, rows, R.scale, R.s, R.block, R.weights, leaf, tree.stack, tree.level
+        )
 
 
 @jit
 def remove(R: RowFactor, C: FloatArray, d: FloatArray, rows: IndexArray) -> bool:
     """Take ``rows`` out. ``False``: the factor broke down on the way and must be rebuilt."""
-    return rotate_out(R.W, C, d, rows, R.scale, R.s, R.v, R.q, R.sig, MIN_ALPHA2)
+    return rotate_out(R.W, C, d, rows, R.scale, R.s, R.block[0], R.q, R.sig, MIN_ALPHA2)
 
 
 def readonly_rows(C: FloatArray) -> FloatArray:

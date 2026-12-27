@@ -14,6 +14,7 @@ import numpy as np
 
 from nppro._core import data, kernels, metric, rows
 from nppro._core.rows import RowFactor, Tree
+from nppro._core.settings import FIT_BLOCK
 from nppro._typing import DType, FloatArray
 
 
@@ -91,8 +92,10 @@ def _metric(Ct: FloatArray, g: FloatArray, d: FloatArray, tri: bool) -> metric.F
     zeros = [np.zeros(size, dtype=Ct.dtype) for size in (n, n, n, n, 1, mc, mc, n, n)]
     e, b, cn, bn, rest, r, u, z, s = zeros
     return metric.Factor(
-        Ct=Ct, g=g, d=d, e=e, b=b, cn=cn, bn=bn, rest=rest, r=r, u=u, z=z, s=s, tri=tri
-    )
+        Ct=Ct, g=g, d=d, e=e, b=b, cn=cn, bn=bn, rest=rest, r=r, u=u, z=z, s=s,
+        block=np.zeros((FIT_BLOCK, n), dtype=Ct.dtype),
+        weights=np.zeros(FIT_BLOCK, dtype=Ct.dtype), tri=tri,
+    )  # fmt: skip
 
 
 def set_target(H: metric.Factor, C: Any, d: FloatArray, D: FloatArray, c: float) -> None:

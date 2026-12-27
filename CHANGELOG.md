@@ -73,6 +73,8 @@ machine is new. Update if you use one `Solver` for many solves.
 ### Changed
 - A warm solve of least squares no longer costs more with more rows: the objective comes from the
   factor, not from `C` (with 100 000 rows and 50 variables 8 ms before).
+- Least squares is faster: rows enter the factor four at a time. `solve_ls` takes 1.3 to 2.4 times less
+  time from 20 to 400 columns, `add_rows` with 64 rows and 100 columns half the time.
 - The loop of exact penalties (`wx`, `wA`) is one compiled call, `penalty.minimize`, and
   `nppro.compile()` reaches it. Its results are those of the Python loop it replaced, bit for
   bit but for the last bit of a few objectives.

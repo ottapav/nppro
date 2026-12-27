@@ -33,7 +33,7 @@ With the QR factor, the Newton steps of the engine are then corrected seminormal
 in the norm of the fit (:func:`fit_norm`), so also where ``κ(C)²ε`` is far above one.
 
 The face factor of a :class:`Factor` is the dyadic QR of ``[C[:, F]; √ρ I]``, built row by
-row with positive weights (:func:`kernels.dyadic_add_row`): no pivot can turn negative, and its
+row with positive weights (:func:`kernels.dyadic_add_rows`): no pivot can turn negative, and its
 accuracy is set by ``κ(C)``, not by ``κ(CᵀC) = κ(C)²``. A variable joining the factor gets
 the Schur complement as the sum of squares ``‖r‖² + ρ‖z‖² + ρ`` of the regularized least
 squares fit ``z`` of its column on ``C[:, F]`` (residual ``r``, one corrected seminormal
@@ -73,7 +73,8 @@ class Factor(NamedTuple):
     the linear term of the fit, read only for the size of the terms of the objective
     (:func:`fit_target`). ``rest`` (one entry) is ``½`` of the residual sum of squares that no ``x``
     can fit and the QR of a tall fit leaves out (:func:`fit_cost`). ``r``, ``u`` (``mc``), ``z``
-    and ``s`` (``n``) are scratch vectors of this metric: a solver owns its own.
+    and ``s`` (``n``) are scratch vectors of this metric, ``block`` and ``weights`` scratch for the
+    rows of ``C`` on their way into a factor: a solver owns its own.
     """
 
     Ct: FloatArray
@@ -88,6 +89,8 @@ class Factor(NamedTuple):
     u: FloatArray
     z: FloatArray
     s: FloatArray
+    block: FloatArray
+    weights: FloatArray
     tri: bool
 
 
@@ -166,6 +169,7 @@ def fork(H: Metric) -> Metric:
         return H._replace(
             d=H.d.copy(), e=H.e.copy(), b=H.b.copy(), rest=H.rest.copy(), r=np.zeros_like(H.r),
             u=np.zeros_like(H.u), z=np.zeros_like(H.z), s=np.zeros_like(H.s),
+            block=np.zeros_like(H.block), weights=np.zeros_like(H.weights),
         )  # fmt: skip
     if isinstance(H, Csr):
         return H._replace(row=np.zeros_like(H.row))
@@ -661,7 +665,7 @@ def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -
     """Write the dyadic QR of ``[G^½C[:, F]; √ρ I]`` into ``W[:nF, :nF]`` (``UᵀDU = H_F + ρI``).
 
     Starts from ``U = I, D = ρ`` and rotates the rows of ``C`` in with their weights
-    (:func:`kernels.dyadic_add_row`). Every weight stays non-negative; with ``ρ = 0`` a
+    (:func:`kernels.dyadic_add_rows`). Every weight stays non-negative; with ``ρ = 0`` a
     pivot starts at zero and takes the first row that reaches it. Returns ``0``, or
     ``i + 1`` if pivot ``i`` is not positive relative to ``H[F_i, F_i] + ρ`` (the columns
     are dependent to working precision, :func:`rank_floor`), as the dense factor does.
@@ -673,14 +677,16 @@ def _ldl_factor(H: Factor, perm: IntArray, nF: int, rho: float, W: FloatArray) -
         for j in range(nF):
             W[i, j] = 0.0
         W[i, i] = rho
-    t = H.z[:nF]
-    Ct = H.Ct
-    for q in range(Ct.shape[1]):
-        if H.g[q] == 0.0:
-            continue
+    Ct, V, g = H.Ct, H.block, H.weights
+    for begin in range(0, Ct.shape[1], V.shape[0]):
+        count = min(V.shape[0], Ct.shape[1] - begin)
         for r in range(nF):
-            t[r] = Ct[perm[r], q]
-        k.dyadic_add_row(W, nF, t, H.g[q])
+            col = Ct[perm[r]]
+            for q in range(count):
+                V[q, r] = col[begin + q]
+        for q in range(count):
+            g[q] = H.g[begin + q]
+        k.dyadic_add_rows(W, nF, V, g, count, nF, k.FULL_ROWS)
     for i in range(nF):
         d0 = H.cn[perm[i]] + rho
         if not (d0 > 0.0 and W[i, i] > floor * d0):

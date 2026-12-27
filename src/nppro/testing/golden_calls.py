@@ -213,6 +213,9 @@ def kernel_calls(dtype: DType) -> list[Call]:
     eps = float(np.finfo(dtype).eps)
     W, RS = factor(n, n + p), factor(p, p)
     v = draw(n)
+    gap = W.copy()
+    gap[4, 4:] = 0.0
+    weights = np.array([0.5, 2.0, 0.0, 1.0, 3.0], dtype=dtype)
     calls: list[tuple[Any, ...]] = [
         ("machine_eps", W),
         ("rounding_gamma", 40, eps),
@@ -239,6 +242,10 @@ def kernel_calls(dtype: DType) -> list[Call]:
         ("ldl_downdate", RS.copy(), p, 0.01 * draw(p), 1.0, draw(p), draw(p), eps),
         ("ldl_downdate", RS.copy(), p, 100.0 * draw(p), 1.0, draw(p), draw(p), eps),  # refused
         ("scale_into", draw(p, n), np.exp2(np.arange(p)).astype(dtype), draw(n), 0.25, draw(p, n)),
+        # five rows, a group of four and one more, into a factor with an empty pivot: one row of
+        # weight zero; then four rows of a triangle, zero before column 2
+        ("dyadic_add_rows", gap, n, draw(5, n + p), weights, 5, n + p, 0),
+        ("dyadic_add_rows", W.copy(), n, np.triu(draw(4, n), 2), np.exp(draw(4)), 4, n, 2),
     ]
     return [
         record(f"{name}_{k}", kernels, name, *(_c_order(a) for a in args))

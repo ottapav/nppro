@@ -914,6 +914,7 @@ All arrays are views, all sizes are passed in, and nothing is allocated.
 | `ldl_inplace(H, perm, nF, ρ, W) → int` | `U, D ← H[F,F] + ρI = UᵀDU`; returns `0` or the failing pivot + 1 |
 | `dyadic_delete(M, p, n, X, xc0, xc1) → g` | delete column `p` of `M[:n,:n]` in **all** rows and restore the form by dyadic rotations, rotating `X[:, xc0:xc1]` along; returns the weight of the dropped row |
 | `ldl_update(RS, K, v, g)` | rank-one update `+ g vvᵀ` (destroys `v`) |
+| `dyadic_add_rows(W, n, V, g, rows, nc, first)` | any number of weighted rows into the factor, `+ VᵀGV`, four at a time (destroys `V`, `g`; docs/decisions/M14-rows-at-once.md) |
 | `ldl_downdate(RS, K, x, g, q, σ, tol²) → int` | rank-one downdate `− g xxᵀ`; returns `1` and leaves `RS` unchanged if `1 − g xᵀS⁻¹x ≤ tol²` |
 
 ### 7.4 Face operations – contracts

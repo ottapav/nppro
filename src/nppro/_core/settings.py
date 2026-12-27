@@ -190,6 +190,9 @@ LDL_REFINE_GAIN: float = 2.0
 #: Rows of a leaf of the tree reduction, in units of the columns. A merge costs about a twelfth of
 #: such a leaf; smaller leaves gain less than one eps and cost more.
 FIT_LEAF: int = 4
+#: Rows of a fit gathered before they are rotated in together (:func:`kernels.dyadic_add_rows`): any
+#: number gives the same factor, a multiple of four is fastest, and more only takes more cache.
+FIT_BLOCK: int = 4
 
 # ---------------------------------------------------------------- penalized bounds (penalty.py)
 PENALTY_ROUNDING: float = 8.0  # a multiplier exceeds its weight if by more than this many eps

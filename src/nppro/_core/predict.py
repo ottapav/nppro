@@ -130,6 +130,22 @@ def _add_block(W: FloatArray, Z: FloatArray, b: int, nF: int) -> None:
 
 
 @jit
+def _enter(
+    W: FloatArray, Z: FloatArray, weights: FloatArray, b: int, nF: int, rotate: bool
+) -> None:
+    """Add the ``b`` rows of ``Z`` with their weights to the factor ``W``, or to the matrix."""
+    if rotate:
+        k.dyadic_add_rows(W, nF, Z, weights, b, nF, k.FULL_ROWS)
+        return
+    for q in range(b):
+        s = np.sqrt(weights[q])
+        z = Z[q]
+        for r in range(nF):
+            z[r] *= s
+    _add_block(W, Z, b, nF)
+
+
+@jit
 def _build(
     H: Metric, A: Matrix, w: Workspace, rho: float, sig: FloatArray, active: FloatArray, nF: int
 ) -> bool:
@@ -139,7 +155,7 @@ def _build(
     product ``CᵀC``); else the matrix is formed in blocks of rows and eliminated.
     """
     W, perm = w.W, w.perm
-    Z = w.zb.reshape((ROW_BLOCK, W.shape[0]))
+    Z, weights = w.zb.reshape((ROW_BLOCK, W.shape[0])), w.sb[0]
     rotate = metric.refines_by_step(H)
     if rotate:
         if metric.ldl_inplace(H, perm, nF, rho, W) != 0:
@@ -152,19 +168,14 @@ def _build(
             continue
         z = Z[b]
         data.row_gather(A, np.int64(j), perm, nF, z)
-        if rotate:
-            k.ldl_update(W, nF, z, np.float64(sig[j]))
-            continue
-        s = np.sqrt(sig[j])
-        for r in range(nF):
-            z[r] *= s
+        weights[b] = sig[j]
         b += 1
         if b == ROW_BLOCK:
-            _add_block(W, Z, b, nF)
+            _enter(W, Z, weights, b, nF, rotate)
             b = EMPTY
+    _enter(W, Z, weights, b, nF, rotate)
     if rotate:
         return True
-    _add_block(W, Z, b, nF)
     return bool(metric.eliminate(H, perm, nF, rho, W) == 0)
 
 

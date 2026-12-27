@@ -90,7 +90,9 @@ from compiling a second copy; it has no meaning for a port.
 Row-major. `W` is `n' × (n'+p)`, `[U | X]`; `n' = n + 1` (the last variable is Phase I's `κ`),
 `p = min(m, n')`. Constraints share one index, variables first; `x, lb, ub` and `y, lbA, ubA, dy` are the
 two parts of `val, lo, hi, dv`. **Aliasing is part of the design**: `kernels.dyadic_delete` gets `W`
-both as the factor and as the rows that follow, so its pointers must not be `restrict`.
+both as the factor and as the rows that follow, so its pointers must not be `restrict`. The rows of
+`kernels.dyadic_add_rows` are always an array of their own: there `restrict` is safe, and a C++ compiler
+needs it to vectorize the loop.
 
 Most vectors have a second life as scratch. Between two uses of the first meaning:
 

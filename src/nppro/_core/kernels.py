@@ -19,11 +19,12 @@ factor of the same matrix is ``R = D^½ U``; the kernels never form it.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._core._jit import jit, jit_inline
+from nppro._core._jit import jit, jit_inline, plain_int
 from nppro._core.settings import (
     ROUNDING,
 )
@@ -33,6 +34,8 @@ IntArray = NDArray[np.int32]
 
 _EPS64 = float(np.finfo(np.float64).eps)
 _EPS32 = float(np.finfo(np.float32).eps)
+
+FULL_ROWS = plain_int(0)  # ``first`` of dyadic_add_rows for rows without leading zeros
 
 
 @jit
@@ -373,6 +376,87 @@ def dyadic_add_row(W: FloatArray, n: int, v: FloatArray, g: float) -> float:
         if g == 0.0:
             break
     return g
+
+
+@jit_inline
+def _rotation(
+    a: float, g: float, d: float, one: float, zero: float
+) -> tuple[float, float, float, float, float]:
+    """Return ``a, c, m`` and both new weights of the rotation of :func:`dyadic_add_row`.
+
+    The factor row ``u`` (weight ``d``) and a row ``v`` (weight ``g``, leading entry ``a``) become
+    ``c u + m v`` and ``v - a u``. No rotation (``a = 0, c = 1, m = 0``) if the row has no weight
+    or its entry no size: ``g a²`` may be zero by underflow, and ``d`` as well.
+    """
+    t = g * a * a
+    if not t > 0.0:
+        return zero, one, zero, g, d
+    h = t + d
+    c = d / h
+    return a, c, a * g / h, g * c, h
+
+
+@jit
+def _add_four(
+    W: FloatArray, n: int, V: FloatArray, g: FloatArray, q: int, nc: int, first: int
+) -> None:
+    """:func:`dyadic_add_rows` for the rows ``q .. q+3``.
+
+    The rotations of four calls of :func:`dyadic_add_row` in another order: a pivot takes all four
+    rows before the next pivot does. A row of the factor is then read and written once for four
+    rows, and the divisions are done once per rotation, not per entry. Four because the
+    coefficients of four rotations fit the 16 vector registers of AVX2 (3 to 5 rows measure alike).
+    """
+    one: Any = W.dtype.type(1.0)
+    zero: Any = W.dtype.type(0.0)
+    g0, g1, g2, g3 = g[q], g[q + 1], g[q + 2], g[q + 3]
+    for i in range(first, n):
+        d = W[i, i]
+        a0, c0, m0, g0, d = _rotation(V[q, i], g0, d, one, zero)
+        a1, c1, m1, g1, d = _rotation(V[q + 1, i], g1, d, one, zero)
+        a2, c2, m2, g2, d = _rotation(V[q + 2, i], g2, d, one, zero)
+        a3, c3, m3, g3, d = _rotation(V[q + 3, i], g3, d, one, zero)
+        if a0 == 0.0 and a1 == 0.0 and a2 == 0.0 and a3 == 0.0:
+            continue
+        W[i, i] = d
+        row = W[i, i + 1 : nc]
+        v0 = V[q, i + 1 : nc]
+        v1 = V[q + 1, i + 1 : nc]
+        v2 = V[q + 2, i + 1 : nc]
+        v3 = V[q + 3, i + 1 : nc]
+        for j in range(row.shape[0]):
+            x = row[j]
+            y = v0[j]
+            v0[j] = y - x * a0
+            x = c0 * x + m0 * y
+            y = v1[j]
+            v1[j] = y - x * a1
+            x = c1 * x + m1 * y
+            y = v2[j]
+            v2[j] = y - x * a2
+            x = c2 * x + m2 * y
+            y = v3[j]
+            v3[j] = y - x * a3
+            row[j] = c3 * x + m3 * y
+
+
+@jit
+def dyadic_add_rows(
+    W: FloatArray, n: int, V: FloatArray, g: FloatArray, rows: int, nc: int, first: int
+) -> None:
+    """Rotate ``rows`` rows ``V[q, :nc]`` with weights ``g[q] ≥ 0`` into the factor ``W[:n, :nc]``.
+
+    Any number of rows, what :func:`dyadic_add_row` does for one of them; how they are grouped is
+    this kernel's own matter. The rows are zero before column ``first``. A row of weight zero
+    is no row. Destroys ``V`` and ``g``; ``V`` must be a contiguous array of its own.
+    """
+    q = 0
+    while q + 3 < rows:
+        _add_four(W, n, V, g, q, nc, first)
+        q += 4
+    for r in range(q, rows):
+        if g[r] > 0.0:
+            dyadic_add_row(W, n, V[r, :nc], g[r])
 
 
 @jit

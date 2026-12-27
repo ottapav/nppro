@@ -107,6 +107,51 @@ def test_ldl_update_matches_dense(dtype: Any) -> None:
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("rows", [0, 1, 3, 4, 5, 8, 11])  # groups of four and what is left over
+def test_dyadic_add_rows_matches_dense(dtype: Any, rows: int) -> None:
+    rng = np.random.default_rng(5)
+    n, p = 7, 3  # p columns of right-hand sides take the same rotations
+    w = np.zeros((n, n + p), dtype=dtype)
+    w[:, :n] = dyadic(rng, n, dtype)
+    w[:, n:] = rng.standard_normal((n, p))
+    v = rng.standard_normal((12, n + p + 2)).astype(dtype)  # wider and longer than what is read
+    g = rng.uniform(0.0, 3.0, 12).astype(dtype)
+    g[2] = 0.0  # no row
+    u, d = unpack(w, n)
+    full = np.hstack([u, w[:, n:].astype(np.float64)])
+    v64 = v[:rows, : n + p].astype(np.float64)
+    expected = (full.T * d) @ full + (v64.T * g[:rows]) @ v64
+    k.dyadic_add_rows(w, n, v, g, rows, n + p, 0)
+    u, d = unpack(w, n)
+    full = np.hstack([u, w[:, n:].astype(np.float64)])
+    got = (full.T * d) @ full
+    tol = TOL[dtype]
+    np.testing.assert_allclose(got[:n], expected[:n], rtol=tol, atol=tol)  # XᵀDX loses the rest
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_dyadic_add_rows_starts_a_factor_from_nothing(dtype: Any) -> None:
+    rng = np.random.default_rng(6)
+    n = 6
+    c = np.triu(rng.standard_normal((n, n)), 2).astype(dtype)  # zero before column 2
+    c[:, 4] = 0.0  # and a pivot that stays empty
+    w = np.zeros((n, n), dtype=dtype)
+    k.dyadic_add_rows(w, n, c.copy(), np.ones(n, dtype=dtype), n, n, 2)
+    c64 = c.astype(np.float64)
+    np.testing.assert_allclose(gram(w, n), c64.T @ c64, atol=TOL[dtype])
+    assert w[4, 4] == 0.0
+
+
+def test_dyadic_add_rows_does_not_divide_by_an_underflow() -> None:
+    v = np.zeros((4, 2), dtype=np.float32)
+    v[:, 0] = 1e-30  # its square is zero in float32
+    v[:, 1] = 1.0
+    w = np.zeros((2, 2), dtype=np.float32)
+    k.dyadic_add_rows(w, 2, v, np.ones(4, dtype=np.float32), 4, 2, 0)
+    np.testing.assert_array_equal(w, np.diag([0.0, 4.0]))
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("g", [1.0, 0.3])
 def test_ldl_downdate_matches_dense_and_reports_breakdown(dtype: Any, g: float) -> None:
     rng = np.random.default_rng(4)

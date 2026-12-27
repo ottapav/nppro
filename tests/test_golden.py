@@ -177,6 +177,7 @@ def test_every_kernel_is_recorded() -> None:
 
     source = ast.parse(Path(str(kernels.__file__)).read_text(encoding="utf-8"))
     functions = {f.name for f in source.body if isinstance(f, ast.FunctionDef)}
+    functions = {name for name in functions if not name.startswith("_")}  # not parts of a kernel
     assert {c["function"].split(".")[1] for c in KERNELS} == functions
 
 
