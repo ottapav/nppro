@@ -12,11 +12,7 @@ import math
 
 import numpy as np
 
-from nppro._typing import FloatArray
-from nppro.core import (
-    Params,
-    RowFactor,
-    Workspace,
+from nppro._core import (
     data,
     engine,
     face,
@@ -32,6 +28,9 @@ from nppro.core import (
     soft,
     workspace,
 )
+from nppro._core.rows import RowFactor
+from nppro._core.workspace import Params, Workspace
+from nppro._typing import FloatArray
 from nppro.options import Options
 from nppro.problem import Matrix
 

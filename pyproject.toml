@@ -72,6 +72,7 @@ path = "src/nppro/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nppro"]
+exclude = ["src/nppro/discrete"]  # a prototype, released later
 
 [tool.hatch.build.targets.sdist]
 include = ["src/nppro", "tests", "benchmarks/*.py", "README.md", "ROADMAP.md", "LICENSE"]
@@ -100,6 +101,7 @@ exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "@overload"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests", "benchmarks", "tools"]
+extend-exclude = ["experiments", "*.md"]  # records of finished studies; documents
 
 [tool.ruff.lint]
 select = [

@@ -280,7 +280,7 @@ releases, which may add arguments, attributes and names.
 
 Not covered, and free to change in any release:
 
-* `nppro.core`, `nppro.discrete` and every module with a leading underscore;
+* every module with a leading underscore;
 * the node operations of `Solver` (`set_bounds`, `snapshot`, `restore`, `fork`,
   `reserve_checkpoints`, `checkpoint`, `rollback`) and `NodeState`: **provisional**, they serve
   the branch-and-bound layer under development;

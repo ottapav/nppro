@@ -1,4 +1,4 @@
-"""Random test problems with known ("planted") solutions; golden artifacts and references below.
+"""Random test problems with known ("planted") solutions.
 
 Each generator first draws the solution ``x*``, decides which constraints are
 active and with what multipliers, and only then derives ``f`` and the bounds so
@@ -36,6 +36,7 @@ __all__ = [
     "random_qp",
     "random_unbounded_lp",
     "random_unbounded_psd_qp",
+    "sparse_copy",
 ]
 
 type Seed = int | np.random.Generator | None

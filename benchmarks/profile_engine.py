@@ -13,7 +13,7 @@ Usage::
     python benchmarks/profile_engine.py --npz problem.npz
 
 The npz holds the qpsolvers form ``P q G h A b lb ub`` (empty arrays for missing parts).
-The timers cost about 1 µs per iteration in all; on small problems use ``profile_api.py``.
+The timers cost about 1 µs per iteration in all.
 """
 
 from __future__ import annotations

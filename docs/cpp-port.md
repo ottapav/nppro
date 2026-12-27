@@ -116,7 +116,7 @@ one solve to the next: that is the warm start.
 
 ## Tests a port reads without Python
 
-`tests/golden`, written by `nppro.testing.golden*`, JSON and raw little-endian arrays:
+`tests/golden`, written by `tests/golden_*.py`, JSON and raw little-endian arrays:
 
 | Directory | Content | Class |
 |---|---|---|
@@ -125,7 +125,7 @@ one solve to the next: that is the warm start.
 | `calls/solve.json` | the first call above for each storage, both precisions and each way a solve ends, with prediction on and off | C |
 | `calls/penalty.json` | the second call: penalized rows and variables, a QP, an LP and a fit | C |
 | `calls/soft.json` | the third call: soft rows with and without constraints, a support vector machine, each way a solve ends | C |
-| `problems` | problems with their solution, also a fit, soft rows and penalized bounds; for some the path of the engine | C, D |
+| `problems` | problems with their solution, also a fit, soft rows and penalized bounds | C, D |
 
-`python -m nppro.testing.golden_calls tests/golden/calls` records the calls again. A new record is a decision:
-it changes the specification.
+`python tests/golden_calls.py` records the calls again. A new record is a decision: it changes the
+specification.

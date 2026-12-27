@@ -1,4 +1,4 @@
-"""The reference of the projected path with affine rows (``nppro.testing.pathref``).
+"""The reference of the projected path with affine rows (``tests/pathref.py``).
 
 The K-space backend must take the same decisions as the dense oracle, segment by segment, and the
 whole-solve loop around it must reach the engine's optimum with few outer iterations.
@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+import pathref as pr
 from nppro import Options, Problem, Solver
-from nppro.testing import pathref as pr
 
 type Data = tuple[
     NDArray[np.float64],

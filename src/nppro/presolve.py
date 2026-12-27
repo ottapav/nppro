@@ -25,8 +25,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from nppro._core import presolve_map, settings
 from nppro._typing import DType, FloatArray
-from nppro.core import presolve_map, settings
 from nppro.problem import Matrix, Problem, qp_linear_term, to_dense
 from nppro.result import Status
 from nppro.sparse import CsrMatrix

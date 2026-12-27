@@ -33,7 +33,7 @@ def _drop_stale_cache() -> None:
 
     numba keys a cached function on its own source file only, so after an edit of a
     callee in another module a caller would run stale machine code. A digest of every
-    ``_core`` source is kept next to the cache; on a mismatch the cache is emptied
+    ``_core`` source is kept next to the cache; on a mismatch every cache of the package is emptied
     before anything is compiled. Read-only installs are left alone (their sources do
     not change).
     """
@@ -52,7 +52,7 @@ def _drop_stale_cache() -> None:
         pass
     try:
         cache.mkdir(exist_ok=True)
-        for f in cache.glob("*.nb[ic]"):
+        for f in core.parent.rglob("*.nb[ic]"):  # also of nppro.discrete, which calls the core
             f.unlink(missing_ok=True)
         stamp.write_text(value)
     except OSError:

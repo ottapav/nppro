@@ -8,7 +8,7 @@ import pytest
 from nppro import Problem
 from nppro.discrete import TreeRules, branch_and_bound
 from nppro.discrete import tree as tr
-from nppro.testing.miqp import bruteforce, hybrid_mpc, portfolio, random_miqp
+from nppro.discrete.miqp import bruteforce, hybrid_mpc, portfolio, random_miqp
 
 RULES = {
     "default": TreeRules(),

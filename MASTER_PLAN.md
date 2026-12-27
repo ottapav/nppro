@@ -425,12 +425,9 @@ for future planning, not a commitment:
 
 ### 3.4 Namespace and packaging
 
-* **`nppro.core` vs today's `nppro._core`.** Decision D10 keeps `_core` private. Two steps:
-  1. *Façade* (E0): `nppro.core` re-exports the small stable subset that builders need; nothing
-     moves.
-  2. *Move* (when the contract has survived E1–E2): `_core` becomes `core`, underscore modules
-     stay private inside it. `_jit._drop_stale_cache`, which hashes the `_core` sources, and the
-     test imports change with it.
+* **`nppro.core` is today's `nppro._core`**, private (decision D10), and `nppro.convex` the modules
+  directly in `nppro`. Façade packages with these names existed in 1.0 to 1.2 and had no user
+  (removed in 1.3.0, Q1). A public `core` is a question for the C++ library.
 * **One distribution.** Stage P: `pip install nppro`, one wheel, numpy and numba as the only runtime
   dependencies. Stage C: `pip install nppro` ships a compiled C++ extension (wheels per platform,
   built with scikit-build-core or similar) and **no numba**; the C++ library and its C ABI are also
@@ -715,15 +712,28 @@ the `ProblemData` / `State` split, `fork`, `snapshot`, `restore`, `set_bounds`.
 ```python
 from nppro.discrete import MIProblem, solve_miqp, solve_milp, MIOptions
 
-prob = MIProblem(H, f, A=A, lb=lb, ub=ub, lbA=lbA, ubA=ubA, integer=mask)   # mask: bool[n] or index list
-res  = solve_miqp(prob, MIOptions(gap_rel=1e-6, gap_abs=1e-9, int_tol=1e-6, node_limit=...,
-                                  time_limit=..., threads=1, deterministic=True,
-                                  regularize_binaries=True, node_memory=...))
-res.status          # OPTIMAL, FEASIBLE (incumbent, gap open or unresolved nodes), INFEASIBLE,
-                    # UNBOUNDED, NODE_LIMIT, TIME_LIMIT, INTERRUPTED, NUMERICAL_ERROR
+prob = MIProblem(
+    H, f, A=A, lb=lb, ub=ub, lbA=lbA, ubA=ubA, integer=mask
+)  # mask: bool[n] or index list
+res = solve_miqp(
+    prob,
+    MIOptions(
+        gap_rel=1e-6,
+        gap_abs=1e-9,
+        int_tol=1e-6,
+        node_limit=...,
+        time_limit=...,
+        threads=1,
+        deterministic=True,
+        regularize_binaries=True,
+        node_memory=...,
+    ),
+)
+res.status  # OPTIMAL, FEASIBLE (incumbent, gap open or unresolved nodes), INFEASIBLE,
+# UNBOUNDED, NODE_LIMIT, TIME_LIMIT, INTERRUPTED, NUMERICAL_ERROR
 res.x, res.objective, res.best_bound, res.gap
 res.nodes, res.node_iterations, res.phase1_nodes, res.unresolved_nodes, res.stats
-res.certificate     # the root certificate if INFEASIBLE or UNBOUNDED
+res.certificate  # the root certificate if INFEASIBLE or UNBOUNDED
 ```
 
 `Status` gains `FEASIBLE` and `NODE_LIMIT` (R7: one enum). Rules: integer variables must have finite
@@ -911,7 +921,7 @@ passes; the compile-once test (one specialization per dtype) passes, which neede
 
 **E1 status (primal route measured; decision open).** Done: the reference tree
 (`nppro.discrete.tree`, BnB-DAQP's rules, switchable start strategy and node rules, per-node
-log), three generated families with a brute-force oracle (`nppro.testing.miqp`), S0 on them,
+log), three generated families with a brute-force oracle (`nppro.discrete.miqp`), S0 on them,
 S2 (regularization against the proximal weight) and S4 (hot start), `core.propagate` from E0
 unused so far. Result, in counts (`docs/decisions/E1-node-solve.md`): the tree is **the same**
 as BnB-DAQP's (664 / 401 / 1155 solved nodes against 664 / 401 / 1152), and the primal route
@@ -1002,14 +1012,13 @@ and is accepted deliberately (K13).
 | Row-major layout, explicit leading dimensions, packed versus full storage documented | the C++ workspace uses the same offsets |
 | No randomness; perturbations deterministic (already) | reproducible traces |
 
-**Golden artifacts** (`tests/golden/`, written by `nppro.testing.golden`, read by C++ without numpy):
+**Golden artifacts** (`tests/golden/`, written by `tests/golden_*.py`, read by C++ without numpy):
 
 | Artifact | Content | Used to test |
 |---|---|---|
 | Kernel vectors | inputs and outputs of each kernel in both precisions (JSON) | kernels, **bitwise** |
 | Solve calls | the arguments and results of `refinement.minimize_refined` for each storage, precision and outcome, and of `penalty.minimize` (JSON) | the whole core, same path |
 | Face operation sequences | seeded random sequences of `fix_var`, `free_var`, `add_row`, `remove_rows`, `reset`, with the observable `d`, `hd`, `lam` and return codes (the `ReferenceFace` data) | face, to a stated tolerance |
-| Engine traces | `NPPRO_TRACE=1` iteration logs on planted problems of several classes | engine, path equality on well-conditioned problems |
 | End-to-end problems | the 148 benchmark problems (`tests/data/benchmarks`), converted to the neutral format, with expected status, objective, residuals and iteration bands | solver, outcome level |
 | Tree traces | node sequences (id, bound, status, branching decision) for MIQPs under lexicographic rules | tree, equality up to ties |
 
@@ -1141,7 +1150,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | `nppro.core`: façade first or rename `_core` now | **Decided (owner, 2026-12-12): façade first**; move after the contract survives E1–E2 |
+| Q1 | `nppro.core`: façade first or rename `_core` now | Decided (owner, 2026-12-12): façade first; move after the contract survives E1–E2. **Superseded (1.3.0):** no user and no layer went through the façades, so `nppro.core` and `nppro.convex` are gone; `_core` and the modules above it are the layers |
 | Q2 | One distribution or several | one; stage C ships a compiled extension without numba, plus a CMake-usable C++ library |
 | Q3 | Dual-form driver inside `core` or as an experiment | experiment in E1; into `core` only if the gate says so |
 | Q4 | Tree loop in Python or compiled | **Python in stage P** (reference tree, R8), C++ in stage C (T6). **No numba tree kernel.** Settled by the delivery strategy; reverses the second revision |

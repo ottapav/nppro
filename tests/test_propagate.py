@@ -1,4 +1,4 @@
-"""Bound propagation from row activities (``nppro.core.propagate``)."""
+"""Bound propagation from row activities (``nppro.discrete.propagate``)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from collections.abc import Sequence
 import numpy as np
 import pytest
 
-from nppro.core import propagate
+from nppro.discrete import propagate
 
 INF = np.inf
 

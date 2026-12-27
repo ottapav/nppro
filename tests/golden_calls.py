@@ -7,7 +7,7 @@ crossed at a price) and ``soft.minimize`` (soft rows of a fit). They have one fo
 file per group:
 
 * ``{"format": 1, "calls": [...]}``, each call with ``name``, ``function`` (module and name in
-  ``nppro.core``), ``args`` (by parameter name), ``after`` (the arrays that the call wrote, by
+  ``nppro._core``), ``args`` (by parameter name), ``after`` (the arrays that the call wrote, by
   parameter name) and ``returns``;
 * an array is ``{"dtype": "float64", "shape": [r, c], "data": [...]}``, row-major; a struct is
   ``{"struct": "Csr", "fields": {...}}`` with the fields of the class of that name;
@@ -16,7 +16,7 @@ file per group:
 A workspace is written as the problem it holds (:data:`STATE`) and soft rows as the rows and their
 factor (``SoftRows.state``), without the scratch: a port allocates its own.
 
-``python -m nppro.testing.golden_calls tests/golden/calls`` records the corpus again.
+``python tests/golden_calls.py`` records the corpus again.
 """
 
 from __future__ import annotations
@@ -30,13 +30,7 @@ from typing import Any
 
 import numpy as np
 
-from nppro._typing import DType, FloatArray
-from nppro.api import Solver
-from nppro.core import (
-    Penalties,
-    Problem,
-    SoftRows,
-    Workspace,
+from nppro._core import (
     data,
     kernels,
     measure,
@@ -47,8 +41,14 @@ from nppro.core import (
     scaling,
     soft,
 )
-from nppro.core import workspace as ws
+from nppro._core import workspace as ws
+from nppro._core.penalty import Penalties
+from nppro._core.soft import SoftRows
+from nppro._core.workspace import Workspace
+from nppro._typing import DType, FloatArray
+from nppro.api import Solver
 from nppro.options import Options
+from nppro.problem import Problem
 from nppro.sparse import CsrMatrix
 from nppro.testing import (
     random_infeasible,
@@ -411,8 +411,6 @@ def corpus() -> dict[str, Callable[[], list[Call]]]:
 
 
 if __name__ == "__main__":
-    import sys
-
-    target = sys.argv[1] if len(sys.argv) > 1 else "tests/golden/calls"
+    target = Path(__file__).parent / "golden" / "calls"
     for group, recorder in corpus().items():
         print(write(target, group, recorder()))

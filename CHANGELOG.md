@@ -113,6 +113,12 @@ machine is new. Update if you use one `Solver` for many solves.
 - Error messages for wrong input name the argument and its shape the same way in every method
   (`add_rows` said "C and d must be finite").
 
+### Removed
+- `nppro.core` and `nppro.convex`, which only re-exported other modules, and `nppro.discrete` (a
+  prototype) from the wheel. None was part of the public interface.
+- From `nppro.testing`: the writers of the golden data, the reference of the projected path and the
+  mixed-integer families. They are in `tests/` and `nppro.discrete` of the repository.
+
 ### CI
 - All benchmarks run once a week and report by themselves; a merge runs none. `docs/benchmarks.md`
   now shows how many instances of QPLIB and MIPLIB 2017 are solved, by class and by the status

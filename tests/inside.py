@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 
 from nppro import Solver
+from nppro._core import data
 from nppro._engine_run import EngineRun
 from nppro._typing import FloatArray
-from nppro.core import data
 
 
 def engine_run(solver: Solver) -> EngineRun:

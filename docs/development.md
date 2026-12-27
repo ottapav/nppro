@@ -4,7 +4,7 @@
 uv venv --python 3.12 .venv
 uv pip install --python .venv -e . --group dev
 .venv/bin/pytest
-.venv/bin/ruff check src tests tools
+.venv/bin/ruff check
 .venv/bin/mypy
 ```
 
@@ -43,8 +43,8 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
   problem.py         Problem data for NPPro
   result.py          Solver result and status
   sparse.py          Sparse matrices: CsrMatrix, the form in which a Problem keeps them
+  testing.py         Random test problems with known ("planted") solutions
   _typing.py         Shared type aliases
-  convex/            nppro.convex – convex QP and LP: the solver as users know it
   _core/             Compiled solver core (internal; not part of the public API)
     certificate.py   Certificates of infeasibility, implicit equalities and unboundedness
     cycle.py         Exact detection of a cycling run (Brent's algorithm on the state of the engine)
@@ -64,7 +64,6 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     predict.py       Prediction of the working set: block changes of rows and bounds before the first face
     presolve_map.py  The data map and the postsolve of a presolved problem
     profile.py       Timers around the parts of the engine, compiled in with NPPRO_PROFILE=1 (else nothing)
-    propagate.py     Bound propagation from row activities
     prox.py          Proximal loop for a semidefinite Hessian
     refinement.py    A solve to the tolerances in the units of the problem: run, measure, refine
     rows.py          The row factor of least squares: [C | d] as UᵀDU, rows rotated in and out
@@ -77,23 +76,16 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     start.py         Feasible start: clip, classify, forcing rows, Phase I setup
     workspace.py     Static workspace: every buffer the solver touches, allocated once
     wset.py          Changes of the working set, in one place
-  core/              nppro.core – the shared computational layer
-  discrete/          Mixed-integer layer on top of nppro.convex, not released yet
-    tree.py          Reference branch and bound over the node operations of nppro.Solver
-  testing/           Random test problems with known ("planted") solutions; golden artifacts and references below
-    golden.py        Golden artifacts: problems with recorded results, in a format a C++ test can read
-    golden_calls.py  Golden calls: recorded calls of the compiled core, for a C++ version of the same functions
-    golden_face.py   Golden artifacts of the face factor: recorded operation sequences
-    golden_trace.py  Golden engine traces: the structure of every iteration of a corpus solve
+  discrete/          Mixed-integer layer on the convex solver: a prototype, not in the wheel
     miqp.py          Mixed-integer test families and a brute-force oracle
-    pathref.py       Reference of the projected path search for QP with affine rows (numpy, no jit)
+    propagate.py     Bound propagation from row activities, for the tree search to come
+    tree.py          Reference branch and bound over the node operations of nppro.Solver
 ```
 <!-- layout:end -->
 
-`_core` is the implementation (private, compiled with numba). `core`, `convex` and `discrete`
-are the layers of [MASTER_PLAN.md](../MASTER_PLAN.md): `core` and `convex` re-export what each
-layer may rely on, and `_core` becomes `core` once that contract has held through the
-branch-and-bound prototype. The block above is generated from the module docstrings
+`_core` is the implementation (private, compiled with numba), the modules above it are the convex
+solver, and `discrete` is a prototype on top of both, not in the released wheel. Imports point
+downward only (`tests/test_architecture.py`). The block above is generated from the module docstrings
 (`python tools/package_layout.py --update`); a test fails when it is stale.
 
 What a C++ version of `_core` has to reproduce, and how it is tested, is in

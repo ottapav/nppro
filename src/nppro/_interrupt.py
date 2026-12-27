@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from nppro.core import workspace
+from nppro._core import workspace
 
 __all__ = ["sigint_flag"]
 

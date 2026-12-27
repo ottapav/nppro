@@ -29,7 +29,7 @@ ITERATIONS_PROXIMAL = 4
 PREDICT_SHARE = 0.5
 #: Proximal weights in units of ``max|H|``: first attempt, retry after a numerical error. The
 #: retry never failed in the stress benchmark, the first one is the fastest that fails rarely
-#: (benchmarks/prox_rho.py).
+#: (ROADMAP §6.6).
 PROX_WEIGHTS = {"float64": (1e-6, 1e-4), "float32": (1e-3, 1e-2)}
 #: The weight of a last restart, after the retry failed too.
 PROX_LAST_WEIGHT = {"float64": 1e-2, "float32": 1e-1}
@@ -123,7 +123,7 @@ FACTOR_RANK: float = 100.0
 #: ``K/n_F ≈ 0.15``; the rows met along the path count too.
 PATH_ROW_SHARE: int = 8
 #: A projected direction with ``‖d‖²`` below this part of ``‖d₀‖²`` ends the path: below it the
-#: corrected direction cannot be told from rounding (the same test as ``nppro.testing.pathref``),
+#: corrected direction cannot be told from rounding (the same test as ``tests/pathref.py``),
 #: and a tiny direction still has a minimizer along it, so stopping costs one more iteration.
 PATH_VANISHED: float = 1e-12
 

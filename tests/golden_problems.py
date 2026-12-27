@@ -27,6 +27,7 @@ from nppro.api import Solver
 from nppro.options import Options
 from nppro.problem import Problem
 from nppro.result import STAT_NAMES, Result, Status
+from nppro.testing import random_lp, random_psd_qp, random_qp
 
 __all__ = ["ENGINE_ONLY", "FORMAT", "make_corpus", "read_problem", "write_problem"]
 
@@ -112,8 +113,6 @@ def read_problem(path: str | Path) -> tuple[Problem, dict[str, Any], dict[str, n
 
 def make_corpus(directory: str | Path) -> list[Path]:
     """Write the small reference corpus: planted QP, semidefinite QP, LP and degenerate cases."""
-    from nppro.testing import random_lp, random_psd_qp, random_qp
-
     cases = {
         "qp_12_6": random_qp(12, 6, seed=11),
         "qp_30_20_eq": random_qp(30, 20, seed=12, equality_fraction=0.2),
@@ -158,8 +157,6 @@ assert len(STAT_NAMES) == 6  # the manifest records Result.events by these names
 
 
 if __name__ == "__main__":
-    import sys
-
-    target = sys.argv[1] if len(sys.argv) > 1 else "tests/golden/problems"
+    target = Path(__file__).parent / "golden" / "problems"
     for written in make_corpus(target):
         print(written)

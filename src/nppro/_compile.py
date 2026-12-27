@@ -13,6 +13,7 @@ from nppro.api import Solver
 from nppro.options import Options
 from nppro.presolve import presolve
 from nppro.problem import Problem
+from nppro.testing import sparse_copy
 
 __all__ = ["compile"]
 
@@ -41,8 +42,6 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
         stores them by compressed rows, also next to a dense one), which are compiled
         separately and double the time.
     """
-    from nppro.testing import sparse_copy  # here: nppro.testing imports the package
-
     t0 = time.perf_counter()
     for dt in dtypes:
         H = np.diag([2.0, 1.0, 1.0])

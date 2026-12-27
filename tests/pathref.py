@@ -32,8 +32,7 @@ Two interchangeable backends compute it (the control flow is shared, :func:`_run
     recomputation (``verify=True``).
 
 :func:`solve` wraps the path in the outer loop (Newton direction, path, proportioning release) and
-logs every step, so that a cost model can be applied to the event sequence
-(``benchmarks/path_rows_study.py``).
+logs every step: the cost model of ROADMAP §3.1 was applied to these event sequences.
 """
 
 from __future__ import annotations

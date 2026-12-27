@@ -1,4 +1,4 @@
-"""Bound propagation from row activities (MASTER_PLAN §4.2, E0; used by ``nppro.discrete``).
+"""Bound propagation from row activities (MASTER_PLAN §4.2), for the tree search to come.
 
 For ``lbA ≤ A x ≤ ubA`` and ``lb ≤ x ≤ ub`` the *activity* of row ``j`` lies in
 ``[Σ min(a_ji lb_i, a_ji ub_i), Σ max(a_ji lb_i, a_ji ub_i)]``. Removing the term of

@@ -8,9 +8,9 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from nppro._checks import change
+from nppro._core import sensitivity
 from nppro._engine_run import EngineRun
 from nppro._typing import FloatArray
-from nppro.core import sensitivity
 
 __all__ = ["Derivative", "Gradient"]
 

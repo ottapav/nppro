@@ -43,7 +43,7 @@ def _jitted(tree: ast.AST) -> list[ast.FunctionDef]:
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef):
             decorators = [ast.unparse(d) for d in node.decorator_list]
-            if any(d == "jit" or d.startswith("jit(") or "njit" in d for d in decorators):
+            if any(d in ("jit", "jit_inline") or "njit" in d for d in decorators):
                 out.append(node)
     return out
 

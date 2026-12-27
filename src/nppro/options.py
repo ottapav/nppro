@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
+from nppro._core import prox, settings
 from nppro._typing import DType
-from nppro.core import prox, settings
 
 __all__ = ["Options"]
 

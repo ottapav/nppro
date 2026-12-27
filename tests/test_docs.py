@@ -21,11 +21,6 @@ ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tools" / "package_layout.py"
 DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
 
-# Paths that the documents name as work to come, with the document that plans them.
-PLANNED = {
-    "experiments/dual_form",  # docs/decisions/E1-node-solve.md: the S1 prototype
-}
-
 # A repository path: a top-level directory and what follows, or a module of the package.
 _PATH = re.compile(
     r"(?<![\w/.-])("
@@ -75,9 +70,7 @@ def _exists(reference: str) -> bool:
 @pytest.mark.parametrize("doc", DOCS, ids=lambda p: str(p.relative_to(ROOT)))
 def test_the_paths_a_document_names_exist(doc: Path) -> None:
     text = doc.read_text(encoding="utf-8")
-    missing = sorted(
-        {r for r in _PATH.findall(text) if r.rstrip("/") not in PLANNED and not _exists(r)}
-    )
+    missing = sorted({r for r in _PATH.findall(text) if not _exists(r)})
     assert not missing, f"{doc.relative_to(ROOT)} names paths that do not exist: {missing}"
 
 

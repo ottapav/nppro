@@ -14,14 +14,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from nppro import _checks
-from nppro._engine_run import NO_RESULT, EngineRun
-from nppro._interrupt import sigint_flag
-from nppro._typing import DType, FloatArray
-from nppro.core import (
-    Penalties,
-    RowFactor,
-    SoftRows,
-    Workspace,
+from nppro._core import (
     data,
     engine,
     face,
@@ -32,7 +25,14 @@ from nppro.core import (
     setup,
     workspace,
 )
-from nppro.core import rows as row_factor
+from nppro._core import rows as row_factor
+from nppro._core.penalty import Penalties
+from nppro._core.rows import RowFactor
+from nppro._core.soft import SoftRows
+from nppro._core.workspace import Workspace
+from nppro._engine_run import NO_RESULT, EngineRun
+from nppro._interrupt import sigint_flag
+from nppro._typing import DType, FloatArray
 from nppro.derivative import Derivative, Gradient, loss_gradient, solution_change
 from nppro.options import Options
 from nppro.presolve import PresolvedProblem
@@ -49,7 +49,7 @@ class NodeState(NamedTuple):
 
     ``x`` is the iterate in the units of the problem. ``ws`` is the working set in the
     unified index (variables, the Phase I slot, rows; the codes of
-    :mod:`nppro.core.workspace`). The next :meth:`Solver.solve` derives its working set from
+    :mod:`nppro._core.workspace`). The next :meth:`Solver.solve` derives its working set from
     ``x`` (the start pass), so ``x`` alone restores a node; ``ws`` is kept for diagnostics and
     for the cost model of ``nppro.discrete``.
     """
@@ -627,7 +627,7 @@ class Solver:
         """Allocate ``slots`` checkpoint slots now, so that :meth:`checkpoint` never allocates.
 
         Each slot holds a copy of the solver's state buffers (the layout of
-        :class:`~nppro.core.workspace.Workspace`). Calling it again replaces the pool.
+        :class:`~nppro._core.workspace.Workspace`). Calling it again replaces the pool.
         """
         if slots < 0:
             raise ValueError("slots must be non-negative")

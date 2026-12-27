@@ -16,7 +16,6 @@ Operations (one dict each, ``"op"`` and the arguments):
 
 ``generate`` draws a valid random sequence from the live face (it only proposes operations
 that apply), ``replay`` runs an artifact again and checks every recorded value bitwise.
-It uses :mod:`nppro.core` only.
 """
 
 from __future__ import annotations
@@ -27,7 +26,8 @@ from typing import Any
 
 import numpy as np
 
-from nppro.core import FIXED, FREE, LOWER, Workspace, face, workspace, wset
+from nppro._core import face, workspace, wset
+from nppro._core.workspace import FIXED, FREE, LOWER, Workspace
 
 NF, K = workspace.NF, workspace.K
 
@@ -201,8 +201,6 @@ def make_face_corpus(directory: str | Path) -> list[Path]:
 
 
 if __name__ == "__main__":
-    import sys
-
-    target = sys.argv[1] if len(sys.argv) > 1 else "tests/golden/face"
+    target = Path(__file__).parent / "golden" / "face"
     for written in make_face_corpus(target):
         print(written)
