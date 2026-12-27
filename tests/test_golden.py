@@ -23,7 +23,7 @@ from golden_calls import replay as replay_call
 from golden_face import generate, read_face_sequence, replay
 from golden_problems import ENGINE_ONLY, FORMAT, make_corpus, read_problem, write_problem
 from nppro import Problem, Result, Solver, Status
-from nppro._core import engine, kernels
+from nppro.core import engine, kernels
 from nppro.testing import random_qp
 
 CORPUS = Path(__file__).parent / "golden" / "problems"

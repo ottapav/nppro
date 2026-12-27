@@ -29,6 +29,7 @@ def _signature(function: Callable[..., Any]) -> tuple[list[str], set[str]]:
 
 def test_names() -> None:
     assert sorted(nppro.__all__) == sorted(NAMES.split())
+    assert nppro.convex.__all__ == nppro.__all__
 
 
 def test_signatures() -> None:

@@ -46,7 +46,7 @@ def load(path: str) -> Any:
 def run(path: str, profiled: bool) -> dict[str, Any]:
     """Solve ``REPS`` times from scratch; the median time and (with timers) the breakdown."""
     from nppro import Options, Solver
-    from nppro._core.profile import N_PARTS, PROFILE_PARTS
+    from nppro.core.profile import N_PARTS, PROFILE_PARTS
 
     problem = load(path)
     opts = Options()

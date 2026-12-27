@@ -8,8 +8,8 @@ import pytest
 import nppro
 from inside import engine_run
 from nppro import Options, PresolvedProblem, Problem, Solver, Status, presolve, solve_ls, solve_qp
-from nppro._core import metric
-from nppro._core.setup import (
+from nppro.core import metric
+from nppro.core.setup import (
     compressed_target,
     factor_metric,
     row_factor,

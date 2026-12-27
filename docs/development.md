@@ -30,22 +30,23 @@ regression tests as well.
 <!-- layout:start -->
 ```
 src/nppro/           NPPro – Newton Projection with Proportioning for convex QP, LP and least squares
-  api.py             Public entry points: Solver, solve_qp, solve_ls and solve_lp
-  certificates.py    Independent check of the certificates a Result carries
-  _checks.py         Checks of the arrays a caller passes in: one rule for every entry point
-  _compile.py        Compile the solver ahead of the first solve (nppro.compile)
-  derivative.py      Derivatives of the solution with respect to the data (Solver.derivative, .gradient)
-  _engine_run.py     The state of the engine runs of one Solver, and one run
-  _interrupt.py      Ctrl-C support for Solver.solve (status INTERRUPTED)
-  kkt.py             KKT residuals – the independent optimality oracle
-  options.py         Solver options
-  presolve.py        Presolve as a separate, explicit step
-  problem.py         Problem data for NPPro
-  result.py          Solver result and status
-  sparse.py          Sparse matrices: CsrMatrix, the form in which a Problem keeps them
   testing.py         Random test problems with known ("planted") solutions
-  _typing.py         Shared type aliases
-  _core/             Compiled solver core (internal; not part of the public API)
+  convex/            The convex solver: QP, LP, least squares and support vector machines
+    api.py           Public entry points: Solver, solve_qp, solve_ls and solve_lp
+    certificates.py  Independent check of the certificates a Result carries
+    _checks.py       Checks of the arrays a caller passes in: one rule for every entry point
+    _compile.py      Compile the solver ahead of the first solve (nppro.compile)
+    derivative.py    Derivatives of the solution with respect to the data (Solver.derivative, .gradient)
+    _engine_run.py   The state of the engine runs of one Solver, and one run
+    _interrupt.py    Ctrl-C support for Solver.solve (status INTERRUPTED)
+    kkt.py           KKT residuals – the independent optimality oracle
+    options.py       Solver options
+    presolve.py      Presolve as a separate, explicit step
+    problem.py       Problem data for NPPro
+    result.py        Solver result and status
+    sparse.py        Sparse matrices: CsrMatrix, the form in which a Problem keeps them
+  core/              The compiled core: kernels, the face factor, the engine and the loops around it
+    arrays.py        Shared type aliases
     certificate.py   Certificates of infeasibility, implicit equalities and unboundedness
     cycle.py         Exact detection of a cycling run (Brent's algorithm on the state of the engine)
     data.py          Data access: every read of A by the core
@@ -53,7 +54,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     engine.py        The active-set loop: one routine for QP, LP and the Phase I LP
     face.py          The dyadic face factor W = [U | X] with R_S and its operations
     invariants.py    Invariants of the working set, checked at every iteration under NPPRO_CHECK=1
-    _jit.py          Typed wrapper around numba.njit so that mypy keeps the signatures
+    jit.py           Typed wrapper around numba.njit so that mypy keeps the signatures
     kernels.py       In-place numba kernels for the face factor
     ldl.py           Sparse Newton system of the prediction: a quasi-definite LDLᵀ with a fixed ordering
     measure.py       Residuals of the original problem at the end of a solve
@@ -83,12 +84,13 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
 ```
 <!-- layout:end -->
 
-`_core` is the implementation (private, compiled with numba), the modules above it are the convex
-solver, and `discrete` is a prototype on top of both, not in the released wheel. Imports point
-downward only (`tests/test_architecture.py`). The block above is generated from the module docstrings
+The package has three layers, each a folder that runs without the ones above it: `core` (compiled
+with numba), `convex` (the solver) and `discrete` (a prototype, not in the released wheel). A layer
+imports only from the ones below, and none of their modules with a leading underscore.
+`tests/test_architecture.py` checks both. The block above is generated from the module docstrings
 (`python tools/package_layout.py --update`); a test fails when it is stale.
 
-What a C++ version of `_core` has to reproduce, and how it is tested, is in
+What a C++ version of `core` has to reproduce, and how it is tested, is in
 [Porting the core to C++](cpp-port.md).
 
 The design and the open work are in the [roadmap](../ROADMAP.md), the reasons of single decisions in
@@ -97,7 +99,7 @@ The design and the open work are in the [roadmap](../ROADMAP.md), the reasons of
 ## Numerical thresholds
 
 All tuned constants (tolerances, margins, pass limits) and the precision-dependent defaults of
-`Options` are in `src/nppro/_core/settings.py`, grouped by the module that uses them, with units
+`Options` are in `src/nppro/core/settings.py`, grouped by the module that uses them, with units
 and the reason for the value. They are compiled in: after an edit the next import compiles the
 core again. A test fails if another module defines a floating-point constant of its own. What a
 user should set per solve belongs in `Options`.

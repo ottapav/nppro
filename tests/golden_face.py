@@ -26,8 +26,8 @@ from typing import Any
 
 import numpy as np
 
-from nppro._core import face, workspace, wset
-from nppro._core.workspace import FIXED, FREE, LOWER, Workspace
+from nppro.core import face, workspace, wset
+from nppro.core.workspace import FIXED, FREE, LOWER, Workspace
 from reference import REJECTED
 
 NF, K = workspace.NF, workspace.K

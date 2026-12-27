@@ -1,4 +1,4 @@
-"""Translation-readiness lint over ``nppro._core`` (MASTER_PLAN rule R9, ROADMAP §11.2).
+"""Translation-readiness lint over ``nppro.core`` (MASTER_PLAN rule R9, ROADMAP §11.2).
 
 The compiled core is written so that a C++ port is a mechanical translation. These checks
 look at the source of every ``@jit`` function and enforce the rules that can be checked
@@ -24,7 +24,7 @@ from pathlib import Path
 
 import nppro
 
-CORE = Path(nppro.__file__).parent / "_core"
+CORE = Path(nppro.__file__).parent / "core"
 
 # scalar math and dtype constructors; their C++ counterparts are <cmath> and static_cast
 NUMPY_CALLS = {"bool_", "int64", "int32", "float64", "float32", "sqrt", "log2", "round"}
@@ -82,7 +82,7 @@ def _check(fn: ast.FunctionDef, filename: str) -> list[str]:
 def _violations() -> list[str]:
     found: list[str] = []
     for path in sorted(CORE.glob("*.py")):
-        if path.name == "_jit.py":  # the decorator itself
+        if path.name == "jit.py":  # the decorator itself
             continue
         for fn in _jitted(ast.parse(path.read_text(encoding="utf-8"))):
             found += _check(fn, path.name)

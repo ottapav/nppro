@@ -12,8 +12,8 @@ from hypothesis import strategies as st
 
 import nppro
 from nppro import Options, Solver, Status, kkt_residuals, solve_qp
-from nppro._core import engine
-from nppro._core.workspace import DEPENDENT, FIXED, LOWER, UPPER
+from nppro.core import engine
+from nppro.core.workspace import DEPENDENT, FIXED, LOWER, UPPER
 from nppro.testing import random_qp
 from planted import add_redundant_rows, feasible_start
 
@@ -236,7 +236,7 @@ def test_suboptimal_names_the_limiting_term_and_keeps_the_solution() -> None:
 def test_the_work_of_a_restart_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     # The degenerate problems of the test sets no longer restart (the virtual perturbation,
     # 2026-12-16): the first attempt is made to fail after doing its work.
-    from nppro._core import driver
+    from nppro.core import driver
 
     real = driver._attempt
     calls: list[int] = []

@@ -27,7 +27,7 @@ DOCS.remove(HISTORY)
 _PATH = re.compile(
     r"(?<![\w/.-])("
     r"(?:src|benchmarks|tests|docs|experiments|tools|\.github)/[\w./*-]*[\w/*]"
-    r"|_core/\w+\.py|nppro/[\w/]+\.py"
+    r"|core/\w+\.py|nppro/[\w/]+\.py"
     r")"
 )
 
@@ -56,7 +56,7 @@ def test_every_module_has_a_docstring_with_a_summary_line() -> None:
 
 def _exists(reference: str) -> bool:
     candidates = [reference]
-    if reference.startswith("_core/"):
+    if reference.startswith("core/"):
         candidates.append(f"src/nppro/{reference}")
     if reference.startswith("nppro/"):
         candidates.append(f"src/{reference}")

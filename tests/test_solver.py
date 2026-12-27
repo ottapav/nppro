@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from nppro import Options, Problem, Solver, Status, solve_lp, solve_qp
-from nppro._core.workspace import Workspace
+from nppro.core.workspace import Workspace
 from nppro.testing import random_lp, random_qp
 
 

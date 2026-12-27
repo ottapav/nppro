@@ -7,8 +7,8 @@ from typing import Any
 import numpy as np
 import pytest
 
-from nppro._core import kernels as k
-from nppro._core import metric
+from nppro.core import kernels as k
+from nppro.core import metric
 
 DTYPES = [np.float64, np.float32]
 TOL: dict[Any, float] = {np.float64: 1e-10, np.float32: 2e-3}

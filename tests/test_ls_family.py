@@ -20,11 +20,11 @@ from nppro import (
     solve_qp,
     solve_svm,
 )
-from nppro._core import kernels, metric, soft
-from nppro._core._jit import FALSE
-from nppro._core.rows import RowFactor, Tree, add, readonly_rows
-from nppro._core.setup import insert, triangular_metric, withdraw
-from nppro._core.soft import SoftRows, line_search
+from nppro.core import kernels, metric, soft
+from nppro.core.jit import FALSE
+from nppro.core.rows import RowFactor, Tree, add, readonly_rows
+from nppro.core.setup import insert, triangular_metric, withdraw
+from nppro.core.soft import SoftRows, line_search
 from nppro.testing import sparse_copy
 
 INF = np.inf

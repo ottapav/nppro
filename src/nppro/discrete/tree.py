@@ -28,9 +28,9 @@ from typing import Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nppro import NodeState, Options, Problem, Result, Solver, Status
-from nppro._typing import Int64Array
-from nppro.problem import to_dense
+from nppro.convex import NodeState, Options, Problem, Result, Solver, Status
+from nppro.convex.problem import to_dense
+from nppro.core.arrays import Int64Array
 
 __all__ = ["NodeLog", "TreeResult", "TreeRules", "branch_and_bound"]
 

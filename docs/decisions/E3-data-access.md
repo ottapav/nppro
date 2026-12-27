@@ -9,11 +9,11 @@ step does the same for `A`.
 
 ## Design
 
-* **One layer.** Every read of `A` by the core goes through `_core/data.py`.
+* **One layer.** Every read of `A` by the core goes through `core/data.py`.
   `tests/test_data.py` forbids any other read: a subscript, an attribute other than shape and
   dtype, or a kernel call on `A`. On `main` before #33 it found 27.
 * **Two storages, chosen at compile time.** `A` is either a dense array or a `data.Csr`. The
-  choice is made by `_jit.by_storage` (moved from `metric.py` and shared with it), so each
+  choice is made by `jit.by_storage` (moved from `metric.py` and shared with it), so each
   compiled path holds the code of one storage only.
 * **Only the accessors have two versions.** Those are the walk over a row's entries
   (`row_begin/row_end/row_col/row_val`), the walk over a column's entries (`col_*`), a loaded
@@ -78,7 +78,7 @@ two storages must agree exactly, not within a tolerance.
   (`metric.py`, beside the dense `H` and the least-squares `Factor`). Its accessors keep the
   dense order as for `A`: rows in column order, gathers through the scratch row, `column_axpy`
   through the column index, and the face block of `ldl` filled from loaded rows before the
-  elimination shared with the dense storage. `_jit.by_storage` takes any number of storages.
+  elimination shared with the dense storage. `jit.by_storage` takes any number of storages.
 * **Around the solver.** Scaling walks the rows of `H` (a maximum over the same entries: the
   same factors), and the KKT and certificate measures and `PresolvedProblem.save`/`load` read
   sparse matrices. Presolve compares whole rows of `A` and still makes a dense copy, as do the

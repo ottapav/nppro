@@ -10,7 +10,7 @@ where an item here is the same issue.
 
 Three lists follow: what the paper has and the code does not (§1), where the code fixes an error
 or a gap of the paper (§2), and where it extends or deliberately changes the method (§3).
-State: release 1.3.0 (2026-12-27).
+State: release 1.3.1 (2026-12-27).
 
 ## 1. In the paper, missing here
 
@@ -47,7 +47,7 @@ State: release 1.3.0 (2026-12-27).
 |---|---|---|
 | (17b)–(17c): `X̄₀` and the Schur factor are formed again for every Newton step | `X` and `R_S` are kept by **updates** through every face change (`fix_var`, `free_var`, `add_row`, `remove_rows`). A Newton step is one solve, O(n_F² + n_F K + K²). Rows join in blocks of 32 | §4.1–4.2 |
 | Alg. 3/4: fast dyadic rotation for the Hessian factor | Adopted throughout (Alg. 4, without recursion): the factors are square-root free. The Schur downdate uses positive weights only (Gill, Golub, Murray, Saunders 1974, method C2) | §4.1 |
-| Alg. 1, (25)–(27): Euclidean projected line search; (27) refactors `ĀĀᵀ` and (24) forms `Hd` at every breakpoint | The same path (`_core/path.py`), with its data **updated** instead of recomputed: the Gram factor `ĀĀᵀ` is downdated when a variable freezes and bordered when a row joins, `N = H̃Āᵀ` and `Z = AĀᵀ` give `H̃d` and the row rates after a correction in `O((n_F + m)K)`. While no row is in the projection the search is lazy (`O(#frozen)` per bound, as on a box QP). Every correction is computed from the exact residual `Ā d`, so `Ā d = 0` does not drift along the path. Rows tied at an event are activated together | D4, §4.3 |
+| Alg. 1, (25)–(27): Euclidean projected line search; (27) refactors `ĀĀᵀ` and (24) forms `Hd` at every breakpoint | The same path (`core/path.py`), with its data **updated** instead of recomputed: the Gram factor `ĀĀᵀ` is downdated when a variable freezes and bordered when a row joins, `N = H̃Āᵀ` and `Z = AĀᵀ` give `H̃d` and the row rates after a correction in `O((n_F + m)K)`. While no row is in the projection the search is lazy (`O(#frozen)` per bound, as on a box QP). Every correction is computed from the exact residual `Ā d`, so `Ā d = 0` does not drift along the path. Rows tied at an event are activated together | D4, §4.3 |
 | (25)–(27) on every face | Used while the projection holds at most `n_F/8` rows (32 at most); beyond that, and on faces with a dependent active row, the **H-metric projection**: after an activation the direction is the Newton direction of the new face, with exact multipliers and `Hd` at no extra cost. The cost model and measurements put the break-even near `K/n_F ≈ 0.15` | D4, §4.3 |
 | Sec. 3.2.1: `H̄` must be nonsingular | **Semidefinite `H`** through a proximal loop on `H + ρI` (the weight shrinks while the passes converge slowly, and grows on a restart); positive definite `H` is solved directly. Convexity is checked once at setup | D12, §6.6 |
 | LP only as the Phase I problem | **LP is a public solver mode** (`solve_lp`): the same engine in the identity metric, with unbounded rays certified | D9, M4 |

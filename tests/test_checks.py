@@ -1,9 +1,10 @@
-"""The checks of what a caller passes in (:mod:`nppro._checks`)."""
+"""The checks of what a caller passes in (:mod:`nppro.convex._checks`)."""
 
 import numpy as np
 import pytest
 
-from nppro import Problem, Solver, _checks
+from nppro import Problem, Solver
+from nppro.convex import _checks
 
 
 def test_a_scalar_stands_for_a_vector_and_an_array_is_not_copied() -> None:

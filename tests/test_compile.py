@@ -37,14 +37,14 @@ SCRIPT = textwrap.dedent(
     """
     import importlib, json, pkgutil, sys
     import numba, numpy as np
-    import nppro, nppro._core as core
+    import nppro, nppro.core as core
     from nppro import Options, Problem, Solver, presolve
     from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp, sparse_copy
 
     def census():
         out = {}
         for mi in pkgutil.iter_modules(core.__path__):
-            mod = importlib.import_module("nppro._core." + mi.name)
+            mod = importlib.import_module("nppro.core." + mi.name)
             for name, f in vars(mod).items():
                 own = f.__module__ == mod.__name__ if hasattr(f, '__module__') else False
                 if isinstance(f, numba.core.registry.CPUDispatcher) and own:

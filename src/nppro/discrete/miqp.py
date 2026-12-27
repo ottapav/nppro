@@ -13,7 +13,7 @@ import itertools
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro import Problem, Solver, Status
+from nppro.convex import Problem, Solver, Status
 
 __all__ = ["bruteforce", "hybrid_mpc", "portfolio", "random_miqp"]
 

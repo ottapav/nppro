@@ -5,7 +5,7 @@ pivots.** Date 2026-12-13. Everything below is a count, not a time (stage P, MAS
 Measured by `node_study.py` against DAQP 0.12.0 (the script is in the release v1.2.0, folder
 `benchmarks`). The tree is `nppro.discrete.tree`, the instances `nppro.discrete.miqp`.
 
-Note (2026-12-15): the counts were taken before the box path (`_core/path.py`, PR #6) was
+Note (2026-12-15): the counts were taken before the box path (`core/path.py`, PR #6) was
 merged. That path is used only by problems without rows (`m == 0`); node QPs of problems
 with rows take the same route as measured. The study was not re-run after the merge, and a
 purely box-constrained MIQP would now behave differently from the numbers below.

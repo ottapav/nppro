@@ -11,8 +11,8 @@ from hypothesis import HealthCheck, assume, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule
 
-from nppro._core import face, wset
-from nppro._core.workspace import (
+from nppro.core import face, wset
+from nppro.core.workspace import (
     DEP_NONE,
     FIXED,
     FREE,

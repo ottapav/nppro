@@ -16,8 +16,8 @@ import numba
 import numpy as np
 import pytest
 
-from nppro._core import face
-from nppro._core.workspace import FIXED, LOWER, UPPER, Workspace
+from nppro.core import face
+from nppro.core.workspace import FIXED, LOWER, UPPER, Workspace
 
 _nrt = importlib.import_module("numba.core.runtime._nrt_python")
 rtsys = importlib.import_module("numba.core.runtime").rtsys

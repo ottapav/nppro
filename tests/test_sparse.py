@@ -26,8 +26,8 @@ from nppro import (
     kkt_residuals,
     presolve,
 )
-from nppro._core import data, metric
-from nppro._typing import FloatArray
+from nppro.core import data, metric
+from nppro.core.arrays import FloatArray
 from nppro.testing import sparse_copy
 
 

@@ -18,7 +18,7 @@ from nppro import (
     solve_lp,
     solve_qp,
 )
-from nppro._core import engine
+from nppro.core import engine
 from nppro.testing import random_lp
 from planted import feasible_start, highs, integer_lp
 

@@ -7,7 +7,7 @@ crossed at a price) and ``soft.minimize`` (soft rows of a fit). They have one fo
 file per group:
 
 * ``{"format": 1, "calls": [...]}``, each call with ``name``, ``function`` (module and name in
-  ``nppro._core``), ``args`` (by parameter name), ``after`` (the arrays that the call wrote, by
+  ``nppro.core``), ``args`` (by parameter name), ``after`` (the arrays that the call wrote, by
   parameter name) and ``returns``;
 * an array is ``{"dtype": "float64", "shape": [r, c], "data": [...]}``, row-major; a struct is
   ``{"struct": "Csr", "fields": {...}}`` with the fields of the class of that name;
@@ -30,7 +30,11 @@ from typing import Any
 
 import numpy as np
 
-from nppro._core import (
+from nppro.convex.api import Solver
+from nppro.convex.options import Options
+from nppro.convex.problem import Problem
+from nppro.convex.sparse import CsrMatrix
+from nppro.core import (
     data,
     kernels,
     measure,
@@ -41,15 +45,11 @@ from nppro._core import (
     scaling,
     soft,
 )
-from nppro._core import workspace as ws
-from nppro._core.penalty import Penalties
-from nppro._core.soft import SoftRows
-from nppro._core.workspace import Workspace
-from nppro._typing import DType, FloatArray
-from nppro.api import Solver
-from nppro.options import Options
-from nppro.problem import Problem
-from nppro.sparse import CsrMatrix
+from nppro.core import workspace as ws
+from nppro.core.arrays import DType, FloatArray
+from nppro.core.penalty import Penalties
+from nppro.core.soft import SoftRows
+from nppro.core.workspace import Workspace
 from nppro.testing import (
     random_infeasible,
     random_lp,

@@ -17,14 +17,12 @@ The generators are used by the test-suite and the benchmarks.
 """
 
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-from nppro._typing import DType, FloatArray
-from nppro.problem import Problem, to_dense
-from nppro.sparse import CsrMatrix
+from nppro.convex.problem import Problem, sparse_copy, to_dense
+from nppro.core.arrays import DType, FloatArray
 
 __all__ = [
     "PlantedCertificate",
@@ -584,20 +582,3 @@ def add_implicit_equalities(
     return out, PlantedSolution(
         x=solution.x, lam_x=solution.lam_x, lam_A=lam_A, objective=solution.objective
     )
-
-
-def sparse_copy(problem: Problem) -> Problem:
-    """Return ``problem`` with ``H``, ``A`` and ``C`` given sparse (:class:`~nppro.CsrMatrix`).
-
-    The solver then stores them by compressed rows; its results are those of ``problem``.
-    """
-
-    def sp(M: Any) -> Any:
-        return None if M is None else CsrMatrix.from_dense(to_dense(M, "M"), problem.dtype)
-
-    ls = problem.C is not None
-    return Problem(
-        None if ls else sp(problem.H), problem.f, sp(problem.A), problem.lb, problem.ub,
-        problem.lbA, problem.ubA, C=sp(problem.C) if ls else None, d=problem.d,
-        lbC=problem.lbC, ubC=problem.ubC, wx=problem.wx, wA=problem.wA, dtype=problem.dtype,
-    )  # fmt: skip

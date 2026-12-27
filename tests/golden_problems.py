@@ -23,10 +23,10 @@ from typing import Any
 import numpy as np
 
 from nppro import __version__
-from nppro.api import Solver
-from nppro.options import Options
-from nppro.problem import Problem
-from nppro.result import STAT_NAMES, Result, Status
+from nppro.convex.api import Solver
+from nppro.convex.options import Options
+from nppro.convex.problem import Problem
+from nppro.convex.result import STAT_NAMES, Result, Status
 from nppro.testing import random_lp, random_psd_qp, random_qp
 
 __all__ = ["ENGINE_ONLY", "FORMAT", "make_corpus", "read_problem", "write_problem"]

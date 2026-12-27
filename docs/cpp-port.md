@@ -1,6 +1,6 @@
 # Porting the core to C++
 
-What a C++ version of `nppro._core` has to reproduce, where the border is, and how it is tested.
+What a C++ version of `nppro.core` has to reproduce, where the border is, and how it is tested.
 The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F) are in
 [MASTER_PLAN.md](../MASTER_PLAN.md) §7.4; the measurements that led to them are in
 [ROADMAP.md](../ROADMAP.md) §11.2.
@@ -42,7 +42,7 @@ once for each set of rows outside their range. `S` is `soft.SoftRows`: the rows,
 call writes itself, so it also chooses the proximal weights, by `prox.Policy`.
 
 Nothing in them allocates memory for data or raises. The clock and the
-interrupt flag are the only contact with the outside (`_jit.clock`, `cnt[INTERRUPT]`): a callback in C++.
+interrupt flag are the only contact with the outside (`jit.clock`, `cnt[INTERRUPT]`): a callback in C++.
 
 ## What is compiled, and what is not
 

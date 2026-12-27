@@ -1,13 +1,19 @@
-"""Layering of the package, checked on the import graph.
+"""Layering of the package: ``core`` < ``convex`` < ``discrete``, each a folder of its own.
 
-Lowest first: the compiled core (``nppro._core`` and ``nppro._typing``), the convex solver (the
-modules of ``nppro``) and ``nppro.discrete``, a prototype on top of it. Imports point downward only.
+``nppro`` itself and ``nppro.testing`` are on top of ``convex``. Imports point downward only, leave
+the private modules of another layer alone, and a layer runs when the ones above it are not there.
 """
 
 from __future__ import annotations
 
 import ast
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 import nppro
 
@@ -35,7 +41,7 @@ def _imports(path: Path, known: set[str]) -> set[str]:
             if node.module.split(".")[0] != "nppro":
                 continue
             found.add(node.module)
-            # `from nppro._core import engine` imports the module nppro._core.engine
+            # `from nppro.core import engine` imports the module nppro.core.engine
             found.update(f"{node.module}.{a.name}" for a in node.names
                          if f"{node.module}.{a.name}" in known)  # fmt: skip
         elif isinstance(node, ast.Import):
@@ -48,21 +54,55 @@ def _graph() -> dict[str, set[str]]:
     return {_module_name(p): _imports(p, known) for p in sorted(SRC.rglob("*.py"))}
 
 
+LAYERS = ("core", "convex", "discrete")
+
+
 def _layer(module: str) -> int:
-    """0 core, 1 convex, 2 discrete."""
-    if module.startswith(("nppro._core", "nppro._typing")):
-        return 0
-    return 2 if module.startswith("nppro.discrete") else 1
+    """0 core, 1 convex, 2 discrete and what stands on convex: ``nppro``, ``nppro.testing``."""
+    part = (*module.split("."), "")[1]
+    return LAYERS.index(part) if part in LAYERS else 2
 
 
-def test_imports_point_downward() -> None:
-    bad = [
+def _foreign_imports() -> list[tuple[str, str]]:
+    """``(module, imported module)`` across folders."""
+    return [
         (module, target)
         for module, imports in _graph().items()
         for target in imports
-        if target.startswith("nppro.") and _layer(target) > _layer(module)
+        if module.split(".")[1:2] != target.split(".")[1:2]
+    ]
+
+
+def test_imports_point_downward() -> None:
+    bad = [(m, t) for m, t in _foreign_imports() if _layer(t) >= _layer(m)]
+    assert not bad, bad
+
+
+def test_layers_use_no_private_module_of_another() -> None:
+    bad = [
+        (module, target)
+        for module, target in _foreign_imports()
+        if any(part.startswith("_") for part in target.split(".")[2:])
     ]
     assert not bad, bad
+
+
+@pytest.mark.parametrize("top", LAYERS)
+def test_a_layer_runs_without_the_layers_above(top: str, tmp_path: Path) -> None:
+    # a package with this layer and the ones below, and an empty __init__: every module imports
+    package = tmp_path / "nppro"
+    for layer in LAYERS[: LAYERS.index(top) + 1]:
+        shutil.copytree(SRC / layer, package / layer, ignore=shutil.ignore_patterns("__pycache__"))
+    (package / "__init__.py").touch()
+    names = [_module_name(p) for p in sorted((SRC / top).rglob("*.py"))]
+    code = f"import importlib\nfor name in {names}: importlib.import_module(name)\n"
+    code += "import nppro; print(nppro.__file__)"
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    out = subprocess.run(
+        [sys.executable, "-c", code], env=env, cwd=tmp_path, capture_output=True, text=True
+    )
+    assert out.returncode == 0, out.stderr
+    assert Path(out.stdout.strip()).parent.samefile(package)
 
 
 # floating-point constants that are no thresholds: mathematics, codes, sizes and test tools
@@ -78,7 +118,7 @@ def test_thresholds_live_in_settings() -> None:
     bad = []
     for path in sorted(SRC.rglob("*.py")):
         module = _module_name(path)
-        if module == "nppro.testing" or _layer(module) == 2 or path.stem == "settings":
+        if _layer(module) == 2 or path.stem == "settings":
             continue
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
             targets = [node.target] if isinstance(node, ast.AnnAssign) else (

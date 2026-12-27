@@ -14,8 +14,8 @@ import pytest
 
 from inside import engine_run
 from nppro import Options, Solver, Status
-from nppro._core import cycle
-from nppro._core.workspace import CYCLED, INTERRUPT, STALL, Workspace
+from nppro.core import cycle
+from nppro.core.workspace import CYCLED, INTERRUPT, STALL, Workspace
 from nppro.testing import random_qp
 
 
@@ -155,7 +155,7 @@ def _with_scripted_driver(
 
     ``codes[k]`` is the code that call ``k`` of the driver returns (``None``: it runs).
     """
-    from nppro._core import driver, engine, refinement
+    from nppro.core import driver, engine, refinement
 
     # the driver can only be replaced for the Python version of its caller
     compiled = refinement.minimize_refined

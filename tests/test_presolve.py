@@ -22,9 +22,9 @@ from nppro import (
     solve_lp,
     solve_qp,
 )
-from nppro._core import presolve_map
-from nppro._core.presolve_map import EMPTY, KEPT, SINGLE
-from nppro.presolve import _PROBE_SEED
+from nppro.convex.presolve import _PROBE_SEED
+from nppro.core import presolve_map
+from nppro.core.presolve_map import EMPTY, KEPT, SINGLE
 from nppro.testing import (
     PlantedSolution,
     add_implicit_equalities,
@@ -198,13 +198,13 @@ def assert_working_set_consistent(problem: Problem, r: nppro.Result, tol: float 
         *zip(ws[:n], r.x, problem.lb, problem.ub, r.lam_x, strict=True),
         *zip(ws[n:], act, problem.lbA, problem.ubA, r.lam_A, strict=True),
     ):
-        if code == nppro._core.workspace.LOWER:
+        if code == nppro.core.workspace.LOWER:
             assert abs(value - lo) <= tol
-        elif code == nppro._core.workspace.UPPER:
+        elif code == nppro.core.workspace.UPPER:
             assert abs(value - hi) <= tol
-        elif code == nppro._core.workspace.FIXED:
+        elif code == nppro.core.workspace.FIXED:
             assert abs(value - lo) <= tol or abs(value - hi) <= tol
-        elif code == nppro._core.workspace.DEPENDENT:
+        elif code == nppro.core.workspace.DEPENDENT:
             assert min(abs(value - lo), abs(value - hi)) <= tol
         else:
             assert abs(lam) <= 1e-9

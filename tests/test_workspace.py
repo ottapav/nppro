@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from nppro._core.workspace import FREE, N_COUNTERS, Workspace, sizes
+from nppro.core.workspace import FREE, N_COUNTERS, Workspace, sizes
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])

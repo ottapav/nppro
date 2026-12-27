@@ -12,9 +12,9 @@ import pytest
 
 from inside import engine_run
 from nppro import Options, Problem, Result, Solver, Status
-from nppro._core import engine, refinement, start
-from nppro._core._jit import TRUE
-from nppro._core.workspace import OUTER_ITER, Params, Workspace
+from nppro.core import engine, refinement, start
+from nppro.core.jit import TRUE
+from nppro.core.workspace import OUTER_ITER, Params, Workspace
 from nppro.testing import (
     random_infeasible,
     random_lp,

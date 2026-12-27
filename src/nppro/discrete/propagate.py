@@ -20,11 +20,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core import data
-from nppro._core._jit import jit
-from nppro._core.data import Matrix
-from nppro._core.settings import INF
-from nppro._typing import FloatArray, Int32Array
+from nppro.core import data
+from nppro.core.arrays import FloatArray, Int32Array
+from nppro.core.data import Matrix
+from nppro.core.jit import jit
+from nppro.core.settings import INF
 
 UNCHANGED = 0
 TIGHTENED = 1

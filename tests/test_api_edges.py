@@ -16,8 +16,8 @@ import scipy.sparse as sp
 
 import nppro
 from nppro import Problem, Solver, SparseInputWarning, Status
-from nppro._core import refinement
-from nppro.problem import SPARSE_MAX_ELEMENTS, SPARSE_WARN_ELEMENTS
+from nppro.convex.problem import SPARSE_MAX_ELEMENTS, SPARSE_WARN_ELEMENTS
+from nppro.core import refinement
 from nppro.testing import random_qp
 
 

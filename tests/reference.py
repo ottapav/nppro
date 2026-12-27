@@ -1,6 +1,6 @@
 """Dense numpy reference for the face factor: the test oracle (ROADMAP D8, §7.4).
 
-:class:`ReferenceFace` offers the same operations as :mod:`nppro._core.face` but
+:class:`ReferenceFace` offers the same operations as :mod:`nppro.core.face` but
 stores only the face (free variables and independent active rows) and rebuilds
 everything from dense matrices on every call. It is slow and obviously correct.
 Tests drive both with the same operation sequence and compare what the engine
@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro._core.face import BREAKDOWN, INVALID, OK
-from nppro._typing import FloatArray
+from nppro.core.arrays import FloatArray
+from nppro.core.face import BREAKDOWN, INVALID, OK
 
 REJECTED = -1  # an insertion: the row lies in the span of the factor rows, no change
 

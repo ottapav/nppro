@@ -11,7 +11,7 @@ the factor, the problem `½‖Cx − d‖² + fᵀx` can be solved to about `κ(
 
 ## What changes
 
-`_core/metric.py` holds two storages of the metric, chosen by the type of the argument when a
+`core/metric.py` holds two storages of the metric, chosen by the type of the argument when a
 caller compiles (`numba.extending.overload`, and `isinstance` in plain Python): a dense array,
 whose code is the code of `main`, and a `metric.Factor` (`C`, `d`, the formed `CᵀC`, and
 `|C|ᵀ|C|`, `|C|ᵀ|d|` for the rounding bounds). From `C` and `d` directly:

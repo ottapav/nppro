@@ -12,7 +12,7 @@ the factor update it replaces.
 
 Rows are cheap in the line search when they are a **penalty** instead of a projection: a row
 that meets a bound only starts or stops to count, `O(n + m)`, and the search goes on.
-`_core/predict.py` uses this to predict the working set before the engine starts:
+`core/predict.py` uses this to predict the working set before the engine starts:
 
 * **Passes** of the proximal method of multipliers over the box, in the workspace of the
   solver. Each is minimized by the method itself: Newton direction, exact projected line search,

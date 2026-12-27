@@ -1,7 +1,7 @@
 """What block changes of the working set are worth: the prediction switched on and off.
 
 Random strictly convex QPs with dense rows ``|Ax| ≤ 1`` and bounds, cold start. ``on`` predicts
-the working set (``Options.predict``, ``_core/predict.py``), ``off`` runs the active-set
+the working set (``Options.predict``, ``core/predict.py``), ``off`` runs the active-set
 iterations alone: they change many bounds per Newton solve, but about one row. Other solvers
 (through qpsolvers, if installed) see the same problems. Median over the problems of a size, and
 the best of three runs of each.

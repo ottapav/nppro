@@ -5,6 +5,37 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-27
+
+A compatible release: one fix, faster least squares, honest benchmark numbers, and a package made of
+three layers that can stand alone. What `nppro` exports is unchanged.
+
+### Fixed
+- `kkt_residuals` took a point with NaN for optimal: `max` was 0 and `is_optimal` true. It raises
+  `ValueError` now.
+
+### Changed
+- Least squares is faster: rows enter the factor four at a time. `solve_ls` takes 1.3 to 2.4 times less
+  time from 20 to 400 columns, `add_rows` with 64 rows and 100 columns half the time.
+- Rows and columns enter and leave the factor by one and the same rotation, which divides once and
+  not per entry. Large predicted solves of QPs and LPs take 3 to 5 % less time, and `float32` solves
+  compute in `float32` throughout. The last digits of results change.
+- One rule checks the arrays of every entry point: `Problem`, `Solver.update` and `kkt_residuals` name
+  a bad argument with the same message.
+- The layers are folders: `nppro.core` (the compiled core, before `nppro._core`), `nppro.convex` (the
+  solver, before the modules directly in `nppro`) and `nppro.discrete`. Each runs without the ones
+  above it. Import from `nppro`, as documented: `nppro.api`, `nppro.problem` and the other module
+  paths are gone, and objects pickled by an earlier version do not load.
+
+### Removed
+- `nppro.discrete`, a prototype, from the wheel.
+- From `nppro.testing`: the writers of the golden data, the reference of the projected path and the
+  mixed-integer families. They are in `tests/` and `nppro.discrete` of the repository.
+
+### Documentation
+- The closed-loop benchmark compares warm solvers with warm ones. It had set a warm NPPro against cold
+  starts of the others and called it the fastest; a warm DAQP is about four times faster.
+
 ## [1.3.0] - 2026-12-27
 
 A compatible release: wrong or failed solves after a stop, after infeasible data and after
@@ -27,8 +58,6 @@ machine is new. Update if you use one `Solver` for many solves.
   next solve starts from the last point before the ray.
 - Least squares with a rank-deficient `C` and a solution at a vertex: multipliers with three correct
   digits (`SUBOPTIMAL`).
-- `kkt_residuals` took a point with NaN for optimal: `max` was 0 and `is_optimal` true. It raises
-  `ValueError` now.
 - A point whose residuals are not numbers cannot be `OPTIMAL` any more, nor start a later solve.
 - `Solver.update` and `set_bounds` accepted what `Problem` refuses: a lower bound of `+inf` or an
   upper one of `-inf` (the result was `OPTIMAL` with infinite `x`), and `lower > upper` for a
@@ -75,8 +104,6 @@ machine is new. Update if you use one `Solver` for many solves.
 ### Changed
 - A warm solve of least squares no longer costs more with more rows: the objective comes from the
   factor, not from `C` (with 100 000 rows and 50 variables 8 ms before).
-- Least squares is faster: rows enter the factor four at a time. `solve_ls` takes 1.3 to 2.4 times less
-  time from 20 to 400 columns, `add_rows` with 64 rows and 100 columns half the time.
 - The loop of exact penalties (`wx`, `wA`) is one compiled call, `penalty.minimize`, and
   `nppro.compile()` reaches it. Its results are those of the Python loop it replaced, bit for
   bit but for the last bit of a few objectives.
@@ -85,11 +112,6 @@ machine is new. Update if you use one `Solver` for many solves.
   less time (10 columns and 50 rows: 67 µs instead of 249 µs), and small problems are set up and
   solved about twice as fast. The first factorization moved from the constructor of `Solver` into the
   first solve. The first soft solve after an install compiles for half a minute more.
-- Rows and columns enter and leave the factor by one and the same rotation, which divides once and
-  not per entry. Large predicted solves of QPs and LPs take 3 to 5 % less time, and `float32` solves
-  compute in `float32` throughout. The last digits of results change.
-- One rule checks the arrays of every entry point: `Problem`, `Solver.update` and `kkt_residuals` name
-  a bad argument with the same message.
 - The prediction of the working set uses a sparse factorization when `H` and `A` have few nonzeros
   (also as dense arrays): on real LPs of more than 1000 variables a solve is up to three times
   faster. The solver chooses by the operation counts. Face factor and presolve are still dense.
@@ -119,16 +141,6 @@ machine is new. Update if you use one `Solver` for many solves.
   results). A `Solver` pickled by 1.2.0 cannot be loaded.
 - Error messages for wrong input name the argument and its shape the same way in every method
   (`add_rows` said "C and d must be finite").
-
-### Documentation
-- The closed-loop benchmark compares warm solvers with warm ones. It had set a warm NPPro against cold
-  starts of the others and called it the fastest; a warm DAQP is about four times faster.
-
-### Removed
-- `nppro.core` and `nppro.convex`, which only re-exported other modules, and `nppro.discrete` (a
-  prototype) from the wheel. None was part of the public interface.
-- From `nppro.testing`: the writers of the golden data, the reference of the projected path and the
-  mixed-integer families. They are in `tests/` and `nppro.discrete` of the repository.
 
 ### CI
 - All benchmarks run once a week and report by themselves; a merge runs none. `docs/benchmarks.md`

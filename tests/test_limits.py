@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from nppro import Options, Problem, Solver, Status
-from nppro._core import rules
-from nppro._core.workspace import Workspace
+from nppro.core import rules
+from nppro.core.workspace import Workspace
 from nppro.testing import random_psd_qp, random_qp
 
 
