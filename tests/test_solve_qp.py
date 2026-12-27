@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
-import numba
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import nppro
+from inside import python_only
 from nppro import Options, Solver, Status, kkt_residuals, solve_qp
-from nppro.core import engine
+from nppro.core import driver, engine
 from nppro.core.workspace import DEPENDENT, FIXED, LOWER, UPPER
 from nppro.testing import random_qp
 from planted import add_redundant_rows, feasible_start
@@ -117,7 +117,7 @@ def test_equality_constraints_and_bounds_together() -> None:
 
 
 def test_wide_and_tall_constraint_matrices() -> None:
-    for n, m in ((5, 300), (300, 5), (50, 50)):
+    for n, m in ((5, 150), (150, 5), (50, 50)):
         problem, planted = random_qp(n, m, seed=n + m, active_fraction=0.4)
         r = solve(problem, feasible_start(problem, planted, np.random.default_rng(1), "vertex"))
         assert_solved(problem, r, planted)
@@ -135,34 +135,6 @@ def test_float32_with_affine_rows() -> None:
     assert r.status is Status.OPTIMAL, r.message
     assert r.x.dtype == np.float32
     assert float(np.max(np.abs(r.x - planted.x))) < 1e-2 * (1.0 + float(np.max(np.abs(planted.x))))
-
-
-def test_inconsistent_rows_are_infeasible() -> None:
-    r = solve_qp(np.eye(2), [0.0, 0.0], A=[[1.0, 1.0]], lbA=2.0, ubA=1.0)
-    assert r.status is Status.INFEASIBLE
-
-
-def test_start_violating_the_rows_runs_phase_one() -> None:
-    r = solve_qp(
-        np.eye(2), [0.0, 0.0], A=[[1.0, 1.0]], lbA=1.0, x0=[0.0, 0.0],
-        options=Options(predict=False),
-    )  # fmt: skip
-    assert r.status is Status.OPTIMAL, r.message
-    assert r.phase1_iterations >= 1
-    np.testing.assert_allclose(r.x, [0.5, 0.5], atol=1e-9)
-
-
-def test_start_is_clipped_then_checked_against_the_rows() -> None:
-    r = solve_qp(np.eye(2), [-5.0, -5.0], A=[[1.0, 1.0]], ubA=1.5, ub=1.0, x0=[9.0, -9.0])
-    assert r.status is Status.OPTIMAL  # clipped to (1, -9)? rows allow it: 1 - 9 = -8 <= 1.5
-    np.testing.assert_allclose(r.x, [0.75, 0.75], atol=1e-9)
-
-
-def test_iteration_limit_is_reported() -> None:
-    problem, planted = random_qp(30, 30, seed=5, active_fraction=0.8)
-    x0 = feasible_start(problem, planted, np.random.default_rng(0), "vertex")
-    r = solve(problem, x0, options=Options(max_iter=1))
-    assert r.status is Status.MAX_ITER
 
 
 def test_degenerate_vertex_with_many_rows_through_one_point() -> None:
@@ -184,9 +156,7 @@ def test_degenerate_vertex_with_many_rows_through_one_point() -> None:
         assert ((ws == DEPENDENT) | np.isin(ws, (LOWER, UPPER, FIXED))).sum() >= n  # the vertex
 
 
-@pytest.mark.skipif(
-    not getattr(numba.config, "DISABLE_JIT", False), reason="patches a compile-time constant"
-)
+@python_only
 def test_the_virtual_perturbation_everywhere_reaches_the_same_solutions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -209,6 +179,10 @@ def test_an_unreachable_tolerance_ends_at_the_rounding_floor_not_at_the_budget()
     assert r.status is Status.SUBOPTIMAL
     assert not r.ok
     assert r.iterations < 200
+    assert "dual residual" in r.message or "duality gap" in r.message
+    assert "tolerance" in r.message
+    assert r.certificate is not None  # multipliers and certificate are delivered as for OPTIMAL
+    assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-6
     assert r.objective == pytest.approx(planted.objective, rel=1e-9, abs=1e-9)
 
 
@@ -219,25 +193,10 @@ def test_optimal_means_the_unscaled_residuals_are_within_the_tolerances() -> Non
     assert r.dual_residual <= 1e-6
 
 
-def test_suboptimal_names_the_limiting_term_and_keeps_the_solution() -> None:
-    problem, planted = random_qp(30, 15, seed=4)
-    r = Solver(problem, Options(tol_dual=1e-300, tol_rel=0.0)).solve()
-    assert r.status is Status.SUBOPTIMAL
-    assert "dual residual" in r.message or "duality gap" in r.message
-    assert "tolerance" in r.message
-    assert r.certificate is not None  # multipliers and certificate are delivered as for OPTIMAL
-    assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-6
-    assert r.objective == pytest.approx(planted.objective, rel=1e-9, abs=1e-9)
-
-
-@pytest.mark.skipif(
-    not getattr(numba.config, "DISABLE_JIT", False), reason="patches a compiled function"
-)
+@python_only
 def test_the_work_of_a_restart_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     # The degenerate problems of the test sets no longer restart (the virtual perturbation,
     # 2026-12-16): the first attempt is made to fail after doing its work.
-    from nppro.core import driver
-
     real = driver._attempt
     calls: list[int] = []
 

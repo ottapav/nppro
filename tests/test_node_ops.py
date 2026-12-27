@@ -8,6 +8,7 @@ import pytest
 
 from inside import engine_run
 from nppro import NodeState, Problem, Solver, Status, presolve, solve_qp
+from nppro.convex.result import STAT_NAMES
 from nppro.testing import random_qp
 
 N, M = 14, 8
@@ -129,8 +130,6 @@ def test_checkpoint_slots_must_be_reserved() -> None:
 
 
 def test_result_stats_count_events_and_reset_every_solve() -> None:
-    from nppro.convex.result import STAT_NAMES
-
     solver, _ = _solver()
     r = solver.solve()
     assert r.stats is not None and r.stats.shape == (len(STAT_NAMES),)

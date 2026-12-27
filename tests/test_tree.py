@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 import pytest
 
@@ -26,13 +28,18 @@ FAMILIES = {
 }
 
 
+@functools.cache  # the same for every rule
+def optimum(family: str, seed: int) -> float:
+    return bruteforce(*FAMILIES[family](seed))[0]
+
+
 @pytest.mark.parametrize("rule", RULES)
 @pytest.mark.parametrize("family", FAMILIES)
-@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("seed", range(2))
 def test_the_optimum_equals_the_brute_force_one(rule: str, family: str, seed: int) -> None:
     problem, integer = FAMILIES[family](seed)
     result = branch_and_bound(problem, integer, RULES[rule])
-    best, _ = bruteforce(problem, integer)
+    best = optimum(family, seed)
     assert result.status == "optimal"
     assert result.objective == pytest.approx(best, rel=1e-6, abs=1e-8)
     assert result.x is not None

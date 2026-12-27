@@ -9,7 +9,8 @@ of the function and of everything it calls. A function has one copy per storage 
 matrices it takes, by design: ``H`` dense, a least-squares ``metric.Factor`` or a
 ``data.Csr``, and ``A`` dense or a ``data.Csr``. The run needs an empty cache (a function
 loaded from the cache does not list the signatures of its callees), so it happens in a
-subprocess per dtype with its own ``NUMBA_CACHE_DIR``; it takes several minutes.
+subprocess per dtype with its own ``NUMBA_CACHE_DIR``; it takes several minutes. The solves check
+their results too: the only place where every compiled variant runs.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import textwrap
 import pytest
 
 import nppro
+from inside import compiled_only
 
 # Functions allowed a second specialization, with the reason.
 ALLOWED = {
@@ -38,7 +40,7 @@ SCRIPT = textwrap.dedent(
     import importlib, json, pkgutil, sys
     import numba, numpy as np
     import nppro, nppro.core as core
-    from nppro import Options, Problem, Solver, presolve
+    from nppro import Options, Problem, Solver, Status, presolve
     from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp, sparse_copy
 
     def census():
@@ -51,7 +53,12 @@ SCRIPT = textwrap.dedent(
                     out[mi.name + "." + name] = [[str(a) for a in s] for s in f.signatures]
         return out
 
+    def agree(sparse, dense):  # the machine code of every storage gives the same solution
+        assert sparse.status is dense.status is Status.OPTIMAL, (sparse.status, dense.status)
+        assert abs(sparse.objective - dense.objective) <= tol * (1.0 + abs(dense.objective))
+
     dtypes = (getattr(np, sys.argv[1]),)
+    tol = 1e-9 if sys.argv[1] == "float64" else 1e-3
     nppro.compile(dtypes, sparse=True)
     after_compile = census()
     for dt in dtypes:
@@ -72,35 +79,35 @@ SCRIPT = textwrap.dedent(
                 C, d = rng.standard_normal((mc, 12)), rng.standard_normal(mc)
                 A = rng.standard_normal((4, 12))
                 p = Problem(None, np.zeros(12), A=A, ubA=0.5, lb=-1.0, ub=1.0, C=C, d=d, dtype=dt)
-                Solver(p).solve()
+                agree(Solver(sparse_copy(p)).solve(), Solver(p).solve())
                 s = Solver(p, Options(scaling=False))
                 s.solve()
                 s.update(ub=0.5).solve()
-                Solver(sparse_copy(p)).solve()
                 s.add_rows(C[:3], d[:3]).solve()
                 if mc > 12:  # a fit without full rank keeps its rows
                     s.remove_rows(C[:1], d[:1]).solve()
                 for box in ({}, {"A": A, "ubA": 0.5, "lb": -1.0}):  # soft rows
                     p = Problem(None, np.zeros(12), C=C, lbC=d, ubC=d + 1.0, dtype=dt, **box)
                     s = Solver(p)
-                    s.solve()
+                    agree(Solver(sparse_copy(p)).solve(), s.solve())
                     s.update(lbC=d - 0.5).solve()
-                    Solver(sparse_copy(p)).solve()
             for p, _ in (  # H and A sparse: stored by compressed rows
                 random_qp(12, 8, seed=seed, dtype=dt, equality_fraction=0.3),
                 random_psd_qp(12, 8, rank=4, seed=seed, dtype=dt),
                 random_lp(12, 8, seed=seed, dtype=dt),
             ):
                 q = sparse_copy(p)
-                Solver(q).solve()
-                s = Solver(presolve(q), Options(scaling=False))  # dense A, sparse H
+                agree(Solver(q).solve(), Solver(p).solve())
+                agree(Solver(presolve(q)).solve(), Solver(p).solve())  # dense A, sparse H
+                s = Solver(presolve(q), Options(scaling=False))
                 s.solve()
                 s.update(f=p.f * 0.5).solve()
             Solver(sparse_copy(random_infeasible(10, 6, seed=seed, dtype=dt)[0])).solve()
             p = random_qp(12, 8, seed=seed, dtype=dt)[0]  # one matrix sparse, the other dense
             q = sparse_copy(p)
             for H, A in ((q.H, p.A), (p.H, q.A)):
-                Solver(Problem(H, p.f, A, p.lb, p.ub, p.lbA, p.ubA, dtype=dt)).solve()
+                mixed = Problem(H, p.f, A, p.lb, p.ub, p.lbA, p.ubA, dtype=dt)
+                agree(Solver(mixed).solve(), Solver(p).solve())
     after_solves = census()
     json.dump({"compile": after_compile, "solves": after_solves}, sys.stdout)
     """
@@ -109,17 +116,19 @@ SCRIPT = textwrap.dedent(
 
 @pytest.fixture(scope="module")
 def census(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, list[list[str]]]]:
-    env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path_factory.mktemp("numba_cache")))
-    if env.get("NUMBA_DISABLE_JIT") == "1":
-        pytest.skip("JIT disabled")
     census: dict[str, dict[str, list[list[str]]]] = {"compile": {}, "solves": {}}
-    for dtype in ("float64", "float32"):  # a process each: both in one need 8 GB
-        out = subprocess.run(
+    runs = [  # a process each, side by side: both types in one need 8 GB
+        subprocess.Popen(
             [sys.executable, "-c", SCRIPT, dtype],
-            env=env, capture_output=True, text=True, check=False,
-        )  # fmt: skip
-        assert out.returncode == 0, out.stderr[-4000:]
-        for part, functions in json.loads(out.stdout).items():
+            env=dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path_factory.mktemp(dtype))),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        for dtype in ("float64", "float32")
+    ]  # fmt: skip
+    for run in runs:
+        out, err = run.communicate()
+        assert run.returncode == 0, err[-4000:]
+        for part, functions in json.loads(out).items():
             for name, signatures in functions.items():
                 seen = census[part].setdefault(name, [])
                 seen += [s for s in signatures if s not in seen]
@@ -138,6 +147,7 @@ def _kind(signature: list[str]) -> tuple[bool, tuple[tuple[bool, bool], ...]]:
     )
 
 
+@compiled_only
 def test_one_specialization_per_dtype(census: dict[str, dict[str, list[list[str]]]]) -> None:
     excess = {}
     for name, sigs in census["solves"].items():
@@ -148,6 +158,7 @@ def test_one_specialization_per_dtype(census: dict[str, dict[str, list[list[str]
     assert not excess, json.dumps(excess, indent=1)
 
 
+@compiled_only
 def test_compile_reaches_every_path(census: dict[str, dict[str, list[list[str]]]]) -> None:
     missed = {
         name: [s for s in sigs if s not in census["compile"].get(name, [])]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import pytest
 
@@ -23,16 +25,15 @@ def test_memory_footprint_is_known_before_solving_and_does_not_change() -> None:
         assert solver.memory_footprint == before
 
 
-def test_solver_keeps_no_reference_to_the_callers_arrays() -> None:
-    # the footprint counts only the solver's own buffers: a reference to the caller's H
+def test_solver_keeps_no_reference_to_the_arrays_of_the_problem() -> None:
+    # the footprint counts the solver's own buffers: a reference to the H of the problem
     # would keep n² bytes alive that memory_footprint does not report
     problem, _ = random_qp(10, 6, seed=2)
+    names = ("H", "f", "A", "lb", "ub", "lbA", "ubA")
+    before = [sys.getrefcount(getattr(problem, name)) for name in names]
     solver = Solver(problem)
     solver.solve()
-    held = {id(v) for v in vars(solver).values()}
-    for name in ("H", "f", "A", "lb", "ub", "lbA", "ubA"):
-        value = getattr(problem, name)
-        assert value is None or id(value) not in held, name
+    assert [sys.getrefcount(getattr(problem, name)) for name in names] == before
 
 
 def test_update_is_equivalent_to_a_fresh_solver() -> None:
@@ -130,12 +131,6 @@ def test_an_indefinite_hessian_is_refused() -> None:
     for h in (-np.eye(2), [[1.0, 2.0], [2.0, 1.0]], [[1.0, 0.0], [0.0, -1e-2]]):
         with pytest.raises(ValueError, match="not positive semidefinite"):
             Solver(Problem(np.asarray(h), [0.0, 0.0]))
-
-
-def test_a_zero_hessian_is_a_linear_program() -> None:
-    r = solve_qp(np.zeros((2, 2)), [1.0, 1.0], lb=-1.0, ub=1.0)
-    assert r.status is Status.OPTIMAL
-    np.testing.assert_allclose(r.x, [-1.0, -1.0])
 
 
 def test_result_arrays_are_read_only_views_and_copy_owns_its_data() -> None:

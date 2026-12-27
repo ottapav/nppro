@@ -12,11 +12,11 @@ from typing import Any
 import numpy as np
 import pytest
 
-from inside import engine_run
+from inside import compiled_only, engine_run, python_only
 from nppro import Options, Solver, Status
-from nppro.core import cycle
+from nppro.core import cycle, driver, engine
 from nppro.core.workspace import CYCLED, INTERRUPT, STALL, Workspace
-from nppro.testing import random_qp
+from nppro.testing import random_lp, random_qp
 
 
 def _workspace() -> Workspace:
@@ -88,13 +88,11 @@ def test_cycling_status_and_message() -> None:
 
 
 def _long_problem() -> Solver:
-    problem, _ = random_qp(450, 300, seed=2, active_fraction=0.5)
-    return Solver(problem, Options(tol_dual=1e-12, tol_rel=0.0))
+    problem, _ = random_lp(300, 400, seed=2)
+    return Solver(problem, Options(predict=False))
 
 
-@pytest.mark.skipif(
-    os.environ.get("NUMBA_DISABLE_JIT") == "1", reason="needs compiled speed to be long enough"
-)
+@compiled_only
 @pytest.mark.skipif(not hasattr(signal, "raise_signal"), reason="no signals")
 @pytest.mark.skipif(
     sys.platform == "win32", reason="os.kill(SIGINT) terminates the process on Windows"
@@ -155,11 +153,6 @@ def _with_scripted_driver(
 
     ``codes[k]`` is the code that call ``k`` of the driver returns (``None``: it runs).
     """
-    from nppro.core import driver, engine, refinement
-
-    # the driver can only be replaced for the Python version of its caller
-    compiled = refinement.minimize_refined
-    monkeypatch.setattr(refinement, "minimize_refined", getattr(compiled, "py_func", compiled))
     real = driver.minimize_with_restart
     calls: list[int] = []
 
@@ -173,6 +166,7 @@ def _with_scripted_driver(
     return Solver(problem, Options(predict=False, tol_dual=1e-15, tol_rel=0.0)), calls
 
 
+@python_only
 @pytest.mark.parametrize("stop", ["INTERRUPTED", "TIME_LIMIT"])
 def test_a_stop_during_the_refinement_is_not_hidden_by_the_undo_solve(
     monkeypatch: pytest.MonkeyPatch, stop: str
@@ -185,6 +179,7 @@ def test_a_stop_during_the_refinement_is_not_hidden_by_the_undo_solve(
     assert np.all(np.isfinite(r.x))
 
 
+@python_only
 def test_a_refinement_that_breaks_down_is_undone(monkeypatch: pytest.MonkeyPatch) -> None:
     solver, calls = _with_scripted_driver(monkeypatch, [None, "NUMERICAL_ERROR", None])
     r = solver.solve()

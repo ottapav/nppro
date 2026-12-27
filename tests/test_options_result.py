@@ -4,14 +4,7 @@ import numpy as np
 import pytest
 
 from nppro import Options, Problem, Result, Solver, Status
-
-
-def test_options_defaults_are_valid() -> None:
-    opts = Options()
-    assert opts.max_iter is None
-    assert opts.tol_primal is None
-    assert opts.refactor_every is None
-    assert not opts.verbose
+from nppro.testing import random_lp
 
 
 @pytest.mark.parametrize(
@@ -65,11 +58,6 @@ def test_iteration_limit_default_and_explicit() -> None:
 
 
 def test_time_limit_is_validated_and_stops_the_solve() -> None:
-    import pytest
-
-    from nppro import Solver, Status
-    from nppro.testing import random_lp
-
     with pytest.raises(ValueError, match="time_limit"):
         Options(time_limit=0.0)
     problem, _ = random_lp(60, 40, seed=1)

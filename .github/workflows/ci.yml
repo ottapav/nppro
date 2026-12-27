@@ -18,25 +18,51 @@ env:
   UV_LOCKED: "1"  # uv.lock is the dependency set: fail if it is out of date, never re-resolve
 
 jobs:
+  fast:
+    # The answer within minutes: the whole suite as plain Python, in parallel. It covers every
+    # line that the compiled runs execute; those start only when it passes.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+      - name: Install
+        run: uv sync --python 3.15 --group dev
+      - name: Lint
+        run: uv run ruff check && uv run ruff format --check
+      - name: Type check
+        run: uv run mypy
+      - name: Test (JIT disabled)
+        env:
+          NUMBA_DISABLE_JIT: "1"
+        run: uv run pytest -n auto --cov=nppro --cov-report=term-missing --cov-report=xml
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          files: coverage.xml
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
   test:
+    # The compiled core: nearly all of the time goes into compiling it, not into the tests.
     name: test (py${{ matrix.python }}, ${{ matrix.os }})
+    needs: fast
     runs-on: ${{ matrix.os }}
     # macOS arm64 runners are scarce: a job that GitHub cannot place within its 15 minute
-    # queue limit ("not acquired by Runner of type hosted") must not turn the run red, and
-    # only the oldest and newest Python ask for one. A real macOS test failure still shows on
-    # the job, but does not block.
+    # queue limit ("not acquired by Runner of type hosted") must not turn the run red. A real
+    # macOS test failure still shows on the job, but does not block.
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
-      matrix:
+      matrix:  # every Python on Linux, the oldest and the newest on the others
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.12", "3.13", "3.14", "3.15"]
         exclude:
           - {os: macos-latest, python: "3.13"}
           - {os: macos-latest, python: "3.14"}
-    defaults:
-      run:
-        shell: bash
+          - {os: windows-latest, python: "3.13"}
+          - {os: windows-latest, python: "3.14"}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -44,30 +70,13 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install
         run: uv sync --python ${{ matrix.python }} --group dev
-      - name: Lint
-        if: matrix.os == 'ubuntu-latest'
-        run: uv run ruff check && uv run ruff format --check
-      - name: Type check
-        if: matrix.os == 'ubuntu-latest'
-        run: uv run mypy
       - name: "Test (compiled - behaviour, allocation, speed)"
         run: uv run pytest --ignore=tests/test_compile.py  # the job compile-check runs it
-      - name: "Test (JIT disabled - line coverage of the compiled core)"
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.15'
-        env:
-          NUMBA_DISABLE_JIT: "1"
-        run: uv run pytest --cov=nppro --cov-report=term-missing --cov-report=xml
-      - name: Upload coverage to Codecov
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.15'
-        uses: codecov/codecov-action@v5
-        with:
-          files: coverage.xml
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: false
 
   compile-check:
-    # One specialization per dtype and storage: compiles the whole core in an empty cache
-    # (about 20 minutes), so it runs once and not in every job of the matrix.
+    # One specialization per dtype and storage, and the right result from each: compiles the
+    # whole core in an empty cache, so it runs once and not in every job of the matrix.
+    needs: fast
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

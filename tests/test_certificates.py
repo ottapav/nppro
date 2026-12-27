@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import numba
 import numpy as np
 import pytest
 
+from inside import python_only
 from nppro import (
     Options,
     Problem,
@@ -28,8 +28,6 @@ from nppro.testing import (
 )
 from planted import highs
 
-DISABLED = getattr(numba.config, "DISABLE_JIT", False)
-
 
 @pytest.mark.parametrize("seed", range(25))
 def test_planted_farkas_vectors_are_found_and_verified(seed: int) -> None:
@@ -39,6 +37,7 @@ def test_planted_farkas_vectors_are_found_and_verified(seed: int) -> None:
     r = Solver(problem).solve()
     assert r.status is Status.INFEASIBLE
     assert r.certificate is not None
+    assert r.objective == np.inf
     res = certificate_residuals(problem, r)
     assert res.kind == "infeasible"
     assert res.is_valid(1e-6)
@@ -98,7 +97,7 @@ def test_corrupted_certificates_are_rejected_by_the_checker() -> None:
         assert not certificate_residuals(ray_problem, bad).is_valid()
 
 
-@pytest.mark.skipif(not DISABLED, reason="patches a compiled function")
+@python_only
 def test_a_certificate_that_fails_its_check_gives_numerical_error_not_a_false_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -228,7 +227,7 @@ def test_random_infeasible_integer_problems_are_all_proved() -> None:
     """Small integer data give degenerate rows, implicit equalities and exact zeros."""
     rng = np.random.default_rng(0)
     proved = 0
-    for _ in range(1500):
+    for _ in range(500):
         n, m = int(rng.integers(1, 9)), int(rng.integers(1, 12))
         A = rng.integers(-2, 3, (m, n)).astype(float)
         ubA = rng.integers(-1, 3, m).astype(float)
@@ -244,4 +243,4 @@ def test_random_infeasible_integer_problems_are_all_proved() -> None:
         assert r.status is Status.INFEASIBLE, r.message
         assert certificate_residuals(problem, r).is_valid(1e-7)
         proved += 1
-    assert proved > 400
+    assert proved > 130

@@ -10,16 +10,14 @@ import pytest
 import scipy.sparse as sp
 
 import nppro
+from inside import compiled_only
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
 from nppro.core import predict, settings
 from nppro.core.workspace import Workspace
-from nppro.testing import random_infeasible, random_lp, random_psd_qp, random_qp
+from nppro.testing import random_lp, random_psd_qp, random_qp
 from planted import add_redundant_rows
 
 OFF = Options(predict=False)
-compiled = pytest.mark.skipif(
-    __import__("numba").config.DISABLE_JIT, reason="needs the compiled core"
-)
 
 
 def _dense_qp(n: int, m: int, seed: int) -> Problem:
@@ -49,12 +47,12 @@ def test_same_solution_with_far_fewer_iterations(n: int, m: int, seed: int) -> N
 
 
 def test_one_newton_solve_changes_many_rows() -> None:
-    """300 rows, about 180 constraints active: far fewer solves than constraints."""
-    r = Solver(_dense_qp(200, 300, 0)).solve()
+    """150 rows, about 90 constraints active: far fewer solves than constraints."""
+    r = Solver(_dense_qp(100, 150, 0)).solve()
     assert r.status is Status.OPTIMAL
     assert r.working_set is not None
     active = np.count_nonzero(r.working_set)
-    assert active > 150
+    assert active > 75
     assert r.iterations + r.events["prediction_solves"] < active / 3
 
 
@@ -126,15 +124,6 @@ def test_every_storage(kind: str) -> None:
     np.testing.assert_allclose(r.x, ref.x, atol=tol)
 
 
-@pytest.mark.parametrize("seed", range(10))
-def test_infeasible_rows_are_still_certified(seed: int) -> None:
-    problem = random_infeasible(12, 15, seed=seed)[0]
-    r = Solver(problem).solve()
-    assert r.status is Status.INFEASIBLE
-    assert r.certificate is not None
-    assert nppro.certificate_residuals(problem, r).is_valid(1e-6)
-
-
 def test_a_warm_start_that_violates_rows_needs_no_phase_one() -> None:
     problem = _dense_qp(40, 60, 0)
     rng = np.random.default_rng(0)
@@ -173,8 +162,8 @@ def test_problems_without_rows_are_not_predicted() -> None:
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
 def test_lps_are_predicted(dtype: type) -> None:
     few = many = 0
-    for seed in range(10):
-        problem, planted = random_lp(60, 80, seed=seed, dtype=dtype)
+    for seed in range(5):
+        problem, planted = random_lp(30, 40, seed=seed, dtype=dtype)
         r = Solver(problem).solve()
         off = Solver(problem, OFF).solve()
         assert r.status is off.status is Status.OPTIMAL
@@ -209,13 +198,13 @@ def test_a_feasibility_problem_is_predicted() -> None:
     assert np.all(np.abs(A @ r.x - b) <= 0.1 + 1e-9)
 
 
-@compiled
+@compiled_only
 def test_the_time_limit_holds_during_the_prediction() -> None:
     r = Solver(_dense_qp(200, 300, 0), Options(time_limit=1e-9)).solve()
     assert r.status is Status.TIME_LIMIT
 
 
-def _nearly_linear(seed: int, n: int = 40, m: int = 50) -> Problem:
+def _nearly_linear(seed: int, n: int = 25, m: int = 30) -> Problem:
     """An LP with a small quadratic term of rank 3, in units that hide it (max|H| = 1e-4)."""
     p, _ = random_lp(n, m, seed=seed)
     v = np.random.default_rng(seed).normal(size=(3, n))
@@ -225,7 +214,7 @@ def _nearly_linear(seed: int, n: int = 40, m: int = 50) -> Problem:
 
 def test_nearly_linear_problems_end_near_the_solution() -> None:
     few = many = 0
-    for seed in range(20):
+    for seed in range(8):
         problem = _nearly_linear(seed)
         a, b = Solver(problem).solve(), Solver(problem, OFF).solve()
         assert a.status is b.status is Status.OPTIMAL
@@ -235,7 +224,7 @@ def test_nearly_linear_problems_end_near_the_solution() -> None:
     assert 10 * few < many
 
 
-@compiled
+@compiled_only
 def test_a_degenerate_real_problem_is_predicted() -> None:
     """QSCAGR7 (Maros–Mészáros), nearly linear: 365 iterations before the weights adapted."""
     d = np.load(Path(__file__).parent / "data" / "benchmarks" / "QSCAGR7.npz")

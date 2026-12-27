@@ -218,14 +218,14 @@ There is no option for the old route; the 400 random problems of the parity chec
 the same objective and status.
 
 **One path with affine rows – analysis (2026-12-15).** The thesis' path with rows (Euclidean
-projection onto the null space of every constraint it meets) is implemented as a numpy
-reference, `tests/pathref.py`, with two backends on one control flow: `dense` (recompute at
-every breakpoint, the oracle) and `updated` (rank-one updates of the projection data). After
-any number of events the direction is `d = d_S + Āᵀμ`, `(ĀĀᵀ)μ = −Ā d_S`: in plain linear
-algebra, the smallest correction in the row space of `Ā` that restores `Ā d = 0`, from the
-normal equations. `tests/test_pathref.py`: both backends take the same events, steps and stops,
-the maintained arrays match a recomputation, and whole solves reach the engine's optimum in far
-fewer outer iterations (13–29 on average per family against 32–279 engine iterations).
+projection onto the null space of every constraint it meets) was first implemented in numpy with
+two backends on one control flow: `dense` (recompute at every breakpoint; the reference of the
+tests today, `tests/pathref.py`) and `updated` (rank-one updates of the projection data; in
+v1.3.0). After any number of events the direction is `d = d_S + Āᵀμ`, `(ĀĀᵀ)μ = −Ā d_S`: in plain
+linear algebra, the smallest correction in the row space of `Ā` that restores `Ā d = 0`, from the
+normal equations. Tests showed that both backends take the same events, steps and stops, the
+maintained arrays match a recomputation, and whole solves reach the engine's optimum in far fewer
+outer iterations (13–29 on average per family against 32–279 engine iterations).
 
 Cost, with the factor operations of §4.2 (`path_rows_study.py` of v1.2.0; MAC **counts** from
 those formulas, not times; nothing is formed as a matrix; real solves of random dense QPs, `H`
@@ -275,8 +275,8 @@ The model constants (`fix_var` at 0.7 `n_F²`, the vector operations) are estima
 near 1 are not decisive. A numba kernel with timings is the gate for building any of it.
 
 **The path with rows – built (2026-12-16).** The cost model above ran D with a row ending the
-path; the paper's Alg. 1 continues through rows (lines 4, 8). Costed the same way (pathref with
-`rows_end_path=False`, the arrays `N`, `Z` and the Gram factor built at the first event of each
+path; the paper's Alg. 1 continues through rows (lines 4, 8). Costed the same way (the
+`updated` backend, the arrays `N`, `Z` and the Gram factor built at the first event of each
 path instead of kept across iterations), continuing through rows is better than D for few rows
 (A/D′ 2.3–2.4 against 2.0 at `K/n_F ≤ 0.02`, 1.8 against 1.7 at 0.07) and worse beyond 0.14: a row
 that joins costs a column `H̃a_j` (`n_F²`), as much as the H-metric `add_row` it replaces, and the

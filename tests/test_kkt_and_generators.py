@@ -5,7 +5,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from nppro import kkt_residuals
+from nppro import Problem, kkt_residuals
 from nppro.testing import PlantedSolution, random_lp, random_qp
 
 TOL = 1e-10
@@ -71,8 +71,6 @@ def test_wrong_multiplier_sign_is_detected() -> None:
 
 
 def test_multiplier_on_infinite_bound_is_detected() -> None:
-    from nppro import Problem
-
     p = Problem(None, [1.0])  # no bounds at all
     res = kkt_residuals(p, [0.0], [0.5])
     assert res.dual_sign == pytest.approx(0.5)

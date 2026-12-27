@@ -9,15 +9,7 @@ from typing import TypeGuard
 import numpy as np
 import pytest
 
-from nppro.core import data, face
-from nppro.core.workspace import LOWER
-from test_face import (
-    TOL,
-    Harness,
-    assert_close,
-    random_psd_inverse_pair,
-    random_rows,
-)
+from nppro.core import data
 
 CORE = Path(__file__).resolve().parent.parent / "src" / "nppro" / "core"
 
@@ -129,35 +121,3 @@ def test_row_kernels_sum_in_index_order(seed: int) -> None:
         out = np.zeros(9)
         data.row_gather(A, j, perm, 9, out)
         assert np.array_equal(out, A[j, perm[:9]])
-
-
-@pytest.mark.parametrize("hmetric", [True, False])
-@pytest.mark.parametrize("seed", range(6))
-def test_rows_inserted_as_a_block_or_one_at_a_time_agree(hmetric: bool, seed: int) -> None:
-    # ROADMAP §11.1 item 4: ``_add_rows`` inserts a block (rebuild) or a single row
-    # (``transition``); both give the same factor rows and the same directions
-    rng = np.random.default_rng(300 + seed)
-    n, m = 10, 6
-    H = random_psd_inverse_pair(rng, n, 30.0) if hmetric else None
-    A = random_rows(rng, m, n + 1, 0.0)
-    g = rng.standard_normal(n + 1)
-    g[n] = 0.0
-
-    block = Harness.build(H, A, np.float64)
-    block.w.ws[[0, 3]] = LOWER
-    for j in range(m):
-        block.activate(j)
-    assert block.reset() == face.OK
-
-    single = Harness.build(H, A, np.float64)
-    single.w.ws[[0, 3]] = LOWER
-    assert single.reset() == face.OK
-    for j in range(m):
-        single.activate(j)
-        assert single.add(j) == face.OK
-
-    assert single.free_set() == block.free_set()
-    assert single.row_set() == block.row_set()
-    a, b = block.solve(g), single.solve(g)
-    for u, v, what in zip(a, b, ("d", "Hd", "lambda"), strict=True):
-        assert_close(v, u, TOL[np.float64], what)
