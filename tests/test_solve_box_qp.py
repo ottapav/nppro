@@ -1,4 +1,4 @@
-"""Box-constrained QP through the public API (ROADMAP M2)."""
+"""Box-constrained QP through the public API (docs/history.md M2)."""
 
 from __future__ import annotations
 

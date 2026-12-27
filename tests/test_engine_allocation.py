@@ -1,4 +1,4 @@
-"""The engine allocates nothing inside compiled code (ROADMAP §8)."""
+"""The engine allocates nothing inside compiled code (ROADMAP §5)."""
 
 from __future__ import annotations
 

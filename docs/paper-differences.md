@@ -20,7 +20,7 @@ State: release 1.3.0 (2026-12-26).
 | Sec. 2.2, (6) | Phase I finds the **nearest** feasible point to `x0` | Phase I finds *a* feasible point: `x0` is clipped to the box, then the LP (8) drives the row violation to zero. Distance to `x0` is not minimized | ROADMAP §6.5 |
 | Sec. 2.2, (7) | Phase I by **one linear system** when all finite constraints are linearly independent | Dropped on purpose: it gives the same result as the general case and would be a second code path | ROADMAP §6.5 |
 | Sec. 2.1, (2)–(5) | **Bound tightening** from the affine rows, in preprocessing | Not in the convex presolve, which keeps no postsolve state for implied bounds (static memory). Forcing rows are detected in the start pass and certified (§3). The same propagation exists for the mixed-integer layer (`nppro/discrete/propagate.py`) | ROADMAP E10, §6.7 |
-| Sec. 4 | Generated **C code** (double and single precision, no dependencies); interfaces for C++, MATLAB and Simulink; Hessian accepted in **economic (upper-triangle) storage** | Python with numba kernels; float32 is supported. A C++ core behind a C ABI is planned after the Python prototype is frozen. Packed triangular storage is planned for the factors, not for the input `H` | ROADMAP M10, §11.2; MASTER_PLAN |
+| Sec. 4 | Generated **C code** (double and single precision, no dependencies); interfaces for C++, MATLAB and Simulink; Hessian accepted in **economic (upper-triangle) storage** | Python with numba kernels; float32 is supported. A C++ core behind a C ABI is planned after the Python prototype is frozen. Packed triangular storage is planned for the factors, not for the input `H` | docs/history.md M10, §11.2; MASTER_PLAN |
 
 ## 2. Fixed: errors and gaps of the paper
 

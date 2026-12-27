@@ -27,10 +27,10 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
     second). Calling this once, for example in a Docker build step or after ``pip
     install``, moves that cost out of the first solve. It solves a handful of tiny problems
     that together reach every compiled path: QP and LP, the proximal outer loop of a
-    semidefinite QP, least squares with the factor kept (direct and proximal), with rows added and
-    removed and with soft rows, derivatives, changes of
-    ``H``, infeasibility and unboundedness certificates,
-    warm-started re-solves, unscaled problems, presolve and penalized rows.
+    semidefinite QP, least squares with the factor kept (direct and proximal), with rows added
+    and removed and with soft rows, derivatives, changes of ``H``, infeasibility and
+    unboundedness certificates, warm-started re-solves, unscaled problems, presolve and
+    penalized rows.
 
     Parameters
     ----------

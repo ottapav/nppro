@@ -130,7 +130,7 @@ class Solver:
         # the solver stores H and A as the problem does: a sparse one by rows (data.Csr)
         Hs = None if problem.H is None else _storage(problem.H, kappa=False)
         As = _storage(A, kappa=True)
-        # scaling (ROADMAP M7): the workspace holds H̃ = c·DHD, f̃ = c·Df, Ã = EAD
+        # scaling (docs/history.md M7): the workspace holds H̃ = c·DHD, f̃ = c·Df, Ã = EAD
         if self._opts.scaling:
             scale = scaling.compute(Hs, As, problem.qp_f)
         else:

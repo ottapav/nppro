@@ -196,6 +196,7 @@ dx = solver.derivative(f=df).x      # one direction, all of the solution
   controller, or a QP as a layer of a trained model. `derivative` (forward mode) serves one change
   of the data and gives `x` and both multipliers.
 * Least squares has `g.d` and `g.C` in place of `H`.
+* Derivatives are `float64` arrays, also for a `float32` solver.
 * The derivative is that of the final working set. Where an active constraint has a zero
   multiplier the solution has a kink, and it is one of the one-sided derivatives.
 * `ValueError` if the solution is not unique, if the data changed since the solve, and for

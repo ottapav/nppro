@@ -1,4 +1,4 @@
-"""Tight rows that are nearly dependent (ROADMAP M13 item 1, ``experiments/near_dependent``).
+"""Tight rows that are nearly dependent (ROADMAP §8, ``experiments/near_dependent``).
 
 A tight row ``r = c₁A_i + c₂A_k + β·e_v + δ·noise`` (two active rows, one active variable)
 with ``δ = 1e-7`` is independent, but its Schur pivot is below ``eps`` times its size, where

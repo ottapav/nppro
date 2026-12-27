@@ -1,4 +1,4 @@
-"""Build the regression set of real problems in ``tests/data/benchmarks/`` (ROADMAP M7 item 1).
+"""Build the regression set of real problems in ``tests/data/benchmarks/`` (docs/history.md M7).
 
 Takes the small problems of the qpbenchmark test sets (the failing and borderline ones, and a
 few that pass as a control), converts them to the form of :class:`nppro.Problem` and stores

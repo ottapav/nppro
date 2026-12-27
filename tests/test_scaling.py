@@ -1,4 +1,4 @@
-"""Scaling, the residuals of the original problem and their use (ROADMAP M7 items 3 and 5)."""
+"""Scaling, the residuals of the original problem and their use (docs/history.md M7)."""
 
 from __future__ import annotations
 

@@ -91,8 +91,8 @@ downward only (`tests/test_architecture.py`). The block above is generated from 
 What a C++ version of `_core` has to reproduce, and how it is tested, is in
 [Porting the core to C++](cpp-port.md).
 
-The design and its rationale are in the [roadmap](../ROADMAP.md) and in the decision records in
-`docs/decisions`.
+The design and the open work are in the [roadmap](../ROADMAP.md), the reasons of single decisions in
+`docs/decisions`, and what was tried on the way in the [milestones](history.md).
 
 ## Numerical thresholds
 

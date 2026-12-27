@@ -86,7 +86,7 @@ ATTEMPTS: int = 16  # attempts of the last run: 1, and one more per restart
 TOTAL_UPDATES: int = 17  # factor updates of every engine run of the solve (engine.iterate adds)
 TOTAL_REFACTS: int = 18  # factor rebuilds of every engine run of the solve (same)
 # Event counters of the whole solve (every engine run; zeroed by Solver.solve), the numbers behind
-# Result.stats (ROADMAP M12 item 3). They only count; the one decision that reads them is the
+# Result.stats (docs/history.md M12). They only count; the one decision that reads them is the
 # limit Params.max_solves (EV_SOLVES).
 EV_RELEASES: int = 19  # iterations that released constraints
 EV_ZERO_STEPS: int = 20  # steps of length zero (blocked at once)

@@ -1,4 +1,4 @@
-"""Ruiz equilibration of the problem data (ROADMAP M7 item 5).
+"""Ruiz equilibration of the problem data (docs/history.md M7 item 5).
 
 The solver works on ``x = D x̃`` with the affine rows scaled by ``E`` and the
 objective by ``c``:

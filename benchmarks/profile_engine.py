@@ -1,4 +1,4 @@
-"""Where does a solve spend its time? (ROADMAP M7, M8)
+"""Where does a solve spend its time? (docs/history.md M7, M8)
 
 The engine carries its own timers, compiled in only with ``NPPRO_PROFILE=1``
 (``profile.timer_start``/``timer_stop``, a clock read in object mode, about 0.3 µs): the time and

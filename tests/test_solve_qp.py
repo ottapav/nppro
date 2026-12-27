@@ -1,4 +1,4 @@
-"""QPs with affine constraints through the public API (ROADMAP M3)."""
+"""QPs with affine constraints through the public API (docs/history.md M3)."""
 
 from __future__ import annotations
 

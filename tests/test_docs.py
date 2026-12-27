@@ -4,8 +4,8 @@
   (``tools/package_layout.py``) and must match the source tree.
 * Every repository path that the README and ``docs/`` mention must exist (a glob must match),
   and every relative link must lead to a file, and to a heading of it if it names one,
-  so a renamed or removed file cannot leave a reference behind. ROADMAP, MASTER_PLAN and the
-  CHANGELOG are records of plans and history and are not checked.
+  so a renamed or removed file cannot leave a reference behind. MASTER_PLAN, the CHANGELOG and
+  docs/history.md are records of plans and history and are not checked.
 """
 
 from __future__ import annotations
@@ -19,7 +19,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tools" / "package_layout.py"
-DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
+HISTORY = ROOT / "docs" / "history.md"
+DOCS = [ROOT / "README.md", ROOT / "ROADMAP.md", *sorted((ROOT / "docs").rglob("*.md"))]
+DOCS.remove(HISTORY)
 
 # A repository path: a top-level directory and what follows, or a module of the package.
 _PATH = re.compile(

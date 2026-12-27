@@ -1,4 +1,4 @@
-"""The data map and the postsolve of a presolved problem (ROADMAP §8, M6).
+"""The data map and the postsolve of a presolved problem (docs/history.md, M6).
 
 A presolved problem drops or merges rows of ``A`` once (structure, in
 :mod:`nppro.presolve`). Everything that depends on the *data* is done here, per

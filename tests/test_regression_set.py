@@ -1,4 +1,4 @@
-"""Real problems from the qpbenchmark test sets (ROADMAP M7 item 1).
+"""Real problems from the qpbenchmark test sets (docs/history.md M7 item 1).
 
 ``tests/data/benchmarks/`` holds the small problems of the Maros–Mészáros, MPC and
 free-for-all test sets with a reference optimal value (``benchmarks/make_regression_set.py``).
@@ -39,7 +39,7 @@ XFAIL: set[tuple[str, str]] = {
     ("QSCAGR7", "high"),
 }
 # Pairs whose outcome depends on the platform's rounding through the choice of DEPENDENT rows
-# (ROADMAP M9 item 5): QADLITTL at 1e-9 ends with a gap of 2e-8 on macOS, 1e-10 on Linux.
+# (docs/history.md M9 item 5): QADLITTL at 1e-9 ends with a gap of 2e-8 on macOS, 1e-10 on Linux.
 PATH_SENSITIVE: set[tuple[str, str]] = {
     ("QADLITTL", "high"),
     # duality gap 1.2e-8 = stationarity 5.5e-10 (below 1e-9) times |x|: relative gap 5e-13

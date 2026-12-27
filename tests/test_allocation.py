@@ -1,4 +1,4 @@
-"""Zero array allocation inside the compiled face operations (ROADMAP §8).
+"""Zero array allocation inside the compiled face operations (ROADMAP §5).
 
 Crossing from Python into compiled code wraps each argument array in a small
 reference-counted header (a fixed cost per call). Allocations *inside* compiled

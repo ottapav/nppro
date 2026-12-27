@@ -1,4 +1,4 @@
-"""Residuals of the original problem at the end of a solve (ROADMAP M7 item 3).
+"""Residuals of the original problem at the end of a solve (docs/history.md M7 item 3).
 
 The engine decides with the residuals of the paper on the scaled problem; the
 caller wants them in the units of its own problem, as benchmarks measure them.

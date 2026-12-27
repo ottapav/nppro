@@ -1,4 +1,4 @@
-"""Presolve as a separate step (ROADMAP M6): structure, data map, postsolve, persistence."""
+"""Presolve as a separate step (docs/history.md M6): structure, data map, postsolve, persistence."""
 
 from __future__ import annotations
 
