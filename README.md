@@ -15,6 +15,11 @@
 
 **An exact solver for small and medium quadratic programs that you solve again and again.**
 
+**From the [Czech Technical University in Prague](https://www.cvut.cz/en) (CTU):** NPPro builds on
+the *Newton Projection with Proportioning* method, introduced by Ondřej Šantin in his
+[doctoral thesis](https://dspace.cvut.cz/handle/10467/65525) at the Faculty of Electrical
+Engineering.
+
 ```
 minimize    ½ xᵀ H x + fᵀ x          H symmetric positive semidefinite (H = 0: an LP)
 subject to  lb  ≤ x  ≤ ub
@@ -27,9 +32,6 @@ subject to  lb  ≤ x  ≤ ub
 - **One interface** for quadratic and linear programs, least squares, soft constraints, and the
   derivatives of the solution.
 - **Easy to install.** Python, compiled with numba. It needs only numpy and numba.
-
-NPPro stands for *Newton Projection with Proportioning*, the active-set method of
-[P. Otta, O. Šantin and V. Havlena (2025)](https://doi.org/10.1080/10556788.2024.2436180).
 
 ## Install
 
@@ -146,6 +148,21 @@ The [full description](docs/how-it-works.md) covers the method, the factorizatio
 - [Benchmarks](docs/benchmarks.md): results and how they are measured
 - [Development](docs/development.md): setup, tests, package layout
 - [Design and open work](ROADMAP.md), [milestones](docs/history.md), [changelog](CHANGELOG.md)
+
+## Origin
+
+The method was developed at the Department of Control Engineering of the Faculty of Electrical
+Engineering, CTU in Prague, for model predictive control:
+
+- O. Šantin,
+  [*Numerical Algorithms of Quadratic Programming for Model Predictive Control*](https://dspace.cvut.cz/handle/10467/65525),
+  doctoral thesis, CTU in Prague, 2016: introduces Newton Projection with Proportioning.
+- O. Šantin, M. Jarošová, V. Havlena and Z. Dostál,
+  [*Proportioning with second-order information for model predictive control*](https://doi.org/10.1080/10556788.2016.1213840),
+  Optimization Methods and Software 32(3), 2017.
+- P. Otta, O. Šantin and V. Havlena, [*NPPro*](https://doi.org/10.1080/10556788.2024.2436180),
+  Optimization Methods and Software 40(3), 2025: the method with affine constraints, which this
+  package implements.
 
 ## Citing
 
