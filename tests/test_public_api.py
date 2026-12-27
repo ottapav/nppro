@@ -45,7 +45,7 @@ def test_signatures() -> None:
         nppro.Solver.solve: ("x0", set()),
         nppro.Solver.update: (
             "",
-            {"f", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC", "H", "A", "wx", "wA"},
+            {"f", "lb", "ub", "lbA", "ubA", "C", "d", "lbC", "ubC", "H", "A", "wx", "wA"},
         ),
         nppro.Solver.update_hessian: ("V g", set()),
         nppro.Solver.add_rows: ("C d", {"forget"}),
