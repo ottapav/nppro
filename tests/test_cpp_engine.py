@@ -19,7 +19,7 @@ from cpp_core import EACH, Draw, _copies, call, check, library, metrics, require
 from nppro import Options, Problem
 from nppro.convex.api import Solver
 from nppro.convex.problem import sparse_copy
-from nppro.core import driver, penalty, prox, refinement, rules, start, workspace, wset
+from nppro.core import driver, penalty, prox, refinement, rules, soft, start, workspace, wset
 from nppro.core.arrays import DType
 from nppro.core.prox import Policy, Weights
 from nppro.core.workspace import FIXED, FREE
@@ -172,6 +172,70 @@ def _check_penalties(
     solve()
 
 
+def _soft_fit(rng: np.random.Generator, dtype: DType) -> Problem:
+    """Soft rows of every kind: targets, ranges, one-sided, with a limit; few, some or many."""
+    n = int(rng.integers(1, 9))
+    mc = int(rng.choice([rng.integers(1, n + 2), rng.integers(n, 40), rng.integers(300, 500)]))
+    C = rng.standard_normal((mc, n))
+    if rng.random() < 0.6:  # up to an ill-conditioned one, in no special direction
+        Q = np.linalg.qr(rng.standard_normal((n, n)))[0]
+        C = C @ (Q * np.logspace(0, -rng.uniform(2, 11), n)) @ Q.T
+    if n > 2 and rng.random() < 0.3:  # dependent columns
+        C[:, 0] = C[:, 1] - 2.0 * C[:, 2]
+    d = C @ rng.standard_normal(n) + 0.5 * rng.standard_t(1.5, mc)
+    lo, hi = np.where(rng.random((2, mc)) < 0.2, np.inf, rng.random((2, mc))) * [[-1.0], [1.0]] + d
+    exact = rng.random(mc) < rng.choice([0.0, 0.5, 1.0])
+    lo[exact] = hi[exact] = d[exact]
+    limits = [np.inf, 0.0, 0.1, 1.0]
+    wC = rng.choice(limits, mc, p=rng.choice([[1, 0, 0, 0], [0.2, 0.1, 0.4, 0.3]]))
+    if mc > 20:  # a row without any force that starts on its target, at x = 0
+        lo[7] = hi[7] = wC[7] = 0.0
+    f = rng.standard_normal(n) * rng.choice([0.0, 0.0, 0.3, 30.0])
+    kind = rng.integers(3)
+    if kind == 0:  # free
+        return Problem(None, f, C=C, lbC=lo, ubC=hi, wC=wC, dtype=dtype)
+    lb, ub = -rng.random(n), np.where(rng.random(n) < 0.5, np.inf, rng.random(n))
+    if kind == 1:
+        return Problem(None, f, None, lb, ub, C=C, lbC=lo, ubC=hi, wC=wC, dtype=dtype)
+    A = rng.standard_normal((3, n))
+    lbA = A @ rng.standard_normal(n)
+    ubA = lbA + rng.choice([0.0, 1.0, -1.0], 3, p=[0.3, 0.65, 0.05])  # rarely infeasible
+    ubA = np.maximum(ubA, lbA) if rng.random() < 0.9 else lbA
+    return Problem(None, f, A, lb, ub, lbA, ubA, C=C, lbC=lo, ubC=hi, wC=wC, dtype=dtype)
+
+
+def _check_soft(lib: Any, problem: Problem, seen: Counter[str]) -> None:
+    """Compare fits with soft rows: cold, warm, and stopped early for every reason."""
+    solver = Solver(problem, Options(predict=bool(problem.n % 2)))
+    e, S = solver._eng, solver._soft
+    assert S is not None
+    w = e.w
+
+    def solve(policy: Policy = e.policy, *, warm: bool = False, **changes: Any) -> tuple[Any, ...]:
+        p = e.run_params._replace(**changes)
+        args = (e.H, e.H0, w, S, policy, p, e.scaling, e.raw, *e.tol_user, warm)
+        report, weights = check(lib, soft, "minimize", args)
+        seen[f"code {report.code}"] += 1
+        seen["weights"] += weights.first > 0.0
+        return args
+
+    for limit in range(4):
+        solve(e.policy._replace(limit=limit, proximal_limit=limit))
+        solve(max_solves=3 * limit + 1)
+    solve(deadline=-1.0)
+    solve(warm=True)
+    soft.minimize(*solve())
+    seen["pushed"] += bool(np.any(S.active == soft.PUSHED))
+    solve(warm=True)
+    rng = np.random.default_rng(2)
+    move = 0.3 * rng.standard_normal(S.lo.size)
+    S.lo[:] += move
+    S.hi[:] += move
+    soft.minimize(*solve(warm=True))  # rows come and go
+    S.R.W[:] *= 1.0 + 1e-7 * rng.random(S.R.W.shape)  # the factor has drifted
+    solve(warm=True)
+
+
 def _check_solves(lib: Any, problem: Problem, options: Options, seen: Counter[str]) -> None:
     """Compare a cold solve, runs that stop early for every reason, and a warm solve."""
     eng = Solver(problem, options)._eng
@@ -256,6 +320,17 @@ def test_bounds_at_a_price(path: Path, dtype: DType, storage: str) -> None:
                 for shares in ((0.7, 0.0), (0.0, 0.5), (0.5, 0.5)):
                     _check_penalties(lib, problem, Options(predict=predict), shares, seen)
     assert {f"code {k}" for k in (0, 1, 3, 4)} | {"crossed"} <= set(seen)
+
+
+@EACH
+@BOTH
+def test_soft_fits(path: Path, dtype: DType) -> None:
+    lib = library(path)
+    seen: Counter[str] = Counter()
+    rng = np.random.default_rng(1)
+    for _ in range(150):
+        _check_soft(lib, _soft_fit(rng, dtype), seen)
+    assert {f"code {k}" for k in (0, 1, 2, 3, 4, 5, 7)} | {"weights", "pushed"} <= set(seen)
 
 
 @EACH

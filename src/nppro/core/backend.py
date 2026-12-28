@@ -2,7 +2,7 @@
 
 ``NPPRO_BACKEND=cpp`` in the environment, read at import, takes the C++ core where the package
 was built with it (docs/cpp-port.md); the default is ``numba``. Both give the same bits. The
-setup and soft rows have no choice yet: they are numba's.
+setup has no choice yet: it is numba's.
 """
 
 from __future__ import annotations
@@ -11,17 +11,18 @@ import importlib
 import os
 from typing import Any
 
-from nppro.core import penalty, refinement
+from nppro.core import penalty, refinement, soft
 from nppro.core.arrays import FloatArray
 from nppro.core.measure import Measures, Output
-from nppro.core.metric import Metric
+from nppro.core.metric import Factor, Metric
 from nppro.core.penalty import Penalties
-from nppro.core.prox import Weights
+from nppro.core.prox import Policy, Weights
 from nppro.core.refinement import Counts, Report
 from nppro.core.scaling import Scaling
+from nppro.core.soft import SoftRows
 from nppro.core.workspace import Params, Workspace
 
-__all__ = ["BACKEND", "minimize_penalized", "minimize_refined"]
+__all__ = ["BACKEND", "minimize_penalized", "minimize_refined", "minimize_soft"]
 
 #: ``"numba"`` or ``"cpp"``.
 BACKEND = os.environ.get("NPPRO_BACKEND", "numba")
@@ -75,3 +76,14 @@ def minimize_penalized(
         H, w, P, weights, p, max_iter, scaling, out, tol, rel
     )  # fmt: skip
     return _report(report), shift
+
+
+def minimize_soft(
+    H: Factor, H0: FloatArray, w: Workspace, S: SoftRows, policy: Policy, p: Params,
+    scaling: Scaling, out: Output, tol: float, rel: float, warm: bool,
+) -> tuple[Report, Weights]:  # fmt: skip
+    """:func:`soft.minimize` in the chosen backend."""
+    if _cpp is None:
+        return soft.minimize(H, H0, w, S, policy, p, scaling, out, tol, rel, warm)
+    report, weights = _cpp.minimize_soft(H, w, S, policy, p, scaling, out, tol, rel, warm)
+    return _report(report), Weights(*weights)

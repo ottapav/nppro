@@ -23,7 +23,7 @@ foreach(isa ${ISAS})
   # the recorded solves, without Python
   add_executable(test_solve_${isa} test_solve.cpp)
   target_link_libraries(test_solve_${isa} PRIVATE core_calls_${isa} nppro_core)
-  foreach(kind solve penalty)
+  foreach(kind solve penalty soft)
     add_test(NAME ${kind}_${isa} COMMAND test_solve_${isa}
              ${PROJECT_SOURCE_DIR}/tests/golden/calls/${kind}.json)
     set_tests_properties(${kind}_${isa} PROPERTIES SKIP_RETURN_CODE 77)

@@ -4,6 +4,7 @@
 #include "driver.hpp"
 #include "penalty.hpp"
 #include "refinement.hpp"
+#include "soft.hpp"
 
 namespace core_calls {
 namespace {
@@ -53,6 +54,17 @@ bool call_solve(const char* name, CoreArgs& a) {
           p.clock = seconds;
           return nppro::penalty::minimize(h, w, penalties, weights, p, limit, scale, out, wanted);
         });
+  }
+  if constexpr (std::is_same_v<H, Factor<T>>) {
+    if (is("soft.minimize")) {
+      using S = nppro::soft::SoftRows;
+      return run<H, Empty, W, S, prox::Policy, Params, Scale, Output, Tolerances, bool>(
+          a, [](const H& h, Empty, const W& w, const S& rows, const prox::Policy& policy, Params p,
+                const Scale& scale, const Output& out, const Tolerances& wanted, bool warm) {
+            p.clock = seconds;
+            return nppro::soft::minimize(h, w, rows, policy, p, scale, out, wanted, warm);
+          });
+    }
   }
   if (is("engine.iterate")) {
     return run<H, W, double, Params, Index, bool, bool, bool>(
