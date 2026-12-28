@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Fixed
+- Least squares with fewer rows than variables that is unbounded, or nearly so, could run until the
+  iteration limit and return `MAX_ITER` (72 of 4400 random fits with 1 to 5 rows and half-open bounds). It
+  now ends as `UNBOUNDED`, or `OPTIMAL` where wide bounds hold it. Other results do not change.
+
 ## [1.5.0] - 2026-12-28
 
 Fits for data with outliers are new, linear (`solve_ls`) and nonlinear (`solve_nls`). Existing calls work as

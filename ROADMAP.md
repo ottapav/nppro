@@ -510,17 +510,28 @@ proportioning (Alg. 5 lines 17–27). Each iteration costs one `newton_direction
 factor operations. `Result.iterations` counts solves; `Result.updates` and
 `Result.refactorizations` count factor work.
 
-**Termination.** Each iteration either strictly decreases the objective, or
-adds to the working set (at most n + m times in a row), or releases with a
-wrong-sign multiplier. Degenerate cycling is handled by §6.4 and the stall
-rule.
+**Termination** (exact arithmetic; degenerate points: §6.4). A step without a blocker ends
+at the minimizer of the face; every other step adds to the working set, at most `n' + m`
+times in a row. At most `n' + m` releases in a row are *early*, before the face is
+minimized (`early` in `engine.iterate`); then the face is minimized first. So the number of
+iterations between two minimized faces is bounded, by about `(n' + m)²`. The objective falls
+from one minimized face to the next, and a working set has one minimum, so none is minimized
+twice, and there are finitely many.
+
+Without that limit the argument has a gap: a falling objective does not stop the engine from
+going round the same faces for ever. It happened until 1.5.0 on fits of a few rows that are
+unbounded or nearly so (2026-12-28): five iterations a round, two early releases, each round a
+little lower, `MAX_ITER` in 72 of 4400 random fits of 1 to 5 rows in a half-open box. The limit
+changed no result of the test sets, nor of 4300 other random QPs and fits (default options); a
+smaller fixed limit (3 to 10) costs up to 16 % more iterations without the prediction.
 
 ### 6.4 Release rule (one function in `rules.py`)
 
 - **Test (3.35):** release box constraints if `Γx‖φ‖ < ‖β_x‖`, and
   affine rows if `Γy‖φ‖ < ‖β_A‖`. As implemented, with `thresh` the scaled
-  dual tolerance: `β > thresh and (φ ≤ thresh or (Γx·φ < β and not last_zero))`.
-  The `last_zero` guard is an error of the plain thesis rule (E13).
+  dual tolerance: `β > thresh and (φ ≤ thresh or (Γx·φ < β and may_be_early))`, where an
+  early release is allowed unless the last step had length zero or `n' + m` early releases
+  came since the last minimized face. Both guards correct the plain thesis rule (E13, E14).
 - **Selection (3.36):** take the constraints with `β ≠ 0`, ordered by
   `|β|`, and release at most `max_release` of them. This is all of them in
   the H metric (the thesis rule) and one in the identity metric, because
@@ -1140,6 +1151,7 @@ and what is extended.
 | E11 | Sec. 3.2 (row downdate) | Deleting a column of `R` shifts the entries of *all* rows, not only those below it | `dyadic_delete` (§7.3) |
 | E12 | Sec. 3.2 | No numerical test for dependent rows | Conditioning-aware threshold (§7.5) |
 | E13 | (3.35), Alg. 5 | The proportioning rule cycles at degenerate points: after a multi-release the Newton direction can push a just-released variable outward; it is blocked at α = 0, re-fixed, and the Γ-test releases it again (25 of 300 random cases hit `MAX_ITER`) | `last_zero` guard: no Γ-release directly after a zero-length blocked step; the stall counter then falls back to single release |
+| E14 | (3.35), Alg. 5 | Nothing bounds the number of Γ-releases between two minimized faces: with a (nearly) singular `H` the loop can go round the same faces for ever while the objective falls | At most `n' + m` in a row, then the face is minimized (§6.3) |
 
 ## 11. Engineering review (2026-12-08)
 

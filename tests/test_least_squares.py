@@ -7,7 +7,17 @@ import pytest
 
 import nppro
 from inside import engine_run, python_only
-from nppro import Options, PresolvedProblem, Problem, Solver, Status, presolve, solve_ls, solve_qp
+from nppro import (
+    Options,
+    PresolvedProblem,
+    Problem,
+    Solver,
+    Status,
+    certificate_residuals,
+    presolve,
+    solve_ls,
+    solve_qp,
+)
 from nppro.core import metric
 from nppro.core.setup import (
     compressed_target,
@@ -182,6 +192,49 @@ def test_a_rank_deficient_fit_is_regularized() -> None:
     assert r.status is Status.OPTIMAL
     assert 0.5 * np.sum((C @ r.x - d) ** 2) <= 1e-12  # 6 equations, 20 unknowns: an exact fit
     assert abs(r.x.sum() - 2.0) <= 1e-9 and np.all(np.abs(r.x) <= 1.0 + 1e-12)
+
+
+# one row and five variables; the engine used to go round the same faces: 600 iterations, MAX_ITER
+ONE_ROW = (
+    np.array([[7.0, 8.0, 6.0, 7.0, 3.0]]), np.array([3.0]), np.array([-2.0, 1.0, 3.0, 0.0, -3.0]),
+    np.array([-1.0, -1.0, -np.inf, -np.inf, 0.0]), np.array([np.inf, 2.0, 3.0, 2.0, 1.0]),
+)  # fmt: skip
+
+
+def test_an_unbounded_fit_of_one_row_ends() -> None:
+    C, d, f, lb, ub = ONE_ROW
+    problem = Problem(None, f, C=C, d=d, lb=lb, ub=ub)
+    r = Solver(problem).solve()
+    assert r.status is Status.UNBOUNDED and r.iterations <= 60
+    ray = certificate_residuals(problem, r)
+    assert ray.margin > 0.1 and ray.stationarity <= 1e-9 and ray.cone <= 1e-9
+
+
+@pytest.mark.parametrize("far", [1e2, 1e3, 1e4, 1e6])
+def test_a_fit_of_one_row_ends_at_far_bounds(far: float) -> None:
+    C, d, f, lb, ub = ONE_ROW
+    lb, ub = np.maximum(lb, -far), np.minimum(ub, far)
+    r = Solver(Problem(None, f, C=C, d=d, lb=lb, ub=ub)).solve()
+    assert r.status is Status.OPTIMAL and r.iterations <= 60
+    # x₁ and x₃ go to their far bounds and x₄ makes the fit exact: fᵀx = −2·far − 1 − 3·far − 3
+    assert abs(r.objective + 5.0 * far + 4.0) <= 1e-9 * far
+    assert abs(float((C @ r.x - d)[0])) <= 1e-6
+
+
+@pytest.mark.parametrize("seed", [44, 309, 489, 929, 1215, 1762])  # MAX_ITER until 1.5.0
+def test_a_fit_of_few_rows_in_a_half_open_box_ends(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    n, rows = int(rng.integers(5, 30)), int(rng.integers(1, 4))
+    C, d, f = rng.standard_normal((rows, n)), rng.standard_normal(rows), rng.standard_normal(n)
+    lb = np.where(rng.random(n) < 0.6, -rng.random(n), -np.inf)
+    ub = np.where(rng.random(n) < 0.6, rng.random(n), np.inf)
+    problem = Problem(None, f, C=C, d=d, lb=lb, ub=ub)
+    r = Solver(problem).solve()
+    assert r.status in (Status.UNBOUNDED, Status.OPTIMAL)
+    assert r.iterations <= 10 * n + 50
+    if r.status is Status.UNBOUNDED:
+        ray = certificate_residuals(problem, r)
+        assert ray.margin > 1e-6 and max(ray.stationarity, ray.cone) <= 1e-6
 
 
 def test_float32() -> None:

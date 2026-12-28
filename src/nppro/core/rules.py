@@ -281,24 +281,25 @@ VARS = plain_int(0)
 @jit
 def release_constraints(
     w: Workspace, p: Params, thresh: float, phi: float, phi_ok: bool, beta_x: float,
-    beta_a: float, lp: bool, degenerate: bool, moved: bool,
+    beta_a: float, lp: bool, degenerate: bool, early: bool,
 ) -> bool:  # fmt: skip
     """Release constraints from the working set if the rule says so; return whether it did.
 
     ``phi`` is the free residual, ``phi_ok`` whether the face is minimized, ``beta_x`` and
-    ``beta_a`` the largest wrong-sign multiplier of the variables and of the rows, ``moved``
-    that the last step had positive length.
+    ``beta_a`` the largest wrong-sign multiplier of the variables and of the rows, ``early``
+    whether a release before the face is minimized is allowed.
 
     QP: the proportioning test, one per constraint family: release the wrongly signed
     constraints of the family when the face is minimized, or when the free residual is small
-    against the chopped one (``γ·φ < β``). A release right after a zero-length step would
-    only undo that step, so it waits until ``x`` has moved, unless the face is minimized. LP,
+    against the chopped one (``γ·φ < β``), an early release. The engine allows none right after a
+    zero-length step, which it would only undo, and at most ``n' + m`` between two minimized
+    faces: with more it could go round the same faces for ever (ROADMAP §6.3). LP,
     and a QP at a degenerate point (``degenerate``: under the virtual perturbation): only at
     a face minimizer, one constraint at a time, the largest violation. Releases by
     proportioning at a degenerate point would let the zero-length steps take them back, in a
     cycle (QBRANDY: period 686 iterations).
     """
-    proportion = not lp and not degenerate and moved
+    proportion = early and not lp and not degenerate
     release_x = beta_x > thresh and (phi_ok or (proportion and p.gamma_x * phi < beta_x))
     release_a = beta_a > thresh and (phi_ok or (proportion and p.gamma_y * phi < beta_a))
     if not (release_x or release_a):
