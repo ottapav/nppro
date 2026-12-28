@@ -9,6 +9,7 @@
 [![CodeQL](https://github.com/ottapav/nppro/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ottapav/nppro/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/ottapav/nppro/branch/main/graph/badge.svg)](https://codecov.io/gh/ottapav/nppro)
 [![PyPI](https://img.shields.io/pypi/v/nppro.svg)](https://pypi.org/project/nppro/)
+[![Downloads](https://img.shields.io/pypi/dm/nppro.svg)](https://pypistats.org/packages/nppro)
 [![Python](https://img.shields.io/pypi/pyversions/nppro.svg)](https://pypi.org/project/nppro/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
