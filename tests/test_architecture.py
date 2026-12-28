@@ -99,9 +99,12 @@ def test_a_layer_runs_without_the_layers_above(top: str, tmp_path: Path) -> None
         shutil.copytree(SRC / layer, package / layer, ignore=shutil.ignore_patterns("__pycache__"))
     (package / "__init__.py").touch()
     names = [_module_name(p) for p in sorted((SRC / top).rglob("*.py"))]
-    code = f"import importlib\nfor name in {names}: importlib.import_module(name)\n"
+    # an editable install has a finder that would take the package from src instead
+    code = "import importlib, sys\n"
+    code += "sys.meta_path = [f for f in sys.meta_path if 'editable' not in type(f).__module__]\n"
+    code += f"for name in {names}: importlib.import_module(name)\n"
     code += "import nppro; print(nppro.__file__)"
-    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    env = {**os.environ, "PYTHONPATH": str(tmp_path), "NPPRO_BACKEND": "numba"}  # the sources alone
     out = subprocess.run(
         [sys.executable, "-c", code],
         env=env, cwd=tmp_path, capture_output=True, text=True, check=False,

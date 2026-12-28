@@ -14,7 +14,7 @@ namespace refinement = nppro::refinement;
 using nppro::Params;
 using nppro::Workspace;
 
-double seconds() {
+double seconds(void*) {
   const auto now = std::chrono::steady_clock::now().time_since_epoch();
   return std::chrono::duration<double>(now).count();
 }

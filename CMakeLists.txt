@@ -1,4 +1,4 @@
-# The C++ port of nppro.core (docs/cpp-port.md). The Python package does not use it yet.
+# The C++ port of nppro.core (docs/cpp-port.md): its tests, and the modules for the Python package.
 cmake_minimum_required(VERSION 3.24)
 project(nppro LANGUAGES CXX)
 
@@ -17,7 +17,9 @@ target_compile_options(nppro_core INTERFACE
   -ffp-contract=off -fno-math-errno -fno-exceptions -fno-rtti -Wall -Wextra -Wconversion
   -Wdouble-promotion -Wshadow)
 
-if(PROJECT_IS_TOP_LEVEL)
+if(SKBUILD)  # built by pip or uv: pyproject.toml
+  add_subdirectory(cpp/python)
+elseif(PROJECT_IS_TOP_LEVEL)
   enable_testing()
   add_subdirectory(cpp/tests)
 endif()
