@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-28
+
+Fits for data with outliers are new, linear (`solve_ls`) and nonlinear (`solve_nls`). Existing calls work as
+before, with the same results. Update if you use soft least squares (`lbC`, `ubC`): with an ill-conditioned
+`C` a solve could run until the iteration limit. Presolved problems saved by this version cannot be read by
+older ones.
+
 ### Added
 - Robust least squares for data with outliers: `wC`, the largest force of a row of `C`, in `solve_ls`,
   `Problem` and `Solver.update`. A row costs `½·dist²` up to the distance `wC` and goes on linearly beyond
