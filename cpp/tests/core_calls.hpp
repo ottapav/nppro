@@ -6,10 +6,9 @@
 extern "C" {
 
 // The arguments of a call by kind, each in the order of the reference's signature. A struct (Csr,
-// Factor, RowFactor, Tree, Plan, Params, Weights, Policy, Scaling, Output, Penalties,
-// SoftRows) stands as its
-// fields, a Workspace as n, m, its A if that is a Csr, and its buffers fbuf, ibuf, bbuf, cnt and
-// plan.
+// Factor, RowFactor, Tree, Plan, Params, Weights, Policy, Scaling, Output, Penalties, SoftRows,
+// PresolveMap, MapState) stands as its fields, a Workspace as n, m, its A if that is a Csr, and its
+// buffers fbuf, ibuf, bbuf, cnt and plan.
 struct CoreArgs {
   void* array[72];
   std::ptrdiff_t rows[72], cols[72];  // the last two dimensions; cols = 1 for a vector

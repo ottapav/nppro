@@ -39,7 +39,7 @@ import numpy as np
 from nppro.core import data, kernels, metric
 from nppro.core.arrays import FloatArray, Int8Array, Int32Array
 from nppro.core.data import Matrix
-from nppro.core.jit import FALSE, TRUE, jit, plain_int
+from nppro.core.jit import FALSE, TRUE, jit, jit_entry, plain_int
 from nppro.core.metric import Metric
 from nppro.core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro.core.settings import (
@@ -923,7 +923,7 @@ def free_var(H: Metric, A: Matrix, w: Workspace, i: int, rho: float) -> int:
     return OK
 
 
-@jit
+@jit_entry
 def change_metric(w: Workspace, v: FloatArray, g: float, tau: float) -> int:
     """Follow the change ``H + g vvᵀ`` of the metric (``v`` by variable, ``g`` of either sign).
 
@@ -1263,7 +1263,7 @@ def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
     return True
 
 
-@jit
+@jit_entry
 def invalidate(w: Workspace) -> None:
     """Forget the factor (empty face), e.g. after the metric or the columns of ``A`` changed.
 

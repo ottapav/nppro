@@ -13,7 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Robust nonlinear least squares: `solve_nls(..., wr=…)` limits the force of each residual in the same way.
 - An optional C++ core for all solves (QPs, LPs, least squares, penalties, soft and robust fits), with the
   same results to the last bit. Build from source with `NPPRO_CPP=1` (g++ or clang) and set
-  `NPPRO_BACKEND=cpp`. The published package is still pure Python on numba.
+  `NPPRO_BACKEND=cpp`. Nothing is compiled at the first solve then, and numba is not imported. The
+  published package is still pure Python on numba.
 - Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC`, `ubC` and `wC`.
 
 ### Changed

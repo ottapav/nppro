@@ -15,7 +15,6 @@ import numpy as np
 from nppro.convex.options import Options
 from nppro.convex.problem import Matrix, to_dense
 from nppro.core import (
-    backend,
     data,
     engine,
     face,
@@ -227,7 +226,7 @@ class EngineRun:
     # ------------------------------------------------------------------ one run
     def run(self) -> int:
         """Solve from ``w.x`` in one compiled call and take its report; return the code."""
-        report = backend.minimize_refined(
+        report = refinement.minimize_refined(
             self.H, self.H0, self.w, self.weights, self.run_params, self.max_iter, self.scaling,
             self.raw, *self.tol_user,
         )  # fmt: skip
@@ -235,7 +234,7 @@ class EngineRun:
 
     def run_penalized(self, P: penalty.Penalties) -> int:
         """As :meth:`run`, with bounds that may be crossed at a price (:func:`penalty.minimize`)."""
-        report, shift = backend.minimize_penalized(
+        report, shift = penalty.minimize(
             self.H, self.H0, self.w, P, self.weights, self.run_params, self.max_iter,
             self.scaling, self.raw, *self.tol_user,
         )  # fmt: skip
@@ -248,7 +247,7 @@ class EngineRun:
         """
         assert isinstance(self.H, metric.Factor)
         self.metric_version += 1  # H is loaded anew
-        report, self.weights = backend.minimize_soft(
+        report, self.weights = soft.minimize(
             self.H, self.H0, self.w, S, self.policy, self.run_params, self.scaling, self.raw,
             *self.tol_user, warm,
         )  # fmt: skip

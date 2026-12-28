@@ -366,8 +366,9 @@ double dyadic_remove_row(Matrix<T> W, Index n, const T* v, Index nv, double g, T
   return alpha2;
 }
 
-template <class T>
-void scale_into(Matrix<const T> M, const T* left, const T* right, double c, Matrix<T> out) {
+// S: the precision of the scaling.
+template <class T, class S>
+void scale_into(Matrix<const T> M, const S* left, const S* right, double c, Matrix<T> out) {
   for (Index i = 0; i < M.rows; ++i) {
     const double li = c * wide(left[i]);
     const T* row = M[i];
