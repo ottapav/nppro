@@ -9,13 +9,15 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
-from nppro import NonlinearFit, Solver, Status, solve_nls
+from nppro import NonlinearFit, Solver, Status, solve_ls, solve_nls
+from nppro.nonlinear.nls import _Loss
 
 NIST = json.loads((Path(__file__).parent / "data" / "nist_strd.json").read_text(encoding="utf-8"))
 Array = np.ndarray[Any, Any]
@@ -105,12 +107,13 @@ def digits(x: Array, certified: Any) -> float:
     return float(-np.log10(max(error, 1e-16)))
 
 
-def stationarity(fit: NonlinearFit, A: Array | None = None) -> float:
-    """``‖Jᵀr + lam_x + Aᵀlam_A‖∞`` relative to the size of its terms."""
-    g = fit.jacobian.T @ fit.residual + fit.lam_x
+def stationarity(fit: NonlinearFit, A: Array | None = None, wr: Any = np.inf) -> float:
+    """``‖Jᵀr + lam_x + Aᵀlam_A‖∞`` relative to the size of its terms, ``r`` clipped to ``±wr``."""
+    force = np.clip(fit.residual, -wr, wr)
+    g = fit.jacobian.T @ force + fit.lam_x
     if A is not None:
         g = g + A.T @ fit.lam_A
-    size = np.linalg.norm(fit.jacobian, axis=0) * np.linalg.norm(fit.residual)
+    size = np.linalg.norm(fit.jacobian, axis=0) * np.linalg.norm(force)
     return float(np.max(np.abs(g) / size))
 
 
@@ -175,8 +178,6 @@ def test_no_feasible_point_nearby_is_better(seed: int) -> None:
 
 
 def test_a_linear_residual_is_solve_ls() -> None:
-    from nppro import solve_ls
-
     rng = np.random.default_rng(1)
     C, d = rng.standard_normal((20, 5)), rng.standard_normal(20)
     fit = solve_nls(lambda x: C @ x - d, np.full(5, 0.05), lambda _: C, lb=-0.1, ub=0.1)
@@ -219,7 +220,138 @@ def test_fixed_variables_and_starts_at_a_bound() -> None:
     assert np.all(fit.jacobian[:, 2] == 0.0)
 
 
+# --------------------------------------------------------------------------- robust fits
+def huber(r: Array, wr: Any) -> float:
+    a = np.abs(r)
+    return float(np.sum(np.where(a <= wr, 0.5 * a**2, wr * (a - 0.5 * wr))))
+
+
+def with_outliers(name: str, size: float, seed: int = 0) -> tuple[Any, dict[str, Any], float]:
+    """A tenth of the data off by ``size`` to ``2 size`` times the noise; a limit of 1.5 noises."""
+    residual, case = nist(name)
+    noise = float(np.sqrt(np.mean(residual(np.array(case["certified"])) ** 2)))
+    rng = np.random.default_rng(seed)
+    m = len(case["data"][0])
+    rows = rng.choice(m, max(1, m // 10), replace=False)
+    off = np.zeros(m)
+    off[rows] = size * noise * rng.choice([-1, 1], rows.size) * (1 + rng.random(rows.size))
+    return (lambda b: residual(b) - off), case, 1.5 * noise
+
+
+@pytest.mark.parametrize(
+    "name", ["Chwirut2", "Eckerle4", "Gauss1", "Hahn1", "Kirby2", "Misra1a", "Rat43", "Thurber"]
+)
+def test_outliers(name: str) -> None:
+    residual, case, wr = with_outliers(name, 20.0)
+    fit = solve_nls(residual, case["start_2"], complex_step(residual), wr=wr)
+    assert fit.status is Status.OPTIMAL
+    assert stationarity(fit, wr=wr) < 1e-7
+    assert fit.objective == pytest.approx(huber(fit.residual, wr), rel=1e-12)
+    plain = solve_nls(residual, case["start_2"], complex_step(residual))
+    true = residual(np.array(case["certified"]))
+    error, spoiled = (np.linalg.norm(f.residual - true) for f in (fit, plain))
+    assert error < 0.5 * spoiled  # how far the outliers move the curve
+
+
+def test_the_size_of_an_outlier_does_not_matter() -> None:
+    residual, case, wr = with_outliers("Misra1a", 1e3)
+    x = solve_nls(residual, case["start_2"], complex_step(residual), wr=wr).x
+    for size in (1e5, 1e8):
+        far, *_ = with_outliers("Misra1a", size)
+        fit = solve_nls(far, case["start_2"], complex_step(far), wr=wr)
+        assert fit.status is Status.OPTIMAL
+        np.testing.assert_allclose(fit.x, x, rtol=1e-6)
+
+
+def test_robust_fits_with_bounds_rows_and_multipliers() -> None:
+    A = np.array([[1.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, -1.0]])
+    wr = np.where(np.arange(25) % 3 == 0, np.inf, 0.02)
+    fit = solve_nls(
+        decay, [1.0, 1.0, 1.0, 0.5], complex_step(decay), A, [0.3, 0.0, 0.0, 0.0], 3.0,
+        [-np.inf, 0.3], [2.0, 5.0], wr=wr,
+    )  # fmt: skip
+    assert fit.status is Status.OPTIMAL
+    assert np.any(np.abs(fit.residual) > wr)
+    assert stationarity(fit, A, wr) < 1e-7
+    assert fit.lam_A[0] > 1e-3
+    assert fit.x[0] + fit.x[2] <= 2.0 + 1e-8
+
+
+def test_a_linear_residual_with_limits_is_solve_ls() -> None:
+    rng = np.random.default_rng(1)
+    C, d = rng.standard_normal((20, 5)), rng.standard_normal(20)
+    fit = solve_nls(lambda x: C @ x - d, np.full(5, 0.05), lambda _: C, lb=-0.1, ub=0.1, wr=0.4)
+    ref = solve_ls(C, d, lb=-0.1, ub=0.1, wC=0.4)
+    np.testing.assert_allclose(fit.x, ref.x, atol=1e-9)
+    np.testing.assert_allclose(fit.lam_x, ref.lam_x, atol=1e-7)
+    assert fit.objective == pytest.approx(ref.objective, rel=1e-12)
+
+
+def test_limits_that_are_infinite_or_zero() -> None:
+    residual, case = nist("Misra1a")
+    start, J = case["start_1"], complex_step(residual)
+    plain = solve_nls(residual, start, J)
+    np.testing.assert_array_equal(solve_nls(residual, start, J, wr=np.inf).x, plain.x)
+    keep = np.arange(len(case["data"][0])) % 4 != 0  # a limit of 0 leaves a residual out
+    some = solve_nls(residual, start, J, wr=np.where(keep, np.inf, 0.0))
+    alone = solve_nls(lambda b: residual(b)[keep], start, lambda b: J(b)[keep])
+    np.testing.assert_allclose(some.x, alone.x, rtol=1e-7)
+    assert solve_nls(residual, start, J, wr=0.0).objective == 0.0
+
+
+def test_the_decrease_of_the_loss_keeps_its_digits() -> None:
+    rng = np.random.default_rng(3)
+    w = np.where(rng.random(200) < 0.3, np.inf, rng.random(200))
+    a = 3.0 * rng.standard_normal(200)
+    a[w == np.inf] *= 0.1
+    loss = _Loss.of(w, 200)
+    for size in (1e-9, 1e-3, 1.0, 10.0):
+        c = size * rng.standard_normal(200)
+        got = loss.decrease(a, a + c, c, c)
+        exact = sum(_exact(x, limit) - _exact(x + dx, limit) for x, dx, limit in
+                    zip(map(Fraction, a), map(Fraction, c), w, strict=True))  # fmt: skip
+        assert got == pytest.approx(float(exact), rel=1e-6 if size == 1e-9 else 1e-11)
+
+
+def _exact(r: Fraction, w: float) -> Fraction:
+    limit = Fraction(w) if np.isfinite(w) else abs(r)
+    return r * r / 2 if abs(r) <= limit else limit * (abs(r) - limit / 2)
+
+
 # --------------------------------------------------------------------------- how a run ends
+@pytest.mark.parametrize("name", ["MGH10", "MGH09", "Nelson", "BoxBOD"])
+@pytest.mark.parametrize("robust", [False, True])
+def test_optimal_is_stationary_in_the_present_scale(name: str, robust: bool) -> None:
+    """From MGH10's far start the columns of ``J`` shrink by many orders of magnitude."""
+    for size in (20.0, 200.0):
+        residual, case, wr = with_outliers(name, size, seed=2)
+        wr = wr if robust else np.inf
+        for start in ("start_1", "start_2"):
+            fit = solve_nls(residual, case[start], complex_step(residual), wr=wr, max_iter=100)
+            if fit.status is Status.OPTIMAL and np.all(
+                np.any(np.abs(fit.jacobian) > 1e-30, axis=0)
+            ):
+                assert stationarity(fit, wr=wr) < 1e-5
+
+
+def test_a_step_that_fails_shrinks_the_region(monkeypatch: pytest.MonkeyPatch) -> None:
+    residual, case, wr = with_outliers("Misra1a", 20.0)
+    want = solve_nls(residual, case["start_2"], complex_step(residual), wr=wr)
+    solve, calls = Solver.solve, []
+
+    def failing(self: Solver, x0: Any = None) -> Any:
+        calls.append(1)
+        result = solve(self, x0)
+        if len(calls) not in (2, 3):
+            return result
+        return replace(result, status=Status.MAX_ITER, x=-result.x)
+
+    monkeypatch.setattr(Solver, "solve", failing)
+    fit = solve_nls(residual, case["start_2"], complex_step(residual), wr=wr)
+    assert fit.status is Status.OPTIMAL
+    np.testing.assert_allclose(fit.x, want.x, rtol=1e-6)
+
+
 def test_contradictory_constraints() -> None:
     fit = solve_nls(lambda x: x, [0.0], A=[[1.0]], lbA=2.0, ub=1.0)
     assert fit.status is Status.INFEASIBLE
@@ -308,6 +440,9 @@ def test_arguments() -> None:
         ("too large", (lambda x: x * 1e200, [1.0]), {}),
         ("jacobian must return shape", (np.array, [1.0, 2.0], lambda _: np.eye(3)), {}),
         ("jacobian is not finite", (np.array, [1.0], lambda _: [[np.nan]]), {}),
+        ("wr must be a number or", (np.array, [1.0]), {"wr": [1.0, 2.0]}),
+        ("wr must be non-negative", (np.array, [1.0]), {"wr": -1.0}),
+        ("wr must be non-negative", (np.array, [1.0]), {"wr": np.nan}),
     ):
         with pytest.raises(ValueError, match=match):
             solve_nls(*args, **options)

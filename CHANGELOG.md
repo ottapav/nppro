@@ -10,6 +10,7 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   `Problem` and `Solver.update`. A row costs `½·dist²` up to the distance `wC` and goes on linearly beyond
   it (the loss of Huber). It goes with targets and ranges, bounds and constraints, as accurate as
   `solve_ls`, without the extra variable per row that a QP needs for it.
+- Robust nonlinear least squares: `solve_nls(..., wr=…)` limits the force of each residual in the same way.
 - An optional C++ core for QPs, LPs, least squares and penalties, with the same results to the last
   bit. Build from source with `NPPRO_CPP=1` (g++ or clang) and set `NPPRO_BACKEND=cpp`. The published
   package is still pure Python on numba.
@@ -23,8 +24,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Soft least squares with an ill-conditioned `C` (`κ(C)` from about 1e6) could repeat the same step until
   the iteration limit (in 11 of 3600 random fits with `κ(C)` from 1e6 to 1e10). Of these 6 now end
   `OPTIMAL`, 2 `SUBOPTIMAL` and 3, at 1e10, soon with `NUMERICAL_ERROR`.
-
-### Fixed
+- `solve_nls` measures rounding by the present Jacobian, not by the largest one of the run. After a far
+  start it could stop too early, as "stationary to working precision".
 - Penalized problems (`wx`, `wA`): after the first run only one side was changed instead of all, as if
   the point were degenerate. The solutions were right; about 1 % fewer Newton solves on average, up to a
   third in single cases.
