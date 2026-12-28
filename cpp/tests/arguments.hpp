@@ -12,6 +12,7 @@
 #include "penalty.hpp"
 #include "refinement.hpp"
 #include "rows.hpp"
+#include "soft.hpp"
 #include "workspace.hpp"
 
 namespace core_calls {
@@ -102,6 +103,10 @@ class Reader {
   void get(nppro::penalty::Penalties<T>& v) {
     all(v.weights, v.soft, v.side, v.lo, v.hi, v.f, v.force);
   }
+  void get(nppro::soft::SoftRows& v) {
+    all(v.C, v.lo, v.hi, v.cap, v.R, v.active, v.target, v.fresh, v.on, v.aim, v.pick, v.f,
+        v.tilted, v.x, v.y, v.x_new, v.y_new, v.p, v.v, v.r, v.grad, v.breaks, v.tree);
+  }
   void get(nppro::refinement::Tolerances& v) { all(v.tol, v.rel); }
 
   template <class... A>
@@ -144,6 +149,12 @@ inline void put(CoreArgs& a, const nppro::penalty::Solution& v) {
   put(a, v.report);
   a.result[13] = v.shift;  // after the 13 numbers of the report
 }
+inline void put(CoreArgs& a, const nppro::soft::Solution& v) {
+  put(a, v.report);
+  a.result[13] = v.weights.first;
+  a.result[14] = v.weights.retry;
+  a.result[15] = v.weights.last;
+}
 
 // Call f with arguments of the types A.
 template <class... A, class F>
@@ -164,7 +175,7 @@ bool run(CoreArgs& a, F f) {
 template <class T>
 bool call_face(const char* module, const char* function, CoreArgs& a);
 
-// rules, start, engine, prox, driver, refinement and penalty: engine_calls.cpp
+// rules, start, engine, prox, driver, refinement, penalty and soft: engine_calls.cpp
 template <class T>
 bool call_engine(const char* name, CoreArgs& a);
 

@@ -10,10 +10,10 @@ The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F
 The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `arrays`, `settings`,
 `kernels`, `data`, `pairs`, `rows`, `metric`, `workspace`, `wset`, `face`, `ldl`, and the solve:
 `rules`, `cycle`, `certificate`, `start`, `path`, `engine`, `prox`, `predict`, `driver`, `measure`,
-`refinement`, and of `scaling` the way back to the units of the caller; around them `penalty`. Two of
-the three complete calls are there, `refinement::minimize_refined` and `penalty::minimize`, and Python
-can use them (next section); `soft` is still to come. The code is in `cpp/src`, one header per module
-of `core`, with the names of the reference.
+`refinement`, and of `scaling` the way back to the units of the caller; around them `penalty`
+and `soft`. So the three complete calls are there, `refinement::minimize_refined`, `penalty::minimize`
+and `soft::minimize`, and Python can use them (next section). The code is in `cpp/src`, one header per
+module of `core`, with the names of the reference.
 
 ```bash
 sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
@@ -35,8 +35,8 @@ NPPRO_BACKEND=cpp .venv/bin/pytest                # the tests of the package on 
 NPPRO_CPP=1 pip install --no-binary nppro nppro   # for a user, from the next release on
 ```
 
-* The core replaces `refinement.minimize_refined` and `penalty.minimize`. The setup, `soft`, presolve
-  and the derivatives are still numba's, so numba is needed and compiles them.
+* The core replaces the three complete calls. The setup, presolve and the derivatives are still
+  numba's, so numba is needed and compiles them.
 * `cpp/python/module.cpp` (nanobind) reads the arguments of the reference and works in the arrays
   that Python allocated. It refuses an array that it would have to copy.
 * The solve runs without the GIL. The clock takes it for a moment, and lets Python run the handlers

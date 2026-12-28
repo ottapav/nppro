@@ -118,6 +118,26 @@ class Arguments {
     }
   }
 
+  // The recorded soft rows with new scratch, in the order of soft::SoftRows.
+  void take_soft(const Json& fields) {
+    const std::vector<Json>& shape = fields.at("C").at("shape").items;
+    const auto mc = static_cast<std::size_t>(shape[0].number);
+    const auto n = static_cast<std::size_t>(shape[1].number);
+    for (const char* name : {"C", "lo", "hi", "cap", "W", "scale", "s"})
+      take(name, fields.at(name));
+    constexpr std::size_t BLOCK = nppro::settings::FIT_BLOCK;
+    room<double>(BLOCK, n + 1);
+    for (const std::size_t size : {BLOCK, n + 1, n}) room<double>(size);
+    for (const char* name : {"active", "target", "fresh"}) take(name, fields.at(name));
+    room<std::int8_t>(mc);
+    room<double>(mc);
+    room<std::int64_t>(mc);
+    for (const std::size_t size : {n, n, n, mc, n, mc, n, mc, mc, n, 4 * mc}) room<double>(size);
+    constexpr std::size_t TRIANGLES = 64;  // more than rows::rotate_in_tree has at a time
+    room<double>(TRIANGLES * (n + 1) * (n + 1));
+    room<std::int64_t>(TRIANGLES);
+  }
+
   template <class W>
   void start(const W& w, const Json& fields) {
     fill(w.f, fields.at("f"));
@@ -138,9 +158,13 @@ class Arguments {
       if (type == "int8") take_array<std::int8_t>(name, arg);
       if (type == "int32") take_array<std::int32_t>(name, arg);
       if (type == "int64") take_array<std::int64_t>(name, arg);
+    } else if (arg.find("same") != nullptr) {  // H0, the H of a linear program: no rows
+      c.array[arrays_++] = nullptr;
     } else if (const Json* kind = arg.find("struct")) {
       const Json& fields = arg.at("fields");
-      if (kind->text != "Workspace") {
+      if (kind->text == "SoftRows") {
+        take_soft(fields);
+      } else if (kind->text != "Workspace") {
         for (const auto& [field, value] : fields.fields) take(field, value);
       } else if (c.bits == 32) {
         take_workspace<float>(fields);
@@ -164,7 +188,8 @@ class Arguments {
   std::size_t arrays_ = 0, integers_ = 0, numbers_ = 0;
 };
 
-// The numbers of a report in the order of its fields, then what penalties add to the objective.
+// The numbers of a report in the order of its fields, then what penalties add to the objective, or
+// the proximal weights of soft rows.
 void flatten(const Json& v, std::vector<double>& out) {
   if (v.kind == Json::Kind::array) {
     for (const Json& item : v.items) flatten(item, out);
@@ -183,18 +208,23 @@ const char* replay(const Json& call) {
   flatten(call.at("returns"), report);
   const double* got = args.c.result;
   if (got[0] != report[0]) return "status";
-  constexpr std::size_t OBJECTIVE = 6, SHIFT = 13;  // before, between: the measures, counts
-  report.resize(SHIFT + 1);
-  for (std::size_t k = OBJECTIVE + 1; k < SHIFT; ++k) {
+  constexpr std::size_t OBJECTIVE = 6, REST = 13;  // before, between: the measures, counts
+  for (std::size_t k = OBJECTIVE + 1; k < REST; ++k) {
     if (got[k] != report[k]) return "counts";
   }
   const double digits = args.c.bits == 32 ? 1e-3 : 1e-9;
-  const double size = std::max({1.0, std::abs(report[OBJECTIVE]), std::abs(report[SHIFT])});
-  for (const std::size_t k : {OBJECTIVE, SHIFT}) {
-    if (!(std::abs(got[k] - report[k]) <= digits * size)) return "objective";
+  double size = std::max(1.0, std::abs(report[OBJECTIVE]));
+  for (std::size_t k = REST; k < report.size(); ++k) size = std::max(size, std::abs(report[k]));
+  if (!(std::abs(got[OBJECTIVE] - report[OBJECTIVE]) <= digits * size)) return "objective";
+  for (std::size_t k = REST; k < report.size(); ++k) {
+    if (!(std::abs(got[k] - report[k]) <= digits * size)) return "shift or weight";
   }
   const Json& after = call.at("after");
   if (!args.same("w.ws", after.at("w").at("ws"), 0.0)) return "working set";
+  if (const Json* rows = after.find("S")) {  // which soft rows are fitted, and to what
+    if (!args.same("active", rows->at("active"), 0.0)) return "set of fitted rows";
+    if (!args.same("target", rows->at("target"), digits)) return "target";
+  }
   const Json& out = after.at("out").at("fields");
   if (!args.same("ws", out.at("ws"), 0.0)) return "public working set";
   for (const char* name : {"x", "lam_x", "lam_A", "cert"}) {

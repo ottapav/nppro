@@ -40,7 +40,7 @@ void get(nb::handle v, Vector<E>& out) {
 // The core takes a matrix that it only reads (H, C) without const.
 template <class T>
 void get(nb::handle v, Matrix<T>& out) {
-  const auto a = view<const T>(v);
+  const auto a = view<const T>(v);  // (of a T that is const already: the same)
   if (a.ndim() != 2) throw nb::type_error("a matrix is needed");
   const auto rows = static_cast<Index>(a.shape(0));
   const auto cols = static_cast<Index>(a.shape(1));
@@ -49,6 +49,11 @@ void get(nb::handle v, Matrix<T>& out) {
 void get(nb::handle v, Index& out) { out = nb::cast<Index>(v); }
 void get(nb::handle v, double& out) { out = nb::cast<double>(v); }
 void get(nb::handle v, bool& out) { out = nb::cast<bool>(v); }
+
+// The structs that are fields of others.
+void get(nb::handle v, nppro::prox::Weights& out);
+void get(nb::handle v, nppro::rows::RowFactor& out);
+void get(nb::handle v, nppro::rows::Tree& out);
 
 // The fields of a struct (a NamedTuple) in their order.
 template <class... F>
@@ -96,6 +101,19 @@ void get(nb::handle v, nppro::penalty::Penalties<T>& out) {
   fields(v, out.weights, out.soft, out.side, out.lo, out.hi, out.f, out.force);
 }
 
+void get(nb::handle v, nppro::prox::Policy& out) {
+  fields(v, out.relative, out.margin, out.given, out.limit, out.proximal_limit);
+}
+void get(nb::handle v, nppro::rows::RowFactor& out) {
+  fields(v, out.W, out.scale, out.s, out.block, out.weights, out.q, out.sig);
+}
+void get(nb::handle v, nppro::rows::Tree& out) { fields(v, out.stack, out.level); }
+void get(nb::handle v, nppro::soft::SoftRows& out) {
+  fields(v, out.C, out.lo, out.hi, out.cap, out.R, out.active, out.target, out.fresh, out.on,
+         out.aim, out.pick, out.f, out.tilted, out.x, out.y, out.x_new, out.y_new, out.p, out.v,
+         out.r, out.grad, out.breaks, out.tree);
+}
+
 // The workspace: its sizes, its buffers and a sparse A. The core finds the arrays in the buffers.
 template <class A_>
 void get(nb::handle v, nppro::Workspace<A_>& out) {
@@ -125,13 +143,10 @@ double clock(void* interrupt) {
   return nb::cast<double>(now);
 }
 
-// The arguments as Python gives them.
+// The arguments that all calls have, as Python gives them.
 struct Arguments {
-  nb::handle H, w, weights, params;
-  Index max_iter;
-  nb::handle scaling, out;
+  nb::handle H, w, params, scaling, out;
   double tol, rel;
-  nb::handle penalties;  // None: a problem without
 };
 
 nb::tuple as_tuple(const nppro::refinement::Report& report) {
@@ -140,6 +155,10 @@ nb::tuple as_tuple(const nppro::refinement::Report& report) {
       static_cast<int>(code),
       nb::make_tuple(q.primal, q.dual, q.gap, q.dual_scale, q.gap_scale, q.objective), has_cert,
       nb::make_tuple(n.iterations, n.passes, n.phase1, n.discarded, n.restarts));
+}
+
+nb::tuple as_tuple(const nppro::prox::Weights& w) {
+  return nb::make_tuple(w.first, w.retry, w.last);
 }
 
 // Run the solve f without the GIL.
@@ -153,56 +172,73 @@ auto run(const F& f) {
   return result;
 }
 
-template <class H_, class A_>
-nb::tuple solve(const Arguments& a) {
+// f(call) with the arguments a, for the storage of H and A.
+template <class H_, class A_, class F>
+nb::tuple with(const Arguments& a, const F& f) {
   core::Call<H_, A_> call{};
   get(a.H, call.H);
   get(a.w, call.w);
-  get(a.weights, call.weights);
   get(a.params, call.params);
   get(a.scaling, call.scaling);
   get(a.out, call.out);
-  call.max_iter = a.max_iter;
   call.wanted = {a.tol, a.rel};
   call.params.clock = clock;
   call.params.context = &call.w.cnt[nppro::workspace::INTERRUPT];
-  if (a.penalties.is_none()) {
-    return as_tuple(run([&] { return core::minimize_refined(call); }));
-  }
-  nppro::penalty::Penalties<typename A_::Entry> P{};
-  get(a.penalties, P);
-  const auto [report, shift] = run([&] { return core::minimize_penalized(call, P); });
-  return nb::make_tuple(as_tuple(report), shift);
+  return f(call);
 }
 
-// The instantiation for the storage of H and A.
-template <class T>
-nb::tuple choose(const Arguments& a) {
-  const bool sparse_a = nb::hasattr(a.w.attr("A"), "indptr");
-  if (nb::hasattr(a.H, "Ct")) {
-    return sparse_a ? solve<Factor<T>, Csr<T>>(a) : solve<Factor<T>, Matrix<T>>(a);
+template <template <class> class H_, class F>
+nb::tuple with_metric(const Arguments& a, const F& f) {
+  const bool sparse = nb::hasattr(a.w.attr("A"), "indptr");
+  if (nb::cast<std::size_t>(a.w.attr("fbuf").attr("itemsize")) == sizeof(float)) {
+    return sparse ? with<H_<float>, Csr<float>>(a, f) : with<H_<float>, Matrix<float>>(a, f);
   }
-  if (nb::hasattr(a.H, "indptr")) {
-    return sparse_a ? solve<Csr<T>, Csr<T>>(a) : solve<Csr<T>, Matrix<T>>(a);
-  }
-  return sparse_a ? solve<Matrix<T>, Csr<T>>(a) : solve<Matrix<T>, Matrix<T>>(a);
+  return sparse ? with<H_<double>, Csr<double>>(a, f) : with<H_<double>, Matrix<double>>(a, f);
 }
 
-nb::tuple solve_any(const Arguments& a) {
-  const auto size = nb::cast<std::size_t>(a.w.attr("fbuf").attr("itemsize"));
-  return size == sizeof(float) ? choose<float>(a) : choose<double>(a);
+template <class F>
+nb::tuple with_any_metric(const Arguments& a, const F& f) {
+  if (nb::hasattr(a.H, "Ct")) return with_metric<Factor>(a, f);
+  if (nb::hasattr(a.H, "indptr")) return with_metric<Csr>(a, f);
+  return with_metric<Matrix>(a, f);
 }
 
 nb::tuple minimize_refined(nb::handle H, nb::handle w, nb::handle weights, nb::handle params,
                            Index max_iter, nb::handle scaling, nb::handle out, double tol,
                            double rel) {
-  return solve_any({H, w, weights, params, max_iter, scaling, out, tol, rel, nb::handle(Py_None)});
+  nppro::prox::Weights rho{};
+  get(weights, rho);
+  return with_any_metric({H, w, params, scaling, out, tol, rel}, [&](const auto& call) {
+    return as_tuple(run([&] { return core::minimize_refined(call, rho, max_iter); }));
+  });
 }
 
-nb::tuple minimize_penalized(nb::handle H, nb::handle w, nb::handle P, nb::handle weights,
+nb::tuple minimize_penalized(nb::handle H, nb::handle w, nb::handle penalties, nb::handle weights,
                              nb::handle params, Index max_iter, nb::handle scaling, nb::handle out,
                              double tol, double rel) {
-  return solve_any({H, w, weights, params, max_iter, scaling, out, tol, rel, P});
+  nppro::prox::Weights rho{};
+  get(weights, rho);
+  return with_any_metric({H, w, params, scaling, out, tol, rel}, [&](const auto& call) {
+    using T = typename std::decay_t<decltype(call)>::T;
+    nppro::penalty::Penalties<T> P{};
+    get(penalties, P);
+    const auto [report, shift] =
+        run([&] { return core::minimize_penalized(call, P, rho, max_iter); });
+    return nb::make_tuple(as_tuple(report), shift);
+  });
+}
+
+nb::tuple minimize_soft(nb::handle H, nb::handle w, nb::handle soft_rows, nb::handle policy,
+                        nb::handle params, nb::handle scaling, nb::handle out, double tol,
+                        double rel, bool warm) {
+  nppro::soft::SoftRows S{};
+  get(soft_rows, S);
+  nppro::prox::Policy rule{};
+  get(policy, rule);
+  return with_metric<Factor>({H, w, params, scaling, out, tol, rel}, [&](const auto& call) {
+    const auto [report, rho] = run([&] { return core::minimize_soft(call, S, rule, warm); });
+    return nb::make_tuple(as_tuple(report), as_tuple(rho));
+  });
 }
 
 // Whether this processor runs the module that is compiled for AVX2 (x86-64-v3).
@@ -220,5 +256,6 @@ bool has_avx2() {
 NB_MODULE(NPPRO_MODULE, m) {  // NOLINT: what the macro expands to
   m.def("minimize_refined", &minimize_refined);
   m.def("minimize_penalized", &minimize_penalized);
+  m.def("minimize_soft", &minimize_soft);
   m.def("has_avx2", &has_avx2);
 }

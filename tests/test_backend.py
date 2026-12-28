@@ -23,9 +23,10 @@ import pytest
 from golden_calls import Call, decode, read
 from inside import JIT
 from nppro import Options, Solver
-from nppro.core import face, penalty, refinement
-from nppro.core.measure import Measures
-from nppro.core.refinement import Counts, Report
+from nppro.core import face, penalty, refinement, soft
+from nppro.core.backend import _report
+from nppro.core.prox import Weights
+from nppro.core.soft import SoftRows
 from nppro.core.workspace import INTERRUPT
 from nppro.testing import random_lp
 
@@ -34,6 +35,13 @@ needs_cpp = pytest.mark.skipif(not BUILT, reason="the package is built without t
 MODULES = ["_cpp_base", "_cpp_avx2"]
 CALLS = Path(__file__).parent / "golden" / "calls"
 SOLVES = read(CALLS / "solve.json")
+#: (Not the soft fit in single precision, for which numba would compile the whole loop once more.)
+RECORDED = [
+    c
+    for name in ("solve", "penalty", "soft")
+    for c in read(CALLS / f"{name}.json")
+    if name != "soft" or c["name"] != "free_float32"
+]
 
 
 def _module(name: str) -> Any:
@@ -77,28 +85,36 @@ def _arguments(call: Call) -> dict[str, Any]:
 
 def _call(module: Any, args: dict[str, Any]) -> Any:
     """Make the call in the C++ core; return what the reference returns."""
-    penalized = "P" in args
-    call = module.minimize_penalized if penalized else module.minimize_refined
-    returned = call(*(v for k, v in args.items() if k != "H0"))
-    (code, q, has_cert, n), *shift = returned if penalized else (returned,)
-    report = Report(code, Measures(*q), has_cert, Counts(*n))
-    return (report, *shift) if penalized else report
+    given = [v for k, v in args.items() if k != "H0"]
+    if "S" in args:
+        numbers, weights = module.minimize_soft(*given)
+        return _report(numbers), Weights(*weights)
+    if "P" in args:
+        numbers, shift = module.minimize_penalized(*given)
+        return _report(numbers), shift
+    return _report(module.minimize_refined(*given))
 
 
 @needs_cpp
 @pytest.mark.skipif(not JIT, reason="the compiled code is the reference")
 @pytest.mark.parametrize("name", MODULES)
-@pytest.mark.parametrize(
-    "call", [*SOLVES, *read(CALLS / "penalty.json")], ids=lambda c: f"{c['function']}-{c['name']}"
-)
+@pytest.mark.parametrize("call", RECORDED, ids=lambda c: f"{c['function']}-{c['name']}")
 def test_both_backends_give_the_same_bits(call: Call, name: str) -> None:
     ours, theirs = _arguments(call), _arguments(call)
-    reference = penalty.minimize if "P" in ours else refinement.minimize_refined
+    reference = (
+        soft.minimize if "S" in ours
+        else penalty.minimize if "P" in ours
+        else refinement.minimize_refined
+    )  # fmt: skip
     assert _call(_module(name), ours) == reference(*theirs.values())
     for a, b in zip(ours["out"], theirs["out"], strict=True):
         assert a.tobytes() == b.tobytes()
     for buffer in ("fbuf", "ibuf", "bbuf", "cnt"):
         assert getattr(ours["w"], buffer).tobytes() == getattr(theirs["w"], buffer).tobytes()
+    if "S" in ours:
+        for name in SoftRows._fields:
+            a, b = getattr(ours["S"], name), getattr(theirs["S"], name)
+            assert not isinstance(a, np.ndarray) or a.tobytes() == b.tobytes()
 
 
 @needs_cpp
