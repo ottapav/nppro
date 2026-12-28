@@ -17,11 +17,6 @@
 
 **An exact solver for small and medium quadratic programs that you solve again and again.**
 
-**From the [Czech Technical University in Prague](https://www.cvut.cz/en) (CTU):** NPPro builds on
-the *Newton Projection with Proportioning* method, introduced by Ondřej Šantin in his
-[doctoral thesis](https://dspace.cvut.cz/handle/10467/65525) at the Faculty of Electrical
-Engineering.
-
 ```
 minimize    ½ xᵀ H x + fᵀ x          H symmetric positive semidefinite (H = 0: an LP)
 subject to  lb  ≤ x  ≤ ub
@@ -78,7 +73,7 @@ solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0], from the last solution
 | Linear support vector machine, squared hinge loss | `solve_svm(X, y, rho)` |
 | Linear support vector machine, standard hinge loss | `solve_svm(X, y, rho, loss="hinge")` |
 | Data that arrive over time (recursive least squares) | `solver.add_rows(c, y, forget=0.99)` |
-| Nonlinear least squares with constraints, a local minimum | `solve_nls(residual, x0, jacobian, lb=…, A=…, ubA=…)` |
+| Nonlinear least squares with constraints, a local minimum | `solve_nls(residual, x0, jacobian, lb=…, A=…, ubA=…)`, robust with `wr=…` |
 | New matrices, warm start | `solver.update(H=…, A=…)`, `solver.update_hessian(V, g)` |
 | Derivatives of the solution | `solver.gradient(v)` |
 
@@ -157,8 +152,8 @@ The [full description](docs/how-it-works.md) covers the method, the factorizatio
 
 ## Origin
 
-The method was developed at the Department of Control Engineering of the Faculty of Electrical
-Engineering, CTU in Prague, for model predictive control:
+The method was developed for model predictive control at the Department of Control Engineering,
+Faculty of Electrical Engineering, [Czech Technical University in Prague](https://www.cvut.cz/en) (CTU):
 
 - O. Šantin,
   [*Numerical Algorithms of Quadratic Programming for Model Predictive Control*](https://dspace.cvut.cz/handle/10467/65525),

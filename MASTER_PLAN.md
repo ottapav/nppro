@@ -91,7 +91,7 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 |---|---|
 | Degenerate near-LP problems | iteration counts depend on rounding-level choices (M13 item 3) |
 | Large sparse problems | the face factor is dense by decision: memory grows with `n²`, and it is the bottleneck above about 1000 variables (`docs/decisions/M11-sparse-factor.md`) |
-| Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft or robust rows exclude each other; `solve_nls` has no robust loss (robust fits are there, `wC`); derivatives are missing for presolved and row-updated problems; `update_hessian` needs a dense `H` |
+| Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft or robust rows exclude each other; derivatives are missing for presolved and row-updated problems; `update_hessian` needs a dense `H` |
 | Mixed-integer layer | reference tree only; 3.5–4.1 times the iterations per node of BnB-DAQP (E1) |
 
 **Engineering**
@@ -662,7 +662,7 @@ Discrete    the same, plus  xᵢ ∈ ℤ  for i ∈ I   (binary: lbᵢ = 0, ub�
 | C5 | Box-constrained QP, NNLS, bounded-variable least squares, SVM duals | signal processing, learning | ✅ (the M2 box-QP case of the engine); candidate for a tuned fast path and a showcase benchmark |
 | C6 | Sparse QP and LP | medium-size MPC, finance, Maros–Mészáros sparse set (138 problems) | ✅ within limits: sparse data and a sparse prediction, a dense face factor (§0); translated to C++ with the rest (E6, Q12) |
 | C7 | Least-squares form `‖Cx − d‖²` without forming `CᵀC` | estimation, regression | 🔧 optional; avoids squared conditioning |
-| C9 | Nonlinear least squares `½‖r(x)‖²` under box and affine constraints, local minima (`nppro.nonlinear`, above `convex`) | curve fitting, calibration, estimation | ✅ since 2026-12-27; no nonlinear constraints |
+| C9 | Nonlinear least squares `½‖r(x)‖²` under box and affine constraints, local minima (`nppro.nonlinear`, above `convex`) | curve fitting, calibration, estimation | ✅ since 2026-12-27, robust (Huber) since 2026-12-28; no nonlinear constraints |
 | C8 | QP subproblems of SQP (the Hessian changes every call, often by low rank) | NLP solvers | 🔬 optional; needs Hessian updates in the factor |
 
 ### 5.3 Discrete (`nppro.discrete`)

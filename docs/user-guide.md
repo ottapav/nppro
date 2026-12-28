@@ -172,6 +172,14 @@ fit = solve_nls(residual, [1.0, 1.0, 0.0], lb=0.0, A=[[1.0, 0.0, 1.0]], ubA=5.0)
 fit.x, fit.status, fit.optimality
 ```
 
+For data with outliers `wr` limits the force of each residual, as `wC` does in `solve_ls`: a residual costs
+`½r²` up to the size `wr` and `wr·|r| − ½wr²` beyond it, the loss of Huber.
+
+```python
+fit = solve_nls(residual, [1.0, 1.0, 0.0], lb=0.0, wr=1.5 * sigma)   # sigma: the noise of y
+outliers = abs(fit.residual) > 1.5 * sigma
+```
+
 * **The result is a local minimum**, and which one depends on `x0`. `OPTIMAL` means a stationary point.
   If several minima are possible, start from several points and compare `objective`.
 * It is a Gauss-Newton method with a trust region. Each step is a `solve_ls` with the Jacobian as `C`, so
@@ -179,7 +187,11 @@ fit.x, fit.status, fit.optimality
   converge in a few steps. With a large residual and a strongly curved model it can take hundreds,
   because second derivatives are neglected.
 * `optimality` is the part of `‖r‖` that the linearized fit could still remove; the method stops below
-  `tol`. The message says if rounding was the limit instead.
+  `tol`. The message says if rounding was the limit instead. In a robust fit `r` is clipped to `±wr` here
+  and in the multipliers, so the size of an outlier plays no role.
+* `wr` is a number or one per residual; `inf` is no limit, and 0 leaves a residual out. An outlier still
+  pulls with the force `wr`, so it does not vanish from the fit. A limit does not help against a bad `x0`
+  or a wrong model.
 * Give a `jacobian` if you can: without one, each step calls `residual` `n` times more, `2n` near the end.
 * `x0` is moved to the nearest point that satisfies the constraints, and `residual` is only called at such
   points (the bounds exactly, the rows to 1e-9). A value that is not finite shortens the step.
@@ -190,6 +202,11 @@ Checked on the 27 certified regression problems of NIST from both starts each: a
 certified fit. On problems with a few parameters SciPy's `least_squares` is two to three times faster (the
 time is Python around the steps); with 60 and 150 parameters and active bounds `solve_nls` took half
 its time.
+
+Robust fits were checked on the same problems with a tenth of the data off by 20 to 40 times the noise, four
+random sets each. Of 216 runs 206 ended at the best fit known, with `loss="huber"` of `least_squares` 192; the
+median time was 6.9 ms against 5.7 ms. The outliers moved the curve 13 times less than in an ordinary fit
+(median of 81 fits).
 
 ## Bounds that may be violated: exact penalties
 
