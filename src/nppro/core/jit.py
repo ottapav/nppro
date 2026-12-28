@@ -1,4 +1,9 @@
-"""Typed wrapper around ``numba.njit`` so that mypy keeps the signatures."""
+"""What compiles the functions of the core: numba, or nothing where the C++ port runs.
+
+Typed wrappers around ``numba.njit``, so that mypy keeps the signatures. With the C++ core
+(:mod:`nppro.core.backend`) numba is not imported: Python calls the port at each
+:func:`jit_entry`, and the functions behind them stay plain Python that nothing calls.
+"""
 
 from __future__ import annotations
 
@@ -11,10 +16,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
-import numba
 import numpy as np
-from numba.core import types
-from numba.extending import overload
+
+from nppro.core.backend import cpp
+
+if cpp is None:
+    import numba
+    from numba.core import types
+    from numba.extending import overload
 
 # NPPRO_TRACE=1 compiles the engine's iteration log in (engine.TRACE) and, because a
 # cached compilation would not see the switch, turns the on-disk cache off.
@@ -59,7 +68,14 @@ def _drop_stale_cache() -> None:
         pass
 
 
-_drop_stale_cache()
+if cpp is None:
+    _drop_stale_cache()
+
+
+def _compile[F: Callable[..., Any]](fn: F, **options: Any) -> F:
+    if cpp is not None:
+        return fn
+    return cast("F", numba.njit(cache=not (TRACE or PROFILE or CHECK), **options)(fn))
 
 
 def jit[F: Callable[..., Any]](fn: F) -> F:
@@ -68,7 +84,15 @@ def jit[F: Callable[..., Any]](fn: F) -> F:
     ``nogil=True``: compiled code does not hold the GIL, so solvers in different threads
     run in parallel (a :class:`~nppro.Solver` itself is not thread-safe).
     """
-    return cast("F", numba.njit(cache=not (TRACE or PROFILE or CHECK), nogil=True)(fn))
+    return _compile(fn, nogil=True)
+
+
+def jit_entry[F: Callable[..., Any]](fn: F) -> F:
+    """:func:`jit` for a function that Python calls: the C++ core has one of the same name."""
+    if cpp is None:
+        return jit(fn)
+    module = getattr(cpp, fn.__module__.rsplit(".", 1)[1])
+    return cast("F", getattr(module, fn.__name__))
 
 
 def jit_inline[F: Callable[..., Any]](fn: F) -> F:
@@ -82,14 +106,12 @@ def jit_inline[F: Callable[..., Any]](fn: F) -> F:
     engine it also saves compile time: every compiled layer optimizes the code of all layers
     below it again (about a tenth of the first compilation each).
     """
-    return cast(
-        "F", numba.njit(cache=not (TRACE or PROFILE or CHECK), nogil=True, inline="always")(fn)
-    )
+    return _compile(fn, nogil=True, inline="always")
 
 
 # Not ``jit``: an object-mode block under ``nogil=True`` makes numba warn. The callers hold no
 # GIL; this call takes it for the moment the clock is read (and a pending signal handler runs).
-@numba.njit(cache=not (TRACE or PROFILE or CHECK))
+@_compile
 def clock() -> float:
     """``time.perf_counter()`` from compiled code (object mode: about 0.3 µs a call)."""
     with numba.objmode(t="float64"):
@@ -145,6 +167,8 @@ def by_storage(
     """
 
     def decorate(fn: F) -> F:
+        if cpp is not None:
+            return fn
         names = list(inspect.signature(fn).parameters)
         for impl in (dense, *(impl for _, impl in others)):
             py = getattr(impl, "py_func", impl)

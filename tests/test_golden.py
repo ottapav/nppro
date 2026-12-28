@@ -21,7 +21,7 @@ from golden_calls import read as read_calls
 from golden_calls import replay as replay_call
 from golden_face import generate, read_face_sequence, replay
 from golden_problems import ENGINE_ONLY, FORMAT, make_corpus, read_problem, write_problem
-from inside import JIT, python_only
+from inside import PARTS, python_only
 from nppro import Problem, Result, Solver, Status
 from nppro.core import engine, kernels
 from nppro.testing import random_qp
@@ -154,7 +154,7 @@ def test_every_kernel_is_recorded() -> None:
 @pytest.mark.parametrize("call", KERNELS, ids=lambda c: f"{_name(c)}_{_dtype(c)}")
 def test_a_kernel_gives_the_recorded_bits(call: Call) -> None:
     """Acceptance class A: the same arithmetic in the same order."""
-    if _dtype(call) == "float32" and not JIT:
+    if _dtype(call) == "float32" and not PARTS:
         pytest.skip("NumPy keeps float32 where the compiled code widens")
     assert replay_call(call) == call
 

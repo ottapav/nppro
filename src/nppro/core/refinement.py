@@ -19,7 +19,7 @@ import numpy as np
 
 from nppro.core import driver, engine, face, measure
 from nppro.core.arrays import FloatArray
-from nppro.core.jit import jit
+from nppro.core.jit import jit, jit_entry
 from nppro.core.measure import Measures, Output
 from nppro.core.metric import Metric
 from nppro.core.prox import Weights
@@ -103,7 +103,7 @@ def misses(q: Measures, tol: float, rel: float) -> tuple[float, float]:
     return q.dual / (tol + rel * q.dual_scale), q.gap / (tol + rel * q.gap_scale)
 
 
-@jit
+@jit_entry
 def minimize_refined(
     H: Metric, H0: FloatArray, w: Workspace, weights: Weights, p: Params, max_iter: int,
     scaling: Scaling, out: Output, tol: float, rel: float,

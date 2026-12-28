@@ -17,7 +17,7 @@ from numpy.typing import ArrayLike
 
 from nppro.core import data, face, kernels, metric
 from nppro.core.arrays import FloatArray
-from nppro.core.jit import jit
+from nppro.core.jit import jit, jit_entry
 from nppro.core.metric import Metric
 from nppro.core.settings import (
     INF,
@@ -35,6 +35,17 @@ from nppro.core.workspace import (
     eps_of,
     n_vars,
 )
+
+
+@jit_entry
+def _add_products(
+    H: Metric, A: data.Matrix, x: FloatArray, mu: FloatArray, out: FloatArray, y: FloatArray
+) -> None:
+    """``out += H x + Aᵀμ`` and ``y = A x``."""
+    if metric.rows(H) > 0:
+        metric.mul_add(H, x, out)
+    data.mul_t_add(A, mu, x.shape[0], out)
+    data.mul(A, x, x.shape[0], y)
 
 
 @jit
@@ -61,7 +72,7 @@ def _correct(w: Workspace, hm: bool, b: FloatArray, r: FloatArray) -> None:
     face._backward(w.W, w.d, t, nF, kk, hm)
 
 
-@jit
+@jit_entry
 def solve_face(
     H: Metric, w: Workspace, rho: float, p: Params, b: FloatArray, r: FloatArray, z: FloatArray,
     mu: FloatArray, rb: FloatArray, rr: FloatArray, best: FloatArray,
@@ -108,10 +119,7 @@ def solve_face(
         # the residual of the system
         for i in range(n1):
             rb[i] = 0.0
-        if hm:
-            metric.mul_add(H, z, rb)
-        data.mul_t_add(w.A, mu, n1, rb)
-        data.mul(w.A, z, n1, rr)
+        _add_products(H, w.A, z, mu, rb, rr)
         worst = 0.0
         for q in range(nF):
             i = w.perm[q]
@@ -182,8 +190,5 @@ class FaceSystem:
         n, m, dt = self._D.size, self._E.size, w.x.dtype
         x, out, y = np.zeros(n + 1, dtype=dt), np.zeros(n + 1, dtype=dt), np.zeros(m, dtype=dt)
         x[:n] = z / self._D
-        if metric.rows(H) > 0:
-            metric.mul_add(H, x, out)
-        data.mul_t_add(w.A, (mu * self._c / self._E).astype(dt), n + 1, out)
-        data.mul(w.A, x, n + 1, y)
+        _add_products(H, w.A, x, (mu * self._c / self._E).astype(dt), out, y)
         return out[:n] / (self._D * self._c), y / self._E

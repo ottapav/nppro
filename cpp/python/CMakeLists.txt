@@ -10,18 +10,13 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
 endif()
 
 foreach(isa ${ISAS})
-  add_library(core_${isa} OBJECT ../src/core.cpp)
-  target_link_libraries(core_${isa} PRIVATE nppro_core)
-  set_target_properties(core_${isa} PROPERTIES POSITION_INDEPENDENT_CODE ON
-                                               CXX_VISIBILITY_PRESET hidden)
-  # one binary for Python 3.12 and later
-  nanobind_add_module(_cpp_${isa} STABLE_ABI NB_STATIC module.cpp)
-  target_include_directories(_cpp_${isa} PRIVATE ../src)
+  # one binary for Python 3.12 and later; NOMINSIZE: for speed (-O3) and not for size
+  nanobind_add_module(_cpp_${isa} STABLE_ABI NB_STATIC NOMINSIZE module.cpp)
+  target_link_libraries(_cpp_${isa} PRIVATE nppro_core)
   target_compile_definitions(_cpp_${isa} PRIVATE NPPRO_MODULE=_cpp_${isa})
-  target_link_libraries(_cpp_${isa} PRIVATE core_${isa})
   install(TARGETS _cpp_${isa} DESTINATION nppro/core)
 endforeach()
 
-if(TARGET core_avx2)
-  target_compile_options(core_avx2 PRIVATE -march=x86-64-v3)
+if(TARGET _cpp_avx2)
+  target_compile_options(_cpp_avx2 PRIVATE -march=x86-64-v3)
 endif()

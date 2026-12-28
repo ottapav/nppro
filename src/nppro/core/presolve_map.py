@@ -29,7 +29,7 @@ from typing import NamedTuple
 import numpy as np
 
 from nppro.core.arrays import DType, FloatArray, Int8Array, Int32Array
-from nppro.core.jit import jit
+from nppro.core.jit import jit, jit_entry
 from nppro.core.settings import INF
 from nppro.core.workspace import DEPENDENT, FIXED, FREE, LOWER, UPPER
 from nppro.core.wset import public_code
@@ -84,7 +84,7 @@ def state_nbytes(n: int, m: int, m_red: int, dtype: DType) -> int:
 
 
 # ------------------------------------------------------------------------ data map
-@jit
+@jit_entry
 def apply(
     pm: PresolveMap,
     ms: MapState,
@@ -167,7 +167,7 @@ def apply(
     return OK, 0
 
 
-@jit
+@jit_entry
 def farkas(
     pm: PresolveMap,
     ms: MapState,
@@ -210,7 +210,7 @@ def farkas(
 
 
 # ----------------------------------------------------------------------- postsolve
-@jit
+@jit_entry
 def postsolve_dual(
     pm: PresolveMap,
     ms: MapState,
@@ -248,7 +248,7 @@ def postsolve_dual(
             out_y[j] = v / pm.scale[j]
 
 
-@jit
+@jit_entry
 def postsolve_ray(
     pm: PresolveMap, d: FloatArray, vy: FloatArray, out_x: FloatArray, out_y: FloatArray
 ) -> None:
@@ -282,7 +282,7 @@ def _upper_code(flip: bool) -> int:
     return LOWER if flip else UPPER
 
 
-@jit
+@jit_entry
 def postsolve_ws(
     pm: PresolveMap,
     ms: MapState,

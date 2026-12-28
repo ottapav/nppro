@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 
 from nppro.core.arrays import FloatArray
-from nppro.core.jit import jit, jit_inline, plain_int
+from nppro.core.jit import jit, jit_entry, jit_inline, plain_int
 from nppro.core.settings import ROUNDING, SMALL_SQUARE, SMALL_WEIGHT
 
 _EPS64 = float(np.finfo(np.float64).eps)
@@ -117,7 +117,7 @@ def dependent_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
 
 
 # --------------------------------------------------------------------------- triangular solves
-@jit
+@jit_entry
 def trsv_unit(M: FloatArray, n: int, b: FloatArray) -> None:
     """Solve ``U x = b`` in place, ``U`` the unit upper triangle of ``M[:n,:n]``.
 
@@ -130,7 +130,7 @@ def trsv_unit(M: FloatArray, n: int, b: FloatArray) -> None:
         b[i] = s
 
 
-@jit
+@jit_entry
 def trsv_unit_t(M: FloatArray, n: int, b: FloatArray) -> None:
     """Solve ``Uᵀ x = b`` in place (forward substitution, row axpy form; unit diagonal)."""
     for i in range(n):
@@ -518,7 +518,7 @@ def dyadic_remove_row(
     return alpha2
 
 
-@jit
+@jit_entry
 def scale_into(
     M: FloatArray, left: FloatArray, right: FloatArray, c: float, out: FloatArray
 ) -> None:

@@ -69,7 +69,7 @@ jobs:
         run: uv run pytest --ignore=tests/test_compile.py  # the job compile-check runs it
 
   python-cpp:
-    # The same tests on the C++ core. What it does not replace yet is still compiled by numba.
+    # The same tests on the C++ core, without numba.
     needs: fast
     runs-on: ubuntu-latest
     env:
@@ -84,6 +84,8 @@ jobs:
         run: uv sync --python 3.13 --group dev
       - name: Test (C++ core)
         run: uv run pytest --ignore=tests/test_compile.py
+      - name: Compare the two backends
+        run: NPPRO_BACKEND=numba uv run pytest tests/test_backend.py
 
   compile-check:
     # One specialization per dtype and storage, and the right result from each: compiles the
@@ -133,7 +135,7 @@ jobs:
         run: |
           cmake --preset clang -B build/python -DSKBUILD=ON -DPython_EXECUTABLE=$PWD/.venv/bin/python \
             -Dnanobind_DIR="$(.venv/bin/python -m nanobind --cmake_dir)"
-          .venv/bin/clang-tidy -p build/python --quiet cpp/python/*.cpp cpp/src/*.cpp
+          .venv/bin/clang-tidy -p build/python --quiet cpp/python/*.cpp
 
   cpp:
     # The C++ port (docs/cpp-port.md): the recorded calls, then random calls and whole solves against

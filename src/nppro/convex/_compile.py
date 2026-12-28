@@ -24,7 +24,8 @@ def compile(dtypes: Iterable[DType] = (np.float64,), *, sparse: bool = False) ->
     on disk next to the installed package, so only the first solve after an install or an
     upgrade pays for it (about a minute per dtype; afterwards loading takes well under a
     second). Calling this once, for example in a Docker build step or after ``pip
-    install``, moves that cost out of the first solve. It solves a handful of tiny problems
+    install``, moves that cost out of the first solve. With the C++ core (``NPPRO_BACKEND=cpp``)
+    there is nothing to compile, and no need for this call. It solves a handful of tiny problems
     that together reach every compiled path: QP and LP, the proximal outer loop of a
     semidefinite QP, least squares with the factor kept (direct and proximal), with rows added
     and removed and with soft rows, derivatives, changes of ``H``, infeasibility and

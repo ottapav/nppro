@@ -33,7 +33,8 @@ def scaled(
     if isinstance(M, data.Csr):
         scale_rows(M, left, right, c)
         return M
-    out = np.empty(M.shape, dtype=M.dtype) if out is None else out  # row-major, whatever M is
+    M = np.ascontiguousarray(M)  # by rows, as the workspace holds it
+    out = np.empty(M.shape, dtype=M.dtype) if out is None else out
     kernels.scale_into(M, left, right, c, out)
     return out
 

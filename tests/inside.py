@@ -12,8 +12,12 @@ from nppro import Solver
 from nppro.convex._engine_run import EngineRun
 from nppro.core import data
 from nppro.core.arrays import FloatArray
+from nppro.core.backend import BACKEND
 
-JIT = not getattr(numba.config, "DISABLE_JIT", False)
+#: A solve is compiled, by numba or as C++.
+JIT = BACKEND == "cpp" or not getattr(numba.config, "DISABLE_JIT", False)
+#: So are the functions behind it, one by one. (The C++ core offers those only that Python calls.)
+PARTS = JIT and BACKEND == "numba"
 #: Checks a property of the machine code: allocation, speed.
 compiled_only = pytest.mark.skipif(not JIT, reason="a property of compiled code")
 #: Replaces a function or constant that compiled code has built in, or needs a compiled variant that

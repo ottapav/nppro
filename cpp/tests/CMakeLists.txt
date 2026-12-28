@@ -1,5 +1,6 @@
 # The core is built for plain x86-64 (or whatever the compiler targets) and for AVX2.
 # Both must give the same bits.
+add_compile_options(-fno-exceptions -fno-rtti)  # the core needs neither
 set(ISAS base)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
   list(APPEND ISAS avx2)
@@ -7,7 +8,8 @@ endif()
 
 foreach(isa ${ISAS})
   # tests/test_cpp_*.py load this one and compare it with numba on random arguments
-  add_library(core_calls_${isa} SHARED core_calls.cpp engine_calls.cpp face_calls.cpp)
+  add_library(core_calls_${isa} SHARED core_calls.cpp engine_calls.cpp face_calls.cpp
+              setup_calls.cpp)
   target_link_libraries(core_calls_${isa} PRIVATE nppro_core)
 
   # the recorded calls, without Python

@@ -30,7 +30,7 @@ import numpy as np
 
 from nppro.core import data, driver, engine, predict, refinement, rules, wset
 from nppro.core.arrays import FloatArray, Int8Array, Int64Array
-from nppro.core.jit import FALSE, TRUE, jit
+from nppro.core.jit import FALSE, TRUE, jit, jit_entry
 from nppro.core.measure import Output
 from nppro.core.metric import Metric
 from nppro.core.prox import Weights
@@ -274,7 +274,7 @@ def _without_prediction(p: Params) -> Params:
     )  # fmt: skip
 
 
-@jit
+@jit_entry
 def minimize(
     H: Metric, H0: FloatArray, w: Workspace, P: Penalties, weights: Weights, p: Params,
     max_iter: int, scaling: Scaling, out: Output, tol: float, rel: float,
