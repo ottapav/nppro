@@ -139,22 +139,18 @@ jobs:
 
   cpp:
     # The C++ port (docs/cpp-port.md): the recorded calls, then random calls and whole solves against
-    # numba, which compiles the reference once for all builds of a job (most of its time). Python
-    # loads a library with sanitizers if they come first.
-    name: cpp (${{ matrix.name }})
+    # numba. Most of the time numba compiles the reference: once for all builds, and without the
+    # sanitizers, which make that about three times slower. The tests with them run from its cache.
+    name: cpp
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: release, presets: gcc clang cpp20, builds: "build/gcc:build/clang:build/cpp20"}
-          - {name: sanitize, presets: sanitize, builds: build/sanitize}
     steps:
       - uses: actions/checkout@v4
       - name: Build and test against the recorded calls
         run: |
-          for preset in ${{ matrix.presets }}; do
-            cmake --preset $preset && cmake --build --preset $preset && ctest --preset $preset
+          for preset in gcc clang cpp20 sanitize; do
+            cmake --preset $preset
+            cmake --build --preset $preset
+            ctest --preset $preset
           done
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
@@ -163,13 +159,18 @@ jobs:
         env:
           NPPRO_CPP: "1"
         run: uv sync --python 3.13 --group dev
-      - name: Test against numba, and the C library against the package
+      - name: Test the C library against the package, and the port against numba
         env:
-          NPPRO_CPP_BUILD: ${{ matrix.builds }}
+          NPPRO_CPP_BUILD: "build/gcc:build/clang:build/cpp20"
+        run: |
+          NPPRO_BACKEND=cpp .venv/bin/pytest tests/test_cpp_library.py
+          .venv/bin/pytest tests/test_cpp_*.py --ignore=tests/test_cpp_library.py
+      - name: The same with the sanitizers
+        env:
+          NPPRO_CPP_BUILD: build/sanitize
           ASAN_OPTIONS: detect_leaks=0
         run: |
-          if [ ${{ matrix.name }} = sanitize ]; then
-            export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
-          fi
+          # Python loads a library with sanitizers if they come first
+          export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
           NPPRO_BACKEND=cpp .venv/bin/pytest tests/test_cpp_library.py
           .venv/bin/pytest tests/test_cpp_*.py --ignore=tests/test_cpp_library.py

@@ -9,6 +9,7 @@
 [![CodeQL](https://github.com/ottapav/nppro/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ottapav/nppro/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/ottapav/nppro/branch/main/graph/badge.svg)](https://codecov.io/gh/ottapav/nppro)
 [![PyPI](https://img.shields.io/pypi/v/nppro.svg)](https://pypi.org/project/nppro/)
+[![Downloads](https://img.shields.io/pypi/dm/nppro.svg)](https://pypistats.org/packages/nppro)
 [![Python](https://img.shields.io/pypi/pyversions/nppro.svg)](https://pypi.org/project/nppro/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -97,11 +98,11 @@ The dense test sets of [qpbenchmark](https://github.com/qpsolvers/qpbenchmark), 
 <!-- benchmarks:start -->
 | Test set | Problems | Solved at 1e-6 | Solved at 1e-9 | Unsolved at 1e-6 |
 |---|---|---|---|---|
-| Maros–Mészáros (dense subset) | 62 | 61 | 51 | QFORPLAN |
+| Maros–Mészáros (dense subset) | 62 | 61 | 50 | QFORPLAN |
 | MPC | 64 | 64 | 64 | – |
 | Free-for-all (dense) | 22 | 21 | 20 | ICULS1 |
 
-Measured on 2026-12-26 at `9886c39` (nppro 1.2.0): each set is solved twice, with
+Measured on 2026-12-28 at `198dd20` (nppro 1.5.0): each set is solved twice, with
 `tol_primal = tol_dual` equal to the level and `tol_rel = 0`, and judged by the
 benchmark's absolute primal, dual and gap measures. A problem solved once must
 stay solved: CI fails on a regression (`benchmarks/report.py`).
