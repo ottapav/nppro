@@ -5,6 +5,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC` and `ubC`.
+
 ## [1.4.0] - 2026-12-28
 
 Nonlinear least squares is new, and a wrong answer of `solve_ls` is fixed: update if the entries of your
@@ -16,7 +19,6 @@ which was not published on its own: read its notes on module paths and pickled o
 - `solve_nls`: nonlinear least squares under bounds and affine constraints, a local minimum, by a
   Gauss-Newton method that never forms `JᵀJ`. All 27 nonlinear regression problems certified by NIST are
   solved from both starts.
-- Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC` and `ubC`.
 - `Solver.update(C=...)`, with `d` or with `lbC` and `ubC`: a new least-squares matrix, also with
   another number of rows, solved from the last solution and working set. This is the step of a
   Gauss-Newton method for nonlinear least squares.
