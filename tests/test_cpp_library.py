@@ -19,7 +19,7 @@ from c_library import CError, CSolver, Outcome
 from cpp_core import EACH_NPPRO, require_build
 from nppro import Options, Problem, Result, Solver
 from nppro.convex.problem import sparse_copy
-from nppro.core.arrays import DType
+from nppro.core.arrays import DType, FloatArray
 from nppro.testing import (
     random_infeasible,
     random_lp,
@@ -183,6 +183,25 @@ def test_a_new_target(path: Path, dtype: DType) -> None:
     _same(ours.solve(), theirs.solve())
     d = rng.standard_normal(d.size).astype(dtype)
     _same(ours.update(lbC=d, ubC=d).solve(), theirs.update(d=d).solve())
+
+
+@EACH_NPPRO
+@BOTH
+def test_a_fit_after_an_unbounded_one(path: Path, dtype: DType) -> None:
+    rng = np.random.default_rng(6)
+    unbounded = 0
+    for mc in (4, 7, 30):
+        C, d = rng.standard_normal((mc, 8)), rng.standard_normal(mc)
+        f: FloatArray = rng.standard_normal(8).astype(dtype)
+        for wC in (None, 0.4):
+            fit = Problem(None, 30.0 * f, C=C, lbC=d - 0.3, ubC=d + 0.3, wC=wC, dtype=dtype)
+            ours, theirs = Solver(fit), CSolver(path, fit)
+            first = ours.solve()
+            _same(first, theirs.solve())
+            unbounded += first.status.name == "UNBOUNDED"
+            for new in (0.0 * f, f, 30.0 * f, 0.01 * f):
+                _same(ours.update(f=new).solve(), theirs.update(f=new).solve())
+    assert unbounded >= 3
 
 
 @EACH_NPPRO

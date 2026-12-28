@@ -784,9 +784,11 @@ nppro_status Solver<H_, A_>::run(Base* solver, typename Interface<T>::Result* re
     report = refinement::minimize_refined(s.H_metric_, s.w_, s.weights_, s.params_, s.max_iter_,
                                           s.scaling_, s.out_, s.wanted_);
   }
-  s.started_ = true;
-
   const auto status = static_cast<nppro_status>(report.code);
+  s.started_ = !(s.shape_.soft && status == NPPRO_UNBOUNDED);
+  if (!s.started_) {  // far out on the ray: no start to choose the first rows from
+    std::fill_n(s.w_.x, s.shape_.n, T(0));
+  }
   const bool infeasible = status == NPPRO_INFEASIBLE, unbounded = status == NPPRO_UNBOUNDED;
   const bool point = !infeasible && !unbounded;
   typename Interface<T>::Result& r = *result;
