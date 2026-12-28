@@ -230,12 +230,15 @@ dx = solver.derivative(f=df).x      # one direction, all of the solution
 * `gradient` (reverse mode) serves one scalar and any number of data: tuning the weights of a
   controller, or a QP as a layer of a trained model. `derivative` (forward mode) serves one change
   of the data and gives `x` and both multipliers.
-* Least squares has `g.d` and `g.C` in place of `H`.
+* Least squares has `g.d` and `g.C` in place of `H`, soft least squares `g.lbC`, `g.ubC` and `g.C`; the
+  soft rows inside their range get 0.
 * Derivatives are `float64` arrays, also for a `float32` solver.
 * The derivative is that of the final working set. Where an active constraint has a zero
-  multiplier the solution has a kink, and it is one of the one-sided derivatives.
-* `ValueError` if the solution is not unique, if the data changed since the solve, and for
-  presolved problems, soft rows, or rows added after the setup.
+  multiplier, or a soft row lies exactly at the end of its range, the solution has a kink, and it is one
+  of the one-sided derivatives.
+* `ValueError` if `v` asks for a part of the solution that is not unique (a part that the data determine
+  has a gradient all the same), if the data changed since the solve, and for presolved problems or rows
+  added after the setup.
 
 ## Result lifetime
 

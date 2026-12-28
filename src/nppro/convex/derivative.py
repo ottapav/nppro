@@ -11,6 +11,7 @@ from nppro.convex._checks import change
 from nppro.convex._engine_run import EngineRun
 from nppro.core import sensitivity
 from nppro.core.arrays import FloatArray
+from nppro.core.soft import SoftRows
 
 __all__ = ["Derivative", "Gradient"]
 
@@ -38,6 +39,8 @@ class Gradient:
         is equal, each gets half: the derivative of moving both is their sum.
     d : ndarray or None
         Least squares: ``∂L/∂d``, for the target ``d``.
+    lbC, ubC : ndarray or None
+        Soft least squares: ``∂L/∂lbC`` and ``∂L/∂ubC``. The rows inside their range get 0.
     """
 
     f: FloatArray
@@ -46,6 +49,8 @@ class Gradient:
     lbA: FloatArray
     ubA: FloatArray
     d: FloatArray | None = None
+    lbC: FloatArray | None = None
+    ubC: FloatArray | None = None
     _x: FloatArray = field(repr=False, default_factory=lambda: np.zeros(0))
     _lam_A: FloatArray = field(repr=False, default_factory=lambda: np.zeros(0))
     _row_force: FloatArray = field(repr=False, default_factory=lambda: np.zeros(0))
@@ -66,9 +71,11 @@ class Gradient:
     @property
     def C(self) -> FloatArray:  # noqa: N802
         """Least squares: ``∂L/∂C``."""
-        if self.d is None or self._residual is None:
+        if self._residual is None:
             raise AttributeError("C: not a least-squares problem")
-        out: FloatArray = np.outer(self._residual, self.f) - np.outer(self.d, self._x)
+        target = self.d if self.lbC is None or self.ubC is None else self.lbC + self.ubC
+        assert target is not None
+        out: FloatArray = np.outer(self._residual, self.f) - np.outer(target, self._x)
         return out
 
 
@@ -77,10 +84,26 @@ def _face_system(eng: EngineRun) -> sensitivity.FaceSystem:
     return sensitivity.FaceSystem(eng.H, eng.w, eng.weights.first, eng.params, eng.D, eng.E, eng.c)
 
 
+def _fitted(S: SoftRows, x: FloatArray) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Return the residual of the soft rows at ``x`` and how their targets follow the range.
+
+    A fitted row has the bound it violates as its target: the second array is 1 where that is
+    ``lbC``, the third where it is ``ubC``. A row that is met exactly and has equal bounds follows
+    both by half. A row inside its range costs nothing: 0 everywhere.
+    """
+    fitted = S.active != 0
+    residual = np.where(fitted, S.C @ x - S.target, 0.0)
+    met = fitted & (S.lo == S.hi) & (residual == 0.0)
+    below = fitted & (S.target == S.lo) & ((S.lo != S.hi) | (residual < 0.0))
+    lower = np.where(met, 0.5, below).astype(np.float64)
+    return residual, lower, np.where(fitted, 1.0 - lower, 0.0)
+
+
 def solution_change(
-    eng: EngineRun, *, f: ArrayLike | None, lb: ArrayLike | None, ub: ArrayLike | None,
+    eng: EngineRun, soft: SoftRows | None, *, f: ArrayLike | None,
+    lb: ArrayLike | None, ub: ArrayLike | None,
     lbA: ArrayLike | None, ubA: ArrayLike | None, H: ArrayLike | None, A: ArrayLike | None,
-    d: ArrayLike | None,
+    d: ArrayLike | None, lbC: ArrayLike | None, ubC: ArrayLike | None,
 ) -> Derivative:  # fmt: skip
     """Change of the solution in ``eng`` for a change of the data (``Solver.derivative``)."""
     face_system = _face_system(eng)
@@ -89,13 +112,19 @@ def solution_change(
     slope = np.array(change(f, "f", (n,)))
     moved_rows = np.zeros(m)
     if H is not None:
-        if eng.ls is not None:
+        if eng.ls is not None or soft is not None:
             raise ValueError("H is not data of a least-squares problem")
         slope += change(H, "H", (n, n)) @ x
     if d is not None:
         if eng.ls is None:
-            raise ValueError("d is only data of a least-squares problem")
+            raise ValueError("d is only data of a least-squares problem with targets")
         slope -= eng.ls[0].T @ change(d, "d", eng.ls[1].shape)
+    if lbC is not None or ubC is not None:
+        if soft is None:
+            raise ValueError("lbC and ubC are only data of soft least squares")
+        _, lower, upper = _fitted(soft, x)
+        moved = lower * change(lbC, "lbC", soft.lo.shape)
+        slope -= soft.C.T @ (moved + upper * change(ubC, "ubC", soft.hi.shape))
     if A is not None:
         dA = change(A, "A", (m, n))
         slope += dA.T @ lam_A
@@ -111,7 +140,7 @@ def solution_change(
     return Derivative(dx, dlam_x, mu)
 
 
-def loss_gradient(eng: EngineRun, v: ArrayLike) -> Gradient:
+def loss_gradient(eng: EngineRun, soft: SoftRows | None, v: ArrayLike) -> Gradient:
     """Gradient of ``L(x*)`` for the solution in ``eng``; ``v = ∂L/∂x*`` (``Solver.gradient``)."""
     face_system = _face_system(eng)
     n = eng.n
@@ -120,12 +149,16 @@ def loss_gradient(eng: EngineRun, v: ArrayLike) -> Gradient:
     moved = np.where(face_system.held, weight - face_system.apply(z, mu)[0], 0.0)
     low, up = face_system.lower, face_system.upper
     x = eng.x_out.astype(np.float64)
-    d = residual = None
+    d = lbC = ubC = residual = None
     if eng.ls is not None:
         C, target = eng.ls
         d, residual = C @ z, C @ x - target
+    elif soft is not None:
+        residual, lower, upper = _fitted(soft, x)
+        pull = soft.C @ z
+        lbC, ubC = lower * pull, upper * pull
     return Gradient(
         f=0.0 - z, lb=moved * low[:n], ub=moved * up[:n], lbA=mu * low[n:], ubA=mu * up[n:],
-        d=d, _x=x, _lam_A=eng.lam_A_out.astype(np.float64), _row_force=mu,
+        d=d, lbC=lbC, ubC=ubC, _x=x, _lam_A=eng.lam_A_out.astype(np.float64), _row_force=mu,
         _residual=residual,
     )  # fmt: skip

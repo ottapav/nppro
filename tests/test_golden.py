@@ -181,15 +181,15 @@ def test_the_penalized_solves_cover_the_ends() -> None:
 
 
 def test_the_soft_solves_cover_the_ends() -> None:
-    codes = {c["returns"]["fields"]["code"] for c in SOFT}
+    codes = {_report(c)[0]["code"] for c in SOFT}
     assert codes >= {engine.OPTIMAL, engine.MAX_ITER, engine.INFEASIBLE, engine.UNBOUNDED}
 
 
 def _report(call: Call) -> tuple[dict[str, Any], float]:
     """The report of a call that solves a problem, and the constant of the penalties (or 0)."""
     returns = call["returns"]
-    report, shift = returns if isinstance(returns, list) else (returns, 0.0)
-    return report["fields"], shift
+    report, extra = returns if isinstance(returns, list) else (returns, 0.0)
+    return report["fields"], extra if call["function"].startswith("penalty") else 0.0
 
 
 def _case(call: Call) -> Any:
@@ -210,6 +210,8 @@ def test_a_solve_takes_the_recorded_path(call: Call) -> None:
     if "S" in call["after"]:  # the soft rows that are fitted, and their targets
         assert got["after"]["S"]["active"] == call["after"]["S"]["active"]
         assert got["after"]["S"]["target"] == call["after"]["S"]["target"]
+        for name, weight in call["returns"][1]["fields"].items():  # those of the last fit
+            assert got["returns"][1]["fields"][name] == pytest.approx(weight, rel=1e-6)
     digits = 1e-9 if call["args"]["w"]["fields"]["f"]["dtype"] == "float64" else 1e-3
     out, expected = decode(got["after"]["out"]), decode(call["after"]["out"])
     for name in ("x", "lam_x", "lam_A", "cert"):

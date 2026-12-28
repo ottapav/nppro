@@ -63,6 +63,19 @@ and that neither loop solved.
 | 50 × 100 000 | 23 300 → 11 500 | 117 000 → 105 000 |
 | 200 × 5000 | 4310 → 3040 | 46 500 → 43 000 |
 
+## Derivatives of soft fits (2026-12-28)
+
+Near a solution the rows outside their range stay outside, so there the soft fit is the plain fit of these
+rows to the bounds they violate, on the final face. The factor of that face gives its derivatives as for any
+problem (`core/sensitivity.py`); new is only how a change of `lbC` and `ubC` reaches the targets, and that
+`soft.minimize` returns the proximal weights of its last fit. With those of the setup, where no row is in
+the fit yet, a factor that had to be built again was refused in 146 of 150 fits with `κ(C) = 10⁴`; with its
+own weights in none, nor at `10⁶`.
+
+1500 random fits (`n < 8`, a quarter each plain, with columns scaled by `10^±4`, with `κ(C) = 10⁴`, with fewer
+rows than variables) against central differences: errors up to 5e-9, 6e-7 at `κ(C) = 10⁴`. Four with fewer
+fitted rows than free variables and `κ(C) = 10⁴` are refused, as the ordinary fits of the same rows are.
+
 ## Results
 
 * Soft rows, targets, a linear term, box and rows mixed at random (4000 problems, `n ≤ 8`,

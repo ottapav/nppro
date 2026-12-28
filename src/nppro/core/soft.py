@@ -465,7 +465,7 @@ def _start(w: Workspace, S: SoftRows, scaling: Scaling, warm: bool) -> bool:
 def minimize(
     H: metric.Factor, H0: FloatArray, w: Workspace, S: SoftRows, policy: prox.Policy, p: Params,
     scaling: Scaling, out: Output, tol: float, rel: float, warm: bool,
-) -> Report:  # fmt: skip
+) -> tuple[Report, prox.Weights]:  # fmt: skip
     """Solve with the soft rows ``S`` from ``w.x`` (the arguments of ``minimize_refined``).
 
     ``H`` is a triangular metric of the solver's own: every step loads the rows fitted into it
@@ -474,6 +474,7 @@ def minimize(
     engine worked with: then the rows fitted are the rows outside, the factor has not drifted, and
     the multipliers are those of the soft problem. ``warm``: ``w.x`` is a solution or a given
     start. The measures of the report are those of the soft problem, the counters add up all steps.
+    Also returns the proximal weights for the fit that ``H`` holds at the end.
     """
     n = n_vars(w) - 1
     based = False  # x is feasible: the base of the next line search
@@ -486,6 +487,7 @@ def minimize(
     unit = 1.0
     code = engine.MAX_ITER
     report = Report(code, refinement.no_measures(), False, counts)
+    weights = prox.Weights(0.0, 0.0, 0.0)
     dual = INF
     for _ in range(policy.proximal_limit):
         metric.load_triangle(H, S.R.W)
@@ -534,4 +536,4 @@ def minimize(
         activate(S, FALSE)
     q = report.measures
     measures = Measures(q.primal, dual, q.gap, q.dual_scale, q.gap_scale, _objective(S))
-    return Report(code, measures, report.has_cert and code == report.code, counts)
+    return Report(code, measures, report.has_cert and code == report.code, counts), weights
