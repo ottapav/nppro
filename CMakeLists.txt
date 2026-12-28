@@ -19,8 +19,15 @@ endif()
 # The warnings show every change of precision: which one a sum has is part of the specification.
 add_library(nppro_core INTERFACE)
 target_include_directories(nppro_core INTERFACE cpp/src cpp/include)
-target_compile_options(nppro_core INTERFACE
-  -ffp-contract=off -fno-math-errno -Wall -Wextra -Wconversion -Wdouble-promotion -Wshadow)
+if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL GNU)  # g++, clang++
+  target_compile_options(nppro_core INTERFACE
+    -ffp-contract=off -fno-math-errno -Wall -Wextra -Wconversion -Wdouble-promotion -Wshadow)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES Clang)  # clang-cl
+  target_compile_options(nppro_core INTERFACE /clang:-ffp-contract=off /clang:-fno-math-errno /W3)
+else()
+  message(FATAL_ERROR "nppro needs g++ or clang. With Visual Studio: cmake -T ClangCL, or the "
+                      "environment variable CMAKE_GENERATOR_TOOLSET=ClangCL for pip.")
+endif()
 
 if(SKBUILD)  # built by pip or uv: pyproject.toml
   add_subdirectory(cpp/python)

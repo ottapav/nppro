@@ -384,8 +384,9 @@ def test_update_d_agrees_with_a_new_solver(dtype: type, mc: int, form: str) -> N
         np.testing.assert_allclose(r.x, ref.x, atol=tol)
 
 
+@pytest.mark.parametrize("noise", [1.0, 1e-6])
 @pytest.mark.parametrize("case", ["1e1", "1e4", "1e6", "1e10", "zero column", "equal columns"])
-def test_the_compressed_target_is_that_of_the_qr(case: str) -> None:
+def test_the_compressed_target_is_that_of_the_qr(case: str, noise: float) -> None:
     rng = np.random.default_rng(7)
     m, n = 30, 6
     if case.startswith("1e"):
@@ -395,16 +396,18 @@ def test_the_compressed_target_is_that_of_the_qr(case: str) -> None:
     else:
         C = rng.standard_normal((m, n))
         C[:, 3] = 0.0 if case == "zero column" else C[:, 1]
-    d = rng.standard_normal(m)
+    d = C @ rng.standard_normal(n) + noise * rng.standard_normal(m)
     ref = np.linalg.qr(np.column_stack([C, d]), mode="r")
     M = triangular_metric(row_factor(C, d, np.ones(n), 1.0), np.float64)
     T, g, e = M.Ct.T, M.g, M.d
     np.testing.assert_allclose(T.T @ (g[:, None] * T), ref[:, :n].T @ ref[:, :n], atol=1e-12)
     z = compressed_target(T, g, C, d, np.ones(n), 1.0)
     if z is None:  # not trusted: the caller takes the QR
-        assert case not in ("1e1", "1e4", "1e6")
-    else:
-        np.testing.assert_allclose(np.sqrt(g) * z[0], np.sqrt(g) * e, atol=1e-8)
+        assert case not in ("1e1", "1e4") or (case == "1e4" and noise == 1.0)
+    else:  # as accurate as the QR
+        assert case in ("1e1", "1e4", "1e6")
+        error = np.linalg.norm(np.sqrt(g) * (z[0] - e)) / np.linalg.norm(d)
+        assert error <= 50.0 * np.finfo(np.float64).eps
         assert z[1] == pytest.approx(0.5 * ref[n, n] ** 2, rel=1e-6)
 
 

@@ -198,15 +198,20 @@ def test_polynomial_classifier_without_regularization() -> None:
 
 
 # --------------------------------------------------------------------------- the solver around it
-def test_a_kept_solver_follows_the_target() -> None:
-    C, d, kw = fit("box", 1e9, 1)
-    s = Solver(Problem(None, np.zeros(N), C=C, d=d, **kw))
-    assert s.solve().status is Status.OPTIMAL
-    d2 = d + 1e-2 * np.random.default_rng(0).standard_normal(d.size)
-    s.update(d=d2)
-    r = s.solve()
-    assert r.status is Status.OPTIMAL
-    assert error_in_bounds(C, d2, r, kw) <= 10.0
+@pytest.mark.parametrize("kappa", [1e2, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10])
+@pytest.mark.parametrize("kind", ["box", "rows"])
+def test_a_kept_solver_follows_the_target(kind: str, kappa: float) -> None:
+    """With active bounds too: the free columns are far better conditioned than ``C``."""
+    for seed in range(1, 7):
+        C, d, kw = fit(kind, kappa, seed)
+        s = Solver(Problem(None, np.zeros(N), C=C, d=d, **kw))
+        assert s.solve().status is Status.OPTIMAL
+        for noise in (1e-2, 1e-6):
+            d2 = d + noise * np.random.default_rng(seed).standard_normal(d.size)
+            s.update(d=d2)
+            r = s.solve()
+            assert r.status is Status.OPTIMAL
+            assert error_in_bounds(C, d2, r, kw) <= 10.0
 
 
 def test_the_iteration_limit_covers_the_finish() -> None:

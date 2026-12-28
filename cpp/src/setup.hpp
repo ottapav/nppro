@@ -13,6 +13,7 @@
 #include "kernels.hpp"
 #include "metric.hpp"
 #include "rows.hpp"
+#include "settings.hpp"
 
 namespace nppro::setup {
 
@@ -67,8 +68,8 @@ void load_rows(Matrix<const T> C, const T* d, const double* D, double c, const F
 }
 
 // The rotated target e for the factor U, g of C~ that H holds, from the seminormal equations
-// U'G e = C~'d~ and one correction, and half the residual sum of squares. False: C is near rank
-// deficient, and e not to be trusted.
+// U'G e = C~'d~ and one correction, and half the residual sum of squares. False: e is not
+// accurate enough (the reference explains the criterion).
 template <class T>
 bool compressed_target(const Fit& fit, const Factor<T>& H) {
   const Index n = fit.C.cols, mc = fit.C.rows;
@@ -99,13 +100,18 @@ bool compressed_target(const Fit& fit, const Factor<T>& H) {
     r[q] = s * (fit.d[q] - sum);
   }
   solve_t(r, de);
-  double correction = 0.0, size = 0.0, rest = 0.0;
+  double correction = 0.0, size = 0.0, rest = 0.0, total = 0.0;
   for (Index i = 0; i < n; ++i) {
     correction += wide(H.g[i]) * de[i] * de[i];
     size += wide(H.g[i]) * e[i] * e[i];
   }
-  if (!(correction <= wide(std::numeric_limits<T>::epsilon()) * size)) return false;  // or NaN
-  for (Index q = 0; q < mc; ++q) rest += r[q] * r[q];
+  for (Index q = 0; q < mc; ++q) {
+    rest += r[q] * r[q];
+    total += (s * fit.d[q]) * (s * fit.d[q]);
+  }
+  const double left = std::sqrt(correction) * std::sqrt(rest);
+  const double limit = settings::TARGET_ERROR * wide(std::numeric_limits<T>::epsilon());
+  if (!(left <= limit * std::sqrt(total) * std::sqrt(size))) return false;  // or NaN
   for (Index i = 0; i < n; ++i) H.d[i] = static_cast<T>(e[i] + de[i]);
   H.rest[0] = static_cast<T>(0.5 * std::max(rest - correction, 0.0));
   return true;

@@ -28,8 +28,9 @@ NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py   # against numba, or the C
 ### Python on the C++ core
 
 The published package is pure Python on numba. Built from source with `NPPRO_CPP=1` it also holds the
-C++ core, and `NPPRO_BACKEND=cpp` takes it (`core/backend.py`). This needs g++ or clang; Windows with
-MSVC is not supported yet.
+C++ core, and `NPPRO_BACKEND=cpp` takes it (`core/backend.py`). This needs g++ or clang; with Visual Studio
+its clang, `CMAKE_GENERATOR_TOOLSET=ClangCL` in the environment. The workflow `wheels.yml` builds wheels
+with the C++ core for Linux, macOS and Windows and tests them; they are not published yet.
 
 ```bash
 NPPRO_CPP=1 uv sync --group dev                   # again after a change in cpp/

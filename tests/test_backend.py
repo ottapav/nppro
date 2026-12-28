@@ -90,7 +90,7 @@ import nppro, nppro.core
 
 loops = set()
 for path in Path(nppro.core.__file__).parent.glob("*.py"):
-    for f in ast.walk(ast.parse(path.read_text())):
+    for f in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(f, ast.FunctionDef) and f.decorator_list:
             marks = {getattr(d, "id", "") for d in f.decorator_list}
             if marks & {"jit", "jit_inline", "jit_entry"}:

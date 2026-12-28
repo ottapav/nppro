@@ -14,6 +14,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Least squares with fewer rows than variables that is unbounded, or nearly so, could run until the
   iteration limit and return `MAX_ITER` (72 of 4400 random fits with 1 to 5 rows and half-open bounds). It
   now ends as `UNBOUNDED`, or `OPTIMAL` where wide bounds hold it. Other results do not change.
+- `Solver.update(d=...)` of a least-squares problem with an ill-conditioned `C` and active bounds or rows:
+  the solution was less accurate than that of a new solver, by up to 3e-11 of its size at `κ(C)` = 1e5 and
+  2e-7 at 1e9. It is as accurate now. With such a `C` the update takes longer from about 50 variables on.
 
 ## [1.5.0] - 2026-12-28
 

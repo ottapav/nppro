@@ -92,6 +92,7 @@ inline constexpr Index LDL_MAX_REFINE = 10;
 inline constexpr double LDL_REFINE_GAIN = 2.0;
 inline constexpr Index FIT_LEAF = 4;
 inline constexpr Index FIT_BLOCK = 4;
+inline constexpr double TARGET_ERROR = 20.0;
 inline constexpr double PENALTY_ROUNDING = 8.0;
 inline constexpr double PENALTY_PROGRESS = 1e-12;
 inline constexpr Index SENSITIVITY_REFINEMENTS = 20;
