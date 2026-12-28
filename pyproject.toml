@@ -93,6 +93,23 @@ wheel.py-api = "cp312"
 editable.mode = "redirect"  # finds the sources in src and the C++ core in site-packages
 build.requires = ["nanobind>=3.1"]
 
+# --------------------------------------------------------------------------- wheels with the C++ core
+# The platforms that numba has wheels for, as before. One wheel serves Python 3.12 and later.
+[tool.cibuildwheel]
+build = "cp312-*"
+skip = "*-musllinux_*"
+archs = "auto64"
+environment = { NPPRO_CPP = "1" }
+test-groups = ["test"]
+test-environment = { NPPRO_BACKEND = "cpp" }  # the whole suite, on the installed wheel
+# not the test of numba's compiler, nor those that use nppro.discrete, which is not in the wheel
+test-command = """pytest -o pythonpath= {project}/tests --ignore={project}/tests/test_compile.py \
+    --ignore={project}/tests/test_propagate.py --ignore={project}/tests/test_tree.py \
+    --ignore={project}/tests/test_libraries.py --ignore={project}/tests/test_architecture.py"""
+
+[tool.cibuildwheel.windows]
+environment = { NPPRO_CPP = "1", CMAKE_GENERATOR_TOOLSET = "ClangCL" }
+
 [tool.uv]
 cache-keys = [  # what a build of the C++ core depends on
     { file = "pyproject.toml" }, { file = "CMakeLists.txt" }, { file = "cpp/src/*" },

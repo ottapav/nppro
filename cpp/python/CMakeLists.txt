@@ -4,6 +4,8 @@
 find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module Development.SABIModule)
 find_package(nanobind CONFIG REQUIRED)
 
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)  # Windows: no C++ runtime to install
+
 set(ISAS base)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
   list(APPEND ISAS avx2)
@@ -18,5 +20,5 @@ foreach(isa ${ISAS})
 endforeach()
 
 if(TARGET _cpp_avx2)
-  target_compile_options(_cpp_avx2 PRIVATE -march=x86-64-v3)
+  target_compile_options(_cpp_avx2 PRIVATE $<$<BOOL:${MSVC}>:/clang:>-march=x86-64-v3)
 endif()

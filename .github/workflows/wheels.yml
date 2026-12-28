@@ -1,0 +1,38 @@
+name: Wheels
+
+# Wheels with the C++ core (docs/cpp-port.md), one for each platform and Python 3.12 or later, and the
+# whole test suite on each of them. How they are built: [tool.cibuildwheel] in pyproject.toml.
+
+on:
+  pull_request:
+    paths:
+      - "cpp/**"
+      - "src/nppro/core/**"
+      - "CMakeLists.txt"
+      - "pyproject.toml"
+      - ".github/workflows/wheels.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  wheel:
+    name: wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - run: uvx cibuildwheel==4.4.0 --output-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.os }}
+          path: dist/*.whl
