@@ -24,6 +24,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   the iteration limit (in 11 of 3600 random fits with `κ(C)` from 1e6 to 1e10). Of these 6 now end
   `OPTIMAL`, 2 `SUBOPTIMAL` and 3, at 1e10, soon with `NUMERICAL_ERROR`.
 
+### Fixed
+- Penalized problems (`wx`, `wA`): after the first run only one side was changed instead of all, as if
+  the point were degenerate. The solutions were right; about 1 % fewer Newton solves on average, up to a
+  third in single cases.
+
 ## [1.4.0] - 2026-12-28
 
 Nonlinear least squares is new, and a wrong answer of `solve_ls` is fixed: update if the entries of your

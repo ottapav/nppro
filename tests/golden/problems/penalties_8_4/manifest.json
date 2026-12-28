@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "penalties_8_4",
-  "nppro": "1.3.0",
+  "nppro": "1.4.0",
   "n": 8,
   "m": 4,
   "dtype": "float64",
@@ -22,16 +22,16 @@
   },
   "status": "OPTIMAL",
   "objective": -15.638463064585055,
-  "iterations": 36,
+  "iterations": 24,
   "phase1_iterations": 0,
-  "updates": 15,
-  "refactorizations": 9,
+  "updates": 13,
+  "refactorizations": 5,
   "stats": {
-    "releases": 9,
+    "releases": 6,
     "zero_steps": 0,
     "degenerate_points": 0,
     "virtual_steps": 0,
     "prediction_solves": 0,
-    "newton_solves": 36
+    "newton_solves": 24
   }
 }

@@ -8,7 +8,10 @@ import numpy as np
 import pytest
 
 import nppro
+from inside import python_only
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_lp, solve_ls, solve_qp
+from nppro.core import penalty
+from nppro.core.workspace import Workspace
 from nppro.testing import sparse_copy
 
 
@@ -124,6 +127,27 @@ def test_median_regression_is_an_lp() -> None:
     t = rng.standard_cauchy(101)
     r = solve_lp([0.0], A=np.ones((101, 1)), lbA=t, ubA=t, wA=1.0)
     assert r.x[0] == pytest.approx(np.median(t))
+
+
+@python_only
+def test_one_side_at_a_time_only_without_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    # after the first run there is nothing to compare its cost with: that is not a degenerate point
+    seen: list[tuple[bool, int]] = []
+    cross = penalty.cross
+
+    def spy(w: Workspace, P: penalty.Penalties, tol: float, single: bool) -> int:
+        seen.append((single, cross(w, P, tol, single)))
+        return seen[-1][1]
+
+    monkeypatch.setattr(penalty, "cross", spy)
+    rng = np.random.default_rng(0)
+    q, n = rng.normal(size=(40, 40)), 40
+    H, f = q @ q.T / n + 0.1 * np.eye(n), 3.0 * rng.normal(size=n)
+    r = Solver(Problem(H, f, lb=-0.3, ub=0.3, wx=rng.uniform(0.0, 2.0, n))).solve()
+    assert r.status is Status.OPTIMAL
+    assert len(seen) > 2
+    assert not any(single for single, _ in seen)
+    assert seen[1][1] > 1  # so the second run changes several sides
 
 
 def test_infeasible_hard_rows_and_unbounded_penalized_problems() -> None:

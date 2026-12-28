@@ -272,8 +272,8 @@ Solution minimize(const H_& H, const Workspace<A_>& w, const Penalties<T>& P,
       const double scale = std::max(rules::linear_norm(H, w.f, n), rules::norm_inf(w.g, n));
       moved = cross(w, P, engine::dual_threshold(p, scale), single);
       if (moved == 0) break;
-      // a degenerate point (and after the first run: best is infinite, the difference NaN)
-      single = !(cost < best - settings::PENALTY_PROGRESS * std::abs(best));
+      // no progress since the last run: a degenerate point
+      single = best < INF && !(cost < best - settings::PENALTY_PROGRESS * std::abs(best));
       best = std::min(best, cost);
       apply(w, P);
     }
