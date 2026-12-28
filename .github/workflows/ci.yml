@@ -68,6 +68,23 @@ jobs:
       - name: "Test (compiled - behaviour, allocation, speed)"
         run: uv run pytest --ignore=tests/test_compile.py  # the job compile-check runs it
 
+  python-cpp:
+    # The same tests on the C++ core. What it does not replace yet is still compiled by numba.
+    needs: fast
+    runs-on: ubuntu-latest
+    env:
+      NPPRO_CPP: "1"  # build the package with it
+      NPPRO_BACKEND: cpp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: uv sync --python 3.13 --group dev
+      - name: Test (C++ core)
+        run: uv run pytest --ignore=tests/test_compile.py
+
   compile-check:
     # One specialization per dtype and storage, and the right result from each: compiles the
     # whole core in an empty cache, so it runs once and not in every job of the matrix.
@@ -109,9 +126,14 @@ jobs:
       - name: Install
         run: uv sync --python 3.13 --only-group cpp
       - name: Format
-        run: .venv/bin/clang-format --dry-run -Werror cpp/src/*.hpp cpp/tests/*.[ch]pp
+        run: .venv/bin/clang-format --dry-run -Werror cpp/*/*.[ch]pp
       - name: clang-tidy
         run: cmake --preset clang && .venv/bin/clang-tidy -p build/clang --quiet cpp/tests/*.cpp
+      - name: clang-tidy of the Python module
+        run: |
+          cmake --preset clang -B build/python -DSKBUILD=ON -DPython_EXECUTABLE=$PWD/.venv/bin/python \
+            -Dnanobind_DIR="$(.venv/bin/python -m nanobind --cmake_dir)"
+          .venv/bin/clang-tidy -p build/python --quiet cpp/python/*.cpp cpp/src/*.cpp
 
   cpp:
     # The C++ port (docs/cpp-port.md): the recorded calls, then random calls and whole solves against

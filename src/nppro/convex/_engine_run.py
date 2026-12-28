@@ -15,6 +15,7 @@ import numpy as np
 from nppro.convex.options import Options
 from nppro.convex.problem import Matrix, to_dense
 from nppro.core import (
+    backend,
     data,
     engine,
     face,
@@ -226,7 +227,7 @@ class EngineRun:
     # ------------------------------------------------------------------ one run
     def run(self) -> int:
         """Solve from ``w.x`` in one compiled call and take its report; return the code."""
-        report = refinement.minimize_refined(
+        report = backend.minimize_refined(
             self.H, self.H0, self.w, self.weights, self.run_params, self.max_iter, self.scaling,
             self.raw, *self.tol_user,
         )  # fmt: skip

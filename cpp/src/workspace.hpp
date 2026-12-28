@@ -108,7 +108,9 @@ struct Params {
   bool predict;
   double prox_floor;
   Index max_solves;
-  double (*clock)();  // seconds; asked every so often if a deadline is set or it is interruptible
+  double (*clock)(
+      void* context);  // seconds; asked now and then with a deadline or if interruptible
+  void* context;       // of the caller
 };
 
 // The memory of a workspace: counts() entries, N_COUNTERS counters, and the plan of ldl.hpp.

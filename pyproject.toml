@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling>=1.27"]
-build-backend = "hatchling.build"
+requires = ["scikit-build-core>=1.2"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "nppro"
@@ -16,7 +16,6 @@ keywords = ["quadratic programming", "linear programming", "optimization", "acti
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -49,7 +48,7 @@ test = [
 bench = [{ include-group = "test" }, "osqp>=1.0"]
 lint = ["ruff>=0.12", "mypy>=1.17"]
 # checks of the C++ port; pinned by uv.lock, because each version formats and warns differently
-cpp = ["clang-format>=18", "clang-tidy>=18"]
+cpp = ["clang-format>=18", "clang-tidy>=18", "nanobind>=3.1"]
 testsets = [{ include-group = "bench" }, "qpbenchmark>=2.7", "matplotlib>=3.10"]
 # benchmarks/compare.py: the solvers that qpsolvers wraps and pip installs without a licence
 # (their wheels exist up to Python 3.14, so only the compare job installs them)
@@ -70,15 +69,35 @@ compare = [
 ]
 dev = [{ include-group = "bench" }, { include-group = "lint" }]
 
-[tool.hatch.version]
-path = "src/nppro/__init__.py"
+[tool.scikit-build]
+minimum-version = "1.2"
+wheel.packages = ["src/nppro"]
+wheel.exclude = ["nppro/discrete/**"]  # a prototype, released later
+wheel.cmake = false  # pure Python, unless NPPRO_CPP=1 asks for the C++ core (docs/cpp-port.md)
+editable.mode = "inplace"
+sdist.inclusion-mode = "explicit"
+sdist.include = [
+    "src/nppro/**", "tests/**", "benchmarks/*.py", "cpp/**", "CMakeLists.txt",
+    "pyproject.toml", "README.md", "ROADMAP.md", "LICENSE",
+]
+sdist.exclude = ["__pycache__"]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/nppro"]
-exclude = ["src/nppro/discrete"]  # a prototype, released later
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "src/nppro/__init__.py"
 
-[tool.hatch.build.targets.sdist]
-include = ["src/nppro", "tests", "benchmarks/*.py", "README.md", "ROADMAP.md", "LICENSE"]
+[[tool.scikit-build.overrides]]
+if.env.NPPRO_CPP = true
+wheel.cmake = true
+wheel.py-api = "cp312"
+editable.mode = "redirect"  # finds the sources in src and the C++ core in site-packages
+build.requires = ["nanobind>=3.1"]
+
+[tool.uv]
+cache-keys = [  # what a build of the C++ core depends on
+    { file = "pyproject.toml" }, { file = "CMakeLists.txt" }, { file = "cpp/src/*" },
+    { file = "cpp/python/*" }, { file = "src/nppro/__init__.py" }, { env = "NPPRO_CPP" },
+]
 
 # --------------------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
