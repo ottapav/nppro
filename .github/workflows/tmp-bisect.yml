@@ -1,0 +1,28 @@
+name: tmp bisect roll3000
+on:
+  push:
+    branches: [tmp/bisect-roll3000]
+permissions:
+  contents: read
+env:
+  UV_LOCKED: "1"
+  UV_NO_SYNC: "1"
+jobs:
+  solve:
+    name: ${{ matrix.rev }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [9886c39,b80691e,fd54bad,336299c,e71bb7a,6a27adb,4be9967,325c79f,3e8abc6,e2f6cd1,f50cf92,6414482,3e80dee,3d56104,a9b969b,3aea138,c888eea,f20b53a,07b4b12,668783d,821854e,12f926b,5580fe3,c28bb99,2ef908b,c7af8ee,abfa73d,51b63f6,198dd20]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git checkout -q ${{ matrix.rev }}
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          python-version: "3.14"
+      - run: uv sync --python 3.14 --group test
+      - run: uv run python benchmarks/libraries.py miplib --only roll3000 --timeout 200 --data /tmp/libraries
