@@ -6,6 +6,18 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Added
+- A C library with the interface `nppro.h`, for programs without Python: QPs, LPs and all kinds of least
+  squares, dense and sparse, in double and single precision, with the same results as the package. It has no
+  dependencies and allocates no memory ([NPPro from C](docs/c-interface.md)).
+
+## [1.5.0] - 2026-12-28
+
+Fits for data with outliers are new, linear (`solve_ls`) and nonlinear (`solve_nls`). Existing calls work as
+before, with the same results. Update if you use soft least squares (`lbC`, `ubC`): with an ill-conditioned
+`C` a solve could run until the iteration limit. Presolved problems saved by this version cannot be read by
+older ones.
+
+### Added
 - Robust least squares for data with outliers: `wC`, the largest force of a row of `C`, in `solve_ls`,
   `Problem` and `Solver.update`. A row costs `½·dist²` up to the distance `wC` and goes on linearly beyond
   it (the loss of Huber). It goes with targets and ranges, bounds and constraints, as accurate as
@@ -15,9 +27,6 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   same results to the last bit. Build from source with `NPPRO_CPP=1` (g++ or clang) and set
   `NPPRO_BACKEND=cpp`. Nothing is compiled at the first solve then, and numba is not imported. The
   published package is still pure Python on numba.
-- A C library with the interface `nppro.h`, for programs without Python: QPs, LPs and all kinds of least
-  squares, dense and sparse, in double and single precision, with the same results as the package. It has no
-  dependencies and allocates no memory ([NPPro from C](docs/c-interface.md)).
 - Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC`, `ubC` and `wC`.
 
 ### Changed
