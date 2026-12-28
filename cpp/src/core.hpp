@@ -3,6 +3,7 @@
 #pragma once
 
 #include "arrays.hpp"
+#include "penalty.hpp"
 #include "refinement.hpp"
 #include "workspace.hpp"
 
@@ -22,8 +23,11 @@ struct Call {
   refinement::Tolerances wanted;
 };
 
-// For H_ = Matrix, Csr or Factor and A_ = Matrix or Csr, of float or double.
+// Both for H_ = Matrix, Csr or Factor and A_ = Matrix or Csr, of float or double.
 template <class H_, class A_>
 refinement::Report minimize_refined(const Call<H_, A_>& call);
+template <class H_, class A_>
+penalty::Solution minimize_penalized(const Call<H_, A_>& call,
+                                     const penalty::Penalties<typename A_::Entry>& P);
 
 }  // namespace nppro::core

@@ -164,13 +164,15 @@ class Arguments {
   std::size_t arrays_ = 0, integers_ = 0, numbers_ = 0;
 };
 
-// The numbers of a report in the order of its fields.
+// The numbers of a report in the order of its fields, then what penalties add to the objective.
 void flatten(const Json& v, std::vector<double>& out) {
-  if (v.kind != Json::Kind::object) {
+  if (v.kind == Json::Kind::array) {
+    for (const Json& item : v.items) flatten(item, out);
+  } else if (v.kind == Json::Kind::object) {
+    for (const auto& [name, field] : v.at("fields").fields) flatten(field, out);
+  } else {
     out.push_back(v.value());
-    return;
   }
-  for (const auto& [name, field] : v.at("fields").fields) flatten(field, out);
 }
 
 // The first thing that differs, or null.
@@ -181,14 +183,15 @@ const char* replay(const Json& call) {
   flatten(call.at("returns"), report);
   const double* got = args.c.result;
   if (got[0] != report[0]) return "status";
-  constexpr std::size_t OBJECTIVE = 6;  // before it the measures, after it counts
-  for (std::size_t k = OBJECTIVE + 1; k < report.size(); ++k) {
+  constexpr std::size_t OBJECTIVE = 6, SHIFT = 13;  // before, between: the measures, counts
+  report.resize(SHIFT + 1);
+  for (std::size_t k = OBJECTIVE + 1; k < SHIFT; ++k) {
     if (got[k] != report[k]) return "counts";
   }
   const double digits = args.c.bits == 32 ? 1e-3 : 1e-9;
-  const double objective = report[OBJECTIVE];
-  if (std::abs(got[OBJECTIVE] - objective) > digits * std::max(1.0, std::abs(objective))) {
-    return "objective";
+  const double size = std::max({1.0, std::abs(report[OBJECTIVE]), std::abs(report[SHIFT])});
+  for (const std::size_t k : {OBJECTIVE, SHIFT}) {
+    if (!(std::abs(got[k] - report[k]) <= digits * size)) return "objective";
   }
   const Json& after = call.at("after");
   if (!args.same("w.ws", after.at("w").at("ws"), 0.0)) return "working set";

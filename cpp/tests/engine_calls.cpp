@@ -2,6 +2,7 @@
 
 #include "arguments.hpp"
 #include "driver.hpp"
+#include "penalty.hpp"
 #include "refinement.hpp"
 
 namespace core_calls {
@@ -31,15 +32,26 @@ bool call_solve(const char* name, CoreArgs& a) {
           return driver::minimize_with_restart(h, w, weights, p, limit);
         });
   }
+  using T = typename A::Entry;
+  using Scale = nppro::Scaling<T>;
+  using Output = nppro::measure::Output<T>;
+  using refinement::Tolerances;
   if (is("refinement.minimize_refined")) {
-    using T = typename A::Entry;
-    using Scale = nppro::Scaling<T>;
-    using Output = nppro::measure::Output<T>;
-    return run<H, Empty, W, prox::Weights, Params, Index, Scale, Output, refinement::Tolerances>(
+    return run<H, Empty, W, prox::Weights, Params, Index, Scale, Output, Tolerances>(
         a, [](const H& h, Empty, const W& w, const prox::Weights& weights, Params p, Index limit,
-              const Scale& scale, const Output& out, const refinement::Tolerances& wanted) {
+              const Scale& scale, const Output& out, const Tolerances& wanted) {
           p.clock = seconds;
           return refinement::minimize_refined(h, w, weights, p, limit, scale, out, wanted);
+        });
+  }
+  if (is("penalty.minimize")) {
+    using P = nppro::penalty::Penalties<T>;
+    return run<H, Empty, W, P, prox::Weights, Params, Index, Scale, Output, Tolerances>(
+        a,
+        [](const H& h, Empty, const W& w, const P& penalties, const prox::Weights& weights,
+           Params p, Index limit, const Scale& scale, const Output& out, const Tolerances& wanted) {
+          p.clock = seconds;
+          return nppro::penalty::minimize(h, w, penalties, weights, p, limit, scale, out, wanted);
         });
   }
   if (is("engine.iterate")) {

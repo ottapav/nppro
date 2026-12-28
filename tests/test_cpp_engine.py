@@ -19,7 +19,7 @@ from cpp_core import EACH, Draw, _copies, call, check, library, metrics, require
 from nppro import Options, Problem
 from nppro.convex.api import Solver
 from nppro.convex.problem import sparse_copy
-from nppro.core import driver, prox, refinement, rules, start, workspace, wset
+from nppro.core import driver, penalty, prox, refinement, rules, start, workspace, wset
 from nppro.core.arrays import DType
 from nppro.core.prox import Policy, Weights
 from nppro.core.workspace import FIXED, FREE
@@ -139,6 +139,39 @@ def _check_refined(lib: Any, problem: Problem, options: Options, seen: Counter[s
     solve(*eng.tol_user)  # residuals without a digit
 
 
+def _check_penalties(
+    lib: Any, problem: Problem, options: Options, shares: tuple[float, float], seen: Counter[str]
+) -> None:
+    """Compare solves in which a share of the rows and of the variables has bounds at a price."""
+    rng = np.random.default_rng(3)
+    eng = Solver(problem, options)._eng
+    w = eng.w
+    n = w.x.size - 1
+    price = np.full(w.ws.size, np.inf, dtype=w.x.dtype)
+    cheap = rng.random(price.size) < np.r_[np.full(n, shares[1]), 0.0, np.full(w.y.size, shares[0])]
+    price[cheap] = rng.choice([0.0, 0.03, 0.3, 1.0, 30.0], np.count_nonzero(cheap))
+    P = penalty.Penalties.allocate(price, n + 1)
+
+    def solve(limit: int = eng.max_iter, **changes: Any) -> tuple[Any, ...]:
+        p = eng.run_params._replace(**changes)
+        args = (eng.H, eng.H0, w, P, eng.weights, p, limit, eng.scaling, eng.raw, *eng.tol_user)
+        report, shift = check(lib, penalty, "minimize", args)
+        seen[f"code {report.code}"] += 1
+        seen["crossed"] += shift != 0.0
+        return args
+
+    for limit in (0, 1, 2, 5):
+        solve(limit)
+    solve(max_solves=8)
+    solve(tol_dual=0.0, tol_rel=0.0)
+    penalty.minimize(*solve())
+    w.f[:-1] += 0.3 * abs(w.f).max() * rng.standard_normal(n)
+    solve()  # warm: the prediction runs only
+    w.lbA[::2] += 0.5  # if a hard row is violated
+    w.ubA[::2] += 0.5
+    solve()
+
+
 def _check_solves(lib: Any, problem: Problem, options: Options, seen: Counter[str]) -> None:
     """Compare a cold solve, runs that stop early for every reason, and a warm solve."""
     eng = Solver(problem, options)._eng
@@ -208,6 +241,21 @@ def test_the_complete_call(path: Path, dtype: DType, storage: str) -> None:
                 _check_refined(lib, problem, Options(predict=predict), seen)
     assert {f"code {k}" for k in (0, 1, 2, 4, 7)} | {"certificate"} <= set(seen)
     assert storage == "fit" or seen["code 3"] > 0
+
+
+@EACH
+@pytest.mark.parametrize(  # not all six: numba takes minutes for each
+    ("storage", "dtype"), [("dense", np.float32), ("dense", np.float64), ("sparse", np.float64)]
+)
+def test_bounds_at_a_price(path: Path, dtype: DType, storage: str) -> None:
+    lib = library(path)
+    seen: Counter[str] = Counter()
+    for seed in SEEDS:
+        for problem in _problems(storage, dtype, seed):
+            for predict in (False, True):
+                for shares in ((0.7, 0.0), (0.0, 0.5), (0.5, 0.5)):
+                    _check_penalties(lib, problem, Options(predict=predict), shares, seen)
+    assert {f"code {k}" for k in (0, 1, 3, 4)} | {"crossed"} <= set(seen)
 
 
 @EACH

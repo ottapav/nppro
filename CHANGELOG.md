@@ -6,9 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Added
-- An optional C++ core for QPs, LPs and least squares, with the same results to the last bit. Build
-  from source with `NPPRO_CPP=1` (g++ or clang) and set `NPPRO_BACKEND=cpp`. The published package is
-  still pure Python on numba.
+- An optional C++ core for QPs, LPs, least squares and penalties, with the same results to the last
+  bit. Build from source with `NPPRO_CPP=1` (g++ or clang) and set `NPPRO_BACKEND=cpp`. The published
+  package is still pure Python on numba.
 - Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC` and `ubC`.
 
 ## [1.4.0] - 2026-12-28
