@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 356" width="640" height="356" role="img" aria-label="Cost of a row by its distance to its range, two by two. Stiffness grows, no limit: a hard row. Stiffness grows, force limited to w: a penalized row. Stiffness 1, no limit: a soft row. Stiffness 1, force limited to w: the Huber cost, not offered yet.">
+<title>One cost for every row</title>
+<text x="233" y="18" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#9198a1">force without limit</text>
+<text x="509" y="18" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#9198a1">force at most w</text>
+<text transform="translate(20 108) rotate(-90)" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#9198a1">stiffness σ</text>
+<text transform="translate(38 108) rotate(-90)" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9198a1">grows</text>
+<text transform="translate(56 108) rotate(-90)" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9198a1">pass by pass</text>
+<text transform="translate(29 272) rotate(-90)" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#9198a1">stiffness</text>
+<text transform="translate(47 272) rotate(-90)" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9198a1">σ = 1</text>
+<rect x="100" y="28" width="256" height="152" rx="10" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="114" y="52" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f0f6fc">Hard row</text>
+<text x="114" y="70" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">lbA, ubA</text>
+<text x="342" y="52" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">enforced</text>
+<path d="M114 162H342" fill="none" stroke="#3d444d" stroke-width="1"/>
+<path d="M194 157V167" fill="none" stroke="#9198a1" stroke-width="1"/>
+<path d="M262 157V167" fill="none" stroke="#9198a1" stroke-width="1"/>
+<path d="M228 162L194 162L194.0 162.0L193.5 155.0L193.0 148.0L192.5 141.0L192.0 134.0L191.5 127.0L191.0 120.0L190.5 113.0L190.0 106.0L189.5 99.0L189.0 92.0L188.5 85.0" fill="none" stroke="#4493f8" stroke-width="2.5"/>
+<path d="M228 162L262 162L262.0 162.0L262.5 155.0L263.0 148.0L263.5 141.0L264.0 134.0L264.5 127.0L265.0 120.0L265.5 113.0L266.0 106.0L266.5 99.0L267.0 92.0L267.5 85.0" fill="none" stroke="#4493f8" stroke-width="2.5"/>
+<rect x="376" y="28" width="256" height="152" rx="10" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="390" y="52" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f0f6fc">Penalized row</text>
+<text x="390" y="70" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">wA</text>
+<text x="618" y="52" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">w·dist</text>
+<path d="M390 162H618" fill="none" stroke="#3d444d" stroke-width="1"/>
+<path d="M470 157V167" fill="none" stroke="#9198a1" stroke-width="1"/>
+<path d="M538 157V167" fill="none" stroke="#9198a1" stroke-width="1"/>
+<path d="M504 162L470 162L470.0 162.0L467.0 159.0L464.0 156.0L461.0 153.0L458.0 150.0L455.0 147.0L452.0 144.0L449.0 141.0L446.0 138.0L443.0 135.0L440.0 132.0L437.0 129.0L434.0 126.0L431.0 123.0L428.0 120.0L425.0 117.0L422.0 114.0L419.0 111.0L416.0 108.0L413.0 105.0L410.0 102.0L407.0 99.0L404.0 96.0L401.0 93.0L398.0 90.0L395.0 87.0L392.0 84.0" fill="none" stroke="#4493f8" stroke-width="2.5"/>
+<path d="M504 162L538 162L538.0 162.0L541.0 159.0L544.0 156.0L547.0 153.0L550.0 150.0L553.0 147.0L556.0 144.0L559.0 141.0L562.0 138.0L565.0 135.0L568.0 132.0L571.0 129.0L574.0 126.0L577.0 123.0L580.0 120.0L583.0 117.0L586.0 114.0L589.0 111.0L592.0 108.0L595.0 105.0L598.0 102.0L601.0 99.0L604.0 96.0L607.0 93.0L610.0 90.0L613.0 87.0L616.0 84.0" fill="none" stroke="#4493f8" stroke-width="2.5"/>
+<rect x="100" y="192" width="256" height="152" rx="10" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="114" y="216" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f0f6fc">Soft row of a fit</text>
+<text x="114" y="234" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">lbC, ubC</text>
+<text x="342" y="216" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">½·dist²</text>
+<path d="M114 326H342" fill="none" stroke="#3d444d" stroke-width="1"/>
+<path d="M194 321V331" fill="none" stroke="#9198a1" stroke-width="1"/>
+<path d="M262 321V331" fill="none" stroke="#9198a1" stroke-width="1"/>
+<path d="M228 326L194 326L194.0 326.0L191.0 325.9L188.0 325.5L185.0 324.8L182.0 323.9L179.0 322.7L176.0 321.3L173.0 319.6L170.0 317.6L167.0 315.4L164.0 312.9L161.0 310.2L158.0 307.2L155.0 303.9L152.0 300.4L149.0 296.6L146.0 292.6L143.0 288.3L140.0 283.7L137.0 278.9L134.0 273.8L131.0 268.4L128.0 262.8L125.0 257.0L122.0 250.8L119.0 244.4" fill="none" stroke="#4493f8" stroke-width="2.5"/>
+<path d="M228 326L262 326L262.0 326.0L265.0 325.9L268.0 325.5L271.0 324.8L274.0 323.9L277.0 322.7L280.0 321.3L283.0 319.6L286.0 317.6L289.0 315.4L292.0 312.9L295.0 310.2L298.0 307.2L301.0 303.9L304.0 300.4L307.0 296.6L310.0 292.6L313.0 288.3L316.0 283.7L319.0 278.9L322.0 273.8L325.0 268.4L328.0 262.8L331.0 257.0L334.0 250.8L337.0 244.4" fill="none" stroke="#4493f8" stroke-width="2.5"/>
+<rect x="376" y="192" width="256" height="152" rx="10" fill="none" stroke="#3fb950" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="390" y="216" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f0f6fc">Huber row</text>
+<text x="390" y="234" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#3fb950">not offered yet</text>
+<text x="618" y="216" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">½·dist², then w·dist</text>
+<path d="M390 326H618" fill="none" stroke="#3d444d" stroke-width="1"/>
+<path d="M470 321V331" fill="none" stroke="#9198a1" stroke-width="1"/>
+<path d="M538 321V331" fill="none" stroke="#9198a1" stroke-width="1"/>
+<path d="M504 326L470 326L470.0 326.0L467.0 325.9L464.0 325.5L461.0 324.8L458.0 323.9L455.0 322.7L452.0 321.3L449.0 319.6L446.0 317.6L443.0 315.4L440.0 312.9L437.0 310.2L434.0 307.4L431.0 304.7L428.0 301.9L425.0 299.1L422.0 296.3L419.0 293.5L416.0 290.7L413.0 288.0L410.0 285.2L407.0 282.4L404.0 279.6L401.0 276.8L398.0 274.0L395.0 271.2L392.0 268.5" fill="none" stroke="#3fb950" stroke-width="2.5" stroke-dasharray="6 4"/>
+<path d="M504 326L538 326L538.0 326.0L541.0 325.9L544.0 325.5L547.0 324.8L550.0 323.9L553.0 322.7L556.0 321.3L559.0 319.6L562.0 317.6L565.0 315.4L568.0 312.9L571.0 310.2L574.0 307.4L577.0 304.7L580.0 301.9L583.0 299.1L586.0 296.3L589.0 293.5L592.0 290.7L595.0 288.0L598.0 285.2L601.0 282.4L604.0 279.6L607.0 276.8L610.0 274.0L613.0 271.2L616.0 268.5" fill="none" stroke="#3fb950" stroke-width="2.5" stroke-dasharray="6 4"/>
+</svg>

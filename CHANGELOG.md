@@ -29,6 +29,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   `ZeroDivisionError`: the weights of the rotations underflowed. A weight that gets that small is now
   moved into the entries of its row.
 
+### Documentation
+- [One core, many problems](docs/shared-core.md): what the problem classes share in the implementation, how
+  much (measured by `tools/shared_core.py`), what each gained from the others, and what is within reach.
+
 ## [1.3.1] - 2026-12-27
 
 A compatible release: one fix, faster least squares, honest benchmark numbers, and a package made of
