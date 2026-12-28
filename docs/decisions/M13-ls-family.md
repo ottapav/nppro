@@ -76,6 +76,63 @@ own weights in none, nor at `10⁶`.
 rows than variables) against central differences: errors up to 5e-9, 6e-7 at `κ(C) = 10⁴`. Four with fewer
 fitted rows than free variables and `κ(C) = 10⁴` are refused, as the ordinary fits of the same rows are.
 
+## A limit on the force of a row: robust fits (2026-12-28)
+
+With `wC` a row costs `½·dist²` up to the distance `wC` and goes on linearly beyond it: Huber's loss, on
+targets and on ranges. Two ways were built and compared.
+
+* **In the loop of `core/soft.py`** (taken). A third state joins *inside* and *fitted*: a row farther out
+  than its limit is *pushed*. It leaves the factor, and its constant force `±wC·C_q` joins the linear term.
+  The line search has two more breakpoints per row. The rest of the loop is as before. This is the Newton
+  method of Madsen and Nielsen (BIT 30, 1990) with an exact line search and hard constraints; without them
+  Chen and Pınar (BIT 38, 1998) prove that a version of it ends after finitely many steps for any data.
+* **As one pass of the prediction** (`predict._minimize_pass` with `σ = 1` and the limit of penalized rows).
+  It moves many rows per Newton solve and needs 3 to 5 instead of 10 to 12. But its matrix is
+  `ρI + Σ C_q C_qᵀ`, and its gradient subtracts what the rows add, so the error grows as `κ(C)²`.
+
+Error of `x` against a solve with the right rows in extended precision, relative, median and largest of 60
+random fits (`n ≤ 8`, up to 59 rows, limits and ranges mixed):
+
+| `κ(C)` | loop | one pass, started from the ordinary fit |
+|---|---|---|
+| 1 | 5e-16, 2e-15 | 2e-13, 8e-13 |
+| 10² | 9e-15, 4e-13 | 3e-10, 5e-9 |
+| 10⁴ | 1e-13, 7e-11 | 8e-7, 7e-5 |
+| 10⁶ | 3e-12, 7e-9 | 9 of 60 did not end |
+| 10⁸ | 2e-9, 1.5e-6 | 18 of 60 did not end |
+
+`solve_ls` promises an accuracy that goes with `κ(C)`, so the pass is out, for plain soft fits as well.
+
+750 random fits with rows, a box, ranges and mixed limits (150 for each `κ(C)` of the table): all `OPTIMAL` up
+to `10⁶`; at `10⁸` 145, 3 `SUBOPTIMAL` and 2 that reach the iteration limit of the engine (plain bounded fits
+with this `C` do so too, from some starts).
+
+Cold solves, 15 % outliers, ms (2 cores, best of 5, median of 12 random fits; the QP of 4, for 200 and more
+rows solved once):
+
+| | robust | the same rows without a limit | QP with a variable per row |
+|---|---|---|---|
+| 5 × 40 | 0.10 | 0.08 | 0.8 |
+| 10 × 200 | 0.21 | 0.13 | 16 |
+| 30 × 300 | 0.54 | 0.28 | 49 |
+| 30 × 300, bounds | 1.2 | 0.33 | 34 |
+| 50 × 1000 | 2.5 | 1.3 | |
+| 100 × 5000 | 27 | 13 | |
+
+**Lowering the limits step by step** (not taken): start with limits so large that half of the rows stay fitted,
+then halve. It avoids fits of very few rows on the way. Mean Newton solves on 300 fits: 15.3 instead of 17.7 at
+`κ(C) = 1`, but 16.0 instead of 15.4 at `10²`, with a worst case of 404 instead of 66; larger fits in a box
+took between 40 % less and 8 % more time. Not enough for a second state and 70 lines. The large counts come
+from fits with fewer rows than unknowns under hard rows, which cost as much outside this loop.
+
+**A ray that the rows stop.** With a nearly dependent `C` the engine can take the smallest direction for a ray
+although the rows fitted have a little curvature along it. The loop searched along the ray, found the minimizer
+at once, and asked again, up to 47 000 Newton solves (in 1.4.0; 1 of 1200 plain soft fits at
+`κ(C) = 10⁶`, 4 at `10⁸`, 6 at `10¹⁰`). It now goes to the best point on the way to the engine's own last point first, which is feasible, and
+then along the ray; if neither moves and no row changes, the factor is built anew, and after that the solve
+ends as `NUMERICAL_ERROR`. Of these 11 fits 6 now end `OPTIMAL`, 2 `SUBOPTIMAL` (dual residuals of
+3e-9) and 3, at `10¹⁰`, with that error, each within 205 Newton solves.
+
 ## Results
 
 * Soft rows, targets, a linear term, box and rows mixed at random (4000 problems, `n ≤ 8`,

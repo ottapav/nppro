@@ -170,15 +170,18 @@ def test_the_line_search_is_exact() -> None:
         y, v = rng.standard_normal(m), rng.standard_normal(m)
         lo = np.where(rng.random(m) < 0.3, -INF, rng.standard_normal(m) - 0.5)
         hi = np.where(rng.random(m) < 0.3, INF, np.maximum(lo, -9) + rng.random(m))
+        cap = np.where(rng.random(m) < 0.5, INF, rng.random(m))
         a0 = float(rng.standard_normal())
 
-        def slope(t: float, y=y, v=v, lo=lo, hi=hi, a0=a0) -> float:  # type: ignore[no-untyped-def]
+        def slope(  # type: ignore[no-untyped-def]
+            t: float, y=y, v=v, lo=lo, hi=hi, cap=cap, a0=a0
+        ) -> float:
             z = y + t * v
-            out: float = float(v @ (z - np.clip(z, lo, hi))) + a0
+            out: float = float(v @ np.clip(z - np.clip(z, lo, hi), -cap, cap)) + a0
             return out
 
         for tmax in (1.0, INF):
-            t = line_search(y, v, lo, hi, a0, tmax, np.zeros(2 * m))
+            t = line_search(y, v, lo, hi, cap, a0, tmax, np.zeros(4 * m))
             if t == 0.0:
                 assert slope(0.0) >= 0.0
             elif t == tmax:
@@ -327,7 +330,7 @@ def test_range_errors() -> None:
     for bad in ({"lbC": [0.0]}, {"lbC": np.nan}, {"lbC": 1.0, "ubC": 0.0}, {"lbC": INF}):
         with pytest.raises(ValueError, match="C must"):
             s.update(**bad)
-    with pytest.raises(ValueError, match="d can only"):
+    with pytest.raises(ValueError, match="no target d"):
         s.update(d=f)
 
 
@@ -348,7 +351,7 @@ def test_a_saved_soft_problem(tmp_path: Any) -> None:
 
 def test_row_updates_and_a_new_factor_agree() -> None:
     rng, C, d = data(50, 5, 8)
-    S = SoftRows.allocate(C, d, d + 0.5, np.ones(5), 1.0)
+    S = SoftRows.allocate(C, d, d + 0.5, np.where(d > 1.0, 0.4, INF), np.ones(5), 1.0)
     soft.outside(S, np.zeros(50))
     soft.activate(S, FALSE)
     for _ in range(30):

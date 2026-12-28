@@ -367,6 +367,7 @@ def soft_calls() -> list[Call]:
     machine = np.vstack([0.3 * np.eye(5), C])
     above = np.r_[np.zeros(5), np.full(16, np.inf)]
     hard: dict[str, Any] = {"A": A, "lbA": -0.2, "ubA": 0.3, "lb": -0.5, "ub": 0.6}
+    limits = np.where(np.arange(16) % 5 == 0, np.inf, 0.4)
 
     def fit(C: FloatArray, lo: FloatArray, hi: FloatArray, **more: Any) -> Problem:
         return Problem(None, more.pop("f", f), C=C, lbC=lo, ubC=hi, **more)
@@ -384,6 +385,9 @@ def soft_calls() -> list[Call]:
         "unbounded": (fit(C[:3], lo[:3], hi[:3]), None, False),
         "infeasible": (fit(C, lo, hi, A=A[[0, 0]], lbA=[1, -9], ubA=[9, 0]), None, False),
         "iteration_limit": (fit(C, lo, hi, **hard), Options(max_iter=2), False),
+        "robust": (fit(C, lo, hi, wC=limits), None, False),
+        "robust_constrained": (fit(C, lo, hi, wC=limits, **hard), None, False),
+        "robust_unbounded": (fit(C, lo, hi, wC=0.01), None, False),
     }
     calls = []
     for name, (problem, options, warm) in cases.items():

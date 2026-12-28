@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 __all__ = ["PresolveOptions", "PresolveStats", "PresolvedProblem", "presolve"]
 
-_FORMAT = 1
+_FORMAT = 2  # 2: with wC; a file of format 1 is read too
 _PROBE_SEED = 0x9E3779B9
 
 
@@ -135,7 +135,7 @@ class PresolvedProblem:
 
     __slots__ = (
         "A_reduced", "C", "H", "_reduced", "d", "dtype", "f", "lb", "lbA", "lbC", "map", "stats",
-        "ub", "ubA", "ubC",
+        "ub", "ubA", "ubC", "wC",
     )  # fmt: skip
 
     H: Matrix | None
@@ -143,6 +143,7 @@ class PresolvedProblem:
     d: FloatArray | None
     lbC: FloatArray | None
     ubC: FloatArray | None
+    wC: FloatArray | None
     f: FloatArray
     lb: FloatArray
     ub: FloatArray
@@ -169,14 +170,15 @@ class PresolvedProblem:
         d: FloatArray | None = None,
         lbC: FloatArray | None = None,
         ubC: FloatArray | None = None,
+        wC: FloatArray | None = None,
     ) -> None:
         self.dtype = f.dtype.type
         self.H, self.f, self.lb, self.ub = H, f, lb, ub
-        self.C, self.d, self.lbC, self.ubC = C, d, lbC, ubC
+        self.C, self.d, self.lbC, self.ubC, self.wC = C, d, lbC, ubC, wC
         self.lbA, self.ubA, self.A_reduced = lbA, ubA, A_reduced
         self.map, self.stats = pmap, stats
         self._reduced: Problem | None = None
-        for a in (H, C, d, lbC, ubC, f, lb, ub, lbA, ubA, A_reduced, *pmap):
+        for a in (H, C, d, lbC, ubC, wC, f, lb, ub, lbA, ubA, A_reduced, *pmap):
             if isinstance(a, np.ndarray):  # a CsrMatrix is read-only already
                 a.flags.writeable = False
 
@@ -213,6 +215,7 @@ class PresolvedProblem:
             self.d,
             self.lbC,
             self.ubC,
+            self.wC,
             self.f,
             self.lb,
             self.ub,
@@ -248,7 +251,7 @@ class PresolvedProblem:
                 raise ValueError("the presolved problem is infeasible; it has no reduced problem")
             self._reduced = Problem(
                 self.H if self.C is None else None, self.f, self.A_reduced, lb, ub, lbA, ubA,
-                C=self.C, d=self.d, lbC=self.lbC, ubC=self.ubC, dtype=self.dtype,
+                C=self.C, d=self.d, lbC=self.lbC, ubC=self.ubC, wC=self.wC, dtype=self.dtype,
             )  # fmt: skip
         return self._reduced
 
@@ -274,7 +277,7 @@ class PresolvedProblem:
         }  # fmt: skip
         for name, M in (("H", self.H), ("C", self.C), ("A_reduced", self.A_reduced)):
             _pack(arrays, name, M)
-        fit = {"d": self.d, "lbC": self.lbC, "ubC": self.ubC}
+        fit = {"d": self.d, "lbC": self.lbC, "ubC": self.ubC, "wC": self.wC}
         arrays |= {name: v for name, v in fit.items() if v is not None}
         with Path(path).open("wb") as fh:
             np.savez_compressed(fh, **arrays)
@@ -289,7 +292,7 @@ class PresolvedProblem:
             If the file was not written by :meth:`save` or by another format version.
         """
         with np.load(Path(path), allow_pickle=False) as data:
-            if "format" not in data or int(data["format"]) != _FORMAT:
+            if "format" not in data or not 1 <= int(data["format"]) <= _FORMAT:
                 raise ValueError(f"{path!s} is not a presolved problem of format {_FORMAT}")
             arrays = {k: np.array(data[k]) for k in data.files}
         rows, empty, singleton, merged = (int(v) for v in arrays["stats"])
@@ -303,7 +306,7 @@ class PresolvedProblem:
             presolve_map.PresolveMap(arrays["kind"], arrays["target"], arrays["scale"]),
             PresolveStats(rows, empty, singleton, merged, reduced_rows),
             C=_unpack(arrays, "C", n), d=arrays.get("d"), lbC=arrays.get("lbC"),
-            ubC=arrays.get("ubC"),
+            ubC=arrays.get("ubC"), wC=arrays.get("wC"),
         )  # fmt: skip
 
     # ------------------------------------------------------------------ internals
@@ -395,6 +398,7 @@ def presolve(problem: Problem, options: PresolveOptions | None = None) -> Presol
         d=None if problem.d is None else problem.d.copy(),
         lbC=None if problem.lbC is None else problem.lbC.copy(),
         ubC=None if problem.ubC is None else problem.ubC.copy(),
+        wC=None if problem.wC is None else problem.wC.copy(),
     )  # fmt: skip
 
 

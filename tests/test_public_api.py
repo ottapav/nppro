@@ -37,23 +37,26 @@ def test_signatures() -> None:
     one_shot = {"x0", "options", "presolve", "dtype"}
     weights = {"wx", "wA"}
     expected: dict[Callable[..., Any], tuple[str, set[str]]] = {
-        nppro.Problem: (f"H {PROBLEM}", {"C", "d", "lbC", "ubC", "wx", "wA", "dtype"}),
+        nppro.Problem: (f"H {PROBLEM}", {"C", "d", "lbC", "ubC", "wC", "wx", "wA", "dtype"}),
         nppro.solve_qp: (f"H {PROBLEM}", one_shot | weights),
         nppro.solve_lp: (PROBLEM, one_shot | weights),
-        nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot | weights | {"lbC", "ubC"}),
+        nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot | weights | {"lbC", "ubC", "wC"}),
         nppro.solve_svm: ("X y rho lb ub", {"loss", "x0", "options", "dtype"}),
         nppro.solve_nls: ("residual x0 jacobian A lb ub lbA ubA", {"tol", "max_iter"}),
         nppro.Solver: ("problem options", set()),
         nppro.Solver.solve: ("x0", set()),
         nppro.Solver.update: (
             "",
-            {"f", "lb", "ub", "lbA", "ubA", "C", "d", "lbC", "ubC", "H", "A", "wx", "wA"},
+            {"f", "lb", "ub", "lbA", "ubA", "C", "d", "lbC", "ubC", "wC", "H", "A", "wx", "wA"},
         ),
         nppro.Solver.update_hessian: ("V g", set()),
         nppro.Solver.add_rows: ("C d", {"forget"}),
         nppro.Solver.remove_rows: ("C d", set()),
         nppro.Solver.gradient: ("v", set()),
-        nppro.Solver.derivative: ("", {"H", "f", "A", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC"}),
+        nppro.Solver.derivative: (
+            "",
+            {"H", "f", "A", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC", "wC"},
+        ),
         nppro.presolve: ("problem options", set()),
         nppro.kkt_residuals: ("problem x lam_x lam_A", set()),
         nppro.certificate_residuals: ("problem result", set()),

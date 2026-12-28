@@ -91,7 +91,7 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 |---|---|
 | Degenerate near-LP problems | iteration counts depend on rounding-level choices (M13 item 3) |
 | Large sparse problems | the face factor is dense by decision: memory grows with `n²`, and it is the bottleneck above about 1000 variables (`docs/decisions/M11-sparse-factor.md`) |
-| Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft rows exclude each other; derivatives are missing for presolved and row-updated problems; `update_hessian` needs a dense `H` |
+| Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft or robust rows exclude each other; `solve_nls` has no robust loss (robust fits are there, `wC`); derivatives are missing for presolved and row-updated problems; `update_hessian` needs a dense `H` |
 | Mixed-integer layer | reference tree only; 3.5–4.1 times the iterations per node of BnB-DAQP (E1) |
 
 **Engineering**
@@ -99,7 +99,7 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 | Gap | Note |
 |---|---|
 | Setup in Python | sizes and layout of the workspace, scaling of `H` and the factor of a fit are Python around compiled loops, outside a solve. The solves are compiled: one call for a QP, an LP or a fit (`core/refinement.py`), one for penalties (`core/penalty.py`), one for soft rows (`core/soft.py`) |
-| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end, with penalties and soft rows) and problems with a fit, soft rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
+| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end, with penalties and soft rows) and problems with a fit, soft and robust rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
 
 **Ownership**
 
@@ -274,7 +274,7 @@ on the C++ build, or a decision to stop (§7.3).
 
 What is specific to NPPro, why it is a strength (evidence in the code or the roadmap), and where the
 plan uses it. This section drives the priorities of E1 and E2. Statements marked *to test* are
-reasoning, not measurements. What the problem classes share in the core, measured, and three ideas that
+reasoning, not measurements. What the problem classes share in the core, measured, and the ideas that
 follow from it are in [docs/shared-core.md](docs/shared-core.md).
 
 | # | Strength | Evidence | Where to exploit it | Plan reference |

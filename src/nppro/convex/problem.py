@@ -46,6 +46,11 @@ class Problem:
         ``½ Σ dist(C_i x, [lbC_i, ubC_i])² + fᵀx``. A row costs only outside its range;
         ``lbC_i = ubC_i`` is an ordinary target, a missing side is infinite. ``H`` then
         holds ``CᵀC``, an upper bound of the curvature.
+    wC : array_like of shape (mc,) or scalar, optional
+        The largest force of a row of ``C``, for *robust* least squares (the loss of Huber): up to
+        the distance ``wC_i`` from its range a row costs ``½·dist²``, beyond it goes on linearly,
+        as ``wC_i·dist − ½·wC_i²``. ``inf`` (the default) is no limit. The rows are soft then,
+        and ``d`` stands for ``lbC = ubC = d``.
     f : array_like of shape (n,)
         Linear cost term.
     A : array_like or sparse matrix of shape (m, n), optional
@@ -108,6 +113,7 @@ class Problem:
         "ubA",
         "ubC",
         "wA",
+        "wC",
         "wx",
     )
 
@@ -122,6 +128,7 @@ class Problem:
     ub: FloatArray
     lbA: FloatArray
     ubA: FloatArray
+    wC: FloatArray | None
     wx: FloatArray | None
     wA: FloatArray | None
     dtype: DType
@@ -140,6 +147,7 @@ class Problem:
         d: ArrayLike | None = None,
         lbC: ArrayLike | None = None,
         ubC: ArrayLike | None = None,
+        wC: ArrayLike | None = None,
         wx: ArrayLike | None = None,
         wA: ArrayLike | None = None,
         dtype: DType = np.float64,
@@ -164,11 +172,21 @@ class Problem:
             raise ValueError("lbC and ubC are the ranges of the rows of C: give C, and not d")
         lo_arr: FloatArray | None = None
         hi_arr: FloatArray | None = None
+        cap_arr: FloatArray | None = None
+        if wC is not None and C is None:
+            raise ValueError("wC limits the forces of the rows of C: give C")
         if C is not None:
             C_arr = _as_matrix(C, "C", dtype)
             if C_arr.ndim != 2 or C_arr.shape[1] != n:
                 raise ValueError(f"C must have shape (mc, {n}), got {C_arr.shape}")
             mc = C_arr.shape[0]
+            if wC is not None:
+                cap_arr = _checks.limits(wC, mc, dtype)
+                if cap_arr is not None and not soft:  # a target is a range of one point
+                    lbC = ubC = _checks.vector(
+                        0.0 if d is None else d, "d", mc, dtype, finite=True, own=True
+                    )
+                    soft = True
             if soft:
                 lo_arr = _checks.bound(lbC, "lbC", mc, dtype, own=True)
                 hi_arr = _checks.bound(ubC, "ubC", mc, dtype, own=True)
@@ -206,6 +224,7 @@ class Problem:
         self.d = _freeze(d_arr)
         self.lbC = _freeze(lo_arr)
         self.ubC = _freeze(hi_arr)
+        self.wC = _freeze(cap_arr)
         self.f = _freeze(f_arr)
         self.A = _freeze(A_arr)
         self.lb = _freeze(_checks.bound(lb, "lb", n, dtype, own=True))
@@ -215,7 +234,7 @@ class Problem:
         self.wx = _freeze(_weights(wx, "wx", n, self.lb, self.ub, dtype))
         self.wA = _freeze(_weights(wA, "wA", m, self.lbA, self.ubA, dtype))
         if soft and self.is_penalized:
-            raise ValueError("wx and wA cannot be combined with soft rows lbC, ubC")
+            raise ValueError("wx and wA cannot be combined with soft rows (lbC, ubC, wC)")
 
     # ------------------------------------------------------------------ properties
     @property
@@ -267,13 +286,20 @@ class Problem:
     def objective(self, x: ArrayLike) -> float:
         """Evaluate ``½ xᵀHx + fᵀx`` (least squares: ``½‖Cx − d‖² + fᵀx``).
 
-        Soft least squares: ``½ Σ dist(C_i x, [lbC_i, ubC_i])² + fᵀx``. Penalties
-        (:meth:`penalty`) are added.
+        Soft least squares: ``½ Σ dist(C_i x, [lbC_i, ubC_i])² + fᵀx``, where a row farther than
+        ``wC_i`` from its range costs ``wC_i·dist − ½·wC_i²``. Penalties (:meth:`penalty`) are
+        added.
         """
         x_arr: FloatArray = np.asarray(x, dtype=self.dtype)
         val = float(np.dot(self.f, x_arr))
         if self.C is not None:
-            res = fit_residual(self.C @ x_arr, self.d, self.lbC, self.ubC)
+            y = self.C @ x_arr
+            res: FloatArray = y - (np.clip(y, self.lbC, self.ubC) if self.d is None else self.d)
+            if self.wC is not None:  # ½r² + w·(|res| − |r|) with the force r, at most w
+                force = np.clip(res, -self.wC, self.wC)
+                over = force != res
+                val += float(np.dot(self.wC[over], np.abs(res[over]) - self.wC[over]))
+                res = force
             val += 0.5 * float(np.dot(res, res))
         elif self.H is not None:
             val += 0.5 * float(np.dot(x_arr, self.H @ x_arr))
@@ -282,20 +308,12 @@ class Problem:
     def __repr__(self) -> str:
         kind = "LP" if self.is_lp else "QP"
         if self.C is not None:
-            soft = "soft " if self.is_soft else ""
+            soft = "robust " if self.wC is not None else "soft " if self.is_soft else ""
             kind = f"{soft}least squares, mc={self.C.shape[0]}"
         return f"Problem({kind}, n={self.n}, m={self.m}, dtype={self.dtype.__name__})"
 
 
 # ---------------------------------------------------------------------- internals
-def fit_residual(
-    y: FloatArray, d: FloatArray | None, lbC: FloatArray | None, ubC: FloatArray | None
-) -> FloatArray:
-    """Return the residual of ``y = Cx``: ``y − d``, or ``y − clip(y, lbC, ubC)`` for ranges."""
-    out: FloatArray = y - (np.clip(y, lbC, ubC) if d is None else d)
-    return out
-
-
 def qp_linear_term(f: FloatArray, C: Matrix | None, d: FloatArray | None) -> FloatArray:
     """``f``, or ``f − Cᵀd`` for the least-squares term ``½‖Cx − d‖²``."""
     if C is None or d is None:
@@ -420,5 +438,6 @@ def sparse_copy(problem: Problem) -> Problem:
     return Problem(
         None if ls else sp(problem.H), problem.f, sp(problem.A), problem.lb, problem.ub,
         problem.lbA, problem.ubA, C=sp(problem.C) if ls else None, d=problem.d,
-        lbC=problem.lbC, ubC=problem.ubC, wx=problem.wx, wA=problem.wA, dtype=problem.dtype,
+        lbC=problem.lbC, ubC=problem.ubC, wC=problem.wC, wx=problem.wx, wA=problem.wA,
+        dtype=problem.dtype,
     )  # fmt: skip

@@ -115,7 +115,7 @@ def test_bad_fits_change_nothing() -> None:
         ("C", {"C": np.ones((6, 3))}),
         ("d", {"C": np.ones((5, 2))}),
         ("NaN", {"C": np.full((6, 2), np.nan)}),
-        ("lbC and ubC", {"C": C, "lbC": 0.0}),
+        ("lbC, ubC and wC", {"C": C, "lbC": 0.0}),
         ("A must have", {"C": np.eye(2), "d": np.ones(2), "A": np.eye(2)}),
         ("least-squares", {"C": np.eye(2), "d": np.ones(2), "H": np.eye(2)}),
     ):

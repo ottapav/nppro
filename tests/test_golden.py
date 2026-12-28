@@ -80,7 +80,9 @@ def test_make_corpus_is_deterministic(tmp_path: Path) -> None:
 
 def test_the_corpus_exists() -> None:
     assert len(NAMES) >= 10
-    assert {"fit_20x8", "soft_20x8", "penalties_8_4"} <= set(NAMES)  # the loops around the engine
+    assert {"fit_20x8", "soft_20x8", "robust_20x8", "penalties_8_4"} <= set(
+        NAMES
+    )  # the loops around the engine
 
 
 @pytest.mark.parametrize("name", NAMES)

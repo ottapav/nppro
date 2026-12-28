@@ -36,7 +36,7 @@ PROBLEMS = {
     "fit": "Least squares",
     "recursive": "Rows added and removed",
     "nonlinear": "Nonlinear least squares",
-    "soft": "Soft fit, squared-hinge SVM",
+    "soft": "Soft and robust fit, SVM",
     "penalty": "Penalties, hinge SVM",
     "derivative": "Derivatives",
 }
@@ -56,10 +56,9 @@ EVERY = 4  # the first blocks, which every problem runs
 ABOVE = {"nonlinear": {8}}  # its loop of warm runs is above the core, in nppro.nonlinear
 #: What is within reach: number and name, the blocks it would use as they are, what was seen.
 NEXT = [
-    ("2", "Huber fit", {0, 4}, "0.5 ms, not 25"),
-    ("3", "Mixed-integer QP", {0, 1, 2, 3, 4, 5, 6, 8}, "prototype"),
+    ("1", "Robust nonlinear fit", {0, 1, 2, 3, 4, 5, 6, 7, 8}, "not tried"),
+    ("2", "Mixed-integer QP", {0, 1, 2, 3, 4, 5, 6, 8}, "prototype"),
 ]
-MORE = ("1", "soft", 4)  # a block that could do more for a problem of today
 
 
 # ------------------------------------------------------------------------------ measuring
@@ -111,8 +110,10 @@ def _problems(key: str) -> Iterator[Callable[[], object]]:
                 lambda x: (1.0 + 0.5 * np.cos(C @ x))[:, None] * C, **hard,
             )  # fmt: skip
         elif key == "soft":
-            p = Problem(None, f, C=C, lbC=d - 0.3, ubC=d + 0.3, **(hard if seed % 3 else {}))
-            yield twice(p, o, f=0.5 * f)
+            wC = None if seed % 2 else 0.5
+            rows: dict[str, Any] = {"lbC": d - 0.3, "ubC": d + 0.3, "wC": wC}
+            p = Problem(None, 0.1 * f, C=C, **rows, **(hard if seed % 3 else {}))
+            yield twice(p, o, f=0.05 * f)
             yield lambda C=C: solve_svm(C, np.where(C[:, 0] > 0.2, 1, -1), 0.3)  # type: ignore[misc]
         elif key == "penalty":
             wx = 0.7 if seed % 4 == 0 else None
@@ -308,9 +309,6 @@ def matrix(dots: dict[str, set[int]], share: dict[str, float], colors: dict[str,
             g.circle(x0 + b * dx + dx / 2, y + dy / 2, 6, "now", "now")
         g.box(bar, y + 9, 56 * share[key], 11, "now", radius=2)
         g.text(632, y + 19, f"{share[key]:.0%}", 12, "ink", "end")
-        if key == MORE[1]:
-            g.circle(x0 + MORE[2] * dx + dx / 2, y + dy / 2, 11, "none", "next", "3 2.5")
-            g.number(x0 - 16, y + dy / 2, MORE[0])
     g.path(f"M8 {top + full}H632", "line", 1)
     g.text(8, below - 9, "Within reach", 14, "next", weight=600)
     for k, (number, name, blocks, seen) in enumerate(NEXT):
@@ -330,11 +328,8 @@ def matrix(dots: dict[str, set[int]], share: dict[str, float], colors: dict[str,
     ):
         g.circle(x, y - 4, 6, fill, line)
         g.text(x + 14, y, s, 12, "muted")
-    g.circle(372, y - 4, 6, "now", "now")
-    g.circle(372, y - 4, 11, "none", "next", "3 2.5")
-    g.text(390, y, "could do more here", 12, "muted")
-    g.number(526, y - 4, "1")
-    g.text(540, y, "see the table", 12, "muted")
+    g.number(376, y - 4, "1")
+    g.text(390, y, "see the table", 12, "muted")
     return g.svg()
 
 
@@ -344,7 +339,7 @@ def rows_figure(colors: dict[str, str]) -> str:
         356, "One cost for every row",
         "Cost of a row by its distance to its range, two by two. Stiffness grows, no limit: a hard "
         "row. Stiffness grows, force limited to w: a penalized row. Stiffness 1, no limit: a soft "
-        "row. Stiffness 1, force limited to w: the Huber cost, not offered yet.",
+        "row. Stiffness 1, force limited to w: a robust row, the Huber cost.",
         colors,
     )  # fmt: skip
     g.text(233, 18, "force without limit", 13, "muted", "middle", 600)
@@ -358,14 +353,12 @@ def rows_figure(colors: dict[str, str]) -> str:
         (100, 28, "Hard row", "lbA, ubA", "enforced", "hard"),
         (376, 28, "Penalized row", "wA", "w·dist", "priced"),
         (100, 192, "Soft row of a fit", "lbC, ubC", "½·dist²", "soft"),
-        (376, 192, "Huber row", "not offered yet", "½·dist², then w·dist", "huber"),
+        (376, 192, "Robust row", "wC", "½·dist², then w·dist", "robust"),
     ]
     for x, y, name, data, cost, kind in cells:
-        new = kind == "huber"
-        g.box(x, y, 256, 152, "none" if new else "panel", "next" if new else "line", 10,
-              "6 5" if new else "")  # fmt: skip
+        g.box(x, y, 256, 152, "panel", "line", 10)
         g.text(x + 14, y + 24, name, 15, "ink", weight=600)
-        g.text(x + 14, y + 42, data, 12, "next" if new else "muted")
+        g.text(x + 14, y + 42, data, 12, "muted")
         g.text(x + 242, y + 24, cost, 12, "muted", "end")
         base, mid, half, scale = y + 134, x + 128, 34.0, 1.0
         g.path(f"M{x + 14} {base}H{x + 242}", "line", 1)
@@ -378,17 +371,16 @@ def rows_figure(colors: dict[str, str]) -> str:
                 return 14.0 * t
             if kind == "priced":
                 return 1.0 * t
-            bend = 32.0 if kind == "huber" else 1e9
+            bend = 32.0 if kind == "robust" else 1e9
             return 0.0145 * t * t if t < bend else 0.0145 * bend * (2.0 * t - bend)
 
-        color = "next" if new else "now"
         for side in (-1, 1):
             points = [f"M{mid} {base}", f"L{mid + side * half:g} {base}"]
             t = 0.0
             while t <= 78.0 and height(t) <= 82.0:
                 points.append(f"L{mid + side * (half + t):.1f} {base - scale * height(t):.1f}")
                 t += 0.5 if kind == "hard" else 3.0
-            g.path("".join(points), color, 2.5, "6 4" if new else "")
+            g.path("".join(points), "now", 2.5)
     return g.svg()
 
 
