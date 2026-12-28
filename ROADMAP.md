@@ -1226,7 +1226,7 @@ solved set at 1e-6 and 1e-9 with the same statuses and iteration counts within a
 already showed that a change of rounding alters the path there (QBRANDY, QSCSD1, QFORPLAN
 family). The numba code stays as the reference implementation.
 
-*Interface.* The boundary is the `core` package as it stands: everything under it
+*Interface* (planned; what exists is [nppro.h](docs/c-interface.md)). The boundary is the `core` package as it stands: everything under it
 works on preallocated arrays and scalars only, and Python never reaches inside a
 solve. The C ABI follows from it:
 

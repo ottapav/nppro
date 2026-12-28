@@ -1,0 +1,73 @@
+# NPPro from C
+
+The solver is also a C library: one header, [`nppro.h`](../cpp/include/nppro.h), which documents every
+function and struct. It has no dependencies, not even a C++ library, and no global state. It never
+allocates memory: the program asks for the size and provides it. For the same problem it gives the
+same result as the Python package, to the last bit.
+
+## Build and install
+
+A compiler for C++17 (g++ or clang; not MSVC yet) and CMake 3.24 or newer:
+
+```bash
+cmake -B build -DBUILD_TESTING=OFF
+cmake --build build
+cmake --install build --prefix ~/.local
+```
+
+* `-DBUILD_SHARED_LIBS=ON` makes a shared library instead of a static one.
+* `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` (AVX2, processors since about 2013) or `-march=native` makes larger
+  problems faster. The results stay the same.
+
+In a CMake project: `find_package(nppro CONFIG REQUIRED)` and `target_link_libraries(app PRIVATE nppro::nppro)`.
+Otherwise: `cc app.c -lnppro -lm`.
+
+## Use
+
+```c
+#include <nppro.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+  const double H[] = {2.0, 0.0, 0.0, 2.0}, f[] = {-2.0, -5.0}, A[] = {1.0, 1.0}, ubA[] = {2.0};
+  const nppro_problem p = {.n = 2, .m = 1, .H.values = H, .f = f, .A.values = A, .ubA = ubA};
+
+  const size_t size = nppro_size(&p, NULL);
+  void *memory = malloc(size);
+  nppro_solver *solver;
+  if (nppro_setup(memory, size, &p, NULL, &solver) != NPPRO_OK) return 1;
+
+  nppro_result r;
+  if (nppro_solve(solver, &r) == NPPRO_OPTIMAL) printf("%g %g\n", r.x[0], r.x[1]);  /* 0.25 1.75 */
+
+  const double tighter[] = {1.0};
+  nppro_update(solver, &(nppro_problem){.ubA = tighter});  /* the rest stays */
+  nppro_solve(solver, &r);                                 /* from the last solution */
+  free(memory);
+}
+```
+
+[`cpp/examples/mpc.c`](../cpp/examples/mpc.c) is a small model predictive controller, with a
+`CMakeLists.txt` that uses the installed library.
+
+* **Everything that is zero is absent or the default**, in the problem and in the options.
+* **Matrices are by rows**, dense or sparse (`row_start`, `column`). `H` has both triangles.
+* **The data are copied.** The solver lies in the memory given to it, which must stay in place.
+* **Single precision** has the same functions and structs with the suffix `_f32`.
+* **Threads:** different solvers are independent; one solver is for one thread at a time.
+* **Time limit:** the library has no clock of its own. Give one in the options; it can also stop a solve from
+  outside, by returning `INFINITY`.
+
+## What it covers
+
+QPs, LPs, least squares, also with ranges and robust, and bounds that may be violated at a price;
+every status, multipliers and certificates; new vectors with a warm start. Only in Python so far:
+presolve, derivatives, new matrices or rows in a solver, checkpoints.
+
+## Memory
+
+A solver for a dense QP holds `2n² + n(m + p) + p²` numbers with `p = min(m, n + 1)`, the data included, and
+about 120 for every variable and row: 0.4 MB for 100 variables and 50 rows in double precision. The room to
+order a sparse problem, a tenth more, is left out with `no_prediction = 1`. `nppro_size` gives the exact
+number before anything is allocated, and the solver never needs more.

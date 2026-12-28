@@ -12,15 +12,17 @@ The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `ar
 `rules`, `cycle`, `certificate`, `start`, `path`, `engine`, `prox`, `predict`, `driver`, `measure`,
 `refinement`; around them `penalty` and `soft`; and what Python calls before and after a solve:
 `scaling`, `presolve_map`, `sensitivity`. So Python can do everything on the C++ core (next section).
-The code is in `cpp/src`, one header per module of `core`, with the names of the reference. What is left
-is the part of the setup that is written in NumPy (below), for the use without Python.
+The code is in `cpp/src`, one header per module of `core`, with the names of the reference.
+
+A C program needs no Python: `solver.hpp` does what `nppro.Solver` does (setup, new vectors, solve,
+result) in memory of the caller, and `capi.cpp` offers it as [`nppro.h`](c-interface.md).
 
 ```bash
 sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
 cmake --preset gcc                                # or clang, cpp20, sanitize
 cmake --build --preset gcc
-ctest --preset gcc                                # the recorded calls and solves
-NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py   # against numba
+ctest --preset gcc                                # the recorded calls and problems, the C library
+NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py   # against numba, or the C++ core of the package
 ```
 
 ### Python on the C++ core
@@ -59,8 +61,12 @@ What differs in form, not in results:
   the layout of the reference. `A` is always `w.A` and is not passed next to it.
 * `path::search` keeps its state in a struct, where the reference passes some twenty arrays and numbers.
 * The clock is a function that the caller gives (`Params::clock`), so the core needs no Python.
-* The timers (`NPPRO_PROFILE`), the trace and the checks of `invariants` are not ported. Of `ldl`,
-  what puts a plan together (`make_plan`) stays in Python until the setup is ported.
+* The timers (`NPPRO_PROFILE`), the trace and the checks of `invariants` are not ported.
+* `setup.hpp`, `ldl::make_plan` and `data::from_rows` serve the C library; the package keeps its own in
+  NumPy. `test_cpp_library.py` compares the two, whole solves with the same bits.
+* The library allocates nothing. `solver::lay_out` is the one place that knows the arrays of a solver: it runs
+  once without memory to count, and once to give them out. `cpp/tests/symbols.cmake` checks that
+  the library calls no function that allocates.
 * `cpp/src/settings.hpp` is generated: `python tools/cpp_settings.py --update` after a change of
   `core/settings.py`.
 

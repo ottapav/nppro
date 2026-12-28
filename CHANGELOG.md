@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- A C library with the interface `nppro.h`, for programs without Python: QPs, LPs and all kinds of least
+  squares, dense and sparse, in double and single precision, with the same results as the package. It has no
+  dependencies and allocates no memory ([NPPro from C](docs/c-interface.md)).
+
 ## [1.5.0] - 2026-12-28
 
 Fits for data with outliers are new, linear (`solve_ls`) and nonlinear (`solve_nls`). Existing calls work as

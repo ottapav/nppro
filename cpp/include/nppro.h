@@ -1,0 +1,201 @@
+/* NPPro: convex quadratic and linear programs and constrained least squares, by an active-set
+   method.
+
+   The C interface of the solver. There is no global state, and the library never allocates memory:
+   the caller asks for the size, provides the memory, and the solver lives in it.
+
+       nppro_problem p = {.n = 2, .H.values = H, .f = f, .ub = ub};
+       void *memory = malloc(nppro_size(&p, NULL));
+       nppro_solver *solver;
+       nppro_result r;
+       if (nppro_setup(memory, nppro_size(&p, NULL), &p, NULL, &solver) != NPPRO_OK) ...
+       nppro_solve(solver, &r);                                    first solve
+       nppro_update(solver, &(nppro_problem){.f = f_new});
+       nppro_solve(solver, &r);                                    from the last solution
+       free(memory);
+
+   Structs start as zeros: what is not set is absent. The names without a suffix work in double,
+   those with _f32 in single precision. */
+#ifndef NPPRO_H
+#define NPPRO_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* How a solve ended. */
+typedef enum nppro_status {
+  NPPRO_OPTIMAL = 0,
+  NPPRO_MAX_ITER = 1,        /* stopped at max_iter */
+  NPPRO_NUMERICAL_ERROR = 2, /* the problem is too ill-conditioned for the precision */
+  NPPRO_INFEASIBLE = 3,      /* no point satisfies the constraints */
+  NPPRO_UNBOUNDED = 4,       /* the objective falls forever */
+  NPPRO_TIME_LIMIT = 5,      /* stopped at time_limit */
+  NPPRO_SUBOPTIMAL = 7       /* optimal, but rounding keeps the residuals above the tolerance */
+} nppro_status;
+
+/* What nppro_setup and nppro_update return. */
+typedef enum nppro_error {
+  NPPRO_OK = 0,
+  NPPRO_BAD_ARGUMENT = 1, /* a NaN, an infinite entry, a wrong size, data that do not go together */
+  NPPRO_BAD_MEMORY = 2,   /* too few bytes, or not aligned to 8 */
+  NPPRO_NOT_CONVEX = 3    /* H has a negative eigenvalue */
+} nppro_error;
+
+/* The settings. 0 is the default everywhere. */
+typedef struct nppro_options {
+  int64_t max_iter;  /* Newton solves of one call of nppro_solve; 0: a limit from the size */
+  double tol_primal; /* violation of a bound, relative to max(1, |bound|); 0: 1e-9 (_f32: 1e-4) */
+  double tol_dual;   /* absolute part of the tolerance on the residuals; 0: 1e-9 (_f32: 1e-4) */
+  double tol_rel;    /* relative part; 0: as tol_dual, negative: none */
+  double prox_rho;   /* proximal weight for a semidefinite H, relative to max|H|; 0: chosen */
+  double gamma_x;    /* larger: bounds are released later; 0: 1 */
+  double gamma_y;    /* the same for the rows of A */
+  double time_limit; /* seconds for one call of nppro_solve; 0: none. It needs clock */
+  double (*clock)(void* context); /* the time in seconds; INFINITY stops the solve */
+  void* context;                  /* given to clock */
+  int64_t refactor_every;         /* updates between rebuilds of the factor; 0: when needed */
+  int no_prediction;              /* 1: do not predict the working set of a cold start */
+  int no_scaling;                 /* 1: do not equilibrate the problem */
+} nppro_options;
+
+/* ------------------------------------------------------------------------ double precision */
+
+/* A matrix by rows. Dense: all entries in values, row_start and column are NULL. Sparse: row i has
+   the entries row_start[i] to row_start[i + 1] - 1 of values, in the columns column[...], which
+   ascend. */
+typedef struct nppro_matrix {
+  const double* values;
+  const int64_t* row_start; /* (rows + 1) */
+  const int64_t* column;    /* from 0 */
+} nppro_matrix;
+
+/* The problem
+
+       min  1/2 x'Hx + f'x                    lb <= x <= ub,   lbA <= Ax <= ubA
+       min  1/2 |Cx - d|^2 + f'x              the same constraints: least squares
+
+   What is NULL is absent: no H (a linear program), f = 0, d = 0, no bound. INFINITY in a bound is
+   no bound either. H is symmetric and both triangles are given; it must be positive semidefinite.
+
+   More kinds of least squares: with lbC and ubC in place of d a row of C costs nothing inside its
+   range, and half the squared distance outside. With wC a row pushes with the force wC at most: its
+   cost goes on linearly (robust to outliers).
+
+   A bound with a weight in wx or wA (INFINITY: none) may be violated: it costs the weight times the
+   distance. Not together with lbC, ubC or wC.
+
+   x0 is the point to start from. */
+typedef struct nppro_problem {
+  int64_t n;  /* variables */
+  int64_t m;  /* rows of A */
+  int64_t mc; /* rows of C */
+  nppro_matrix H;
+  const double* f;
+  nppro_matrix A;
+  const double *lb, *ub;   /* (n) */
+  const double *lbA, *ubA; /* (m) */
+  const double* C;         /* (mc x n), dense */
+  const double* d;         /* (mc) */
+  const double *lbC, *ubC; /* (mc) */
+  const double* wC;        /* (mc) */
+  const double *wx, *wA;   /* (n), (m) */
+  const double* x0;        /* (n) */
+} nppro_problem;
+
+/* The result, in the units of the problem. The arrays are in the memory of the solver and hold
+   until the next call of nppro_solve or nppro_update.
+
+   lam_x and lam_A are the multipliers, positive at an upper bound: Hx + f + lam_x + A'lam_A = 0.
+   working_set has the variables, then the rows: 0 free, -1 at the lower bound, 1 at the upper, 2 an
+   equality, 3 a row that depends on others. certificate, also n + m numbers, or NULL: the proof of
+   NPPRO_INFEASIBLE (multipliers that no point can satisfy; NULL if a lower bound is above its upper
+   bound) or of NPPRO_UNBOUNDED (a ray d, then A d). */
+typedef struct nppro_result {
+  nppro_status status;
+  const double *x, *lam_x, *lam_A;
+  const int8_t* working_set;
+  const double* certificate;
+  double objective;
+  double primal_residual, dual_residual, duality_gap;
+  int64_t iterations;
+  int64_t newton_solves;
+} nppro_result;
+
+/* A solver. It lies in the memory given to nppro_setup, which must not be moved. */
+typedef struct nppro_solver nppro_solver;
+
+/* The bytes that a solver for this problem needs, all it will ever use. It depends on the sizes, on
+   the storage and on which data are given, not on their values, except that weights and forces that
+   are all INFINITY count as absent. 0 if an argument is bad. */
+size_t nppro_size(const nppro_problem* problem, const nppro_options* options);
+
+/* Make a solver in memory, which is aligned to 8 bytes and holds nppro_size() bytes. The data are
+   copied: nothing of the problem is needed afterwards. options: NULL for the defaults. */
+nppro_error nppro_setup(void* memory, size_t bytes, const nppro_problem* problem,
+                        const nppro_options* options, nppro_solver** solver);
+
+/* Change data: those that are not NULL in changes, all but matrices, wx and wA. The sizes stay and
+   are not read. Data that were absent can be given, but d, lbC, ubC and wC only to a problem that
+   has the same kind of rows. After an error nothing has changed. */
+nppro_error nppro_update(nppro_solver* solver, const nppro_problem* changes);
+
+/* Solve, from the last solution and working set if there is one (x0 replaces the point). No memory
+   is allocated. One solver is for one thread at a time; different ones are independent. */
+nppro_status nppro_solve(nppro_solver* solver, nppro_result* result);
+
+/* ----------------------------------------------------------------- single precision: the same */
+
+typedef struct nppro_matrix_f32 {
+  const float* values;
+  const int64_t* row_start; /* (rows + 1) */
+  const int64_t* column;    /* from 0 */
+} nppro_matrix_f32;
+
+typedef struct nppro_problem_f32 {
+  int64_t n;  /* variables */
+  int64_t m;  /* rows of A */
+  int64_t mc; /* rows of C */
+  nppro_matrix_f32 H;
+  const float* f;
+  nppro_matrix_f32 A;
+  const float *lb, *ub;   /* (n) */
+  const float *lbA, *ubA; /* (m) */
+  const float* C;         /* (mc x n), dense */
+  const float* d;         /* (mc) */
+  const float *lbC, *ubC; /* (mc) */
+  const float* wC;        /* (mc) */
+  const float *wx, *wA;   /* (n), (m) */
+  const float* x0;        /* (n) */
+} nppro_problem_f32;
+
+typedef struct nppro_result_f32 {
+  nppro_status status;
+  const float *x, *lam_x, *lam_A;
+  const int8_t* working_set;
+  const float* certificate;
+  double objective;
+  double primal_residual, dual_residual, duality_gap;
+  int64_t iterations;
+  int64_t newton_solves;
+} nppro_result_f32;
+
+typedef struct nppro_solver_f32 nppro_solver_f32;
+
+size_t nppro_size_f32(const nppro_problem_f32* problem, const nppro_options* options);
+
+nppro_error nppro_setup_f32(void* memory, size_t bytes, const nppro_problem_f32* problem,
+                            const nppro_options* options, nppro_solver_f32** solver);
+
+nppro_error nppro_update_f32(nppro_solver_f32* solver, const nppro_problem_f32* changes);
+
+nppro_status nppro_solve_f32(nppro_solver_f32* solver, nppro_result_f32* result);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -27,21 +27,28 @@ from nppro.core.settings import FIT_BLOCK
 from nppro.core.workspace import Workspace
 
 __all__ = [
-    "EACH", "Draw", "call", "check", "library", "matrices", "metrics", "require_build",
-    "sparse", "symmetric",
+    "EACH", "EACH_NPPRO", "Draw", "call", "check", "library", "matrices", "metrics",
+    "require_build", "sparse", "symmetric",
 ]  # fmt: skip
 
 _BUILD = os.environ.get("NPPRO_CPP_BUILD")
-#: One library for each build and instruction set.
-LIBRARIES = [
-    path
-    for build in (_BUILD.split(os.pathsep) if _BUILD else [])
-    for path in sorted(Path(build).resolve().glob("cpp/tests/libcore_calls_*.so"))
-]
-#: Run a test with each of them (``path``).
-EACH = pytest.mark.parametrize(
-    "path", LIBRARIES, ids=lambda p: f"{p.parents[2].name}_{p.stem.rsplit('_', 1)[1]}"
-)
+
+
+def _each(name: str) -> pytest.MarkDecorator:
+    """Run a test with the library ``name`` (``path``) of each build and instruction set."""
+    paths = [
+        path
+        for build in (_BUILD.split(os.pathsep) if _BUILD else [])
+        for path in sorted(Path(build).resolve().glob(f"cpp/tests/lib{name}_*.so"))
+    ]
+    assert paths or not _BUILD, f"no {name} in {_BUILD}"
+    return pytest.mark.parametrize(
+        "path", paths, ids=lambda p: f"{p.parents[2].name}_{p.stem.rsplit('_', 1)[1]}"
+    )
+
+
+#: Run a test with each library of core calls, and with each library of the C interface.
+EACH, EACH_NPPRO = _each("core_calls"), _each("nppro")
 
 
 def require_build() -> None:
@@ -50,7 +57,6 @@ def require_build() -> None:
         pytest.skip("NPPRO_CPP_BUILD names no build of the C++ port", allow_module_level=True)
     if os.environ.get("NUMBA_DISABLE_JIT") == "1":
         pytest.skip("the compiled code is the reference", allow_module_level=True)
-    assert LIBRARIES, f"no library of core calls in {_BUILD}"
 
 
 class _Args(ctypes.Structure):
