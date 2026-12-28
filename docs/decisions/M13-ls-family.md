@@ -134,7 +134,7 @@ ends as `NUMERICAL_ERROR`. Of these 11 fits 6 now end `OPTIMAL`, 2 `SUBOPTIMAL` 
 3e-9) and 3, at `10¹⁰`, with that error, each within 205 Newton solves.
 
 **Found by the check before 1.5.0.** Long-lived solvers under random changes of the data were compared with new
-ones, 47 500 sequences of up to 9 solves in double precision with `wC` in most of them. 33 went wrong, none
+ones, about 38 000 sequences of up to 9 solves in double precision, with `wC` in most of them. 33 went wrong, none
 with a wrong `OPTIMAL`. Three causes:
 
 * Beyond the last breakpoint of a ray the slope is constant if every row outside pushes with its limit. The search
@@ -147,7 +147,7 @@ with a wrong `OPTIMAL`. Three causes:
 * After an unbounded fit the next solve chose its first rows at the last point, far out on the ray. It now starts
   as at first.
 
-In 85 800 new sequences 2 are left, both on fits of very few rows, where the engine ends `SUBOPTIMAL` far out.
+In about 68 700 new sequences 2 are left, both on fits of very few rows, where the engine ends `SUBOPTIMAL` far out.
 
 ## Results
 
