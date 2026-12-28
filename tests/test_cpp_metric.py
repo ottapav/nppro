@@ -210,6 +210,6 @@ def test_the_arrays_that_are_returned(path: Path) -> None:
         assert [call(lib, "data.values", (A, k))[0] for k in range(stored.size)] == list(stored)
     for H, _ in metrics(draw):
         target = metric.fit_target(H)
-        size, first = call(lib, "metric.fit_target", (H,))
+        size, first, *_ = call(lib, "metric.fit_target", (H,))
         assert size == target.size
         assert target.size == 0 or first == target[0]

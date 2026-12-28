@@ -57,16 +57,16 @@ class _Args(ctypes.Structure):
     """``CoreArgs`` of ``cpp/tests/core_calls.hpp``."""
 
     _fields_ = [
-        ("array", ctypes.c_void_p * 32),
-        ("rows", ctypes.c_ssize_t * 32),
-        ("cols", ctypes.c_ssize_t * 32),
+        ("array", ctypes.c_void_p * 40),
+        ("rows", ctypes.c_ssize_t * 40),
+        ("cols", ctypes.c_ssize_t * 40),
         ("integer", ctypes.c_ssize_t * 16),
         ("number", ctypes.c_double * 16),
         ("bits", ctypes.c_int),
         ("single", ctypes.c_int),
         ("storage", ctypes.c_char),
         ("storage_a", ctypes.c_char),
-        ("result", ctypes.c_double * 2),
+        ("result", ctypes.c_double * 16),
     ]
 
 
@@ -118,7 +118,7 @@ def _storage(v: Any) -> bytes:
     return b"s" if isinstance(v, Csr) else b"f" if isinstance(v, Factor) else b"d"
 
 
-def call(lib: ctypes.CDLL, name: str, args: tuple[Any, ...]) -> tuple[float, float]:
+def call(lib: ctypes.CDLL, name: str, args: tuple[Any, ...]) -> tuple[float, ...]:
     """Call ``module.name`` of the port, which writes the arrays in place; return its result."""
     c = _Args(bits=64, storage=_storage(args[0]), storage_a=b"d")
     for a in args:  # A of the workspace, which the port does not take again, or the second matrix
@@ -144,7 +144,15 @@ def call(lib: ctypes.CDLL, name: str, args: tuple[Any, ...]) -> tuple[float, flo
             c.single |= isinstance(a, np.float32)
             numbers += 1
     assert lib.core_call(name.encode(), ctypes.byref(c)) == 0, f"{name} is not ported"
-    return c.result[0], c.result[1]
+    return tuple(c.result)
+
+
+def _bits(a: Any) -> bytes:
+    """Return the bytes of an array; every NaN is the same, as its sign means nothing."""
+    out: bytes = (
+        np.where(np.isnan(a), a.dtype.type(np.nan), a) if a.dtype.kind == "f" else a
+    ).tobytes()
+    return out
 
 
 def check(lib: ctypes.CDLL, reference: Any, name: str, args: tuple[Any, ...]) -> Any:
@@ -157,11 +165,11 @@ def check(lib: ctypes.CDLL, reference: Any, name: str, args: tuple[Any, ...]) ->
     full = f"{reference.__name__.rsplit('.', 1)[1]}.{name.lstrip('_')}"
     result = call(lib, full, theirs)
     if returned is not None:
-        expected = returned if isinstance(returned, tuple) else (returned,)
+        expected = tuple(_leaves(returned))
         np.testing.assert_array_equal(result[: len(expected)], expected, err_msg=full)
     for k, (a, b) in enumerate(zip(_leaves(ours), _leaves(theirs), strict=True)):
         if isinstance(a, np.ndarray):
-            assert a.tobytes() == b.tobytes(), f"{full}: array {k} differs"
+            assert _bits(a) == _bits(b), f"{full}: array {k} differs"
     return returned
 
 
