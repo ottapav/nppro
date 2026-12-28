@@ -26,6 +26,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   `OPTIMAL`, 2 `SUBOPTIMAL` and 3, at 1e10, soon with `NUMERICAL_ERROR`.
 - `solve_nls` measures rounding by the present Jacobian, not by the largest one of the run. After a far
   start it could stop too early, as "stationary to working precision".
+- After an unbounded soft fit the next solve of the same solver started from a point far out, which could
+  spoil it. It starts as at first now.
 - Penalized problems (`wx`, `wA`): after the first run only one side was changed instead of all, as if
   the point were degenerate. The solutions were right; about 1 % fewer Newton solves on average, up to a
   third in single cases.

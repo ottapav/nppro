@@ -18,6 +18,7 @@ from nppro import (
     solve_ls,
     solve_qp,
 )
+from nppro.core.soft import line_search
 from nppro.testing import sparse_copy
 
 INF = np.inf
@@ -179,6 +180,41 @@ def test_a_robust_fit_is_unbounded_if_the_linear_term_beats_the_forces() -> None
     c = certificate_residuals(p, fake)
     assert c is not None
     assert not c.is_valid()  # the forces are in the price of the ray
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_rays_with_limited_forces_end_or_fall_forever(seed: int) -> None:
+    """Beyond the last breakpoint the slope is ``a0 + Σ cap·|v|``: rounding must not bend it."""
+    rng = np.random.default_rng(seed)
+    for _ in range(50):
+        m = int(rng.integers(1, 12))
+        y, v, cap = rng.standard_normal(m), rng.standard_normal(m), rng.random(m)
+        lo = y + rng.standard_normal(m)
+        hi = lo + rng.random(m) * rng.integers(0, 2, m)
+        size = float(cap @ np.abs(v))
+        for a0 in (-size * (1.0 + 1e-6), -size, -size * (1.0 - 1e-6), -2.0 * size):
+            t = line_search(y, v, lo, hi, cap, a0, INF, np.zeros(4 * m))
+            if a0 < -size:
+                assert t == INF
+            else:  # at the latest where the last row reaches its limit
+                last = np.max(np.maximum((lo - cap - y) / v, (hi + cap - y) / v))
+                assert t <= max(last, 0.0) * (1.0 + 1e-9)
+
+
+def test_an_unbounded_fit_does_not_spoil_the_next_solve() -> None:
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        n, mc = int(rng.integers(2, 10)), 20
+        C, d = rng.standard_normal((mc, n)), rng.standard_normal(mc)
+        lb, wC = np.where(rng.random(n) < 0.5, -1.0, -INF), 0.1 * rng.random(mc)
+        strong = 5.0 * rng.standard_normal(n)
+        s = Solver(Problem(None, strong, lb=lb, C=C, d=d, wC=wC))
+        for f in (strong, strong * 1.1, np.zeros(n), strong, 0.01 * strong):
+            r = s.update(f=f).solve()
+            fresh = Solver(Problem(None, f, lb=lb, C=C, d=d, wC=wC)).solve()
+            assert r.status is fresh.status, (seed, r.message, fresh.message)
+            if r.ok:
+                assert r.objective == pytest.approx(fresh.objective, rel=1e-8, abs=1e-8)
 
 
 @pytest.mark.parametrize("seed", [454, 448, 362])

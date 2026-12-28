@@ -115,11 +115,24 @@ inline double line_search(const Line& line, double tmax, double* breaks) {
     }
     count = kept;
   }
-  const double end = right < INF ? right : 2.0 * left + 1.0;  // a second point of the last line
   const double sa = line.slope(left);
-  const double sb = line.slope(end);
-  if (!(sb > sa)) return right;
-  return left - sa * ((end - left) / (sb - sa));
+  if (right < INF) return left - sa * ((right - left) / (line.slope(right) - sa));
+  // beyond all breakpoints a row outside pushes with its limit or, without one, adds curvature
+  double end = line.a0;
+  double size = std::abs(line.a0);
+  double curvature = 0.0;
+  for (Index i = 0; i < line.mc; ++i) {
+    const double v = line.v[i];
+    if (!((v > 0.0 && line.hi[i] < INF) || (v < 0.0 && line.lo[i] > -INF))) continue;
+    if (line.cap[i] == INF) {
+      curvature += v * v;
+    } else {
+      end += std::abs(v) * line.cap[i];
+      size += std::abs(v) * line.cap[i];
+    }
+  }
+  if (curvature > 0.0) return left - sa / curvature;
+  return end < -RAY_NOISE * size ? INF : left;
 }
 
 // The exact step along S.p from S.x; inf if the objective falls forever.
@@ -494,6 +507,16 @@ Solution minimize(const Factor<T>& H, const Workspace<A_>& w, const SoftRows& S,
         code = engine::MAX_ITER;
         continue;
       }
+    } else if (code == engine::MAX_ITER && w.cnt[workspace::EV_SOLVES] < p.max_solves) {
+      // the engine came to no end with these rows, often few: go on from where it got to
+      if (report.measures.primal > p.tol_primal) break;
+      if (based) {
+        toward_new(S);
+      } else {
+        take_new(S);
+      }
+      outside(S, S.y);
+      if (are_active(S)) break;
     } else {
       break;
     }
