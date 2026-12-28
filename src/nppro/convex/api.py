@@ -773,10 +773,10 @@ class Solver:
         """Raise if the solution has no derivative."""
         if not self._optimal:
             raise ValueError("solve the problem first: there is no optimal solution of this data")
-        if self._pm is not None or self._soft is not None or self._eng.rows is not None:
+        if self._pm is not None or self._eng.rows is not None:
             raise ValueError(
-                "derivatives are not available for a presolved problem, soft rows or a "
-                "least-squares problem after add_rows or remove_rows"
+                "derivatives are not available for a presolved problem or a least-squares "
+                "problem after add_rows or remove_rows"
             )
 
     def derivative(
@@ -790,13 +790,16 @@ class Solver:
         H: ArrayLike | None = None,
         A: ArrayLike | None = None,
         d: ArrayLike | None = None,
+        lbC: ArrayLike | None = None,
+        ubC: ArrayLike | None = None,
     ) -> Derivative:
         """Return the first-order change of the solution for a change of the data.
 
         Each argument is the change of that data (``None``: none). One solve with the face
-        factor of the last :meth:`solve`. ``d`` is the target of least squares, where ``H``
-        is not data. For many parameters and one scalar use :meth:`gradient`, which also says
-        where the derivative exists and what raises.
+        factor of the last :meth:`solve`. ``d`` is the target of least squares, ``lbC`` and
+        ``ubC`` the ranges of soft least squares; there ``H`` is not data. For many parameters
+        and one scalar use :meth:`gradient`, which also says where the derivative exists and
+        what raises.
 
         Examples
         --------
@@ -809,25 +812,30 @@ class Solver:
         [0.2, -0.1]
         """
         self._check_derivative()
-        return solution_change(self._eng, f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA, H=H, A=A, d=d)
+        return solution_change(
+            self._eng, self._soft, f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA, H=H, A=A, d=d, lbC=lbC,
+            ubC=ubC,
+        )  # fmt: skip
 
     def gradient(self, v: ArrayLike) -> Gradient:
         """Gradient of a scalar ``L(x*)`` with respect to all data, from ``v = ∂L/∂x*``.
 
         ``x*`` is the solution of the last :meth:`solve` as a function of ``H, f, A`` and the
-        bounds (``C, d`` and the bounds for least squares). One solve with the face factor
-        that the solver holds, however many data there are (reverse mode): a fraction of the
-        solve itself, for tuning a controller or training through a QP.
+        bounds (for least squares ``C`` and ``d``, or ``lbC`` and ``ubC``, in place of ``H``).
+        One solve with the face factor that the solver holds, however many data there are
+        (reverse mode): a fraction of the solve itself, for tuning a controller or training
+        through a QP.
 
         The derivative is that of the final working set. It exists where that set stays the
-        same for small changes; where an active constraint has a zero multiplier it is one
-        of the one-sided derivatives.
+        same for small changes; where an active constraint has a zero multiplier, or a soft row
+        lies exactly at the end of its range, it is one of the one-sided derivatives.
 
         Raises
         ------
         ValueError
-            If the last solve did not end optimal or the data changed since, if the solution
-            is not unique, or if the problem is presolved, has soft rows or rows added later.
+            If the last solve did not end optimal or the data changed since, if ``v`` asks for a
+            part of the solution that is not unique, or if the problem is presolved or has rows
+            added later.
 
         Examples
         --------
@@ -841,7 +849,7 @@ class Solver:
         ([0.0, -1.0], [1.0, 0.0])
         """
         self._check_derivative()
-        return loss_gradient(self._eng, v)
+        return loss_gradient(self._eng, self._soft, v)
 
     # ------------------------------------------------------------------ internals
     def _run_problem(self) -> int:

@@ -9,6 +9,7 @@ import pytest
 
 from inside import engine_run
 from nppro import Options, Problem, Solver, Status, presolve
+from nppro.core import face
 from nppro.testing import sparse_copy
 
 VECTORS = ("f", "lb", "ub", "lbA", "ubA")
@@ -123,6 +124,112 @@ def test_least_squares(seed: int, mc: int) -> None:
     assert g.d @ change == pytest.approx(v @ solver.derivative(d=change).x, abs=1e-9)
 
 
+def _soft_data(seed: int, constrained: bool) -> dict[str, Any]:
+    """Soft fit whose rows have two bounds, one, or equal ones."""
+    rng = np.random.default_rng(seed)
+    n, mc = 6, 30
+    C, mid = rng.normal(size=(mc, n)), 2.0 * rng.normal(size=mc)
+    kind = np.arange(mc) % 4
+    lo = np.where(kind == 1, -np.inf, mid - 0.4 * (kind != 3))
+    hi = np.where(kind == 2, np.inf, mid + 0.4 * (kind != 3))
+    data: dict[str, Any] = {"H": None, "f": rng.normal(size=n), "C": C, "lbC": lo, "ubC": hi}
+    if constrained:
+        A = rng.normal(size=(3, n))
+        data |= {"A": A, "lb": np.full(n, -0.3), "ub": np.full(n, 0.4)}
+        data |= {"lbA": np.array([0.1, -5.0, -0.2]), "ubA": np.array([0.1, 0.1, 5.0])}
+    return data
+
+
+def _soft_direction(data: dict[str, Any], seed: int) -> dict[str, Any]:
+    change = _direction({k: v for k, v in data.items() if k != "H"}, seed)
+    equal = data["lbC"] == data["ubC"]
+    change["ubC"][equal] = change["lbC"][equal]
+    return change
+
+
+@pytest.mark.parametrize("constrained", [False, True])
+@pytest.mark.parametrize("seed", range(12))
+def test_soft_fits_match_finite_differences(seed: int, constrained: bool) -> None:
+    data = _soft_data(seed, constrained)
+    change = _soft_direction(data, seed)
+    solver, v = _solve(data), np.random.default_rng(seed).normal(size=6)
+    fitted = solver._soft
+    assert fitted is not None
+    assert 0 < np.count_nonzero(fitted.active) < 30
+    t = 1e-6
+    # forward: all data but C at once, with the multipliers
+    moving = {k: d for k, d in change.items() if k != "C"}
+    got = solver.derivative(**moving)
+    ends = [_x(_solve({**data, **_moved({k: data[k] for k in moving}, moving, s * t)}))
+            for s in (1.0, -1.0)]  # fmt: skip
+    for name, atol in (("x", 1e-6), ("lam_x", 1e-5), ("lam_A", 1e-5)):
+        want = (ends[0][name] - ends[1][name]) / (2 * t)
+        scale = 1.0 + np.abs(want).max(initial=0.0)
+        np.testing.assert_allclose(getattr(got, name), want, atol=atol * scale, err_msg=name)
+    # reverse: every datum, the matrix C included, against forward or against differences
+    g = solver.gradient(v)
+    assert g.d is None
+    for name, step in change.items():
+        if name == "C":
+            xs = [_x(_solve({**data, "C": data["C"] + s * t * step}))["x"] for s in (1.0, -1.0)]
+            want = v @ (xs[0] - xs[1]) / (2 * t)
+            assert np.sum(g.C * step) == pytest.approx(want, rel=1e-4, abs=1e-5)
+        else:
+            want = v @ solver.derivative(**{name: step}).x
+            assert np.sum(getattr(g, name) * step) == pytest.approx(want, abs=1e-8), name
+
+
+def test_a_soft_fit_with_equal_bounds_is_the_ordinary_fit() -> None:
+    rng = np.random.default_rng(0)
+    C, d, v = rng.normal(size=(20, 4)), rng.normal(size=20), rng.normal(size=4)
+    data: dict[str, Any] = {"H": None, "f": np.zeros(4), "C": C, "ub": 0.05}
+    soft, fit = _solve({**data, "lbC": d, "ubC": d}), _solve({**data, "d": d})
+    a, b = soft.gradient(v), fit.gradient(v)
+    assert a.lbC is not None and a.ubC is not None and b.d is not None
+    np.testing.assert_allclose(a.lbC + a.ubC, b.d, atol=1e-9)
+    assert not np.any(a.lbC * a.ubC)  # a row below its target follows the lower bound alone
+    np.testing.assert_allclose(a.C, b.C, atol=1e-9)
+    step = rng.normal(size=20)
+    np.testing.assert_allclose(
+        soft.derivative(lbC=step, ubC=step).x, fit.derivative(d=step).x, atol=1e-9
+    )
+    exact = Solver(Problem(None, [0.0], C=[[1.0]], lbC=2.0, ubC=2.0))  # met: half of each
+    exact.solve()
+    a = exact.gradient([1.0])
+    assert a.lbC is not None and a.ubC is not None
+    np.testing.assert_allclose([a.lbC[0], a.ubC[0]], 0.5)
+
+
+@pytest.mark.parametrize("scale", [1e-3, 1e3])
+def test_an_ill_conditioned_soft_fit_whose_factor_was_dropped(scale: float) -> None:
+    """The factor is built again with the weight of this fit, not with that of the setup."""
+    rng = np.random.default_rng(1)
+    u, _, vt = np.linalg.svd(rng.normal(size=(40, 5)), full_matrices=False)
+    C = scale * (u * np.geomspace(1.0, 1e-5, 5)) @ vt
+    y = 10.0 * rng.normal(size=40)
+    solver = Solver(Problem(None, np.zeros(5), C=C, lbC=y - 0.1, ubC=y + 0.1))
+    assert solver.solve().status is Status.OPTIMAL
+    fitted = solver._soft
+    assert fitted is not None
+    on = fitted.active != 0
+    step = rng.normal(size=40)
+    face.invalidate(engine_run(solver).w)
+    got = solver.derivative(lbC=step, ubC=step).x
+    np.testing.assert_allclose(got, np.linalg.lstsq(C[on], step[on])[0], rtol=1e-5)
+
+
+def test_what_the_data_determine_has_a_gradient() -> None:
+    """Two rows and three unknowns: ``x`` is not unique, ``C x`` is."""
+    C = np.array([[1.0, 2.0, 0.0], [0.0, 1.0, 1.0]])
+    solver = Solver(Problem(None, np.zeros(3), C=C, lbC=[1.0, 2.0], ubC=[1.0, 2.0]))
+    assert solver.solve().status is Status.OPTIMAL
+    g = solver.gradient(C[0])  # L = C[0]·x, which is lbC[0]
+    assert g.lbC is not None and g.ubC is not None
+    np.testing.assert_allclose(g.lbC + g.ubC, [1.0, 0.0], atol=1e-9)
+    with pytest.raises(ValueError, match="not unique"):
+        solver.gradient([1.0, 0.0, 0.0])
+
+
 def test_a_vertex_of_an_lp_moves_with_its_bounds() -> None:
     solver = Solver(Problem(None, [-1.0, -1.0], [[1.0, 2.0]], lb=0.0, ub=[1.0, 5.0], ubA=5.0))
     np.testing.assert_allclose(solver.solve().x, [1.0, 2.0])
@@ -153,6 +260,13 @@ def test_no_derivative_raises() -> None:
     reduced.solve()
     with pytest.raises(ValueError, match="presolved"):
         reduced.gradient(v)
+    soft = Solver(Problem(None, [0.0, 0.0], C=np.eye(2), lbC=1.0))
+    soft.solve()
+    for bad in ({"H": np.eye(2)}, {"d": v}):
+        with pytest.raises(ValueError, match="data of a least-squares"):
+            soft.derivative(**bad)
+    with pytest.raises(ValueError, match="soft least squares"):
+        _solve(_data(0)).derivative(lbC=1.0)
     with pytest.raises(AttributeError, match="least-squares"):
         _ = _solve(_data(0)).gradient(np.ones(12)).C
 
