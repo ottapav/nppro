@@ -10,6 +10,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   squares, dense and sparse, in double and single precision, with the same results as the package. It has no
   dependencies and allocates no memory ([NPPro from C](docs/c-interface.md)).
 
+### Fixed
+- `Solver.update(d=...)` of a least-squares problem with an ill-conditioned `C` and active bounds or rows:
+  the solution was less accurate than that of a new solver, by up to 3e-11 of its size at `κ(C)` = 1e5 and
+  2e-7 at 1e9. It is as accurate now. With such a `C` the update takes longer from about 50 variables on.
+
 ## [1.5.0] - 2026-12-28
 
 Fits for data with outliers are new, linear (`solve_ls`) and nonlinear (`solve_nls`). Existing calls work as
