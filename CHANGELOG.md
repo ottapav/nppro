@@ -10,9 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   `Problem` and `Solver.update`. A row costs `½·dist²` up to the distance `wC` and goes on linearly beyond
   it (the loss of Huber). It goes with targets and ranges, bounds and constraints, as accurate as
   `solve_ls`, without the extra variable per row that a QP needs for it.
-- An optional C++ core for QPs, LPs and least squares, with the same results to the last bit. Build
-  from source with `NPPRO_CPP=1` (g++ or clang) and set `NPPRO_BACKEND=cpp`. The published package is
-  still pure Python on numba.
+- An optional C++ core for QPs, LPs, least squares and penalties, with the same results to the last
+  bit. Build from source with `NPPRO_CPP=1` (g++ or clang) and set `NPPRO_BACKEND=cpp`. The published
+  package is still pure Python on numba.
 - Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC`, `ubC` and `wC`.
 
 ### Changed

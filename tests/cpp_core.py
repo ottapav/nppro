@@ -57,9 +57,9 @@ class _Args(ctypes.Structure):
     """``CoreArgs`` of ``cpp/tests/core_calls.hpp``."""
 
     _fields_ = [
-        ("array", ctypes.c_void_p * 40),
-        ("rows", ctypes.c_ssize_t * 40),
-        ("cols", ctypes.c_ssize_t * 40),
+        ("array", ctypes.c_void_p * 48),
+        ("rows", ctypes.c_ssize_t * 48),
+        ("cols", ctypes.c_ssize_t * 48),
         ("integer", ctypes.c_ssize_t * 16),
         ("number", ctypes.c_double * 16),
         ("bits", ctypes.c_int),

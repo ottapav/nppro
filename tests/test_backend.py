@@ -23,7 +23,7 @@ import pytest
 from golden_calls import Call, decode, read
 from inside import JIT
 from nppro import Options, Solver
-from nppro.core import face, refinement
+from nppro.core import face, penalty, refinement
 from nppro.core.measure import Measures
 from nppro.core.refinement import Counts, Report
 from nppro.core.workspace import INTERRUPT
@@ -32,7 +32,8 @@ from nppro.testing import random_lp
 BUILT = importlib.util.find_spec("nppro.core._cpp_base") is not None
 needs_cpp = pytest.mark.skipif(not BUILT, reason="the package is built without the C++ core")
 MODULES = ["_cpp_base", "_cpp_avx2"]
-SOLVES = read(Path(__file__).parent / "golden" / "calls" / "solve.json")
+CALLS = Path(__file__).parent / "golden" / "calls"
+SOLVES = read(CALLS / "solve.json")
 
 
 def _module(name: str) -> Any:
@@ -74,19 +75,26 @@ def _arguments(call: Call) -> dict[str, Any]:
     return {k: decode(v) for k, v in call["args"].items()}
 
 
-def _call(module: Any, args: dict[str, Any]) -> Report:
-    code, q, has_cert, n = module.minimize_refined(*(v for k, v in args.items() if k != "H0"))
-    return Report(code, Measures(*q), has_cert, Counts(*n))
+def _call(module: Any, args: dict[str, Any]) -> Any:
+    """Make the call in the C++ core; return what the reference returns."""
+    penalized = "P" in args
+    call = module.minimize_penalized if penalized else module.minimize_refined
+    returned = call(*(v for k, v in args.items() if k != "H0"))
+    (code, q, has_cert, n), *shift = returned if penalized else (returned,)
+    report = Report(code, Measures(*q), has_cert, Counts(*n))
+    return (report, *shift) if penalized else report
 
 
 @needs_cpp
 @pytest.mark.skipif(not JIT, reason="the compiled code is the reference")
 @pytest.mark.parametrize("name", MODULES)
-@pytest.mark.parametrize("call", SOLVES, ids=lambda c: str(c["name"]))
+@pytest.mark.parametrize(
+    "call", [*SOLVES, *read(CALLS / "penalty.json")], ids=lambda c: f"{c['function']}-{c['name']}"
+)
 def test_both_backends_give_the_same_bits(call: Call, name: str) -> None:
     ours, theirs = _arguments(call), _arguments(call)
-    report = _call(_module(name), ours)
-    assert report == refinement.minimize_refined(*theirs.values())
+    reference = penalty.minimize if "P" in ours else refinement.minimize_refined
+    assert _call(_module(name), ours) == reference(*theirs.values())
     for a, b in zip(ours["out"], theirs["out"], strict=True):
         assert a.tobytes() == b.tobytes()
     for buffer in ("fbuf", "ibuf", "bbuf", "cnt"):

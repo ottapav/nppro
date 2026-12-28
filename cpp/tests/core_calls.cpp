@@ -195,7 +195,8 @@ bool call(const char* name, CoreArgs& a) {
   };
   if (in("workspace") || in("wset") || in("face") || in("ldl"))
     return call_face<T>(name, function, a);
-  if (in("rules") || in("start") || in("engine") || in("prox") || in("driver") || in("refinement"))
+  if (in("rules") || in("start") || in("engine") || in("prox") || in("driver") ||
+      in("refinement") || in("penalty"))
     return call_engine<T>(name, a);
   const char storage = a.storage;
   if (in("kernels")) return call_kernels<T>(function, a);

@@ -9,6 +9,7 @@
 #include "ldl.hpp"
 #include "metric.hpp"
 #include "pairs.hpp"
+#include "penalty.hpp"
 #include "refinement.hpp"
 #include "rows.hpp"
 #include "workspace.hpp"
@@ -97,6 +98,10 @@ class Reader {
   void get(nppro::measure::Output<T>& v) {
     all(v.x, v.lam_x, v.lam_A, v.cert, v.ws);
   }
+  template <class T>
+  void get(nppro::penalty::Penalties<T>& v) {
+    all(v.weights, v.soft, v.side, v.lo, v.hi, v.f, v.force);
+  }
   void get(nppro::refinement::Tolerances& v) { all(v.tol, v.rel); }
 
   template <class... A>
@@ -135,6 +140,10 @@ inline void put(CoreArgs& a, const nppro::refinement::Report& v) {
     *++at = static_cast<double>(x);
   }
 }
+inline void put(CoreArgs& a, const nppro::penalty::Solution& v) {
+  put(a, v.report);
+  a.result[13] = v.shift;  // after the 13 numbers of the report
+}
 
 // Call f with arguments of the types A.
 template <class... A, class F>
@@ -155,7 +164,7 @@ bool run(CoreArgs& a, F f) {
 template <class T>
 bool call_face(const char* module, const char* function, CoreArgs& a);
 
-// rules, start, engine, prox, driver and refinement: engine_calls.cpp
+// rules, start, engine, prox, driver, refinement and penalty: engine_calls.cpp
 template <class T>
 bool call_engine(const char* name, CoreArgs& a);
 
