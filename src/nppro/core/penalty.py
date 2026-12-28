@@ -324,7 +324,8 @@ def minimize(
             moved = cross(w, P, engine.dual_threshold(p, scale), single)
             if moved == 0:
                 break
-            single = not cost < best - PENALTY_PROGRESS * abs(best)  # a degenerate point
+            # no progress since the last run: a degenerate point
+            single = best < INF and not cost < best - PENALTY_PROGRESS * abs(best)
             best = min(best, cost)
             apply(w, P)
         if moved > 0:

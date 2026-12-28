@@ -11,6 +11,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   package is still pure Python on numba.
 - Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC` and `ubC`.
 
+### Fixed
+- Penalized problems (`wx`, `wA`): after the first run only one side was changed instead of all, as if
+  the point were degenerate. The solutions were right; about 1 % fewer Newton solves on average, up to a
+  third in single cases.
+
 ## [1.4.0] - 2026-12-28
 
 Nonlinear least squares is new, and a wrong answer of `solve_ls` is fixed: update if the entries of your
