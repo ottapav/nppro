@@ -747,6 +747,9 @@ class Solver:
         if self._outcome[0] == presolve_map.OK:
             code = self._run(t0)
             self._started = True
+            if self._soft is not None and code == engine.UNBOUNDED:
+                w.x[:n] = 0.0  # far out on the ray: no start to choose the first rows from
+                self._started = False
             result = self._result(code, perf_counter() - t0)
         else:
             result = self._infeasible_data(perf_counter() - t0)
