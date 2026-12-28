@@ -73,6 +73,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     sparse.py        Sparse matrices: CsrMatrix, the form in which a Problem keeps them
   core/              The compiled core: kernels, the face factor, the engine and the loops around it
     arrays.py        Shared type aliases
+    backend.py       The complete call for a solve: compiled by numba, or the C++ port
     certificate.py   Certificates of infeasibility, implicit equalities and unboundedness
     cycle.py         Exact detection of a cycling run (Brent's algorithm on the state of the engine)
     data.py          Data access: every read of A by the core

@@ -1,0 +1,58 @@
+"""The complete call for a solve: compiled by numba, or the C++ port.
+
+``NPPRO_BACKEND=cpp`` in the environment, read at import, takes the C++ core where the package
+was built with it (docs/cpp-port.md); the default is ``numba``. Both give the same bits. Only
+:func:`minimize_refined` has the choice; the setup, penalties and soft rows are numba's.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+from typing import Any
+
+from nppro.core import refinement
+from nppro.core.arrays import FloatArray
+from nppro.core.measure import Measures, Output
+from nppro.core.metric import Metric
+from nppro.core.prox import Weights
+from nppro.core.refinement import Counts, Report
+from nppro.core.scaling import Scaling
+from nppro.core.workspace import Params, Workspace
+
+__all__ = ["BACKEND", "minimize_refined"]
+
+#: ``"numba"`` or ``"cpp"``.
+BACKEND = os.environ.get("NPPRO_BACKEND", "numba")
+if BACKEND not in ("numba", "cpp"):
+    raise ImportError(f"NPPRO_BACKEND must be numba or cpp, not {BACKEND!r}")
+
+
+def _load() -> Any:
+    """Import the C++ core that fits the processor (``NPPRO_ISA=base``: the plain one)."""
+    try:
+        core = importlib.import_module("nppro.core._cpp_base")
+    except ModuleNotFoundError as e:
+        raise ImportError(
+            "NPPRO_BACKEND=cpp, but this nppro was built without the C++ core: build it from "
+            "source with NPPRO_CPP=1"
+        ) from e
+    if core.has_avx2() and os.environ.get("NPPRO_ISA") != "base":
+        core = importlib.import_module("nppro.core._cpp_avx2")
+    return core
+
+
+_cpp = _load() if BACKEND == "cpp" else None
+
+
+def minimize_refined(
+    H: Metric, H0: FloatArray, w: Workspace, weights: Weights, p: Params, max_iter: int,
+    scaling: Scaling, out: Output, tol: float, rel: float,
+) -> Report:  # fmt: skip
+    """:func:`refinement.minimize_refined` in the chosen backend."""
+    if _cpp is None:
+        return refinement.minimize_refined(
+            H, H0, w, weights, p, max_iter, scaling, out, tol, rel
+        )  # fmt: skip
+    code, q, has_cert, n = _cpp.minimize_refined(H, w, weights, p, max_iter, scaling, out, tol, rel)
+    return Report(code, Measures(*q), has_cert, Counts(*n))

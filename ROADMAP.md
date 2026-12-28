@@ -1043,7 +1043,7 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
   stale, and when the README or `docs/` name a repository path that does not exist.
 - Tags: `v0.1.0` after M4 (QP and LP behind the public API), `v0.2.0` after M6
   (semidefinite QP and separate presolve), `v1.0.0` after M8 (benchmarked and robust).
-- Releases: the version lives in `src/nppro/__init__.py` (hatch reads it). Publishing a GitHub
+- Releases: the version lives in `src/nppro/__init__.py` (the build reads it). Publishing a GitHub
   release runs `.github/workflows/workflow.yml`, which builds and uploads to PyPI through trusted
   publishing (configure the publisher on PyPI once; no token is stored). CI builds the wheel and
   installs it in a clean environment on every push.

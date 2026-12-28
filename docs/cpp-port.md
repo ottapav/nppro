@@ -11,8 +11,8 @@ The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `ar
 `kernels`, `data`, `pairs`, `rows`, `metric`, `workspace`, `wset`, `face`, `ldl`, and the solve:
 `rules`, `cycle`, `certificate`, `start`, `path`, `engine`, `prox`, `predict`, `driver`, `measure`,
 `refinement`, and of `scaling` the way back to the units of the caller. With them the first call,
-`refinement::minimize_refined`, is complete. The Python package does not use the port yet. The code is
-in `cpp/src`, one header per module of `core`, with the names of the reference.
+`refinement::minimize_refined`, is complete, and Python can use it (next section). The code is in
+`cpp/src`, one header per module of `core`, with the names of the reference.
 
 ```bash
 sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
@@ -22,7 +22,30 @@ ctest --preset gcc                                # the recorded calls and solve
 NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py   # against numba
 ```
 
-What differs from the reference in form, not in results:
+### Python on the C++ core
+
+The published package is pure Python on numba. Built from source with `NPPRO_CPP=1` it also holds the
+C++ core, and `NPPRO_BACKEND=cpp` takes it (`core/backend.py`). This needs g++ or clang; Windows with
+MSVC is not supported yet.
+
+```bash
+NPPRO_CPP=1 uv sync --group dev                   # again after a change in cpp/
+NPPRO_BACKEND=cpp .venv/bin/pytest                # the tests of the package on the C++ core
+NPPRO_CPP=1 pip install --no-binary nppro nppro   # for a user, from the next release on
+```
+
+* The core replaces `refinement.minimize_refined` only. The setup, `penalty`, `soft`, presolve and
+  the derivatives are still numba's, so numba is needed and compiles them.
+* `cpp/python/module.cpp` (nanobind) reads the arguments of the reference and works in the arrays
+  that Python allocated. It refuses an array that it would have to copy.
+* The solve runs without the GIL. The clock takes it for a moment, and lets Python run the handlers
+  of signals; an exception from one ends the solve and is passed on.
+* There are two modules, for plain x86-64 and for AVX2; the processor decides, `NPPRO_ISA=base` forces
+  the plain one. One binary serves Python 3.12 and later (stable ABI).
+
+### Differences from the reference
+
+What differs in form, not in results:
 
 * A choice of storage (`jit.by_storage`) is an overload. The dense and the sparse version of a function
   of `metric` are one template on the accessors of `data`; `Factor` has its own.

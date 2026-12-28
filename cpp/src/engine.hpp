@@ -115,7 +115,7 @@ Step step(const H_& H, const Workspace<A_>& w, double rho, const Params& p, bool
 template <class A_>
 Status asked_to_stop(const Workspace<A_>& w, const Params& p) {
   if (!(p.deadline < INF || p.interruptible)) return CONTINUE;
-  const double now = p.clock();
+  const double now = p.clock(p.context);
   if (w.cnt[workspace::INTERRUPT] != 0) return INTERRUPTED;
   return now > p.deadline ? TIME_LIMIT : CONTINUE;
 }
