@@ -29,7 +29,7 @@ from nppro.testing import (
     random_unbounded_psd_qp,
 )
 
-require_build()
+require_build(numba=False)
 
 BOTH = pytest.mark.parametrize("dtype", [np.float32, np.float64])
 INF = np.inf

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=1.2"]
+requires = ["scikit-build-core>=1.2", "nanobind>=3.1"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -11,11 +11,12 @@ requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Pavel Otta" }]
-dependencies = ["numpy>=2.3", "numba>=0.68"]
+dependencies = ["numpy>=2.3"]
 keywords = ["quadratic programming", "linear programming", "optimization", "active set", "MPC"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
+    "Programming Language :: C++",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -36,6 +37,7 @@ Roadmap = "https://github.com/ottapav/nppro/blob/main/ROADMAP.md"
 
 [dependency-groups]
 test = [
+    "numba>=0.68",  # compiles the reference of the C++ core (NPPRO_BACKEND=numba)
     "pytest>=8",
     "pytest-cov>=6",
     "pytest-xdist>=3.6",
@@ -73,8 +75,8 @@ dev = [{ include-group = "bench" }, { include-group = "lint" }]
 minimum-version = "1.2"
 wheel.packages = ["src/nppro"]
 wheel.exclude = ["nppro/discrete/**"]  # a prototype, released later
-wheel.cmake = false  # pure Python, unless NPPRO_CPP=1 asks for the C++ core (docs/cpp-port.md)
-editable.mode = "inplace"
+wheel.py-api = "cp312"  # one binary for Python 3.12 and later
+editable.mode = "redirect"  # finds the sources in src and the C++ core in site-packages
 sdist.inclusion-mode = "explicit"
 sdist.include = [
     "src/nppro/**", "tests/**", "benchmarks/*.py", "cpp/**", "CMakeLists.txt",
@@ -86,34 +88,25 @@ sdist.exclude = ["__pycache__"]
 provider = "scikit_build_core.metadata.regex"
 input = "src/nppro/__init__.py"
 
-[[tool.scikit-build.overrides]]
-if.env.NPPRO_CPP = true
-wheel.cmake = true
-wheel.py-api = "cp312"
-editable.mode = "redirect"  # finds the sources in src and the C++ core in site-packages
-build.requires = ["nanobind>=3.1"]
-
-# --------------------------------------------------------------------------- wheels with the C++ core
-# The platforms that numba has wheels for, as before. One wheel serves Python 3.12 and later.
+# --------------------------------------------------------------------------- wheels
+# One for each platform serves Python 3.12 and later. Elsewhere pip compiles the source package.
 [tool.cibuildwheel]
 build = "cp312-*"
 skip = "*-musllinux_*"
 archs = "auto64"
-environment = { NPPRO_CPP = "1" }
 test-groups = ["test"]
-test-environment = { NPPRO_BACKEND = "cpp" }  # the whole suite, on the installed wheel
 # not the test of numba's compiler, nor those that use nppro.discrete, which is not in the wheel
 test-command = """pytest -o pythonpath= {project}/tests --ignore={project}/tests/test_compile.py \
     --ignore={project}/tests/test_propagate.py --ignore={project}/tests/test_tree.py \
     --ignore={project}/tests/test_libraries.py --ignore={project}/tests/test_architecture.py"""
 
 [tool.cibuildwheel.windows]
-environment = { NPPRO_CPP = "1", CMAKE_GENERATOR_TOOLSET = "ClangCL" }
+environment = { CMAKE_GENERATOR_TOOLSET = "ClangCL" }
 
 [tool.uv]
 cache-keys = [  # what a build of the C++ core depends on
     { file = "pyproject.toml" }, { file = "CMakeLists.txt" }, { file = "cpp/src/*" },
-    { file = "cpp/python/*" }, { file = "src/nppro/__init__.py" }, { env = "NPPRO_CPP" },
+    { file = "cpp/python/*" }, { file = "src/nppro/__init__.py" },
 ]
 
 # --------------------------------------------------------------------------- pytest

@@ -148,7 +148,9 @@ def _record(key: str) -> None:
 
 def measure() -> dict[str, set[tuple[str, int]]]:
     """Return the statements (module, line) that each class of problems runs."""
-    env = dict(os.environ, NUMBA_DISABLE_JIT="1", PYTHONPATH=str(ROOT / "src"))
+    env = dict(
+        os.environ, NPPRO_BACKEND="numba", NUMBA_DISABLE_JIT="1", PYTHONPATH=str(ROOT / "src")
+    )
     out = {}
     for key in PROBLEMS:
         run = subprocess.run(

@@ -1,9 +1,9 @@
-"""The choice between numba and the C++ core, and the binding of the latter.
+"""The C++ core against its reference compiled by numba, and its binding.
 
-Where the package is built with the C++ core, the whole suite can run on it (``NPPRO_BACKEND=cpp``,
-the job ``python-cpp`` in CI). Here is what that does not show: that both backends give the same
-bits (these tests need numba as the backend), that nothing is left to numba, and what the binding
-does with arrays it cannot work in and with an exception during a solve.
+The whole suite runs on the C++ core. Here is what that does not show: that both give the same
+bits (these tests need ``NPPRO_BACKEND=numba``: the job ``reference`` in CI), that nothing is left
+to numba, and what the binding does with arrays it cannot work in and with an exception during a
+solve.
 """
 
 from __future__ import annotations
@@ -31,9 +31,7 @@ from nppro.core.soft import SoftRows
 from nppro.core.workspace import INTERRUPT
 from nppro.testing import random_lp, random_qp
 
-BUILT = importlib.util.find_spec("nppro.core._cpp_base") is not None
-needs_cpp = pytest.mark.skipif(not BUILT, reason="the package is built without the C++ core")
-against_numba = pytest.mark.skipif(not PARTS, reason="numba, which compiles the reference, is off")
+against_numba = pytest.mark.skipif(not PARTS, reason="needs NPPRO_BACKEND=numba")
 MODULES = ["_cpp_base", "_cpp_avx2"]
 CALLS = Path(__file__).parent / "golden" / "calls"
 SOLVES = read(CALLS / "solve.json")
@@ -63,18 +61,25 @@ def _python(code: str, **env: str) -> subprocess.CompletedProcess[str]:
 
 def test_an_unknown_backend_is_refused() -> None:
     out = _python("import nppro", NPPRO_BACKEND="fortran")
-    assert "NPPRO_BACKEND must be numba or cpp" in out.stderr
+    assert "NPPRO_BACKEND must be cpp or numba" in out.stderr
 
 
-@pytest.mark.skipif(BUILT, reason="the package is built with the C++ core")
 def test_a_missing_cpp_core_is_explained() -> None:
-    assert "NPPRO_CPP=1" in _python("import nppro", NPPRO_BACKEND="cpp").stderr
+    hide = "import sys; sys.modules['nppro.core._cpp_base'] = None; import nppro"
+    assert "no compiled core" in _python(hide, NPPRO_BACKEND="cpp").stderr
 
 
-@needs_cpp
+def test_what_only_the_reference_has_is_refused() -> None:
+    out = _python("import nppro", NPPRO_BACKEND="cpp", NPPRO_TRACE="1")
+    assert "need NPPRO_BACKEND=numba" in out.stderr
+
+
 def test_the_environment_chooses_the_core() -> None:
     show = "from nppro.core.backend import BACKEND, cpp; print(BACKEND, cpp and cpp.__name__)"
     assert _python(show, NPPRO_BACKEND="numba").stdout.split() == ["numba", "None"]
+    default = "from nppro.core.backend import BACKEND; print(BACKEND)"
+    environment = {k: v for k, v in os.environ.items() if k != "NPPRO_BACKEND"}
+    assert subprocess.check_output([sys.executable, "-c", default], env=environment) == b"cpp\n"
     best = "_cpp_avx2" if _module("_cpp_base").has_avx2() else "_cpp_base"
     for isa, name in (("", best), ("base", "_cpp_base")):
         out = _python(show, NPPRO_BACKEND="cpp", NPPRO_ISA=isa).stdout.split()
@@ -86,7 +91,7 @@ def test_the_environment_chooses_the_core() -> None:
 NO_LOOP = """
 import ast, sys
 from pathlib import Path
-import nppro, nppro.core
+import nppro, nppro.core, all_paths
 
 loops = set()
 for path in Path(nppro.core.__file__).parent.glob("*.py"):
@@ -105,15 +110,14 @@ def watch(frame, event, arg):
         ran.add(code.co_name)
 
 sys.setprofile(watch)
-nppro.compile(sparse=True)
+all_paths.solve_all_paths(sparse=True)
 sys.setprofile(None)
 print(sorted(ran), "numba" in sys.modules)
 """
 
 
-@needs_cpp
 def test_the_cpp_core_leaves_nothing_to_numba_or_python() -> None:
-    out = _python(NO_LOOP, NPPRO_BACKEND="cpp")
+    out = _python(NO_LOOP, NPPRO_BACKEND="cpp", PYTHONPATH=str(Path(__file__).parent))
     assert out.stdout.split() == ["[]", "False"], out.stderr
 
 
@@ -130,7 +134,6 @@ def _call(module: Any, args: dict[str, Any]) -> Any:
     return module.refinement.minimize_refined(*args.values())
 
 
-@needs_cpp
 @against_numba
 @pytest.mark.parametrize("name", MODULES)
 @pytest.mark.parametrize("call", RECORDED, ids=lambda c: f"{c['function']}-{c['name']}")
@@ -201,7 +204,6 @@ def history() -> list[str]:
     return bits
 
 
-@needs_cpp
 @against_numba
 def test_everything_around_a_solve_gives_the_same_bits() -> None:
     code = "import json, test_backend; print(json.dumps(test_backend.history()))"
@@ -210,7 +212,6 @@ def test_everything_around_a_solve_gives_the_same_bits() -> None:
     assert json.loads(out.stdout) == history()
 
 
-@needs_cpp
 def test_an_array_that_the_core_cannot_work_in_is_refused() -> None:
     # a silent copy would lose the result
     module, call = _module("_cpp_base"), SOLVES[0]
@@ -225,7 +226,6 @@ def test_an_array_that_the_core_cannot_work_in_is_refused() -> None:
         _call(module, {**args, "p": args["p"][:-1]})
 
 
-@needs_cpp
 @pytest.mark.skipif(sys.platform == "win32", reason="no timer signals")
 def test_an_exception_during_a_solve_stops_it_and_is_passed_on() -> None:
     def handler(signum: int, frame: FrameType | None) -> None:

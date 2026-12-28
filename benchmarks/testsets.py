@@ -75,7 +75,7 @@ def _to_nppro(p: Any) -> Any:
 
 
 def _child(path: str, kwargs: dict[str, Any], via_qpsolvers: bool, conn: Any) -> None:
-    """Solve one problem (twice: the first call compiles) and send the measures back."""
+    """Solve one problem (twice: the first call loads the solver) and send the measures back."""
     from qpbenchmark import Problem
 
     problem = Problem.load(path)
@@ -179,7 +179,7 @@ def run_one(
     parent, child = ctx.Pipe(duplex=False)
     proc = ctx.Process(target=_child, args=(path, kwargs, via_qpsolvers, child))
     proc.start()
-    # compile + one solve: allow twice the limit plus the compile time of a fresh process
+    # two solves and the start of the process
     proc.join(2 * timeout + 30)
     if proc.is_alive():
         proc.kill()
@@ -225,10 +225,6 @@ def main() -> None:
         kwargs[name] = ast.literal_eval(value)
     cache = args.cache / args.test_set
     cache.mkdir(parents=True, exist_ok=True)
-
-    import nppro
-
-    nppro.compile()  # into the cache on disk: the first problem must not pay for it
 
     rows = []
     for problem in test_set:

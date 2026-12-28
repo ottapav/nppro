@@ -1,5 +1,5 @@
 """Compile-once checks: every compiled function has one specialization per dtype and storage
-of the metric, and :func:`nppro.compile` reaches every path that a solve can take.
+of the metric, and ``all_paths.py`` reaches every path that a solve can take.
 
 numba compiles a separate copy of a function for every distinct tuple of argument types.
 A Python ``int`` or ``bool`` constant passed as an argument is typed as a literal (each
@@ -20,11 +20,14 @@ import os
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
 import nppro
-from inside import compiled_only
+from inside import PARTS
+
+numba_only = pytest.mark.skipif(not PARTS, reason="needs NPPRO_BACKEND=numba")
 
 # Functions allowed a second specialization, with the reason.
 ALLOWED = {
@@ -38,6 +41,7 @@ ALLOWED = {
 SCRIPT = textwrap.dedent(
     """
     import importlib, json, pkgutil, sys
+    import all_paths
     import numba, numpy as np
     import nppro, nppro.core as core
     from nppro import Options, Problem, Solver, Status, presolve
@@ -59,7 +63,7 @@ SCRIPT = textwrap.dedent(
 
     dtypes = (getattr(np, sys.argv[1]),)
     tol = 1e-9 if sys.argv[1] == "float64" else 1e-3
-    nppro.compile(dtypes, sparse=True)
+    all_paths.solve_all_paths(dtypes, sparse=True)
     after_compile = census()
     for dt in dtypes:
         for seed in range(3):
@@ -120,7 +124,10 @@ def census(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, list
     runs = [  # a process each, side by side: both types in one need 8 GB
         subprocess.Popen(
             [sys.executable, "-c", SCRIPT, dtype],
-            env=dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path_factory.mktemp(dtype))),
+            env={
+                **os.environ, "NUMBA_CACHE_DIR": str(tmp_path_factory.mktemp(dtype)),
+                "PYTHONPATH": str(Path(__file__).parent),
+            },
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         for dtype in ("float64", "float32")
@@ -147,7 +154,7 @@ def _kind(signature: list[str]) -> tuple[bool, tuple[tuple[bool, bool], ...]]:
     )
 
 
-@compiled_only
+@numba_only
 def test_one_specialization_per_dtype(census: dict[str, dict[str, list[list[str]]]]) -> None:
     excess = {}
     for name, sigs in census["solves"].items():
@@ -158,7 +165,7 @@ def test_one_specialization_per_dtype(census: dict[str, dict[str, list[list[str]
     assert not excess, json.dumps(excess, indent=1)
 
 
-@compiled_only
+@numba_only
 def test_compile_reaches_every_path(census: dict[str, dict[str, list[list[str]]]]) -> None:
     missed = {
         name: [s for s in sigs if s not in census["compile"].get(name, [])]
@@ -167,5 +174,6 @@ def test_compile_reaches_every_path(census: dict[str, dict[str, list[list[str]]]
     assert not {k: v for k, v in missed.items() if v}, missed
 
 
-def test_compile_returns_seconds() -> None:
-    assert nppro.compile(()) == pytest.approx(0.0, abs=1.0)
+def test_compile_is_deprecated() -> None:
+    with pytest.warns(DeprecationWarning, match=r"does nothing since nppro 2\.0\.0"):
+        assert nppro.compile() == 0.0

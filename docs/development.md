@@ -8,9 +8,14 @@ uv pip install --python .venv -e . --group dev
 .venv/bin/mypy
 ```
 
-`NPPRO_CHECK=1` compiles invariant checks into the engine, `NPPRO_TRACE=1` logs every
-iteration, and `NPPRO_PROFILE=1` times the parts of the engine. Each of them turns the
-on-disk cache off.
+The installation compiles the C++ core, so it needs g++ or clang; repeat it after a change in `cpp/`.
+The core exists twice: in C++, which the package runs, and in Python (`src/nppro/core`), the
+reference that numba compiles. Both give the same bits. An algorithm changes in the reference first, and
+in C++ in the same pull request ([The C++ core and its reference](cpp-port.md)).
+
+With `NPPRO_BACKEND=numba` in the environment the package runs on the reference. Only there,
+`NPPRO_CHECK=1` compiles invariant checks into the engine, `NPPRO_TRACE=1` logs every iteration, and
+`NPPRO_PROFILE=1` times the parts of the engine. Each of them turns the on-disk cache of numba off.
 
 ## Tests
 
@@ -21,15 +26,16 @@ The test suite checks
 * the factor updates, operation by operation, against a dense reference factor;
 * random problems and operation sequences (Hypothesis), in float64 and float32.
 
-Nearly all of a compiled run goes into compiling the core, once after every change of a core
-source; the tests themselves take less than a minute. So develop without the compiler, and run the
-compiled suite before a release or after a change of types:
-
 ```bash
-NUMBA_DISABLE_JIT=1 .venv/bin/pytest -n auto    # every test as plain Python, about a minute
-.venv/bin/pytest --ignore=tests/test_compile.py # the compiled core
+.venv/bin/pytest                                # the package with the C++ core, less than a minute
+export NPPRO_BACKEND=numba                      # the reference:
+NUMBA_DISABLE_JIT=1 .venv/bin/pytest -n auto    # as plain Python, a few minutes
+.venv/bin/pytest --ignore=tests/test_compile.py # compiled by numba, and compared with the C++ core
 .venv/bin/pytest tests/test_compile.py          # one compiled copy per type and storage
 ```
+
+numba compiles for many minutes, once after every change of a source of the reference. So develop in
+plain Python, and run the compiled reference after a change of types, or leave that to CI.
 
 CI also analyses the code without running it: `ruff` and `mypy --strict` for Python, `clang-format`
 and `clang-tidy` for `cpp/` (job `cpp-lint`), and CodeQL for both and for the workflows. For C++:
@@ -45,11 +51,20 @@ A test that checks a property of machine code (allocation, speed) is marked `com
 that replaces a compiled-in constant, or needs a compiled variant of its own, is marked
 `python_only` (`tests/inside.py`).
 
-CI does the same: the job `fast` runs `ruff`, `mypy --strict` and the plain Python run with
-coverage, and the compiled jobs start when it passes, on Linux for Python 3.12 to 3.15 and on
-Windows for 3.12 and 3.15. macOS has a workflow of its own (`macos.yml`), because its runners are often
-not available. The test sets of the [benchmarks](benchmarks.md#test-sets) are
-regression tests as well.
+CI does the same. The job `test` runs the package on Linux with Python 3.12 to 3.15 and on Windows
+with 3.12 and 3.15; `fast` runs `ruff`, `mypy --strict` and the reference as plain Python, with
+coverage; `reference` and `compile-check` compile it when that passes; and `cpp` compares the C++
+code with it function by function, also with sanitizers. macOS has a workflow of its own
+(`macos.yml`), because its runners are often not available. The test sets of the
+[benchmarks](benchmarks.md#test-sets) are regression tests as well.
+
+## Release
+
+Set the version in `src/nppro/__init__.py` and `CITATION.cff`, date the entry in `CHANGELOG.md`, merge,
+and publish a release on GitHub. The workflow `Release` then builds a wheel for each platform
+(`wheels.yml`), runs the test suite on it, and publishes the wheels and the source package to PyPI
+when all of them have passed. If GitHub finds no macOS runner and cancels that wheel, re-run the
+failed jobs.
 
 ## Package layout
 
@@ -61,7 +76,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     api.py           Public entry points: Solver, solve_qp, solve_ls and solve_lp
     certificates.py  Independent check of the certificates a Result carries
     _checks.py       Checks of the arrays a caller passes in: one rule for every entry point
-    _compile.py      Compile the solver ahead of the first solve (nppro.compile)
+    _compile.py      What was the compilation ahead of the first solve (nppro.compile)
     derivative.py    Derivatives of the solution with respect to the data (Solver.derivative, .gradient)
     _engine_run.py   The state of the engine runs of one Solver, and one run
     _interrupt.py    Ctrl-C support for Solver.solve (status INTERRUPTED)
@@ -73,7 +88,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     sparse.py        Sparse matrices: CsrMatrix, the form in which a Problem keeps them
   core/              The compiled core: kernels, the face factor, the engine and the loops around it
     arrays.py        Shared type aliases
-    backend.py       The choice of the compiled core: numba, or the C++ port
+    backend.py       The choice of the compiled core: C++, or its reference in Python compiled by numba
     certificate.py   Certificates of infeasibility, implicit equalities and unboundedness
     cycle.py         Exact detection of a cycling run (Brent's algorithm on the state of the engine)
     data.py          Data access: every read of A by the core
@@ -82,7 +97,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     face.py          The dyadic face factor W = [U | X] with R_S and its operations
     invariants.py    Invariants of the working set, checked at every iteration under NPPRO_CHECK=1
     jit.py           What compiles the functions of the core: numba, or nothing where the C++ port runs
-    kernels.py       In-place numba kernels for the face factor
+    kernels.py       In-place kernels for the face factor
     ldl.py           Sparse Newton system of the prediction: a quasi-definite LDLᵀ with a fixed ordering
     measure.py       Residuals of the original problem at the end of a solve
     metric.py        Metric access: every read of H by the core
@@ -113,15 +128,15 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
 ```
 <!-- layout:end -->
 
-The package has layers, each a folder that runs without the ones above it: `core` (compiled
-with numba), `convex` (the solver) and, side by side on top of it, `nonlinear` (nonlinear least
+The package has layers, each a folder that runs without the ones above it: `core` (compiled,
+in C++), `convex` (the solver) and, side by side on top of it, `nonlinear` (nonlinear least
 squares) and `discrete` (a prototype, not in the released wheel). A layer
 imports only from the ones below, and none of their modules with a leading underscore.
 `tests/test_architecture.py` checks both. The block above is generated from the module docstrings
 (`python tools/package_layout.py --update`); a test fails when it is stale.
 
-What the C++ version of `core` in `cpp/` has to reproduce, how to build it and how it is tested is in
-[Porting the core to C++](cpp-port.md).
+How the C++ code in `cpp/` follows `core`, how to build it and how it is tested is in
+[The C++ core and its reference](cpp-port.md).
 
 The design and the open work are in the [roadmap](../ROADMAP.md), the reasons of single decisions in
 `docs/decisions`, and what was tried on the way in the [milestones](history.md).
@@ -130,6 +145,6 @@ The design and the open work are in the [roadmap](../ROADMAP.md), the reasons of
 
 All tuned constants (tolerances, margins, pass limits) and the precision-dependent defaults of
 `Options` are in `src/nppro/core/settings.py`, grouped by the module that uses them, with units
-and the reason for the value. They are compiled in: after an edit the next import compiles the
-core again. A test fails if another module defines a floating-point constant of its own. What a
+and the reason for the value. The C++ core has a copy, which `python tools/cpp_settings.py --update`
+writes. They are compiled in. A test fails if another module defines a floating-point constant of its own. What a
 user should set per solve belongs in `Options`.

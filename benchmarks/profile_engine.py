@@ -1,11 +1,11 @@
 """Where does a solve spend its time? (docs/history.md M7, M8)
 
-The engine carries its own timers, compiled in only with ``NPPRO_PROFILE=1``
-(``profile.timer_start``/``timer_stop``, a clock read in object mode, about 0.3 µs): the time and
-the number
-of calls of each part add up in ``Workspace.prof``. This driver measures the real solve time
-in this process (no timers) and the breakdown in a child process built with the timers, so the
-engine itself is the only description of what runs: there is no replay to keep in step.
+The reference in Python (``NPPRO_BACKEND=numba``, set here) carries its own timers, compiled in only
+with ``NPPRO_PROFILE=1`` (``profile.timer_start``/``timer_stop``, a clock read in object mode, about
+0.3 µs): the time and the number of calls of each part add up in ``Workspace.prof``. This driver
+measures the real solve time in this process (no timers) and the breakdown in a child process built
+with the timers, so the engine itself is the only description of what runs: there is no replay to
+keep in step.
 
 Usage::
 
@@ -29,6 +29,7 @@ from typing import Any
 import numpy as np
 
 REPS = 7
+os.environ["NPPRO_BACKEND"] = "numba"  # for this process and the child
 
 
 def load(path: str) -> Any:

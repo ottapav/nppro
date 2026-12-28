@@ -55,10 +55,10 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 |---|---|
 | E0 groundwork | done (§7.1) |
 | M13 finish `convex` | partly done. Items 1–2 and least squares are recorded as done in `ROADMAP.md`; items 3–6 are not recorded as closed |
-| Since M13 | up to 1.5.0: least-squares family (soft, robust and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14), nonlinear least squares |
+| Since M13 | up to 2.0.0: least-squares family (soft, robust and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14), nonlinear least squares |
 | E1 node-solve study | primal route measured; go/pivot decision open |
 | E3 sparse | done at its present scope (owner, 2026-12-26): sparse storage and data access, sparse Newton systems in the prediction (`core/ldl.py`). The face factor stays dense |
-| E6 C++ translation | next phase, for the dense and sparse paths of `convex` (Q20); not started |
+| E6 C++ translation | T0–T5 done for all of `convex` (2.0.0, 2026-12): the package runs on the C++ core, numba compiles the reference in the tests; a C library ([docs/cpp-port.md](docs/cpp-port.md)). Open: the tree (T6), the embedded measurements (T7) |
 | E2, E4, E5, E7 | not started |
 
 Two assumptions below are overtaken. The public API is at 1.x with semantic versioning, so 1.0
@@ -71,8 +71,8 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 
 | Gap | Evidence | Route |
 |---|---|---|
-| Fast first use | empty numba cache: first solve 117 s, 1.07 GB peak memory (measured 2026-12-24, 2-core VM) | E6; lazy compilation as a stopgap |
-| C interface, embedded use | none | E6 |
+| Fast first use | empty numba cache: first solve 117 s, 1.07 GB peak memory (measured 2026-12-24, 2-core VM) | closed by E6 (2.0.0) |
+| C interface, embedded use | `nppro.h` (2.0.0); footprint and worst-case time on a target not measured | E6 T7 |
 | Modeling-layer interfaces | no CVXPY or cvxpylayers interface; the qpsolvers update is a pull request | can be built now |
 | Batch solving | none; `fork` with threads only | open |
 
@@ -1167,8 +1167,8 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | Q11 | Semidefinite policy default | binary regularization on by default for binaries, per-face `ρ` in `core`; decided by S2 |
 | Q12 | Where and when the sparse path is implemented | **Decided (owner, 2026-12-12): in Python, once the dense path is done (E3), then translated to C++ with everything else (E6).** Sparse performance work in numba is limited to what correctness and counts need; speed claims for sparse are made on the C++ build. **Closed 2026-12-26** without a sparse face factor (§0) |
 | Q13 | C++ standard, dependencies, ABI | **Decided (owner, 2026-12-27): C++17 with a C ABI.** No exceptions or RTTI, no heap after init, no dependencies by default, C ABI for bindings and embedded use (§7.4) |
-| Q14 | Fate of the numba core after E6 | keep as the reference implementation in the test suite (R8) and as a pure-Python fallback only if cheap; not a runtime dependency of the wheel |
-| Q15 | Python binding technology | nanobind or pybind11, decided in T5 by build size and call overhead |
+| Q14 | Fate of the numba core after E6 | **Done in 2.0.0:** the reference implementation in the test suite (R8), not a runtime dependency and no fallback |
+| Q15 | Python binding technology | **Decided in T5:** nanobind (stable ABI, one binary for all Pythons) |
 | Q16 | Optional T0 kernel spike before E5 | recommended: cheap, and it validates the cost model that checkpoint 1 relies on |
 | Q17 | Checkpoint pool: on by default, and its size | on by default in the Python tree with `D_max` capped by memory; 0 for embedded builds unless E1 S4 and T7 show it fits; settled by E1 S4 |
 | Q18 | Is path-following (homotopy) pursued | no (§2.4.4); revisit only if Phase I nodes dominate the node cost in E1 S0 |

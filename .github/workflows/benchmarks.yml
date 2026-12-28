@@ -22,6 +22,7 @@ on:
   pull_request:
     paths:
       - "src/**"
+      - "cpp/src/**"
       - "benchmarks/testsets.py"
       - "benchmarks/report.py"
       - "benchmarks/results/baseline.json"

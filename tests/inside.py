@@ -1,4 +1,4 @@
-"""What several test files need of the inside: engine state, storage, the JIT, allocations."""
+"""What several test files need of the inside: engine state, storage, the core, allocations."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ PARTS = JIT and BACKEND == "numba"
 compiled_only = pytest.mark.skipif(not JIT, reason="a property of compiled code")
 #: Replaces a function or constant that compiled code has built in, or needs a compiled variant that
 #: is not worth a minute in every job (``test_compile.py`` compiles them all).
-python_only = pytest.mark.skipif(JIT, reason="runs with NUMBA_DISABLE_JIT=1")
+python_only = pytest.mark.skipif(JIT, reason="needs NPPRO_BACKEND=numba NUMBA_DISABLE_JIT=1")
 
 _rtsys = importlib.import_module("numba.core.runtime").rtsys
 importlib.import_module("numba.core.runtime._nrt_python").memsys_enable_stats()
