@@ -79,7 +79,8 @@ def test_the_environment_chooses_the_core() -> None:
     assert _python(show, NPPRO_BACKEND="numba").stdout.split() == ["numba", "None"]
     default = "from nppro.core.backend import BACKEND; print(BACKEND)"
     environment = {k: v for k, v in os.environ.items() if k != "NPPRO_BACKEND"}
-    assert subprocess.check_output([sys.executable, "-c", default], env=environment) == b"cpp\n"
+    default_core = subprocess.check_output([sys.executable, "-c", default], env=environment)
+    assert default_core.split() == [b"cpp"]
     best = "_cpp_avx2" if _module("_cpp_base").has_avx2() else "_cpp_base"
     for isa, name in (("", best), ("base", "_cpp_base")):
         out = _python(show, NPPRO_BACKEND="cpp", NPPRO_ISA=isa).stdout.split()
