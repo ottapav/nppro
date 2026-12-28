@@ -15,6 +15,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   same results to the last bit. Build from source with `NPPRO_CPP=1` (g++ or clang) and set
   `NPPRO_BACKEND=cpp`. Nothing is compiled at the first solve then, and numba is not imported. The
   published package is still pure Python on numba.
+- A C library with the interface `nppro.h`, for programs without Python: QPs, LPs and all kinds of least
+  squares, dense and sparse, in double and single precision, with the same results as the package. It has no
+  dependencies and allocates no memory ([NPPro from C](docs/c-interface.md)).
 - Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC`, `ubC` and `wC`.
 
 ### Changed

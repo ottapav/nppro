@@ -18,14 +18,13 @@ from numpy.typing import ArrayLike
 
 from nppro.convex import _checks
 from nppro.convex.sparse import CsrMatrix, SupportsToCsr, as_csr, is_sparse
+from nppro.core import settings
 from nppro.core.arrays import DType, FloatArray
 
 Matrix = FloatArray | CsrMatrix  # a matrix of a problem: dense, or sparse by rows
 MatrixLike = ArrayLike | CsrMatrix | SupportsToCsr  # what a matrix may be given as
 
 __all__ = ["Problem", "SparseInputWarning"]
-
-_SYMMETRY_RTOL = 1e-6
 
 
 class Problem:
@@ -391,7 +390,7 @@ def _symmetric(H: Matrix) -> Matrix:
     else:
         scale = max(1.0, float(np.max(np.abs(H), initial=0.0)))
         asym = float(np.max(np.abs(H - H.T), initial=0.0))
-    if asym > _SYMMETRY_RTOL * scale:
+    if asym > settings.SYMMETRY_RTOL * scale:
         raise ValueError("H must be symmetric")
     if asym == 0.0:
         return H

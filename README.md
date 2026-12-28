@@ -147,6 +147,7 @@ The [full description](docs/how-it-works.md) covers the method, the factorizatio
 - [One core, many problems](docs/shared-core.md): what QPs, LPs, fits and support vector machines share, and
   what is within reach
 - [Benchmarks](docs/benchmarks.md): results and how they are measured
+- [NPPro from C](docs/c-interface.md): the C library, for programs without Python
 - [Development](docs/development.md): setup, tests, package layout
 - [Design and open work](ROADMAP.md), [milestones](docs/history.md), [changelog](CHANGELOG.md)
 

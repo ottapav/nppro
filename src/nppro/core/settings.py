@@ -73,6 +73,9 @@ ROUNDING: float = 16.0
 SMALL_WEIGHT: float = 1e-100
 SMALL_SQUARE: float = 1e-200
 
+# ---------------------------------------------------------------- the data (convex/problem.py)
+SYMMETRY_RTOL: float = 1e-6  # H may be asymmetric by this times max(1, max|H|): rounding
+
 # ---------------------------------------------------------------- scaling (scaling.py)
 RUIZ_ITERATIONS = 15
 RUIZ_TOL = 0.1  # stop when every row/column norm of the KKT matrix is within 10 % of one

@@ -130,7 +130,7 @@ jobs:
       - name: Format
         run: .venv/bin/clang-format --dry-run -Werror cpp/*/*.[ch]pp
       - name: clang-tidy
-        run: cmake --preset clang && .venv/bin/clang-tidy -p build/clang --quiet cpp/tests/*.cpp
+        run: cmake --preset clang && .venv/bin/clang-tidy -p build/clang --quiet cpp/tests/*.cpp cpp/src/*.cpp
       - name: clang-tidy of the Python module
         run: |
           cmake --preset clang -B build/python -DSKBUILD=ON -DPython_EXECUTABLE=$PWD/.venv/bin/python \
@@ -160,8 +160,10 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install
+        env:
+          NPPRO_CPP: "1"
         run: uv sync --python 3.13 --group dev
-      - name: Test against numba
+      - name: Test against numba, and the C library against the package
         env:
           NPPRO_CPP_BUILD: ${{ matrix.builds }}
           ASAN_OPTIONS: detect_leaks=0
@@ -169,4 +171,5 @@ jobs:
           if [ ${{ matrix.name }} = sanitize ]; then
             export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
           fi
-          .venv/bin/pytest tests/test_cpp_*.py
+          NPPRO_BACKEND=cpp .venv/bin/pytest tests/test_cpp_library.py
+          .venv/bin/pytest tests/test_cpp_*.py --ignore=tests/test_cpp_library.py
