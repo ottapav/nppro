@@ -72,6 +72,7 @@ solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0], from the last solution
 | Quadratic program | `solve_qp(H, f, A=A, lb=…, ub=…, lbA=…, ubA=…)` |
 | Linear program | `solve_lp(f, A=A, …)` |
 | Least squares with constraints | `solve_ls(C, d, …)` |
+| Robust least squares, for data with outliers (Huber loss) | `solve_ls(C, d, wC=1.5)` |
 | Constraints that may be violated at a price | `solve_qp(H, f, A=A, ubA=1, wA=100)` |
 | Lasso, `½‖Cx − d‖² + μ‖x‖₁` | `solve_ls(C, d, lb=0, ub=0, wx=μ)` |
 | Linear support vector machine, squared hinge loss | `solve_svm(X, y, rho)` |

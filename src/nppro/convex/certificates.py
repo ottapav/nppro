@@ -132,16 +132,23 @@ def _ray(
     dmax = float(np.max(np.abs(d), initial=0.0))
     if dmax > 0.0:
         d = d / dmax
+    priced = 0.0  # what the ray costs per unit of its length
     if problem.C is not None and problem.lbC is not None and problem.ubC is not None:
-        # soft rows: Cd may only move a row towards an infinite side of its range
+        # soft rows: Cd may only move a row towards an infinite side of its range, or at the cost
+        # of the largest force of the row
         cd = problem.C.astype(np.float64) @ d
         lo, hi = np.isfinite(problem.lbC), np.isfinite(problem.ubC)
-        hd = float(np.max(np.maximum(np.where(hi, cd, 0.0), np.where(lo, -cd, 0.0)), initial=0.0))
+        out = np.maximum(np.where(hi, cd, 0.0), np.where(lo, -cd, 0.0))
+        if problem.wC is not None:
+            capped = np.isfinite(problem.wC)
+            priced = float(problem.wC[capped].astype(np.float64) @ out[capped])
+            out[capped] = 0.0
+        hd = float(np.max(out, initial=0.0))
     elif problem.H is None:
         hd = 0.0
     else:
         hd = float(np.max(np.abs(problem.H.astype(np.float64) @ d), initial=0.0))
-    fd = float(np.asarray(problem.f, float) @ d)
+    fd = float(np.asarray(problem.f, float) @ d) + priced
     dy = A @ d if A.shape[0] else np.zeros(0)
     size = _abs(A) @ np.abs(d) if A.shape[0] else np.zeros(0)  # |A||d|
     for w, v, lo, hi in ((problem.wx, d, lb, ub), (problem.wA, dy, lbA, ubA)):

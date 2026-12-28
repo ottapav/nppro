@@ -165,7 +165,8 @@ Every problem goes through one engine and one set of kernels (which parts each p
   ([decision record](decisions/M13-least-squares.md)). A fit with an ill-conditioned or rank
   deficient `C` starts in the proximal loop and ends without its weight
   ([decision record](decisions/M14-ill-conditioned-fits.md)). Rows are rotated into that factor and out of
-  it, for recursive and for soft least squares ([decision record](decisions/M13-ls-family.md)).
+  it, for recursive and for soft least squares ([decision record](decisions/M13-ls-family.md)). In a
+  robust fit a row whose force has reached its limit leaves the factor and pushes through `f`.
 - **Exact penalties** split the cost of a bound into sides on which it is linear. The engine
   solves an ordinary problem on the current sides, and all sides that turn out wrong change
   at once ([decision record](decisions/M14-penalties.md)).

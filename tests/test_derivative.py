@@ -10,6 +10,7 @@ import pytest
 from inside import engine_run
 from nppro import Options, Problem, Solver, Status, presolve
 from nppro.core import face
+from nppro.core.soft import PUSHED
 from nppro.testing import sparse_copy
 
 VECTORS = ("f", "lb", "ub", "lbA", "ubA")
@@ -124,8 +125,8 @@ def test_least_squares(seed: int, mc: int) -> None:
     assert g.d @ change == pytest.approx(v @ solver.derivative(d=change).x, abs=1e-9)
 
 
-def _soft_data(seed: int, constrained: bool) -> dict[str, Any]:
-    """Soft fit whose rows have two bounds, one, or equal ones."""
+def _soft_data(seed: int, constrained: bool, robust: bool = False) -> dict[str, Any]:
+    """Soft fit whose rows have two bounds, one, or equal ones; ``robust``: with limited forces."""
     rng = np.random.default_rng(seed)
     n, mc = 6, 30
     C, mid = rng.normal(size=(mc, n)), 2.0 * rng.normal(size=mc)
@@ -133,6 +134,8 @@ def _soft_data(seed: int, constrained: bool) -> dict[str, Any]:
     lo = np.where(kind == 1, -np.inf, mid - 0.4 * (kind != 3))
     hi = np.where(kind == 2, np.inf, mid + 0.4 * (kind != 3))
     data: dict[str, Any] = {"H": None, "f": rng.normal(size=n), "C": C, "lbC": lo, "ubC": hi}
+    if robust:  # (with infinite ones the changes would be, too)
+        data["wC"] = np.where(kind == 0, 20.0, 0.5 + rng.random(mc))
     if constrained:
         A = rng.normal(size=(3, n))
         data |= {"A": A, "lb": np.full(n, -0.3), "ub": np.full(n, 0.4)}
@@ -147,15 +150,17 @@ def _soft_direction(data: dict[str, Any], seed: int) -> dict[str, Any]:
     return change
 
 
+@pytest.mark.parametrize("robust", [False, True])
 @pytest.mark.parametrize("constrained", [False, True])
 @pytest.mark.parametrize("seed", range(12))
-def test_soft_fits_match_finite_differences(seed: int, constrained: bool) -> None:
-    data = _soft_data(seed, constrained)
+def test_soft_fits_match_finite_differences(seed: int, constrained: bool, robust: bool) -> None:
+    data = _soft_data(seed, constrained, robust)
     change = _soft_direction(data, seed)
     solver, v = _solve(data), np.random.default_rng(seed).normal(size=6)
     fitted = solver._soft
     assert fitted is not None
     assert 0 < np.count_nonzero(fitted.active) < 30
+    assert robust == np.any(fitted.active == PUSHED)
     t = 1e-6
     # forward: all data but C at once, with the multipliers
     moving = {k: d for k, d in change.items() if k != "C"}

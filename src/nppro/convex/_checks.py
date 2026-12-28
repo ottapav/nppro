@@ -81,6 +81,12 @@ def weights(
     return arr
 
 
+def limits(value: ArrayLike, size: int, dtype: DType = np.float64) -> FloatArray | None:
+    """Return the largest forces ``wC`` of the soft rows; ``None`` if no row has a limit."""
+    arr = weights(value, "wC", size, dtype, own=True)
+    return arr if np.isfinite(arr).any() else None
+
+
 def penalized(name: str, w: FloatArray, lo: FloatArray, hi: FloatArray) -> None:
     """Raise if a bound that may be violated (a finite weight in ``name``) has ``lo > hi``."""
     if np.any(np.isfinite(w) & (lo > hi)):

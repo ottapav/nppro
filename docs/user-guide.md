@@ -23,9 +23,9 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 |---|---|
 | `solve_qp(H, f, A=…, lb=…, ub=…, lbA=…, ubA=…, options=…, presolve=…)` | one-shot QP |
 | `solve_lp(f, …)` | one-shot LP |
-| `solve_ls(C, d, …, presolve=…)` | one-shot least squares `½‖Cx − d‖²`, accurate to `κ(C)` (not `κ(C)²`); `lbC=…, ubC=…` instead of `d` for soft rows |
+| `solve_ls(C, d, …, presolve=…)` | one-shot least squares `½‖Cx − d‖²`, accurate to `κ(C)` (not `κ(C)²`); `lbC=…, ubC=…` instead of `d` for soft rows, `wC=…` for a robust fit |
 | `solve_svm(X, y, rho, …)` | linear support vector machine: squared hinge loss, on soft `solve_ls`; `loss="hinge"` for the standard hinge, on penalized rows |
-| `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` (or `lbC=…, ubC=…`) instead of `H` for least squares `+ fᵀx` |
+| `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` (or `lbC=…, ubC=…`, and `wC=…`) instead of `H` for least squares `+ fᵀx` |
 | `Solver(problem, options)` | static workspace for repeated solves |
 | `presolve(problem)` | structure of `A` analysed once (`Solver(presolved)`) |
 | `nppro.compile(dtypes)` | compile ahead of the [first solve](#first-solve) |
@@ -118,13 +118,14 @@ variables, 300 rows and two terms per step: 2.7 ms for update and solve, 5.5 ms 
 
 ## Least squares
 
-Four problems share one interface, and all of them take the hard constraints of a QP
+Five problems share one interface, and all of them take the hard constraints of a QP
 (`lb ≤ x ≤ ub`, `lbA ≤ A x ≤ ubA`):
 
 | | |
 |---|---|
 | Targets | `solve_ls(C, d)`: `½‖Cx − d‖²` |
 | Soft ranges | `solve_ls(C, lbC=l, ubC=u)`: `½ Σ dist(C_i x, [l_i, u_i])²`; a row costs only outside its range, `l_i = u_i` is a target |
+| Data with outliers | `solve_ls(C, d, wC=w)`: a row costs `½·dist²` up to the distance `w` and `w·dist − ½w²` beyond it, the loss of Huber |
 | Rows arriving over time | `solver.add_rows(C, d, forget=1.0)`, `solver.remove_rows(C, d)`: recursive least squares |
 | Classification | `solve_svm(X, y, rho)`, squared hinge loss: soft rows `y_i X_i w ≥ 1` and the ridge term `½‖ρ∘w‖²` |
 
@@ -132,12 +133,19 @@ Four problems share one interface, and all of them take the hard constraints of 
 # a target next to a soft limit and a hard one
 solve_ls(np.vstack([C, G]), lbC=np.r_[d, np.full(k, -np.inf)], ubC=np.r_[d, g], lb=0.0)
 
+# no measurement pulls with more than 1.5 times the noise
+solve_ls(C, d, wC=1.5 * sigma, lb=0.0)
+
 solver = Solver(Problem(None, np.zeros(n), C=C0, d=d0, lb=0.0))
 for c, y in stream:
     x = solver.add_rows(c, y, forget=0.99).solve().x
 ```
 
-* The weight `g` of a row is `√g` times the row and its target or range.
+* The weight `g` of a row is `√g` times the row and its target or range (and its `wC`).
+* `wC` is the largest force of a row, a number or one per row; `inf` (the default) is no limit, and 0
+  leaves the row out. It goes with targets and with ranges. A smaller limit makes the fit more robust, a
+  very small one gives least absolute deviations; about 1.5 times the noise of `d` is a common choice.
+  A fit with `wC` is a soft one: a solver holds the target `d` as `lbC = ubC = d`, for `update` too.
 * `solver.update(C=…, d=…)` replaces the whole fit and starts from the last solution and working
   set: the step of a Gauss-Newton method ([`solve_nls`](#nonlinear-least-squares) does the rest),
   with the Jacobian as `C`, minus the residual as `d` and the trust region in `lb` and `ub`. A step tried again in a smaller region is `update(lb=…, ub=…)`,
@@ -150,7 +158,7 @@ for c, y in stream:
   refuses (`ValueError`, nothing changed) if the rows left would not have full column rank.
 * Rows cannot be added to a soft problem yet; build a new `Solver`.
 * Soft rows reach the multiplier convention below through `Cᵀr`, with `r` the distance of `Cx`
-  to its range (signed). A dual residual below the rounding error of `Cᵀr` counts as zero.
+  to its range (signed, and at most `wC`). A dual residual below the rounding error of `Cᵀr` counts as zero.
 
 ## Nonlinear least squares
 
@@ -230,12 +238,12 @@ dx = solver.derivative(f=df).x      # one direction, all of the solution
 * `gradient` (reverse mode) serves one scalar and any number of data: tuning the weights of a
   controller, or a QP as a layer of a trained model. `derivative` (forward mode) serves one change
   of the data and gives `x` and both multipliers.
-* Least squares has `g.d` and `g.C` in place of `H`, soft least squares `g.lbC`, `g.ubC` and `g.C`; the
-  soft rows inside their range get 0.
+* Least squares has `g.d` and `g.C` in place of `H`, soft least squares `g.lbC`, `g.ubC`, `g.wC`
+  and `g.C`; the soft rows inside their range get 0, and a row at its limit has only `g.wC`.
 * Derivatives are `float64` arrays, also for a `float32` solver.
 * The derivative is that of the final working set. Where an active constraint has a zero
-  multiplier, or a soft row lies exactly at the end of its range, the solution has a kink, and it is one
-  of the one-sided derivatives.
+  multiplier, or a soft row lies exactly at the end of its range or where its force reaches the limit,
+  the solution has a kink, and it is one of the one-sided derivatives.
 * `ValueError` if `v` asks for a part of the solution that is not unique (a part that the data determine
   has a gradient all the same), if the data changed since the solve, and for presolved problems or rows
   added after the setup.

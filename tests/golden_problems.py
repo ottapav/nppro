@@ -7,8 +7,8 @@ needs no numpy: the manifest gives the sizes and the dtype, the files are plain 
 
 Files: ``H.bin`` (n×n, absent for an LP), ``f.bin``, ``A.bin`` (m×n), ``lb.bin``, ``ub.bin``,
 ``lbA.bin``, ``ubA.bin`` (the data); instead of ``H`` for least squares ``C.bin`` (mc×n) with
-``d.bin`` or the ranges ``lbC.bin``, ``ubC.bin``; for penalized bounds the weights ``wx.bin``,
-``wA.bin``; and ``x.bin``, ``lam_x.bin``, ``lam_A.bin``,
+``d.bin`` or the ranges ``lbC.bin``, ``ubC.bin`` and the largest forces ``wC.bin``; for
+penalized bounds the weights ``wx.bin``, ``wA.bin``; and ``x.bin``, ``lam_x.bin``, ``lam_A.bin``,
 ``ws.bin`` (int8) (the result). ``manifest.json``: ``format``, ``name``, ``n``, ``m``,
 ``dtype``, ``status``, ``objective``, ``iterations``, ``phase1_iterations``, ``updates``,
 ``refactorizations``, ``stats`` and the ``nppro`` version.
@@ -36,7 +36,7 @@ FORMAT = 1
 ENGINE_ONLY = Options(predict=False)
 
 _DATA = ("H", "f", "A", "lb", "ub", "lbA", "ubA")
-_OPTIONAL = ("C", "d", "lbC", "ubC", "wx", "wA")
+_OPTIONAL = ("C", "d", "lbC", "ubC", "wC", "wx", "wA")
 
 
 def write_problem(directory: str | Path, name: str, problem: Problem, result: Result) -> Path:
@@ -96,7 +96,8 @@ def read_problem(path: str | Path) -> tuple[Problem, dict[str, Any], dict[str, n
         return raw.astype(dtype).reshape(shape)
 
     shapes: dict[str, tuple[int, ...]] = {
-        "H": (n, n), "C": (-1, n), "d": (-1,), "lbC": (-1,), "ubC": (-1,), "wx": (n,), "wA": (m,)
+        "H": (n, n), "C": (-1, n), "d": (-1,), "lbC": (-1,), "ubC": (-1,), "wC": (-1,),
+        "wx": (n,), "wA": (m,),
     }  # fmt: skip
     given = {key: load(key, shape) for key, shape in shapes.items() if key in files}
     problem = Problem(
@@ -141,6 +142,7 @@ def _families() -> dict[str, Problem]:
     return {
         "fit_20x8": Problem(None, f, A, -box, box, lbA=-0.5, ubA=0.5, C=C, d=d),
         "soft_20x8": Problem(None, f, A, -box, box, lbA=-0.5, ubA=0.5, C=C, lbC=d - 0.5, ubC=d + 1),
+        "robust_20x8": Problem(None, f, A, -box, box, lbA=-0.5, ubA=0.5, C=C, d=d, wC=0.8),
         "penalties_8_4": Problem(H, 2.0 * f, A, -box, box, lbA=-0.1, ubA=0.1,
                                  wx=np.where(np.arange(n) % 2 == 0, 0.5, np.inf), wA=0.2),
     }  # fmt: skip

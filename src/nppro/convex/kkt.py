@@ -5,7 +5,7 @@ For the problem of :class:`nppro.Problem` and the multiplier convention of
 
 * primal feasibility: ``lb ≤ x ≤ ub`` and ``lbA ≤ A x ≤ ubA``;
 * stationarity: ``H x + f + lam_x + Aᵀ lam_A = 0`` (least squares: ``Cᵀr`` for ``H x``, with
-  ``r = Cx − d``, or ``Cx`` minus its nearest point in ``[lbC, ubC]``);
+  ``r = Cx − d``, or ``Cx`` minus its nearest point in ``[lbC, ubC]``, at most ``wC`` in size);
 * dual sign: positive multipliers only on finite upper bounds, negative
   multipliers only on finite lower bounds;
 * complementarity: a non-zero multiplier only on an active bound.
@@ -148,6 +148,10 @@ def kkt_residuals(
         if problem.d is None:
             inside = target == y_C
             res[inside] = rest[inside] = 0.0
+            if problem.wC is not None:  # beyond its limit the force is constant
+                over = np.abs(res) > problem.wC
+                res[over] = np.copysign(problem.wC, res)[over]
+                rest[over] = 0.0
         terms += [(C.T, res), (C.T, rest)]
     elif problem.H is not None:
         terms.append((problem.H, x_))

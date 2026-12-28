@@ -6,7 +6,20 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Added
-- Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC` and `ubC`.
+- Robust least squares for data with outliers: `wC`, the largest force of a row of `C`, in `solve_ls`,
+  `Problem` and `Solver.update`. A row costs `½·dist²` up to the distance `wC` and goes on linearly beyond
+  it (the loss of Huber). It goes with targets and ranges, bounds and constraints, as accurate as
+  `solve_ls`, without the extra variable per row that a QP needs for it.
+- Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC`, `ubC` and `wC`.
+
+### Changed
+- A file written by `PresolvedProblem.save` has format 2, which 1.4.0 and older refuse to read. Files of
+  format 1 are still read.
+
+### Fixed
+- Soft least squares with an ill-conditioned `C` (`κ(C)` from about 1e6) could repeat the same step until
+  the iteration limit (in 11 of 3600 random fits with `κ(C)` from 1e6 to 1e10). Of these 6 now end
+  `OPTIMAL`, 2 `SUBOPTIMAL` and 3, at 1e10, soon with `NUMERICAL_ERROR`.
 
 ## [1.4.0] - 2026-12-28
 

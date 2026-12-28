@@ -74,6 +74,8 @@ _STATUS = {
     engine.TIME_LIMIT: (Status.TIME_LIMIT, "time limit reached"),
     engine.INTERRUPTED: (Status.INTERRUPTED, "interrupted (Ctrl-C)"),
 }
+_NO_TARGET = "soft least squares has the ranges lbC and ubC, no target d"
+_ONLY_SOFT = "lbC, ubC and wC can only be updated for soft least squares"
 
 
 class Solver:
@@ -143,9 +145,8 @@ class Solver:
         self._soft: SoftRows | None = None  # the rows of C, if they have ranges
         if C is None:
             H: metric.Metric = H0 if Hs is None else setup.scaled(Hs, D, D, c)
-        elif problem.lbC is not None and problem.ubC is not None:
-            Cd = to_dense(C, "C")
-            self._soft = SoftRows.allocate(Cd, problem.lbC, problem.ubC, D, math.sqrt(c))
+        elif problem.lbC is not None:
+            self._soft = _soft_rows(problem, D, c)
             H = setup.triangular_metric(self._soft.R, dt)  # (every solve loads its rows)
         else:
             assert problem.d is not None
@@ -257,6 +258,7 @@ class Solver:
         d: ArrayLike | None = None,
         lbC: ArrayLike | None = None,
         ubC: ArrayLike | None = None,
+        wC: ArrayLike | None = None,
         H: MatrixLike | None = None,
         A: MatrixLike | None = None,
         wx: ArrayLike | None = None,
@@ -277,21 +279,21 @@ class Solver:
         more rows than columns the compressed target is
         recomputed from ``C`` and its triangular factor in ``O(mc·n + n²)``; if ``C``
         is near rank deficient, by a QR factorization of ``[C | d]`` as at setup.
-        ``lbC`` and ``ubC`` are the ranges of soft least squares, ``wx`` and ``wA`` the weights
-        of penalized bounds.
+        ``lbC`` and ``ubC`` are the ranges of soft least squares, ``wC`` the largest forces of
+        its rows (``inf`` takes a limit away), ``wx`` and ``wA`` the weights of penalized bounds.
 
         A new ``C`` (Gauss-Newton: the Jacobian of the next step) keeps the solution, the
         working set and the scaling, as a new ``H`` does, and is factored as at setup. It may
-        have another number of rows; ``d``, or ``lbC`` and ``ubC``, are then needed with it, and
+        have another number of rows; ``d``, or ``lbC``, ``ubC`` and ``wC``, are then needed, and
         otherwise keep their values. It replaces all rows, those of :meth:`add_rows` too. To add
         or remove some rows use :meth:`add_rows` and :meth:`remove_rows`.
         """
         self._optimal = False
         w, n = self._eng.w, self._n
         # all checked before any change
-        fit = None if C is None else self._new_fit(C, d, lbC, ubC)
+        fit = None if C is None else self._new_fit(C, d, lbC, ubC, wC)
         target = None if d is None or fit is not None else self._new_target(d)
-        ranges = None if fit is not None else self._new_ranges(lbC, ubC)
+        ranges = None if fit is not None else self._new_ranges(lbC, ubC, wC)
         vectors = self._new_vectors(f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA)
         weights = None if wx is None and wA is None else self._new_weights(wx, wA)
         self._check_penalized(dict(vectors), weights)
@@ -325,7 +327,7 @@ class Solver:
             self._eng.set_target(target)
         if ranges is not None:
             assert self._soft is not None
-            self._soft.lo[:], self._soft.hi[:] = ranges
+            self._soft.lo[:], self._soft.hi[:], self._soft.cap[:] = ranges
         return self
 
     def _new_vectors(self, **values: ArrayLike | None) -> list[tuple[str, FloatArray]]:
@@ -346,29 +348,34 @@ class Solver:
         """Check a new target of least squares."""
         if self._eng.rows is not None:
             raise ValueError("after add_rows or remove_rows the rows are not kept: d is fixed")
+        if self._soft is not None:
+            raise ValueError(_NO_TARGET)
         if self._eng.ls is None:
             raise ValueError("d can only be updated for a least-squares problem")
         return _checks.vector(d, "d", self._eng.ls[0].shape[0], finite=True, own=True)
 
     def _new_fit(
-        self, C: MatrixLike, d: ArrayLike | None, lbC: ArrayLike | None, ubC: ArrayLike | None
-    ) -> Problem:
+        self, C: MatrixLike, d: ArrayLike | None, lbC: ArrayLike | None, ubC: ArrayLike | None,
+        wC: ArrayLike | None,
+    ) -> Problem:  # fmt: skip
         """Check a new ``C`` of least squares with its target or ranges; those held by default."""
         eng = self._eng
         if self._soft is not None:
             if d is not None:
-                raise ValueError("soft least squares has the ranges lbC and ubC, no target d")
+                raise ValueError(_NO_TARGET)
             lbC = self._soft.lo if lbC is None else lbC
             ubC = self._soft.hi if ubC is None else ubC
+            if wC is None and np.isfinite(self._soft.cap).any():
+                wC = self._soft.cap
         elif not isinstance(eng.H, metric.Factor):
             raise ValueError("C can only be updated for a least-squares problem")
-        elif lbC is not None or ubC is not None:
-            raise ValueError("lbC and ubC can only be updated for soft least squares")
+        elif lbC is not None or ubC is not None or wC is not None:
+            raise ValueError(_ONLY_SOFT)
         elif d is None:
             if eng.ls is None:
                 raise ValueError("after add_rows or remove_rows a new C needs its target d")
             d = eng.ls[1]
-        new = Problem(None, np.zeros(self._n), C=C, d=d, lbC=lbC, ubC=ubC, dtype=self._dtype)
+        new = Problem(None, np.zeros(self._n), C=C, d=d, lbC=lbC, ubC=ubC, wC=wC, dtype=self._dtype)
         assert new.C is not None
         return new
 
@@ -377,10 +384,7 @@ class Solver:
         eng = self._eng
         assert new.C is not None
         if self._soft is not None:
-            assert new.lbC is not None
-            assert new.ubC is not None
-            Cd = to_dense(new.C, "C")
-            self._soft = SoftRows.allocate(Cd, new.lbC, new.ubC, eng.D, math.sqrt(eng.c))
+            self._soft = _soft_rows(new, eng.D, eng.c)
             return
         assert new.d is not None
         eng.replace_fit(new.C, new.d)
@@ -496,19 +500,20 @@ class Solver:
         return self
 
     def _new_ranges(
-        self, lbC: ArrayLike | None, ubC: ArrayLike | None
-    ) -> tuple[FloatArray, FloatArray] | None:
-        """Check new ranges of soft least squares; the side not given keeps its values."""
-        if lbC is None and ubC is None:
+        self, lbC: ArrayLike | None, ubC: ArrayLike | None, wC: ArrayLike | None
+    ) -> tuple[FloatArray, FloatArray, FloatArray] | None:
+        """Check new ranges and limits of soft least squares; what is not given keeps its values."""
+        if lbC is None and ubC is None and wC is None:
             return None
         if self._soft is None:
-            raise ValueError("lbC and ubC can only be updated for soft least squares")
+            raise ValueError(_ONLY_SOFT)
         out = []
         for name, value, old in (("lbC", lbC, self._soft.lo), ("ubC", ubC, self._soft.hi)):
             out.append(old if value is None else _checks.bound(value, name, old.size, own=True))
         lo, hi = out
         _checks.ranges(lo, hi)
-        return lo, hi
+        cap = self._soft.cap if wC is None else _checks.weights(wC, "wC", lo.size)
+        return lo, hi, cap
 
     # -------------------------------------------------------- rows of a least-squares problem
     def add_rows(self, C: ArrayLike, d: ArrayLike, *, forget: float = 1.0) -> Solver:
@@ -792,12 +797,14 @@ class Solver:
         d: ArrayLike | None = None,
         lbC: ArrayLike | None = None,
         ubC: ArrayLike | None = None,
+        wC: ArrayLike | None = None,
     ) -> Derivative:
         """Return the first-order change of the solution for a change of the data.
 
         Each argument is the change of that data (``None``: none). One solve with the face
         factor of the last :meth:`solve`. ``d`` is the target of least squares, ``lbC`` and
-        ``ubC`` the ranges of soft least squares; there ``H`` is not data. For many parameters
+        ``ubC`` the ranges of soft least squares and ``wC`` the largest forces of its rows; there
+        ``H`` is not data. For many parameters
         and one scalar use :meth:`gradient`, which also says where the derivative exists and
         what raises.
 
@@ -814,21 +821,23 @@ class Solver:
         self._check_derivative()
         return solution_change(
             self._eng, self._soft, f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA, H=H, A=A, d=d, lbC=lbC,
-            ubC=ubC,
+            ubC=ubC, wC=wC,
         )  # fmt: skip
 
     def gradient(self, v: ArrayLike) -> Gradient:
         """Gradient of a scalar ``L(x*)`` with respect to all data, from ``v = ∂L/∂x*``.
 
         ``x*`` is the solution of the last :meth:`solve` as a function of ``H, f, A`` and the
-        bounds (for least squares ``C`` and ``d``, or ``lbC`` and ``ubC``, in place of ``H``).
+        bounds (for least squares ``C`` and ``d``, or ``lbC``, ``ubC`` and ``wC``, in place of
+        ``H``).
         One solve with the face factor that the solver holds, however many data there are
         (reverse mode): a fraction of the solve itself, for tuning a controller or training
         through a QP.
 
         The derivative is that of the final working set. It exists where that set stays the
         same for small changes; where an active constraint has a zero multiplier, or a soft row
-        lies exactly at the end of its range, it is one of the one-sided derivatives.
+        lies exactly at the end of its range or where its force reaches the limit, it is one of
+        the one-sided derivatives.
 
         Raises
         ------
@@ -1010,6 +1019,16 @@ def _storage(M: Matrix, kappa: bool) -> FloatArray | data.Csr:
     return data.from_rows(M.indptr, M.indices, M.data, M.shape[1], kappa)
 
 
+def _soft_rows(problem: Problem | PresolvedProblem, D: FloatArray, c: float) -> SoftRows:
+    """Return the soft rows of a problem with ranges, for the scaling ``D``, ``c``."""
+    assert problem.C is not None
+    assert problem.lbC is not None
+    assert problem.ubC is not None
+    cap = np.full(problem.lbC.size, np.inf) if problem.wC is None else problem.wC
+    C = to_dense(problem.C, "C")
+    return SoftRows.allocate(C, problem.lbC, problem.ubC, cap, D, math.sqrt(c))
+
+
 def _array(M: data.Matrix) -> FloatArray | None:
     """Return a dense matrix, ``None`` for a sparse one."""
     return M if isinstance(M, np.ndarray) else None
@@ -1100,6 +1119,7 @@ def solve_ls(
     *,
     lbC: ArrayLike | None = None,
     ubC: ArrayLike | None = None,
+    wC: ArrayLike | None = None,
     wx: ArrayLike | None = None,
     wA: ArrayLike | None = None,
     x0: ArrayLike | None = None,
@@ -1119,12 +1139,19 @@ def solve_ls(
     ``½ Σ dist(C_i x, [lbC_i, ubC_i])²``, so a row costs only when it leaves its range, and
     ``lbC_i = ubC_i`` is a target. Soft and hard constraints combine.
 
+    With ``wC`` the fit is *robust*, for data with outliers: a row costs ``½·dist²`` up to the
+    distance ``wC_i`` and goes on linearly beyond it (the loss of Huber), so that no row pulls
+    with more than the force ``wC_i``.
+
     Parameters
     ----------
     C, d
         The fit: ``C`` of shape ``(mc, n)``, ``d`` of shape ``(mc,)``.
     lbC, ubC
         Ranges of the rows of ``C`` (shape ``(mc,)`` or scalar; a side not given is infinite).
+    wC
+        Largest forces of the rows of ``C`` (shape ``(mc,)`` or scalar; default ``inf``), next to
+        targets or ranges.
     A, lbA, ubA, lb, ub, wx, wA, x0, options, presolve, dtype
         As in :func:`solve_qp`.
 
@@ -1133,7 +1160,8 @@ def solve_ls(
     Result
         As in :func:`solve_qp`: the multipliers follow ``Cᵀ(Cx − d) + lam_x + Aᵀ lam_A = 0``,
         and ``Result.objective`` is ``½‖Cx − d‖²`` (soft rows: ``Cx`` minus its nearest point
-        in the range takes the place of ``Cx − d``).
+        in the range takes the place of ``Cx − d``; with ``wC`` it is clipped to ``±wC`` in the
+        multipliers, and the objective is the loss above).
 
     Examples
     --------
@@ -1145,6 +1173,12 @@ def solve_ls(
 
     >>> solve_ls([[1.0], [1.0]], lbC=[3.0, -np.inf], ubC=[3.0, 1.0]).x.tolist()
     [2.0]
+
+    The mean of four numbers follows an outlier, the robust fit hardly does:
+
+    >>> C, d = np.ones((4, 1)), [1.0, 2.0, 3.0, 50.0]
+    >>> solve_ls(C, d).x.tolist(), solve_ls(C, d, wC=1.5).x.tolist()
+    ([14.0], [2.5])
     """
     # a sparse C is not an array: ask for its own shape
     shape: tuple[int, ...] = C.shape if hasattr(C, "shape") else np.asarray(C).shape
@@ -1153,8 +1187,8 @@ def solve_ls(
     if d is None and lbC is None and ubC is None:
         raise ValueError("give the targets d, or the ranges lbC and ubC")
     problem = Problem(
-        None, np.zeros(shape[1]), A, lb, ub, lbA, ubA, C=C, d=d, lbC=lbC, ubC=ubC, wx=wx, wA=wA,
-        dtype=dtype,
+        None, np.zeros(shape[1]), A, lb, ub, lbA, ubA, C=C, d=d, lbC=lbC, ubC=ubC, wC=wC, wx=wx,
+        wA=wA, dtype=dtype,
     )  # fmt: skip
     return Solver(_presolve(problem) if presolve else problem, options).solve(x0).copy()
 

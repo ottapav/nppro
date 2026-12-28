@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "name": "robust_20x8",
+  "nppro": "1.4.0",
+  "n": 8,
+  "m": 4,
+  "dtype": "float64",
+  "files": {
+    "f": "f.bin",
+    "A": "A.bin",
+    "lb": "lb.bin",
+    "ub": "ub.bin",
+    "lbA": "lbA.bin",
+    "ubA": "ubA.bin",
+    "C": "C.bin",
+    "lbC": "lbC.bin",
+    "ubC": "ubC.bin",
+    "wC": "wC.bin",
+    "x": "x.bin",
+    "lam_x": "lam_x.bin",
+    "lam_A": "lam_A.bin",
+    "ws": "ws.bin"
+  },
+  "status": "OPTIMAL",
+  "objective": 17.129215602935886,
+  "iterations": 65,
+  "phase1_iterations": 0,
+  "updates": 24,
+  "refactorizations": 10,
+  "stats": {
+    "releases": 5,
+    "zero_steps": 14,
+    "degenerate_points": 10,
+    "virtual_steps": 10,
+    "prediction_solves": 0,
+    "newton_solves": 93
+  }
+}

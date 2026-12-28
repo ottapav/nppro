@@ -73,9 +73,10 @@ first for each choice of sides. `P` is `penalty.Penalties`: the weights and five
 `Penalties.allocate`. It returns the report and the constant of the penalties, which the caller adds
 to the objective.
 
-A fit of soft rows (`lbC`, `ubC`) is solved by a third,
+A fit of soft rows (`lbC`, `ubC`, and `wC` for a robust one) is solved by a third,
 `soft.minimize(H, H0, w, S, policy, params, scaling, out, tol, rel, warm)`, which also calls the first,
-once for each set of rows outside their range. `S` is `soft.SoftRows`: the rows, their factor
+once for each choice of rows that are fitted and rows that push with their largest force (these are in
+the linear term it writes to `w.f`, and it puts that of the problem back at the end). `S` is `soft.SoftRows`: the rows, their factor
 (`rows.RowFactor`) and scratch, made by `SoftRows.allocate`. `H` is a triangular `metric.Factor` that the
 call writes itself, so it also chooses the proximal weights, by `prox.Policy`. It returns the report and
 the weights of the fit that `H` holds at the end, for the derivatives.
@@ -165,8 +166,8 @@ one solve to the next: that is the warm start.
 | `face` | sequences of factor updates with every direction; read by `cpp/tests/test_face.cpp`, which finds the same bits | B |
 | `calls/solve.json` | the first call above for each storage, both precisions and each way a solve ends, with prediction on and off; read by `cpp/tests/test_solve.cpp` | C |
 | `calls/penalty.json` | the second call: penalized rows and variables, a QP, an LP and a fit | C |
-| `calls/soft.json` | the third call: soft rows with and without constraints, a support vector machine, each way a solve ends | C |
-| `problems` | problems with their solution, also a fit, soft rows and penalized bounds | C, D |
+| `calls/soft.json` | the third call: soft rows with and without constraints, a support vector machine, robust fits, each way a solve ends | C |
+| `problems` | problems with their solution, also a fit, soft rows, a robust fit and penalized bounds | C, D |
 
 `python tests/golden_calls.py` records the calls again. A new record is a decision: it changes the
 specification.
