@@ -17,11 +17,6 @@
 
 **An exact solver for small and medium quadratic programs that you solve again and again.**
 
-**From the [Czech Technical University in Prague](https://www.cvut.cz/en) (CTU):** NPPro builds on
-the *Newton Projection with Proportioning* method, introduced by Ondřej Šantin in his
-[doctoral thesis](https://dspace.cvut.cz/handle/10467/65525) at the Faculty of Electrical
-Engineering.
-
 ```
 minimize    ½ xᵀ H x + fᵀ x          H symmetric positive semidefinite (H = 0: an LP)
 subject to  lb  ≤ x  ≤ ub
@@ -157,8 +152,8 @@ The [full description](docs/how-it-works.md) covers the method, the factorizatio
 
 ## Origin
 
-The method was developed at the Department of Control Engineering of the Faculty of Electrical
-Engineering, CTU in Prague, for model predictive control:
+The method was developed for model predictive control at the Department of Control Engineering,
+Faculty of Electrical Engineering, [Czech Technical University in Prague](https://www.cvut.cz/en) (CTU):
 
 - O. Šantin,
   [*Numerical Algorithms of Quadratic Programming for Model Predictive Control*](https://dspace.cvut.cz/handle/10467/65525),
