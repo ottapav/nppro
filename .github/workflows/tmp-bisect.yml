@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [9886c39,b80691e,fd54bad,336299c,e71bb7a,6a27adb,4be9967,325c79f,3e8abc6,e2f6cd1,f50cf92,6414482,3e80dee,3d56104,a9b969b,3aea138,c888eea,f20b53a,07b4b12,668783d,821854e,12f926b,5580fe3,c28bb99,2ef908b,c7af8ee,abfa73d,51b63f6,198dd20]
+        rev: [fd54bad,336299c,e71bb7a,6a27adb,4be9967,325c79f]
     steps:
       - uses: actions/checkout@v4
         with:
