@@ -56,8 +56,7 @@ EVERY = 4  # the first blocks, which every problem runs
 ABOVE = {"nonlinear": {8}}  # its loop of warm runs is above the core, in nppro.nonlinear
 #: What is within reach: number and name, the blocks it would use as they are, what was seen.
 NEXT = [
-    ("1", "Robust nonlinear fit", {0, 1, 2, 3, 4, 5, 6, 7, 8}, "not tried"),
-    ("2", "Mixed-integer QP", {0, 1, 2, 3, 4, 5, 6, 8}, "prototype"),
+    ("1", "Mixed-integer QP", {0, 1, 2, 3, 4, 5, 6, 8}, "prototype"),
 ]
 
 
@@ -105,9 +104,10 @@ def _problems(key: str) -> Iterator[Callable[[], object]]:
             if mc > n + 1:
                 yield lambda s=s, C=C, d=d: s.remove_rows(C[:1], d[:1]).solve()  # type: ignore[misc]
         elif key == "nonlinear" and seed % 3 == 0:  # (a fit every third time: they take longer)
-            yield lambda C=C, d=d, f=f, hard=hard: solve_nls(  # type: ignore[misc]
+            wr = 0.5 if seed % 2 else None
+            yield lambda C=C, d=d, f=f, hard=hard, wr=wr: solve_nls(  # type: ignore[misc]
                 lambda x: C @ x + 0.5 * np.sin(C @ x) - d, f,
-                lambda x: (1.0 + 0.5 * np.cos(C @ x))[:, None] * C, **hard,
+                lambda x: (1.0 + 0.5 * np.cos(C @ x))[:, None] * C, wr=wr, **hard,
             )  # fmt: skip
         elif key == "soft":
             wC = None if seed % 2 else 0.5

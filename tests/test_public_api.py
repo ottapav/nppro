@@ -42,7 +42,7 @@ def test_signatures() -> None:
         nppro.solve_lp: (PROBLEM, one_shot | weights),
         nppro.solve_ls: ("C d A lb ub lbA ubA", one_shot | weights | {"lbC", "ubC", "wC"}),
         nppro.solve_svm: ("X y rho lb ub", {"loss", "x0", "options", "dtype"}),
-        nppro.solve_nls: ("residual x0 jacobian A lb ub lbA ubA", {"tol", "max_iter"}),
+        nppro.solve_nls: ("residual x0 jacobian A lb ub lbA ubA", {"wr", "tol", "max_iter"}),
         nppro.Solver: ("problem options", set()),
         nppro.Solver.solve: ("x0", set()),
         nppro.Solver.update: (

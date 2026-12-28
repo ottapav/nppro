@@ -7,7 +7,7 @@ could still do. How the parts work is in [how-it-works.md](how-it-works.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_shared_core-dark.svg">
-  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_shared_core.svg" alt="Problems of NPPro against the building blocks of its core. Every solve runs the dyadic rotations, the face factor, the engine and the checked exit. Prediction, projected path, proximal passes, the row factor and loops of warm runs serve several problems each. Of the code that an LP runs, a QP runs 96 percent too; least squares 78, soft and robust fits 72, penalties 93 percent. Within reach: robust nonlinear fits, mixed-integer QPs." width="640">
+  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_shared_core.svg" alt="Problems of NPPro against the building blocks of its core. Every solve runs the dyadic rotations, the face factor, the engine and the checked exit. Prediction, projected path, proximal passes, the row factor and loops of warm runs serve several problems each. Of the code that an LP runs, a QP runs 96 percent too; least squares 78, soft and robust fits 72, penalties 93 percent. Within reach: mixed-integer QPs." width="640">
 </picture>
 
 - [How each problem reaches the engine](#how-each-problem-reaches-the-engine)
@@ -30,7 +30,7 @@ most a short loop around the engine.
 | No feasible start (Phase I) | an LP in the same memory, with one more variable | – |
 | Least squares | the row factor `UᵀDU` of `C`, read in place of `H` | – |
 | Rows added and removed | the same factor, with rows rotated in or out | – |
-| Nonlinear least squares | the fit `½‖Jp + r‖²` of a step `p`; the trust region is a box, so it is bounds | Gauss–Newton loop above the core, `nppro/nonlinear/nls.py` |
+| Nonlinear least squares | the fit `½‖Jp + r‖²` of a step `p`; the trust region is a box, so it is bounds. Robust with the robust fit as step | Gauss–Newton loop above the core, `nppro/nonlinear/nls.py` |
 | Soft fit, squared-hinge SVM | the row factor of the rows outside their range | Newton loop, `core/soft.py` |
 | Robust fit (Huber loss) | the same; a row whose force is at its limit is not in the factor but pushes in `f` | the same loop |
 | Penalties: `wx`, `wA`, hinge SVM, least absolute deviations | a QP or LP whose crossed bounds became a force `±w·a` in `f` | loop over the sides, `core/penalty.py` |
@@ -86,14 +86,14 @@ of them a QP runs too. (Derivatives without the solve before them.)
 <!-- shares:start -->
 | Problem | Statements it runs | A QP runs them too | Where the others are |
 |---|---|---|---|
-| QP | 2982 | 100% | – |
-| QP, semidefinite H | 3184 | 93% | `prox` 121, `cycle` 33, `certificate` 20 |
-| LP | 2401 | 96% | `certificate` 41, `predict` 39, `engine` 4 |
-| Least squares | 3483 | 78% | `metric` 229, `prox` 170, `kernels` 79 |
-| Rows added and removed | 2752 | 86% | `metric` 207, `kernels` 78, `rows` 63 |
-| Nonlinear least squares | 2998 | 85% | `metric` 216, `kernels` 78, `rows` 51 |
+| QP | 2984 | 100% | – |
+| QP, semidefinite H | 3186 | 93% | `prox` 121, `cycle` 33, `certificate` 20 |
+| LP | 2403 | 96% | `certificate` 41, `predict` 39, `engine` 4 |
+| Least squares | 3485 | 78% | `metric` 229, `prox` 170, `kernels` 79 |
+| Rows added and removed | 2754 | 86% | `metric` 207, `kernels` 78, `rows` 63 |
+| Nonlinear least squares | 3720 | 73% | `metric` 229, `soft` 218, `prox` 182 |
 | Soft and robust fit, SVM | 3787 | 72% | `soft` 285, `metric` 242, `prox` 168 |
-| Penalties, hinge SVM | 3114 | 93% | `penalty` 167, `predict` 46, `engine` 3 |
+| Penalties, hinge SVM | 3112 | 93% | `penalty` 163, `predict` 46, `engine` 3 |
 | Derivatives | 318 | 51% | `sensitivity` 100, `kernels` 38, `metric` 18 |
 
 1784 statements run in every one of these solves (all rows but the last).
@@ -113,6 +113,7 @@ Parts built for one problem that then served another, with the measurements of t
 | Row factor of a tall fit | recursive fits | new row and solve, `n = 200`: 0.73 ms, a new `solve_ls` 76 ms ([record](decisions/M13-ls-family.md)) |
 | the same | soft fits, squared-hinge SVM | 5000 × 50: 20 ms, the dual QP 33 s |
 | Newton loop of soft fits | robust fits | 30 × 300 with bounds: 1.2 ms, as a QP with a variable per row 34 ms ([record](decisions/M13-ls-family.md)) |
+| Robust fits | robust nonlinear least squares | nothing new in the core; 206 of 216 fits with outliers end at the best one known, SciPy 192 ([user guide](user-guide.md)) |
 | Constrained fits with warm starts | nonlinear least squares | with `κ(J) = 7·10⁷` a residual of 2e-15, where steps on `JᵀJ` end at 3e-8 (measured on a prototype); a step tried again only moves bounds ([user guide](user-guide.md)) |
 | Exact penalties, for soft constraints | hinge SVM, least absolute deviations, lasso | no new solver ([record](decisions/M14-penalties.md)) |
 | Four rows per pass, for the setup of fits | `add_rows`, soft rows, the face of a fit | 64 rows at once: 2.1 times faster ([record](decisions/M14-rows-at-once.md)) |
@@ -128,8 +129,7 @@ The numbers are those of the figure.
 
 | | Idea | What is reused | What was seen | What is missing |
 |---|---|---|---|---|
-| 1 | **Robust nonlinear fits.** The steps of `solve_nls` are fits, so with `wC` they are robust ones | everything | not tried | the decrease of the robust cost in the test of a step, and an argument of `solve_nls` |
-| 2 | **Mixed-integer QPs.** A branch moves one bound; the factor can be saved and restored | everything but the row factor | the prototype (`nppro.discrete`) takes 3.5 to 4.1 times the iterations per node of BnB-DAQP: no advantage yet | see [MASTER_PLAN.md](../MASTER_PLAN.md) |
+| 1 | **Mixed-integer QPs.** A branch moves one bound; the factor can be saved and restored | everything but the row factor | the prototype (`nppro.discrete`) takes 3.5 to 4.1 times the iterations per node of BnB-DAQP: no advantage yet | see [MASTER_PLAN.md](../MASTER_PLAN.md) |
 
 Hard, soft, penalized and robust rows are four settings of one row, but not free to stand in the same problem:
 hard rows go with any others, while penalties and soft or robust rows still exclude each other.
