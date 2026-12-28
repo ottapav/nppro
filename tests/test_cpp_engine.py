@@ -19,7 +19,7 @@ from cpp_core import EACH, Draw, _copies, call, check, library, metrics, require
 from nppro import Options, Problem
 from nppro.convex.api import Solver
 from nppro.convex.problem import sparse_copy
-from nppro.core import driver, prox, rules, start, workspace, wset
+from nppro.core import driver, prox, refinement, rules, start, workspace, wset
 from nppro.core.arrays import DType
 from nppro.core.prox import Policy, Weights
 from nppro.core.workspace import FIXED, FREE
@@ -108,6 +108,37 @@ def _banded(rng: np.random.Generator, n: int, m: int, dtype: DType) -> Problem:
                                lbA=-0.3, ubA=0.2, dtype=dtype))  # fmt: skip
 
 
+def _check_refined(lib: Any, problem: Problem, options: Options, seen: Counter[str]) -> None:
+    """Compare the call that solves a problem completely, with its report and its outputs."""
+    eng = Solver(problem, options)._eng
+    w = eng.w
+
+    def solve(tol: float, rel: float, limit: int = eng.max_iter, **changes: Any) -> None:
+        p = eng.run_params._replace(**changes)
+        out = eng.raw if tol < 1.0 else eng.raw._replace(ws=eng.raw.ws[:0])  # it is not copied
+        args = (eng.H, eng.H0, w, eng.weights, p, limit, eng.scaling, out, tol, rel)
+        report = check(lib, refinement, "minimize_refined", args)
+        seen[f"code {report.code}"] += 1
+        seen["certificate"] += report.has_cert
+
+    eps = float(np.finfo(w.x.dtype).eps)
+    solve(*eng.tol_user)
+    solve(10.0, 0.0)
+    for tol in (1e2 * eps, eps, 1e-3 * eps):  # met after a refinement, or never
+        solve(tol, tol)
+    solve(eps, 0.0, max_solves=20)  # the budget may end within a refinement
+    refinement.minimize_refined(
+        eng.H, eng.H0, w, eng.weights, eng.run_params, eng.max_iter, eng.scaling, eng.raw,
+        *eng.tol_user,
+    )  # fmt: skip
+    for limit in range(1, 5):  # enough to confirm the solution, not to refine it: that is undone
+        solve(1e-3 * eps, 0.0, limit)
+    w.f[:-1] *= 1.1
+    solve(*eng.tol_user)  # warm
+    eng.scaling = eng.scaling._replace(c=np.nan)
+    solve(*eng.tol_user)  # residuals without a digit
+
+
 def _check_solves(lib: Any, problem: Problem, options: Options, seen: Counter[str]) -> None:
     """Compare a cold solve, runs that stop early for every reason, and a warm solve."""
     eng = Solver(problem, options)._eng
@@ -163,6 +194,20 @@ def test_whole_solves(path: Path, dtype: DType, storage: str) -> None:
     assert {f"status {k}" for k in range(7)} - {"status 2", "status 3"} <= set(seen)
     assert storage == "fit" or {"status 2", "status 3"} <= set(seen)
     assert all(seen[name] > 0 for name in (*RARE, "passes"))
+
+
+@EACH
+@BOTH
+@pytest.mark.parametrize("storage", ["dense", "sparse", "fit"])
+def test_the_complete_call(path: Path, dtype: DType, storage: str) -> None:
+    lib = library(path)
+    seen: Counter[str] = Counter()
+    for seed in SEEDS:
+        for problem in _problems(storage, dtype, seed):
+            for predict in (False, True):
+                _check_refined(lib, problem, Options(predict=predict), seen)
+    assert {f"code {k}" for k in (0, 1, 2, 4, 7)} | {"certificate"} <= set(seen)
+    assert storage == "fit" or seen["code 3"] > 0
 
 
 @EACH

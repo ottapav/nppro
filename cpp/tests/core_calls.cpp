@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <iterator>
+
 #include "arguments.hpp"
 #include "kernels.hpp"
 
@@ -192,7 +195,7 @@ bool call(const char* name, CoreArgs& a) {
   };
   if (in("workspace") || in("wset") || in("face") || in("ldl"))
     return call_face<T>(name, function, a);
-  if (in("rules") || in("start") || in("engine") || in("prox") || in("driver"))
+  if (in("rules") || in("start") || in("engine") || in("prox") || in("driver") || in("refinement"))
     return call_engine<T>(name, a);
   const char storage = a.storage;
   if (in("kernels")) return call_kernels<T>(function, a);
@@ -215,7 +218,7 @@ bool call(const char* name, CoreArgs& a) {
 }  // namespace core_calls
 
 int core_call(const char* name, CoreArgs* args) {
-  args->result[0] = args->result[1] = 0.0;
+  std::fill(std::begin(args->result), std::end(args->result), 0.0);
   const bool done = args->bits == 64    ? core_calls::call<double, double>(name, *args)
                     : args->single == 1 ? core_calls::call<float, float>(name, *args)
                                         : core_calls::call<float, double>(name, *args);
