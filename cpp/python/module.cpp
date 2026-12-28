@@ -22,6 +22,10 @@
 #include "soft.hpp"
 #include "workspace.hpp"
 
+#ifdef _WIN32
+#include <windows.h>  // last: it defines names like min and FAR
+#endif
+
 namespace nb = nanobind;
 
 namespace {
@@ -526,7 +530,9 @@ void define_presolve_map(nb::module_ m) {
 
 // Whether this processor runs the module that is compiled for AVX2 (x86-64-v3).
 bool has_avx2() {
-#if defined(__x86_64__) && defined(__GNUC__)
+#if defined(_WIN32) && defined(__x86_64__)
+  return IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) != 0;
+#elif defined(__x86_64__)
   return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") &&
          __builtin_cpu_supports("bmi2");
 #else
