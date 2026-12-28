@@ -9,15 +9,16 @@
       "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
                          "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"}
     },
-    {"name": "gcc", "inherits": "base", "cacheVariables": {"CMAKE_CXX_COMPILER": "g++"}},
-    {"name": "clang", "inherits": "base", "cacheVariables": {"CMAKE_CXX_COMPILER": "clang++"}},
+    {"name": "gcc", "inherits": "base", "cacheVariables": {"CMAKE_CXX_COMPILER": "g++", "CMAKE_C_COMPILER": "gcc"}},
+    {"name": "clang", "inherits": "base", "cacheVariables": {"CMAKE_CXX_COMPILER": "clang++", "CMAKE_C_COMPILER": "clang"}},
     {"name": "cpp20", "inherits": "gcc", "cacheVariables": {"CMAKE_CXX_STANDARD": "20"}},
     {
       "name": "sanitize",
       "inherits": "gcc",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all"
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all",
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all"
       }
     }
   ],

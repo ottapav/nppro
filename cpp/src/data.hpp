@@ -30,6 +30,51 @@ struct Csr {
 
 namespace data {
 
+// The arrays of a Csr with size entries, to be written once.
+template <class T>
+struct CsrArrays {
+  std::int64_t *indptr, *indices;    // (rows + 1,), (size,)
+  T* values;                         // (size,)
+  std::int64_t *cptr, *crow, *cpos;  // (cols + 1,), (size,), (size,)
+  T* row;                            // (cols,)
+};
+
+// The Csr of the rows start, column, values (columns ascending). kappa: every row gets a zero slot
+// for kappa at its end (column ncols), for the A of the workspace; H has none.
+template <class T>
+Csr<T> from_rows(const std::int64_t* start, const std::int64_t* column, const T* values, Index rows,
+                 Index ncols, bool kappa, const CsrArrays<T>& to) {
+  const Index cols = ncols + (kappa ? 1 : 0);
+  Index at = 0;
+  for (Index j = 0; j < rows; ++j) {
+    to.indptr[j] = at;
+    for (Index p = start[j]; p < start[j + 1]; ++p, ++at) {
+      to.indices[at] = column[p];
+      to.values[at] = values[p];
+    }
+    if (kappa) {
+      to.indices[at] = ncols;
+      to.values[at++] = T(0);
+    }
+  }
+  to.indptr[rows] = at;
+  // by column, the rows ascending in each: cptr[i + 1] is first the next free place of column i
+  for (Index i = 0; i <= cols; ++i) to.cptr[i] = 0;
+  for (Index p = 0; p < at; ++p) {
+    if (to.indices[p] + 2 <= cols) ++to.cptr[to.indices[p] + 2];
+  }
+  for (Index i = 2; i <= cols; ++i) to.cptr[i] += to.cptr[i - 1];
+  for (Index j = 0; j < rows; ++j) {
+    for (Index p = to.indptr[j]; p < to.indptr[j + 1]; ++p) {
+      const std::int64_t q = to.cptr[to.indices[p] + 1]++;
+      to.crow[q] = j;
+      to.cpos[q] = p;
+    }
+  }
+  for (Index i = 0; i < cols; ++i) to.row[i] = T(0);
+  return {to.indptr, to.indices, to.values, to.cptr, to.crow, to.cpos, to.row, rows, cols};
+}
+
 // ------------------------------------------------------------------------ the accessors, dense
 
 template <class E>
@@ -55,6 +100,12 @@ E row_val(const Matrix<E>& A, Index j, Index p) {
 template <class E>
 E* values(const Matrix<E>& A) {
   return A.data;
+}
+
+// The entries of values().
+template <class E>
+Index size(const Matrix<E>& A) {
+  return A.rows * A.cols;
 }
 
 template <class E>
@@ -147,6 +198,11 @@ T row_val(const Csr<T>& A, Index, Index p) {
 template <class T>
 T* values(const Csr<T>& A) {
   return A.values;
+}
+
+template <class T>
+Index size(const Csr<T>& A) {
+  return A.indptr[A.rows];
 }
 
 template <class T>

@@ -1,12 +1,13 @@
 // The sparse Newton system of the prediction, a quasi-definite LDL': the port of nppro/core/ldl.py.
 //
-// Once per problem: the pattern (count, fill), its ordering by approximate minimum degree
-// (minimum_degree), the elimination tree (tree) and the place of every entry (place). What makes a
-// plan of them (make_plan) is part of the setup. For every solve: newton.
+// Once per problem, make_plan: the pattern (count, fill), its ordering by approximate minimum
+// degree (minimum_degree), the elimination tree (tree) and the place of every entry (place). For
+// every solve: newton.
 #pragma once
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "arrays.hpp"
 #include "data.hpp"
@@ -322,6 +323,81 @@ void place(const M& H, const A_& A, Index nh, Index n, Index m, const std::int32
   for_entries(H, nh, nh, [&](Index i, Index c, Index p) {
     if (rank[c] <= rank[i]) put(P.flag[rank[i]], rank[c], data::place(H, i, p));
   });
+}
+
+// ---------------------------------------------------------------------------- the whole plan
+
+// The cost of the dense matrix in units of an entry of L: beyond it no plan is made.
+inline double dense_cost(Index n, Index m) {
+  const double rows = static_cast<double>(std::min(m, n)) / 2.0;
+  return static_cast<double>(n * n) * (rows + static_cast<double>(n) / 6.0) /
+         settings::LDL_ENTRY_COST;
+}
+
+// Upper bounds, known from the sizes: what the arrays of make_plan need.
+struct PlanSize {
+  Index adj;   // entries of an adjacency list with room for the ordering
+  Index plan;  // integers of the plan
+};
+
+// nh, 0 or n: the rows of H. nnz_h and nnz_a: the entries stored.
+inline PlanSize plan_size(Index nh, Index n, Index m, Index nnz_h, Index nnz_a) {
+  // (total / 2)^2 / N < dense_cost for a plan; the same bounds the entries of L
+  const Index N = n + m;
+  const auto most = static_cast<Index>(std::sqrt(static_cast<double>(N) * dense_cost(n, m))) + 1;
+  const Index total = std::min(2 * most, nnz_h + 2 * nnz_a);
+  return {total + total / 4 + N, HEADER + NODE_ARRAYS * N + 1 + most + 2 * (total / 2 + nh)};
+}
+
+// Scratch of make_plan.
+struct PlanArrays {
+  std::int64_t *start, *size, *start_copy, *size_copy;  // (N,)
+  std::int64_t* work;                                   // (8 N,)
+  std::int32_t *adj, *adj_copy;                         // (PlanSize::adj,)
+  std::int32_t *order, *rank, *parent, *flag, *column;  // (N,)
+};
+
+// Write the plan for the scaled H and A into plan and return its size: 0 if the dense matrix is
+// cheaper. A has rows: without them nothing is predicted. room: the size of the buffer W, where L
+// and the vectors have to fit.
+template <class M, class A_>
+Index make_plan(const M& H, const A_& A, Index n, Index room, const PlanArrays& s,
+                std::int32_t* plan) {
+  constexpr Index LARGEST = std::numeric_limits<std::int32_t>::max();  // of the integers in a plan
+  const Index m = A.rows, nh = metric::rows(H), N = n + m;
+  if (std::max(data::size(A), data::size(H)) > LARGEST) return 0;
+  const double dense = dense_cost(n, m);
+  const Index total = count(H, A, nh, n, m, s.size);
+  const Index most =
+      std::min(room - NODE_VECTORS * N, LARGEST - HEADER - NODE_ARRAYS * N - total - 2 * n - 1);
+  const double half = static_cast<double>(total) / 2.0;
+  if (half > static_cast<double>(most) || half * half / static_cast<double>(N) >= dense) return 0;
+  fill(H, A, nh, n, m, s.start, s.size, s.adj);
+  std::copy(s.start, s.start + N, s.start_copy);
+  std::copy(s.size, s.size + N, s.size_copy);
+  std::copy(s.adj, s.adj + total, s.adj_copy);
+  minimum_degree(N, s.start_copy, s.size_copy, {s.adj_copy, total + total / 4 + N}, total, s.order,
+                 s.work);
+  const double cost = tree(s.start, s.size, s.adj, {s.order, N}, s.rank, s.parent, s.flag, s.column,
+                           static_cast<double>(most));
+  if (!(cost < dense)) return 0;
+  Index entries = 0;
+  for (Index t = 0; t < N; ++t) entries += s.column[t];
+  const Index nnz = total / 2 + nh;  // room for a full diagonal of H
+  plan[0] = static_cast<std::int32_t>(N);
+  plan[1] = static_cast<std::int32_t>(entries);
+  plan[2] = static_cast<std::int32_t>(nnz);
+  plan[3] = static_cast<std::int32_t>(n);
+  const Plan P = views(plan);
+  std::int32_t next = 0;
+  for (Index t = 0; t < N; ++t) {
+    P.node[t] = s.order[t];
+    P.parent[t] = s.parent[t];
+    P.begin[t] = next;
+    next += s.column[t];
+  }
+  place(H, A, nh, n, m, s.rank, P);
+  return HEADER + NODE_ARRAYS * N + 1 + entries + 2 * nnz;
 }
 
 // ------------------------------------------------------------------------------- the numbers

@@ -35,6 +35,7 @@ inline constexpr double REFINE_GAIN = 2.0;
 inline constexpr double ROUNDING = 16.0;
 inline constexpr double SMALL_WEIGHT = 1e-100;
 inline constexpr double SMALL_SQUARE = 1e-200;
+inline constexpr double SYMMETRY_RTOL = 1e-06;
 inline constexpr Index RUIZ_ITERATIONS = 15;
 inline constexpr double RUIZ_TOL = 0.1;
 inline constexpr double COST_LIMITS[2] = {9.5367431640625e-07, 1048576.0};

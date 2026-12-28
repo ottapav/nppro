@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- A C library with the interface `nppro.h`, for programs without Python: QPs, LPs and all kinds of least
+  squares, dense and sparse, in double and single precision, with the same results as the package. It has no
+  dependencies and allocates no memory ([NPPro from C](docs/c-interface.md)).
+
 ### Fixed
 - Least squares with fewer rows than variables that is unbounded, or nearly so, could run until the
   iteration limit and return `MAX_ITER` (72 of 4400 random fits with 1 to 5 rows and half-open bounds). It
