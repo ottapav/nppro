@@ -188,11 +188,21 @@ def line_search(
                 breaks[kept] = b
                 kept += 1
         count = kept
-    end = right if right < INF else 2.0 * left + 1.0  # any second point gives the last line
-    sa, sb = _slope(y, v, lo, hi, cap, a0, left), _slope(y, v, lo, hi, cap, a0, end)
-    if not sb > sa:
-        return right
-    return left - sa * ((end - left) / (sb - sa))
+    sa = _slope(y, v, lo, hi, cap, a0, left)
+    if right < INF:
+        return left - sa * ((right - left) / (_slope(y, v, lo, hi, cap, a0, right) - sa))
+    # beyond all breakpoints a row outside pushes with its limit or, without one, adds curvature
+    end, size, curvature = a0, abs(a0), 0.0
+    for i in range(y.shape[0]):
+        if (v[i] > 0.0 and hi[i] < INF) or (v[i] < 0.0 and lo[i] > -INF):
+            if cap[i] == INF:
+                curvature += v[i] * v[i]
+            else:
+                end += abs(v[i]) * cap[i]
+                size += abs(v[i]) * cap[i]
+    if curvature > 0.0:
+        return left - sa / curvature
+    return INF if end < -RAY_NOISE * size else left
 
 
 @jit
@@ -575,6 +585,17 @@ def minimize(
                 repair(S)
                 code = engine.MAX_ITER
                 continue
+        elif code == engine.MAX_ITER and w.cnt[EV_SOLVES] < p.max_solves:
+            # the engine came to no end with these rows, often few: go on from where it got to
+            if report.measures.primal > p.tol_primal:
+                break
+            if based:
+                _toward_new(S)
+            else:
+                _take_new(S)
+            outside(S, S.y)
+            if are_active(S):
+                break
         else:
             break
         based = True

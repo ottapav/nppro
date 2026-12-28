@@ -133,6 +133,22 @@ then along the ray; if neither moves and no row changes, the factor is built ane
 ends as `NUMERICAL_ERROR`. Of these 11 fits 6 now end `OPTIMAL`, 2 `SUBOPTIMAL` (dual residuals of
 3e-9) and 3, at `10¹⁰`, with that error, each within 205 Newton solves.
 
+**Found by the check before 1.5.0.** Long-lived solvers under random changes of the data were compared with new
+ones, 47 500 sequences of up to 9 solves in double precision with `wC` in most of them. 33 went wrong, none
+with a wrong `OPTIMAL`. Three causes:
+
+* Beyond the last breakpoint of a ray the slope is constant if every row outside pushes with its limit. The search
+  compared two slopes there, and a rounding difference of 1e-16 made an unbounded problem look bounded at a
+  distance of 1e17. The end of the line is now decided by the rows: a limit adds to the slope, no limit adds
+  curvature.
+* With one or two rows fitted the engine can come to no end (720 iterations where a new solver takes 10: the open
+  weakness with rank-deficient fits in a box). Its last point is feasible, so the loop goes on from there, and
+  ends only if no row changes.
+* After an unbounded fit the next solve chose its first rows at the last point, far out on the ray. It now starts
+  as at first.
+
+In 85 800 new sequences 2 are left, both on fits of very few rows, where the engine ends `SUBOPTIMAL` far out.
+
 ## Results
 
 * Soft rows, targets, a linear term, box and rows mixed at random (4000 problems, `n ≤ 8`,
