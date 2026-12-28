@@ -235,7 +235,7 @@ class EngineRun:
 
     def run_penalized(self, P: penalty.Penalties) -> int:
         """As :meth:`run`, with bounds that may be crossed at a price (:func:`penalty.minimize`)."""
-        report, shift = penalty.minimize(
+        report, shift = backend.minimize_penalized(
             self.H, self.H0, self.w, P, self.weights, self.run_params, self.max_iter,
             self.scaling, self.raw, *self.tol_user,
         )  # fmt: skip

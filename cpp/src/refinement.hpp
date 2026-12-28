@@ -51,6 +51,18 @@ void add_counts(Counts& counts, const Workspace<A_>& w) {
   counts.restarts += w.cnt[workspace::ATTEMPTS] - 1;
 }
 
+// The counters of two solves together.
+inline void add(Counts& total, const Counts& of) {
+  total.iterations += of.iterations;
+  total.passes += of.passes;
+  total.phase1 += of.phase1;
+  total.discarded += of.discarded;
+  total.restarts += of.restarts;
+}
+
+// The report before there is a result.
+inline Report no_report() { return {engine::OPTIMAL, {INF, INF, INF, 0.0, 0.0, INF}, false, {}}; }
+
 // How far the dual residual and the gap miss tol + rel scale (<= 1: met).
 struct Misses {
   double dual, gap;
