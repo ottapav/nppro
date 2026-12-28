@@ -247,7 +247,7 @@ class EngineRun:
         """
         assert isinstance(self.H, metric.Factor)
         self.metric_version += 1  # H is loaded anew
-        report = soft.minimize(
+        report, self.weights = soft.minimize(
             self.H, self.H0, self.w, S, self.policy, self.run_params, self.scaling, self.raw,
             *self.tol_user, warm,
         )  # fmt: skip

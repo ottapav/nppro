@@ -77,7 +77,8 @@ A fit of soft rows (`lbC`, `ubC`) is solved by a third,
 `soft.minimize(H, H0, w, S, policy, params, scaling, out, tol, rel, warm)`, which also calls the first,
 once for each set of rows outside their range. `S` is `soft.SoftRows`: the rows, their factor
 (`rows.RowFactor`) and scratch, made by `SoftRows.allocate`. `H` is a triangular `metric.Factor` that the
-call writes itself, so it also chooses the proximal weights, by `prox.Policy`.
+call writes itself, so it also chooses the proximal weights, by `prox.Policy`. It returns the report and
+the weights of the fit that `H` holds at the end, for the derivatives.
 
 Nothing in them allocates memory for data or raises. The clock and the
 interrupt flag are the only contact with the outside (`jit.clock`, `cnt[INTERRUPT]`): a callback in C++.

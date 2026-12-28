@@ -57,8 +57,7 @@ ABOVE = {"nonlinear": {8}}  # its loop of warm runs is above the core, in nppro.
 #: What is within reach: number and name, the blocks it would use as they are, what was seen.
 NEXT = [
     ("2", "Huber fit", {0, 4}, "0.5 ms, not 25"),
-    ("3", "Derivative of a soft fit", {1}, "works, no API"),
-    ("4", "Mixed-integer QP", {0, 1, 2, 3, 4, 5, 6, 8}, "prototype"),
+    ("3", "Mixed-integer QP", {0, 1, 2, 3, 4, 5, 6, 8}, "prototype"),
 ]
 MORE = ("1", "soft", 4)  # a block that could do more for a problem of today
 
@@ -124,6 +123,10 @@ def _problems(key: str) -> Iterator[Callable[[], object]]:
             s = Solver(random_qp(n, m, seed=seed)[0], o)
             s.solve()
             yield lambda s=s, f=f: (s.gradient(f), s.derivative(f=f))  # type: ignore[misc]
+            if mc >= 2 * n:  # enough rows outside for a unique solution
+                s = Solver(Problem(None, f, C=C, lbC=d - 0.1, ubC=d + 0.1, **hard), o)
+                s.solve()
+                yield lambda s=s, f=f: s.gradient(f)  # type: ignore[misc]
 
 
 def _record(key: str) -> None:

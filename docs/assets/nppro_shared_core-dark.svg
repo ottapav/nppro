@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 546" width="640" height="546" role="img" aria-label="Problems of NPPro against the building blocks of its core. Dyadic rotations, the face factor, the engine and the checked exit serve every problem; prediction, projected path, proximal passes, row factor and warm runs serve several. Below: what is within reach.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 517" width="640" height="517" role="img" aria-label="Problems of NPPro against the building blocks of its core. Dyadic rotations, the face factor, the engine and the checked exit serve every problem; prediction, projected path, proximal passes, row factor and warm runs serve several. Below: what is within reach.">
 <title>What the problems share</title>
-<rect x="229" y="4" width="134" height="506" rx="8" fill="#121d2f" stroke="none" stroke-width="1.5"/>
+<rect x="229" y="4" width="134" height="477" rx="8" fill="#121d2f" stroke="none" stroke-width="1.5"/>
 <text x="296" y="20" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4493f8">every solve</text>
 <text x="446.5" y="20" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#9198a1">where it helps</text>
 <text transform="translate(245.5 114) rotate(-90)" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#f0f6fc">Dyadic</text>
@@ -102,7 +102,7 @@
 <circle cx="446.5" cy="310.5" r="6" fill="#4493f8" stroke="#4493f8" stroke-width="2"/>
 <circle cx="479.5" cy="310.5" r="6" fill="#4493f8" stroke="#4493f8" stroke-width="2"/>
 <circle cx="512.5" cy="310.5" r="6" fill="#4493f8" stroke="#4493f8" stroke-width="2"/>
-<rect x="536" y="305" width="40.8172" height="11" rx="2" fill="#4493f8" stroke="none" stroke-width="1.5"/>
+<rect x="536" y="305" width="40.8061" height="11" rx="2" fill="#4493f8" stroke="none" stroke-width="1.5"/>
 <text x="632" y="315" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#f0f6fc">73%</text>
 <circle cx="380.5" cy="310.5" r="11" fill="none" stroke="#3fb950" stroke-width="2" stroke-dasharray="3 2.5"/>
 <circle cx="216" cy="310.5" r="8.5" fill="#12261e" stroke="#3fb950" stroke-width="2"/>
@@ -121,8 +121,8 @@
 <path d="M8 354H632" fill="none" stroke="#3d444d" stroke-width="1"/>
 <text x="8" y="373" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#f0f6fc">Derivatives</text>
 <circle cx="281.5" cy="368.5" r="6" fill="#4493f8" stroke="#4493f8" stroke-width="2"/>
-<rect x="536" y="363" width="34.626" height="11" rx="2" fill="#4493f8" stroke="none" stroke-width="1.5"/>
-<text x="632" y="373" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#f0f6fc">62%</text>
+<rect x="536" y="363" width="28.5283" height="11" rx="2" fill="#4493f8" stroke="none" stroke-width="1.5"/>
+<text x="632" y="373" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#f0f6fc">51%</text>
 <path d="M8 383H632" fill="none" stroke="#3d444d" stroke-width="1"/>
 <text x="8" y="408" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#3fb950">Within reach</text>
 <path d="M8 417H632" fill="none" stroke="#3d444d" stroke-width="1"/>
@@ -133,33 +133,27 @@
 <circle cx="380.5" cy="431.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
 <text x="536" y="436" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">0.5 ms, not 25</text>
 <path d="M8 446H632" fill="none" stroke="#3d444d" stroke-width="1"/>
-<text x="8" y="465" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#f0f6fc">Derivative of a soft fit</text>
+<text x="8" y="465" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#f0f6fc">Mixed-integer QP</text>
 <circle cx="216" cy="460.5" r="8.5" fill="#12261e" stroke="#3fb950" stroke-width="2"/>
 <text x="216" y="464.5" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#f0f6fc">3</text>
+<circle cx="248.5" cy="460.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
 <circle cx="281.5" cy="460.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<text x="536" y="465" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">works, no API</text>
+<circle cx="314.5" cy="460.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
+<circle cx="347.5" cy="460.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
+<circle cx="380.5" cy="460.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
+<circle cx="413.5" cy="460.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
+<circle cx="446.5" cy="460.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
+<circle cx="512.5" cy="460.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
+<text x="536" y="465" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">prototype</text>
 <path d="M8 475H632" fill="none" stroke="#3d444d" stroke-width="1"/>
-<text x="8" y="494" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#f0f6fc">Mixed-integer QP</text>
-<circle cx="216" cy="489.5" r="8.5" fill="#12261e" stroke="#3fb950" stroke-width="2"/>
-<text x="216" y="493.5" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#f0f6fc">4</text>
-<circle cx="248.5" cy="489.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<circle cx="281.5" cy="489.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<circle cx="314.5" cy="489.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<circle cx="347.5" cy="489.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<circle cx="380.5" cy="489.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<circle cx="413.5" cy="489.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<circle cx="446.5" cy="489.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<circle cx="512.5" cy="489.5" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<text x="536" y="494" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">prototype</text>
-<path d="M8 504H632" fill="none" stroke="#3d444d" stroke-width="1"/>
-<circle cx="16" cy="526" r="6" fill="#4493f8" stroke="#4493f8" stroke-width="2"/>
-<text x="30" y="530" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">runs it today (measured)</text>
-<circle cx="206" cy="526" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
-<text x="220" y="530" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">would use it as it is</text>
-<circle cx="372" cy="526" r="6" fill="#4493f8" stroke="#4493f8" stroke-width="2"/>
-<circle cx="372" cy="526" r="11" fill="none" stroke="#3fb950" stroke-width="2" stroke-dasharray="3 2.5"/>
-<text x="390" y="530" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">could do more here</text>
-<circle cx="526" cy="526" r="8.5" fill="#12261e" stroke="#3fb950" stroke-width="2"/>
-<text x="526" y="530" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#f0f6fc">1</text>
-<text x="540" y="530" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">see the table</text>
+<circle cx="16" cy="497" r="6" fill="#4493f8" stroke="#4493f8" stroke-width="2"/>
+<text x="30" y="501" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">runs it today (measured)</text>
+<circle cx="206" cy="497" r="6" fill="none" stroke="#3fb950" stroke-width="2"/>
+<text x="220" y="501" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">would use it as it is</text>
+<circle cx="372" cy="497" r="6" fill="#4493f8" stroke="#4493f8" stroke-width="2"/>
+<circle cx="372" cy="497" r="11" fill="none" stroke="#3fb950" stroke-width="2" stroke-dasharray="3 2.5"/>
+<text x="390" y="501" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">could do more here</text>
+<circle cx="526" cy="497" r="8.5" fill="#12261e" stroke="#3fb950" stroke-width="2"/>
+<text x="526" y="501" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#f0f6fc">1</text>
+<text x="540" y="501" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9198a1">see the table</text>
 </svg>

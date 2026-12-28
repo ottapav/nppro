@@ -5,6 +5,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Added
+- Derivatives of soft least squares: `Solver.gradient` and `Solver.derivative` with `lbC` and `ubC`.
+
 ## [1.4.0] - 2026-12-28
 
 Nonlinear least squares is new, and a wrong answer of `solve_ls` is fixed: update if the entries of your

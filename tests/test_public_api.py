@@ -53,7 +53,7 @@ def test_signatures() -> None:
         nppro.Solver.add_rows: ("C d", {"forget"}),
         nppro.Solver.remove_rows: ("C d", set()),
         nppro.Solver.gradient: ("v", set()),
-        nppro.Solver.derivative: ("", {"H", "f", "A", "lb", "ub", "lbA", "ubA", "d"}),
+        nppro.Solver.derivative: ("", {"H", "f", "A", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC"}),
         nppro.presolve: ("problem options", set()),
         nppro.kkt_residuals: ("problem x lam_x lam_A", set()),
         nppro.certificate_residuals: ("problem result", set()),

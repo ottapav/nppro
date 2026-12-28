@@ -91,7 +91,7 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 |---|---|
 | Degenerate near-LP problems | iteration counts depend on rounding-level choices (M13 item 3) |
 | Large sparse problems | the face factor is dense by decision: memory grows with `n²`, and it is the bottleneck above about 1000 variables (`docs/decisions/M11-sparse-factor.md`) |
-| Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft rows exclude each other; derivatives are missing for soft, presolved and row-updated problems; `update_hessian` needs a dense `H` |
+| Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft rows exclude each other; derivatives are missing for presolved and row-updated problems; `update_hessian` needs a dense `H` |
 | Mixed-integer layer | reference tree only; 3.5–4.1 times the iterations per node of BnB-DAQP (E1) |
 
 **Engineering**
@@ -274,7 +274,7 @@ on the C++ build, or a decision to stop (§7.3).
 
 What is specific to NPPro, why it is a strength (evidence in the code or the roadmap), and where the
 plan uses it. This section drives the priorities of E1 and E2. Statements marked *to test* are
-reasoning, not measurements. What the problem classes share in the core, measured, and four ideas that
+reasoning, not measurements. What the problem classes share in the core, measured, and three ideas that
 follow from it are in [docs/shared-core.md](docs/shared-core.md).
 
 | # | Strength | Evidence | Where to exploit it | Plan reference |
