@@ -52,7 +52,7 @@ import numpy as np
 from nppro.core import data, kernels, pairs
 from nppro.core.arrays import FloatArray, Int32Array
 from nppro.core.data import Csr
-from nppro.core.jit import by_storage, jit, jit_inline
+from nppro.core.jit import by_storage, jit, jit_entry, jit_inline
 from nppro.core.settings import (
     FACTOR_DIRECT_MARGIN,
     FACTOR_RANK,
@@ -95,7 +95,7 @@ class Factor(NamedTuple):
 Metric = FloatArray | Factor | Csr
 
 
-@jit
+@jit_entry
 def describe(H: Factor) -> None:
     """Fill ``cn`` and ``bn``, which follow from ``C`` and ``g``, and the terms of ``d``."""
     n, mc = H.Ct.shape
@@ -116,7 +116,7 @@ def describe(H: Factor) -> None:
     describe_target(H)
 
 
-@jit
+@jit_entry
 def describe_target(H: Factor) -> None:
     """Fill ``b`` and ``e``, which follow from the target ``d``."""
     for i in range(H.Ct.shape[0]):
@@ -131,7 +131,7 @@ def describe_target(H: Factor) -> None:
         H.e[i] = size
 
 
-@jit
+@jit_entry
 def load_triangle(H: Factor, W: FloatArray) -> None:
     """Make ``H``, a triangle, the fit whose rows ``[C | d]`` are reduced to ``W = UᵀDU``.
 

@@ -35,7 +35,7 @@ import numpy as np
 from nppro.core import data, metric
 from nppro.core.arrays import FloatArray, Int32Array, Int64Array
 from nppro.core.data import Matrix
-from nppro.core.jit import jit, jit_inline
+from nppro.core.jit import jit, jit_entry, jit_inline
 from nppro.core.kernels import machine_eps
 from nppro.core.metric import Metric
 from nppro.core.settings import (
@@ -53,7 +53,7 @@ NONE: int = -1
 
 
 # --------------------------------------------------------------------------- the pattern
-@jit
+@jit_entry
 def _count(M: Matrix, A: Matrix, nh: int, n: int, m: int, size: Int64Array) -> int:
     """Neighbours of every node (variables, then rows) in the graph of the system; their sum."""
     total = np.int64(0)
@@ -73,7 +73,7 @@ def _count(M: Matrix, A: Matrix, nh: int, n: int, m: int, size: Int64Array) -> i
     return total  # type: ignore[return-value]
 
 
-@jit
+@jit_entry
 def _fill(
     M: Matrix, A: Matrix, nh: int, n: int, m: int, start: Int64Array, size: Int64Array,
     adj: Int32Array,
@@ -129,7 +129,7 @@ def _compress(
     return end  # type: ignore[return-value]
 
 
-@jit
+@jit_entry
 def _minimum_degree(
     N: int, start: Int64Array, size: Int64Array, adj: Int32Array, used: int, order: Int32Array,
     work: Int64Array,
@@ -304,7 +304,7 @@ def _views(plan: Int32Array) -> Plan:
     )  # fmt: skip
 
 
-@jit
+@jit_entry
 def _tree(
     start: Int64Array, size: Int64Array, adj: Int32Array, order: Int32Array, rank: Int32Array,
     parent: Int32Array, flag: Int32Array, column: Int32Array, most: float,
@@ -340,7 +340,7 @@ def _tree(
     return work
 
 
-@jit
+@jit_entry
 def _place(M: Matrix, A: Matrix, nh: int, n: int, m: int, rank: Int32Array, P: Plan) -> None:
     """Find the entries of the system up to the diagonal, by rows in the order ``rank``."""
     N = n + m

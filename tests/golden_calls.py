@@ -25,7 +25,7 @@ from __future__ import annotations
 import inspect
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -173,10 +173,13 @@ def _written(before: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     return after
 
 
-def record(name: str, module: Any, function: str, *args: Any) -> Call:
-    """Call ``module.function(*args)`` and return the record."""
+def record(
+    name: str, module: Any, function: str, *args: Any, names: Iterable[str] | None = None
+) -> Call:
+    """Call ``module.function(*args)`` and return the record; ``names`` of the arguments."""
     fn = getattr(module, function)
-    names = inspect.signature(getattr(fn, "py_func", fn)).parameters
+    if names is None:
+        names = inspect.signature(getattr(fn, "py_func", fn)).parameters
     named = dict(zip(names, args, strict=True))
     before = {k: encode(v) for k, v in named.items()}
     first = {id(v): k for k, v in reversed(named.items()) if isinstance(v, np.ndarray)}
@@ -199,7 +202,7 @@ def replay(call: Call) -> Call:
     args: dict[str, Any] = {}
     for k, v in call["args"].items():
         args[k] = args[v["same"]] if isinstance(v, dict) and "same" in v else decode(v)
-    return record(call["name"], owner, function, *args.values())
+    return record(call["name"], owner, function, *args.values(), names=args)
 
 
 # --------------------------------------------------------------------------- the corpus

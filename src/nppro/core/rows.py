@@ -26,7 +26,7 @@ import numpy as np
 
 from nppro.core import kernels
 from nppro.core.arrays import FloatArray, Int64Array
-from nppro.core.jit import jit
+from nppro.core.jit import jit, jit_entry
 from nppro.core.settings import FIT_BLOCK, FIT_LEAF
 
 # A row may leave the factor if α² > √ε: the rounding of the update is amplified by 1/α², so at
@@ -172,14 +172,14 @@ def clear(R: RowFactor) -> None:
             R.W[i, j] = 0.0
 
 
-@jit
+@jit_entry
 def forget(R: RowFactor, factor: float) -> None:
     """Multiply the weight of every row by ``factor``."""
     for i in range(R.W.shape[0]):
         R.W[i, i] *= factor
 
 
-@jit
+@jit_entry
 def add(R: RowFactor, C: FloatArray, d: FloatArray, rows: Int64Array, tree: Tree) -> None:
     """Rotate the ``rows`` of ``[C | d]`` in.
 
@@ -195,7 +195,7 @@ def add(R: RowFactor, C: FloatArray, d: FloatArray, rows: Int64Array, tree: Tree
         )
 
 
-@jit
+@jit_entry
 def remove(R: RowFactor, C: FloatArray, d: FloatArray, rows: Int64Array) -> bool:
     """Take ``rows`` out. ``False``: the factor broke down on the way and must be rebuilt."""
     return rotate_out(R.W, C, d, rows, R.scale, R.s, R.block[0], R.q, R.sig, MIN_ALPHA2)

@@ -73,7 +73,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     sparse.py        Sparse matrices: CsrMatrix, the form in which a Problem keeps them
   core/              The compiled core: kernels, the face factor, the engine and the loops around it
     arrays.py        Shared type aliases
-    backend.py       The complete calls for a solve: compiled by numba, or the C++ port
+    backend.py       The choice of the compiled core: numba, or the C++ port
     certificate.py   Certificates of infeasibility, implicit equalities and unboundedness
     cycle.py         Exact detection of a cycling run (Brent's algorithm on the state of the engine)
     data.py          Data access: every read of A by the core
@@ -81,7 +81,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     engine.py        The active-set loop: one routine for QP, LP and the Phase I LP
     face.py          The dyadic face factor W = [U | X] with R_S and its operations
     invariants.py    Invariants of the working set, checked at every iteration under NPPRO_CHECK=1
-    jit.py           Typed wrapper around numba.njit so that mypy keeps the signatures
+    jit.py           What compiles the functions of the core: numba, or nothing where the C++ port runs
     kernels.py       In-place numba kernels for the face factor
     ldl.py           Sparse Newton system of the prediction: a quasi-definite LDLᵀ with a fixed ordering
     measure.py       Residuals of the original problem at the end of a solve

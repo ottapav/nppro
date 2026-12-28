@@ -10,6 +10,7 @@
 #include "metric.hpp"
 #include "pairs.hpp"
 #include "penalty.hpp"
+#include "presolve_map.hpp"
 #include "refinement.hpp"
 #include "rows.hpp"
 #include "soft.hpp"
@@ -108,6 +109,15 @@ class Reader {
         v.tilted, v.x, v.y, v.x_new, v.y_new, v.p, v.v, v.r, v.grad, v.breaks, v.tree);
   }
   void get(nppro::refinement::Tolerances& v) { all(v.tol, v.rel); }
+  template <class T>
+  void get(nppro::presolve_map::PresolveMap<T>& v) {
+    all(v.kind, v.target, v.scale);
+  }
+  void get(nppro::presolve_map::MapState& v) { all(v.lo_x, v.hi_x, v.lo_r, v.hi_r); }
+  template <class E>
+  void get(nppro::presolve_map::Bounds<E>& v) {
+    all(v.lb, v.ub, v.lbA, v.ubA);
+  }
 
   template <class... A>
   void all(A&... v) {
@@ -132,6 +142,10 @@ template <class S>
 void put(CoreArgs& a, data::SumSize<S> v) {
   a.result[0] = v.s;
   a.result[1] = static_cast<double>(v.size);
+}
+inline void put(CoreArgs& a, const nppro::presolve_map::Mapped& v) {
+  a.result[0] = static_cast<double>(v.outcome);
+  a.result[1] = static_cast<double>(v.index);
 }
 inline void put(CoreArgs& a, const nppro::refinement::Report& v) {
   const auto& [code, q, has_cert, n] = v;
@@ -178,5 +192,9 @@ bool call_face(const char* module, const char* function, CoreArgs& a);
 // rules, start, engine, prox, driver, refinement, penalty and soft: engine_calls.cpp
 template <class T>
 bool call_engine(const char* name, CoreArgs& a);
+
+// scaling, presolve_map and sensitivity: setup_calls.cpp
+template <class T>
+bool call_setup(const char* name, CoreArgs& a);
 
 }  // namespace core_calls

@@ -10,10 +10,10 @@ The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F
 The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `arrays`, `settings`,
 `kernels`, `data`, `pairs`, `rows`, `metric`, `workspace`, `wset`, `face`, `ldl`, and the solve:
 `rules`, `cycle`, `certificate`, `start`, `path`, `engine`, `prox`, `predict`, `driver`, `measure`,
-`refinement`, and of `scaling` the way back to the units of the caller; around them `penalty`
-and `soft`. So the three complete calls are there, `refinement::minimize_refined`, `penalty::minimize`
-and `soft::minimize`, and Python can use them (next section). The code is in `cpp/src`, one header per
-module of `core`, with the names of the reference.
+`refinement`; around them `penalty` and `soft`; and what Python calls before and after a solve:
+`scaling`, `presolve_map`, `sensitivity`. So Python can do everything on the C++ core (next section).
+The code is in `cpp/src`, one header per module of `core`, with the names of the reference. What is left
+is the part of the setup that is written in NumPy (below), for the use without Python.
 
 ```bash
 sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
@@ -35,11 +35,14 @@ NPPRO_BACKEND=cpp .venv/bin/pytest                # the tests of the package on 
 NPPRO_CPP=1 pip install --no-binary nppro nppro   # for a user, from the next release on
 ```
 
-* The core replaces the three complete calls. The setup, presolve and the derivatives are still
-  numba's, so numba is needed and compiles them.
+* The functions that Python calls are marked `@jit_entry` in `core`, some 30 of them: the three complete
+  calls, and small ones for setup, presolve, updates and derivatives. With `cpp` each is replaced by the
+  function of the same name in the port. numba is not imported, so nothing is compiled at the first solve.
 * `cpp/python/module.cpp` (nanobind) reads the arguments of the reference and works in the arrays
   that Python allocated. It refuses an array that it would have to copy.
-* The solve runs without the GIL. The clock takes it for a moment, and lets Python run the handlers
+* The functions behind them (`@jit`) stay plain Python that nothing calls. `tests/test_backend.py` checks
+  that none with a loop runs: a new call from Python needs `@jit_entry` and a line in `module.cpp`.
+* A call runs without the GIL. The clock takes it for a moment, and lets Python run the handlers
   of signals; an exception from one ends the solve and is passed on.
 * There are two modules, for plain x86-64 and for AVX2; the processor decides, `NPPRO_ISA=base` forces
   the plain one. One binary serves Python 3.12 and later (stable ABI).
@@ -57,7 +60,7 @@ What differs in form, not in results:
 * `path::search` keeps its state in a struct, where the reference passes some twenty arrays and numbers.
 * The clock is a function that the caller gives (`Params::clock`), so the core needs no Python.
 * The timers (`NPPRO_PROFILE`), the trace and the checks of `invariants` are not ported. Of `ldl`,
-  what makes a plan (`make_plan`) stays in Python until the setup is ported.
+  what puts a plan together (`make_plan`) stays in Python until the setup is ported.
 * `cpp/src/settings.hpp` is generated: `python tools/cpp_settings.py --update` after a change of
   `core/settings.py`.
 
@@ -114,7 +117,7 @@ interrupt flag are the only contact with the outside (`jit.clock`, `cnt[INTERRUP
 |---|---|---|
 | `kernels`, `pairs`, `data`, `metric`, `face`, `ldl` (but `make_plan`) | compiled | T1, T2 |
 | `rules`, `path`, `cycle`, `certificate`, `start`, `engine`, `predict`, `prox`, `driver`, `measure`, `refinement`, `penalty`, `rows`, `soft` | compiled | T3, T4 |
-| `presolve_map`, `propagate`, `sensitivity` | compiled, called from Python | T3 |
+| `scaling`, `presolve_map`, `sensitivity`, `propagate` | compiled, called from Python | T3 |
 | `workspace` (sizes, layout), `setup`, `ldl.make_plan` | Python around compiled loops, outside a solve | T4 |
 | `api`, `problem`, `options`, `result`, `presolve`, `derivative` | Python | stays |
 

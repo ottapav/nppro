@@ -33,7 +33,7 @@ import numpy as np
 
 from nppro.core import engine, face, kernels, metric, prox, refinement, rows
 from nppro.core.arrays import FloatArray, Int8Array, Int64Array
-from nppro.core.jit import FALSE, TRUE, clock, jit, plain_int
+from nppro.core.jit import FALSE, TRUE, clock, jit, jit_entry, plain_int
 from nppro.core.measure import Measures, Output
 from nppro.core.refinement import Report
 from nppro.core.rows import RowFactor, Tree
@@ -508,7 +508,7 @@ def _set_linear_term(w: Workspace, f: FloatArray, scaling: Scaling) -> None:
         w.f[i] = f[i] * scaling.c * scaling.D[i]
 
 
-@jit
+@jit_entry
 def minimize(
     H: metric.Factor, H0: FloatArray, w: Workspace, S: SoftRows, policy: prox.Policy, p: Params,
     scaling: Scaling, out: Output, tol: float, rel: float, warm: bool,

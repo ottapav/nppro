@@ -2,12 +2,14 @@
 
 Where the package is built with the C++ core, the whole suite can run on it (``NPPRO_BACKEND=cpp``,
 the job ``python-cpp`` in CI). Here is what that does not show: that both backends give the same
-bits, and what the binding does with arrays it cannot work in and with an exception during a solve.
+bits (these tests need numba as the backend), that nothing is left to numba, and what the binding
+does with arrays it cannot work in and with an exception during a solve.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import signal
 import subprocess
@@ -21,17 +23,17 @@ import numpy as np
 import pytest
 
 from golden_calls import Call, decode, read
-from inside import JIT
-from nppro import Options, Solver
+from inside import PARTS
+from nppro import Options, Problem, Result, Solver, Status, presolve
+from nppro.convex.problem import sparse_copy
 from nppro.core import face, penalty, refinement, soft
-from nppro.core.backend import _report
-from nppro.core.prox import Weights
 from nppro.core.soft import SoftRows
 from nppro.core.workspace import INTERRUPT
-from nppro.testing import random_lp
+from nppro.testing import random_lp, random_qp
 
 BUILT = importlib.util.find_spec("nppro.core._cpp_base") is not None
 needs_cpp = pytest.mark.skipif(not BUILT, reason="the package is built without the C++ core")
+against_numba = pytest.mark.skipif(not PARTS, reason="numba, which compiles the reference, is off")
 MODULES = ["_cpp_base", "_cpp_avx2"]
 CALLS = Path(__file__).parent / "golden" / "calls"
 SOLVES = read(CALLS / "solve.json")
@@ -71,7 +73,7 @@ def test_a_missing_cpp_core_is_explained() -> None:
 
 @needs_cpp
 def test_the_environment_chooses_the_core() -> None:
-    show = "from nppro.core.backend import BACKEND, _cpp; print(BACKEND, _cpp and _cpp.__name__)"
+    show = "from nppro.core.backend import BACKEND, cpp; print(BACKEND, cpp and cpp.__name__)"
     assert _python(show, NPPRO_BACKEND="numba").stdout.split() == ["numba", "None"]
     best = "_cpp_avx2" if _module("_cpp_base").has_avx2() else "_cpp_base"
     for isa, name in (("", best), ("base", "_cpp_base")):
@@ -79,24 +81,57 @@ def test_the_environment_chooses_the_core() -> None:
         assert out == ["cpp", f"nppro.core.{name}"]
 
 
+#: Runs everything the package calls, then checks that numba is not there and that no loop of the
+#: reference ran in Python instead.
+NO_LOOP = """
+import ast, sys
+from pathlib import Path
+import nppro, nppro.core
+
+loops = set()
+for path in Path(nppro.core.__file__).parent.glob("*.py"):
+    for f in ast.walk(ast.parse(path.read_text())):
+        if isinstance(f, ast.FunctionDef) and f.decorator_list:
+            marks = {getattr(d, "id", "") for d in f.decorator_list}
+            if marks & {"jit", "jit_inline", "jit_entry"}:
+                if any(isinstance(x, (ast.For, ast.While)) for x in ast.walk(f)):
+                    loops.add((str(path), f.name))
+assert len(loops) > 100
+ran = set()
+
+def watch(frame, event, arg):
+    code = frame.f_code
+    if event == "call" and (code.co_filename, code.co_name) in loops:
+        ran.add(code.co_name)
+
+sys.setprofile(watch)
+nppro.compile(sparse=True)
+sys.setprofile(None)
+print(sorted(ran), "numba" in sys.modules)
+"""
+
+
+@needs_cpp
+def test_the_cpp_core_leaves_nothing_to_numba_or_python() -> None:
+    out = _python(NO_LOOP, NPPRO_BACKEND="cpp")
+    assert out.stdout.split() == ["[]", "False"], out.stderr
+
+
 def _arguments(call: Call) -> dict[str, Any]:
     return {k: decode(v) for k, v in call["args"].items()}
 
 
 def _call(module: Any, args: dict[str, Any]) -> Any:
-    """Make the call in the C++ core; return what the reference returns."""
-    given = [v for k, v in args.items() if k != "H0"]
+    """Make the call in the C++ core."""
     if "S" in args:
-        numbers, weights = module.minimize_soft(*given)
-        return _report(numbers), Weights(*weights)
+        return module.soft.minimize(*args.values())
     if "P" in args:
-        numbers, shift = module.minimize_penalized(*given)
-        return _report(numbers), shift
-    return _report(module.minimize_refined(*given))
+        return module.penalty.minimize(*args.values())
+    return module.refinement.minimize_refined(*args.values())
 
 
 @needs_cpp
-@pytest.mark.skipif(not JIT, reason="the compiled code is the reference")
+@against_numba
 @pytest.mark.parametrize("name", MODULES)
 @pytest.mark.parametrize("call", RECORDED, ids=lambda c: f"{c['function']}-{c['name']}")
 def test_both_backends_give_the_same_bits(call: Call, name: str) -> None:
@@ -117,6 +152,64 @@ def test_both_backends_give_the_same_bits(call: Call, name: str) -> None:
             assert not isinstance(a, np.ndarray) or a.tobytes() == b.tobytes()
 
 
+def history() -> list[str]:
+    """Do everything a solver can do, on a few problems, and return the bits of all results."""
+    bits: list[str] = []
+
+    def keep(*arrays: Any) -> None:
+        bits.extend(np.asarray(a).tobytes().hex() for a in arrays)
+
+    def solve(s: Solver) -> Result:
+        r = s.solve()
+        keep(r.status.value, r.objective, r.x, r.lam_x, r.lam_A, r.working_set)
+        return r
+
+    rng = np.random.default_rng(5)
+    n = 12
+    size = 10.0 ** rng.uniform(-3, 3, n)  # there is something to scale
+    for dtype, sparse in ((np.float64, False), (np.float64, True), (np.float32, False)):
+        q, _ = random_qp(n, 8, seed=3, dtype=dtype)
+        assert isinstance(q.H, np.ndarray) and isinstance(q.A, np.ndarray)
+        # for presolve: a row with one entry, a parallel and an empty one
+        A = np.vstack([q.A, 2.0 * np.eye(n)[:1], -3.0 * q.A[:1], np.zeros((1, n))]) * size
+        p = Problem(
+            q.H * size * size[:, None], q.f * size, A, q.lb / size, q.ub / size,
+            lbA=np.r_[q.lbA, -1.0, -np.inf, 0.0], ubA=np.r_[q.ubA, 1.0, np.inf, 0.0], dtype=dtype,
+        )  # fmt: skip
+        p = sparse_copy(p) if sparse else p
+        for s in (Solver(p), Solver(presolve(p))):
+            solve(s)
+            solve(s.update(f=0.5 * q.f * size))
+            lb, ub = q.lb / size, q.ub / size
+            lb[0], ub[0] = 2.0 / size[0], 3.0 / size[0]  # against the row with one entry
+            r = solve(s.update(lb=lb, ub=ub))
+            assert r.status is Status.INFEASIBLE
+            keep(r.certificate)
+        if dtype is np.float64:
+            s = Solver(p)
+            solve(s)
+            g = s.gradient(rng.standard_normal(n))
+            keep(g.f, g.lb, g.ub, g.lbA, g.ubA)
+        if not sparse:
+            solve(Solver(p).update_hessian(rng.standard_normal((2, n)), [1.0, 0.5]))
+            C, d = rng.standard_normal((30, n)), rng.standard_normal(30)
+            s = Solver(Problem(None, np.zeros(n), lb=-0.1, ub=0.1, C=C, d=d, dtype=dtype))
+            solve(s)
+            solve(s.update(d=2.0 * d))
+            solve(s.add_rows(C[:3], d[:3]))
+            solve(s.remove_rows(C[5:6], d[5:6]))
+    return bits
+
+
+@needs_cpp
+@against_numba
+def test_everything_around_a_solve_gives_the_same_bits() -> None:
+    code = "import json, test_backend; print(json.dumps(test_backend.history()))"
+    out = _python(code, NPPRO_BACKEND="cpp", PYTHONPATH=str(Path(__file__).parent))
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == history()
+
+
 @needs_cpp
 def test_an_array_that_the_core_cannot_work_in_is_refused() -> None:
     # a silent copy would lose the result
@@ -126,7 +219,7 @@ def test_an_array_that_the_core_cannot_work_in_is_refused() -> None:
     frozen = x.copy()
     frozen.flags.writeable = False
     for bad in (x.astype(np.float32), np.zeros(2 * x.size)[::2], frozen):
-        with pytest.raises((TypeError, RuntimeError)):
+        with pytest.raises(TypeError, match="array"):
             _call(module, {**args, "out": args["out"]._replace(x=bad)})
     with pytest.raises(TypeError, match="fields"):
         _call(module, {**args, "p": args["p"][:-1]})
@@ -141,9 +234,9 @@ def test_an_exception_during_a_solve_stops_it_and_is_passed_on() -> None:
     module = _module("_cpp_base")
     e = Solver(random_lp(300, 400, seed=2)[0], Options(predict=False))._eng
     p = e.params._replace(interruptible=True)
-    args = (e.H, e.w, e.weights, p, e.max_iter, e.scaling, e.raw, *e.tol_user)
+    args = (e.H, e.H0, e.w, e.weights, p, e.max_iter, e.scaling, e.raw, *e.tol_user)
     start = time.perf_counter()
-    module.minimize_refined(*args)
+    module.refinement.minimize_refined(*args)
     duration = time.perf_counter() - start
     e.w.x[:] = 0.0
     face.invalidate(e.w)
@@ -151,7 +244,7 @@ def test_an_exception_during_a_solve_stops_it_and_is_passed_on() -> None:
     try:
         signal.setitimer(signal.ITIMER_REAL, duration / 4)
         with pytest.raises(RuntimeError, match="from the handler"):
-            module.minimize_refined(*args)
+            module.refinement.minimize_refined(*args)
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0.0)
         signal.signal(signal.SIGALRM, previous)

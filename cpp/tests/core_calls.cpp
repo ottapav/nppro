@@ -198,6 +198,7 @@ bool call(const char* name, CoreArgs& a) {
   if (in("rules") || in("start") || in("engine") || in("prox") || in("driver") ||
       in("refinement") || in("penalty") || in("soft"))
     return call_engine<T>(name, a);
+  if (in("scaling") || in("presolve_map") || in("sensitivity")) return call_setup<T>(name, a);
   const char storage = a.storage;
   if (in("kernels")) return call_kernels<T>(function, a);
   if (in("rows") && sizeof(T) == 8) return call_rows(function, a);

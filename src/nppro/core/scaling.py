@@ -16,8 +16,7 @@ At the solution, with the multipliers ``λ̃`` of the scaled problem,
 
     x = D x̃,   lam_x = λ̃_x / (c D),   lam_A = E λ̃_A / c.
 
-Scaling happens once, at setup (numpy, allocating); :func:`apply_bounds` and
-the unscaling used by every solve are compiled and allocation-free.
+Scaling happens once, at setup; :func:`apply_bounds` and the unscaling are used by every solve.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ import numpy as np
 
 from nppro.core import data
 from nppro.core.arrays import DType, FloatArray
-from nppro.core.jit import jit
+from nppro.core.jit import jit, jit_entry
 from nppro.core.settings import (
     COST_LIMITS,
     RUIZ_ITERATIONS,
@@ -62,19 +61,21 @@ def _pow2(v: float, lo: float, hi: float) -> float:
     return lo if p < lo else (hi if p > hi else p)
 
 
-@jit
-def _compute(H: data.Matrix, A: data.Matrix, f: FloatArray, D: FloatArray, E: FloatArray) -> float:
+@jit_entry
+def _compute(
+    H: data.Matrix, A: data.Matrix, f: FloatArray, D: FloatArray, E: FloatArray, col: FloatArray,
+    row: FloatArray,
+) -> float:  # fmt: skip
     """Ruiz iterations on ``[H Aᵀ; A 0]`` (``H`` empty for an LP) into ``D``, ``E``; return ``c``.
 
     The scaled matrix is never formed: its entries are ``|H_ik| D_i D_k`` and
     ``|A_jk| E_j D_k``, recomputed in every iteration. ``H`` and ``A`` are read by rows
     (``data``: dense or compressed); ``H`` is symmetric, so its column maxima are row maxima.
+    ``col`` (``n``) and ``row`` (``m``) are scratch.
     """
     n = D.shape[0]
     m = E.shape[0]
     nh = H.shape[0]
-    col = np.zeros(n)
-    row = np.zeros(m)
     for i in range(n):
         D[i] = 1.0
     for j in range(m):
@@ -150,7 +151,7 @@ def compute(H: data.Matrix | None, A: data.Matrix, f: FloatArray) -> Scaling:
     dt = f.dtype
     h = np.zeros((0, 0), dtype=dt) if H is None else H
     h, A = (_readonly(a) if isinstance(a, np.ndarray) else a for a in (h, A))
-    c = _compute(h, A, _readonly(f), D, E)
+    c = _compute(h, A, _readonly(f), D, E, np.zeros(D.size), np.zeros(E.size))
     return Scaling(D, E, float(c))
 
 
@@ -164,7 +165,7 @@ def astype(s: Scaling, dtype: DType) -> Scaling:
     return Scaling(s.D.astype(dtype), s.E.astype(dtype), s.c)
 
 
-@jit
+@jit_entry
 def apply_bounds(
     D: FloatArray,
     E: FloatArray,

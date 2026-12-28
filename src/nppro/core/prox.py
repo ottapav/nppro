@@ -58,7 +58,7 @@ import numpy as np
 
 from nppro.core import certificate, data, engine, face, kernels, metric, rules, wset
 from nppro.core.arrays import FloatArray, Int32Array
-from nppro.core.jit import FALSE, TRACE, TRUE, jit, jit_inline
+from nppro.core.jit import FALSE, TRACE, TRUE, jit, jit_entry, jit_inline
 from nppro.core.metric import Metric
 from nppro.core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
 from nppro.core.settings import (
@@ -105,7 +105,7 @@ class Policy(NamedTuple):
     proximal_limit: int  # and with one: every pass costs a few
 
 
-@jit
+@jit_entry
 def choose_weights(
     H: Metric, policy: Policy, unit: float, definite: bool, perm: Int32Array, W: FloatArray
 ) -> tuple[Weights, float, bool]:

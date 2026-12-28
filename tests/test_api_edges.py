@@ -14,7 +14,7 @@ import pytest
 import scipy.sparse as sp
 
 import nppro
-from inside import compiled_only
+from inside import PARTS, compiled_only
 from nppro import Problem, Solver, SparseInputWarning, Status
 from nppro.convex.problem import SPARSE_MAX_ELEMENTS, SPARSE_WARN_ELEMENTS
 from nppro.core import refinement
@@ -87,7 +87,7 @@ def test_a_huge_scipy_matrix_is_kept_sparse_until_something_needs_it_dense() -> 
         nppro.presolve(p)
 
 
-@compiled_only
+@pytest.mark.skipif(not PARTS, reason="an option of numba")
 def test_compiled_entry_points_release_the_gil() -> None:
     assert refinement.minimize_refined.targetoptions.get("nogil") is True  # type: ignore[attr-defined]
 
