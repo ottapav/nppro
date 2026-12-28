@@ -12,10 +12,9 @@ from typing import Any
 
 import numpy as np
 
-from nppro.core import data, kernels, metric, rows
+from nppro.core import data, kernels, metric, rows, settings
 from nppro.core.arrays import DType, FloatArray
 from nppro.core.rows import RowFactor, Tree
-from nppro.core.settings import FIT_BLOCK
 
 
 def scale_rows(S: data.Csr, left: FloatArray, right: FloatArray, c: float) -> None:
@@ -94,8 +93,8 @@ def _metric(Ct: FloatArray, g: FloatArray, d: FloatArray, tri: bool) -> metric.F
     e, b, cn, bn, rest, r, u, z, s = zeros
     return metric.Factor(
         Ct=Ct, g=g, d=d, e=e, b=b, cn=cn, bn=bn, rest=rest, r=r, u=u, z=z, s=s,
-        block=np.zeros((FIT_BLOCK, n), dtype=Ct.dtype),
-        weights=np.zeros(FIT_BLOCK, dtype=Ct.dtype), tri=tri,
+        block=np.zeros((settings.FIT_BLOCK, n), dtype=Ct.dtype),
+        weights=np.zeros(settings.FIT_BLOCK, dtype=Ct.dtype), tri=tri,
     )  # fmt: skip
 
 
@@ -119,11 +118,14 @@ def compressed_target(
 
     And ``½`` of the residual sum of squares of the fit, which ``U, g, e`` leave out.
 
-    ``UᵀGU = C̃ᵀC̃``, so ``e`` solves ``UᵀG e = C̃ᵀd̃`` (the seminormal equations), whose
-    error grows with ``κ(C)²``. One correction from the residual of the fit ``x = U⁻¹e``
-    brings it to ``κ(C)`` (Björck). The error left is about the square of the relative
-    correction, so a correction above ``√ε`` (``C`` near rank deficient) is not trusted: ``None``,
-    and the caller takes ``e`` from the row factor of ``[C̃ | d̃]``, as at setup.
+    ``UᵀGU = C̃ᵀC̃``, so ``e`` solves ``UᵀG e = C̃ᵀd̃`` (the seminormal equations), with a relative
+    error of about ``κ(C)·ε``. The correction ``δe`` from the residual ``r`` of the fit
+    ``x = U⁻¹e`` shows it, ``|δe|/|e|``, and has the same relative error itself (Björck): what is
+    left is about ``|δe|/|e|·|r|``. A factor of ``[C̃ | d̃]`` makes an error of ``ε·|d̃|``, whatever
+    the conditioning. Where more than ``TARGET_ERROR`` times that is left, the result is ``None``,
+    and the caller takes ``e`` from the row factor, as at setup. With active bounds the solution is
+    that of fewer columns, which may be far better conditioned than ``C``: there the error of ``e``
+    would show.
     ``C`` is the data matrix of the problem, dense or sparse (``@``, ``.T``, ``astype``).
     """
     scale, n = np.sqrt(c), U.shape[0]
@@ -145,8 +147,9 @@ def compressed_target(
         r = target - scale * (C @ (D * x))
         de = solve_t(r)
         root = np.sqrt(g.astype(np.float64))
-        tol = math.sqrt(np.finfo(U.dtype).eps)
-        if np.linalg.norm(root * de) <= tol * np.linalg.norm(root * e):
-            step = root * de  # orthogonal to the residual of the fit
+        step = root * de  # orthogonal to the residual of the fit
+        left = np.linalg.norm(step) * np.linalg.norm(r)
+        limit = settings.TARGET_ERROR * np.finfo(U.dtype).eps * np.linalg.norm(target)
+        if left <= limit * np.linalg.norm(root * e):
             return e + de, 0.5 * max(float(r @ r) - float(step @ step), 0.0)
     return None

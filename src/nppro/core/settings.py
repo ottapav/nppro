@@ -205,6 +205,11 @@ FIT_LEAF: int = 4
 #: Rows of a fit gathered before they are rotated in together (:func:`kernels.dyadic_add_rows`): any
 #: number gives the same factor, a multiple of four is fastest, and more only takes more cache.
 FIT_BLOCK: int = 4
+#: A new target of a tall fit is computed without rotating the rows again if that leaves an error of
+#: at most this many eps of its norm (:func:`setup.compressed_target`). Measured on 3940 fits with
+#: ``κ(C)`` from 10 to 1e9: up to 20 the error of ``x`` is within 2.3 of its bound for a backward
+#: stable method, from 50 on it can be far beyond.
+TARGET_ERROR: float = 20.0
 
 # ---------------------------------------------------------------- penalized bounds (penalty.py)
 PENALTY_ROUNDING: float = 8.0  # a multiplier exceeds its weight if by more than this many eps
