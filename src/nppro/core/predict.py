@@ -14,11 +14,13 @@ part of ``fk``, moves with the passes.
 **The weights.** A strictly convex ``H`` needs no ``ρ``. For the others, LPs (``H = 0``) and
 semidefinite QPs, the method converges for any positive weights, so they are chosen for the
 arithmetic. ``ρ`` starts large (``PREDICT_WEIGHT``), which makes a pass easy, falls after easy
-passes (:func:`_next_weight`) and rises after one that breaks down. A pass that reaches its limit
-of Newton solves is an inexact one, which the method allows: the next goes on from there, as long
-as the violation falls (``PREDICT_MAX_MISSES``). The passes end when the proximal
+passes (:func:`_next_weight`) and rises after one that breaks down. Every pass is solved before
+the multipliers and weights change: an unfinished one says little about either. The violation is no
+measure of progress, as it need not fall from pass to pass. The passes end when the proximal
 term no longer moves the solution (``ρ‖x − x_k‖`` small), not at the first feasible point, which
-can be far from optimal. The penalties are bounded by ``ρ·ε^PREDICT_MAX_RATIO``: far beyond,
+can be far from optimal; or when ``x`` stands still and the change of
+the multipliers proves that the rows are inconsistent (:func:`_inconsistent`), which leaves the
+problem to Phase I. The penalties are bounded by ``ρ·ε^PREDICT_MAX_RATIO``: far beyond,
 ``H + ρI + Σσaaᵀ`` cannot be factored. And a pass ends at its rounding floor: ``σ_j`` multiplies
 the error of ``a_jᵀx``. The weights are those of the prediction; the engine keeps its own.
 
@@ -33,6 +35,10 @@ One pass is the method of the engine on a box problem, with the same two ideas:
   search goes on through it. Either event costs ``O(n + m)``; one Newton solve passes many.
 * **Proportioning**. Wrongly held bounds are released together, when their gradient outweighs
   the free one.
+
+A pass is a strictly convex, piecewise quadratic function. A full Newton step that crosses no
+event stays on one quadratic piece and ends at its minimizer, so if no bound is wrongly held
+there, the pass is solved, whatever rounding leaves of its gradient. No limit per pass is needed.
 
 The Newton matrix ``H_F + ρI + Σ σ_j a_j a_jᵀ`` (free variables ``F``, rows outside their
 range) is held as ``UᵀDU`` in the buffer ``W`` of the face factor: built anew for a pass, and
@@ -52,7 +58,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro.core import data, face, kernels, ldl, metric, path, rules, wset
+from nppro.core import certificate, data, face, kernels, ldl, metric, path, rules, wset
 from nppro.core.arrays import FloatArray
 from nppro.core.data import Matrix
 from nppro.core.jit import TRACE, clock, jit, jit_inline, plain_int
@@ -64,10 +70,8 @@ from nppro.core.settings import (
     PREDICT_GROWTH,
     PREDICT_LOWER,
     PREDICT_MAX_FAILS,
-    PREDICT_MAX_MISSES,
     PREDICT_MAX_PASSES,
     PREDICT_MAX_RATIO,
-    PREDICT_MAX_SOLVES,
     PREDICT_NEAR,
     PREDICT_NOISE,
     PREDICT_PASS_TOL,
@@ -77,7 +81,6 @@ from nppro.core.settings import (
     PREDICT_SHARE,
     PREDICT_SHRINK,
     PREDICT_SLOW,
-    PREDICT_STUCK,
     PREDICT_UPDATE_COST,
     PREDICT_VERY_EASY,
     PREDICT_WEIGHT,
@@ -95,6 +98,9 @@ from nppro.core.workspace import (
 )
 
 NO_FACTOR, EMPTY = plain_int(-1), plain_int(0)  # counts, not literals (jit)
+
+#: How a search ended: without a minimum, after an event, or with the Newton step of one piece.
+UNBOUNDED, CROSSED, FULL_STEP = 0, 1, 2
 
 
 # --------------------------------------------------------------------------- the Newton matrix
@@ -344,13 +350,15 @@ def _search(
     H: Metric, w: Workspace, rho: float, sig: FloatArray, shift: FloatArray, side: FloatArray,
     tx: FloatArray, ty: FloatArray, col: FloatArray, q: FloatArray, d: FloatArray,
     hd: FloatArray,
-) -> bool:  # fmt: skip
+) -> int:  # fmt: skip
     """Exact minimizer of the pass along the projected direction ``d`` from ``w.x``.
 
     ``q`` is the gradient of the quadratic, ``hd = (H + ρI)d``, ``w.y = Ax`` and ``w.dy = Ad``;
     all follow the search. ``tx`` and ``ty`` hold the path parameter of the next event of every
     variable and row, so an event only recomputes what it changes: a row its own, a variable
-    that stops the rows it moved. Returns ``False`` if the objective falls without bound.
+    that stops the rows it moved. Returns ``UNBOUNDED`` if the objective falls without bound,
+    ``FULL_STEP`` if ``d`` was the Newton step of the piece that the search stayed on, else
+    ``CROSSED``.
     """
     x, y, dy, lb, ub, lbA, ubA, cap = w.x, w.y, w.dy, w.lb, w.ub, w.lbA, w.ubA, w.cap
     n = n_vars(w)
@@ -359,6 +367,7 @@ def _search(
     slope = 0.0
     curv = 0.0
     moving = EMPTY  # variables
+    status = FULL_STEP
     for i in range(n):
         tx[i] = INF
         if d[i] != 0.0:
@@ -369,6 +378,7 @@ def _search(
     for j in range(m):
         z = y[j] + shift[j]
         r = dy[j]
+        counted = side[j] != 0.0  # in the Newton matrix
         side[j] = 0.0
         if z < lbA[j] or (z == lbA[j] and r < 0.0):
             side[j] = -1.0
@@ -382,6 +392,8 @@ def _search(
             slope += push * r
             if abs(side[j]) == 1.0:
                 curv += sig[j] * r * r
+        if counted != (abs(side[j]) == 1.0):
+            status = CROSSED
         ty[j] = _next_bound(w, j, np.float64(z), side[j], sig[j])
     t = 0.0
     for _ in range(10 * (n + m) + 1):  # a row passes at most four such points
@@ -400,7 +412,7 @@ def _search(
         t_min = t - slope / curv if curv > 0.0 else INF
         step = min(t_min, nearest) - t
         if step == INF:
-            return False
+            return UNBOUNDED
         for i in range(n):
             x[i] += step * d[i]
             q[i] += step * hd[i]
@@ -408,6 +420,7 @@ def _search(
             y[j] += step * dy[j]
         if t_min <= nearest:
             break
+        status = CROSSED
         slope += step * curv
         t = nearest
         if e >= n:  # a row starts or stops to count
@@ -453,7 +466,7 @@ def _search(
         d[e] = 0.0
         tx[e] = INF
         moving -= 1
-    return True
+    return status
 
 
 # --------------------------------------------------------------------------- one pass
@@ -464,7 +477,8 @@ def _minimize_pass(
 ) -> int:  # fmt: skip
     """Minimize one pass over the box from ``w.x`` to the residual ``tol``.
 
-    Returns the number of Newton solves, or ``-1`` if it stopped without a minimizer: a broken
+    A pass is also solved after a full Newton step that leaves no bound to release. Returns the
+    number of Newton solves, or ``-1`` if it stopped without a minimizer: a broken
     factor, an unbounded pass, the time limit or an interrupt. ``w.y = Ax`` on return.
     """
     n1 = n_vars(w)
@@ -480,6 +494,7 @@ def _minimize_pass(
         q[i] = (q[i] if i < metric.rows(H) else 0.0) + rho * x[i] + w.fk[i]
     data.mul(A, x, n1, w.y)
     nF = NO_FACTOR
+    full = False  # the last step was the full Newton step of one piece
     for solves in range(budget):
         for i in range(n1):
             g[i] = q[i]
@@ -502,7 +517,7 @@ def _minimize_pass(
                 beta = max(beta, abs(g[i]))
         if solves == 0:
             tol = max(tol_min, min(tol, PREDICT_PASS_TOL * max(phi, beta)))
-        if max(phi, beta) <= max(tol, PREDICT_NOISE * eps * noise):
+        if max(phi, beta) <= max(tol, PREDICT_NOISE * eps * noise) or (full and beta <= phi):
             return solves
         if p.deadline < INF or p.interruptible:
             now = clock()  # also lets Python run a pending signal handler
@@ -521,17 +536,21 @@ def _minimize_pass(
             nF = _dense_newton(H, A, w, rho, sig, side, held, g, d, nF, work, tx)
             if nF < 0:
                 return -1
+        clipped = False
         for i in range(n1):  # a variable that would leave its bound the wrong way stays
             if (x[i] <= lb[i] and d[i] < 0.0) or (x[i] >= ub[i] and d[i] > 0.0):
                 d[i] = 0.0
+                clipped = True
         for i in range(n1):
             hd[i] = rho * d[i]
         metric.mul_add(H, d, hd)
         data.mul(A, d, n1, w.dy)
         w.cnt[EV_PREDICTION] += 1
         w.cnt[EV_SOLVES] += 1
-        if not _search(H, w, rho, sig, shift, side, tx, ty, col, q, d, hd):
+        status = _search(H, w, rho, sig, shift, side, tx, ty, col, q, d, hd)
+        if status == UNBOUNDED:
             return -1
+        full = status == FULL_STEP and not clipped
     return budget
 
 
@@ -578,6 +597,36 @@ def _violation(w: Workspace) -> float:
             b = w.lbA[j] if v < 0.0 else w.ubA[j]
             out = max(out, abs(v) / max(1.0, abs(b)))
     return out
+
+
+@jit
+def _inconsistent(w: Workspace, sig: FloatArray, tol: float) -> bool:
+    """Whether the violation of the rows by ``w.y`` proves that no point of the box satisfies them.
+
+    A pass adds ``σ_j·(signed distance)`` to the multipliers. On an infeasible problem ``x``
+    settles, and this sum of rows is a Farkas certificate, with its negative on the bounds. It is
+    written to ``w.cert``. A penalized row (finite ``w.cap``) may be violated and proves nothing.
+    """
+    n1 = n_vars(w)
+    m = w.y.shape[0]
+    c = w.cert
+    size = 0.0
+    for j in range(m):
+        hard = w.cap[j] == INF
+        c[n1 + j] = sig[j] * _miss(w.y[j], w.lbA[j], w.ubA[j]) if hard else 0.0
+        size = max(size, abs(c[n1 + j]))
+    if size == 0.0:
+        return False
+    for j in range(m):
+        c[n1 + j] /= size
+    c[n1 - 1] = 0.0
+    for i in range(n1 - 1):
+        s = 0.0
+        for q in range(data.col_begin(w.A, i), data.col_end(w.A, i)):
+            s -= data.col_val(w.A, i, q) * c[n1 + data.col_row(w.A, i, q)]
+        on_infinite = w.ub[i] == INF if s > 0.0 else w.lb[i] == -INF
+        c[i] = 0.0 if on_infinite and abs(s) <= tol else s  # rounding, see fill_multipliers
+    return certificate.farkas_ok(w, tol)
 
 
 @jit
@@ -642,7 +691,6 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
     found = False
     feasible = False  # x_pass holds a feasible point of an earlier pass
     last = INF
-    misses = 0
     fails = 0
     budget = max_iter
     if p.max_solves < NO_LIMIT:  # leave the engine a share of the limit
@@ -656,12 +704,10 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
             w.fk[i] = w.f[i] - weight * w.xk[i]
         for j in range(m):
             shift[j] = lam[j] / sig[j] if sig[j] > 0.0 else 0.0
-        solves = _minimize_pass(
-            H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, min(budget, PREDICT_MAX_SOLVES)
-        )
+        before = w.cnt[EV_PREDICTION]
+        solves = _minimize_pass(H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, budget)
         broken = solves < 0
-        if not broken:  # stopped at the limit of a pass is fine: the method allows inexact passes
-            budget -= solves
+        budget -= int(w.cnt[EV_PREDICTION] - before)  # those of a broken pass too
         if broken:
             fails += 1
         if budget <= 0 or fails > PREDICT_MAX_FAILS:
@@ -695,14 +741,13 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         penalty *= change
         for j in range(m):
             sig[j] *= change
-        misses = misses + 1 if violation > max(PREDICT_STUCK * last, p.tol_primal) else 0
         free, rows = _codes(w)
         if TRACE:
             print("predict: pass", number, "solves", solves, "free", free, "rows", rows,
                   "violation", violation, "weight", used, "step", step)  # fmt: skip
-        if budget <= 0 or misses >= PREDICT_MAX_MISSES:
-            break
         last = violation
+        if solves == 0 and violation > p.tol_primal and _inconsistent(w, sig, p.tol_primal):
+            break
         if violation <= p.tol_primal and (number > 0 or warm):  # feasible as it is
             if settled:
                 face.invalidate(w)

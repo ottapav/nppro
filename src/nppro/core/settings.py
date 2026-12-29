@@ -164,13 +164,8 @@ PREDICT_SLOW: float = 0.3
 PREDICT_LOWER: float = 0.01  # of the penalties after a pass that broke down
 PREDICT_MAX_RATIO: float = -0.75  # σ_j‖a_j‖²/ρ ≤ ε to this power (5.5e11; float32 1.6e5)
 PREDICT_MAX_PASSES: int = 40
-PREDICT_MAX_SOLVES: int = 150  # per pass; the next one goes on from an unfinished pass
 PREDICT_MAX_FAILS: int = 3  # passes that broke down (a factor, an unbounded pass)
 PREDICT_PASS_TOL: float = 0.1  # each pass divides its first residual and the last tolerance by 10
-#: Passes in a row that leave more than ``PREDICT_STUCK`` of the violation before the prediction
-#: gives up: the rows are inconsistent, or the problem is too degenerate.
-PREDICT_STUCK: float = 0.5
-PREDICT_MAX_MISSES: int = 6
 #: The proximal weight of a problem that is not strictly convex, in units of ``max|f|`` (scaled):
 #: the first one; the least one is √ε. ``EASY`` and ``VERY_EASY`` are Newton solves of a pass.
 PREDICT_WEIGHT: float = 1e-3

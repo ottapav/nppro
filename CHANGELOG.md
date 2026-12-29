@@ -3,6 +3,14 @@
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor version could change the API).
 
+## [Unreleased]
+
+### Changed
+- The prediction of the working set solves each of its penalty problems to the end, and gives up only
+  when the rows are proved inconsistent, not when the violation falls slowly. Three internal limits are
+  gone. Hard problems need fewer Newton solves (QFORPLAN a third); most others are unchanged. Results
+  can differ in the last digits.
+
 ## [2.0.0] - 2026-12-29
 
 The solver is C++ now. Nothing is compiled at the first solve any more, which took a minute or two, and the

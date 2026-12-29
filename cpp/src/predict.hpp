@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "arrays.hpp"
+#include "certificate.hpp"
 #include "data.hpp"
 #include "engine.hpp"
 #include "face.hpp"
@@ -253,10 +254,13 @@ struct Pass {
   T *tx, *ty;  // (n1,) and (m,) the path parameter of the next event of a variable, of a row
 };
 
+// How a search ended: without a minimum, after an event, or with the Newton step of one piece.
+enum class Step { UNBOUNDED, CROSSED, FULL };
+
 // Exact minimizer of the pass along the projected direction d from x. q is the gradient of the
-// quadratic, hd = (H + rho I)d, y = Ax and dy = Ad; all follow. false: unbounded below.
+// quadratic, hd = (H + rho I)d, y = Ax and dy = Ad; all follow.
 template <class H_, class A_>
-bool search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename A_::Entry>& v,
+Step search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename A_::Entry>& v,
             typename A_::Entry* q, typename A_::Entry* d, typename A_::Entry* hd) {
   using T = typename A_::Entry;
   T *x = w.x, *y = w.y, *dy = w.dy;
@@ -267,6 +271,7 @@ bool search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename
   double slope = 0.0;
   double curv = 0.0;
   Index moving = 0;  // variables
+  Step status = Step::FULL;
   for (Index i = 0; i < n; ++i) {
     tx[i] = static_cast<T>(INF);
     if (d[i] != T(0)) {
@@ -279,6 +284,7 @@ bool search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename
   for (Index j = 0; j < m; ++j) {
     const T z = y[j] + shift[j];
     const T r = dy[j];
+    const bool counted = side[j] != T(0);  // in the Newton matrix
     side[j] = T(0);
     if (z < lbA[j] || (z == lbA[j] && r < T(0))) {
       side[j] = T(-1);
@@ -294,6 +300,7 @@ bool search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename
       slope += mult * wide(r);
       if (std::abs(side[j]) == T(1)) curv += wide(sig[j] * r * r);
     }
+    if (counted != (std::abs(side[j]) == T(1))) status = Step::CROSSED;
     ty[j] = static_cast<T>(next_bound(w, j, wide(z), side[j], sig[j]));
   }
   double t = 0.0;
@@ -316,13 +323,14 @@ bool search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename
     }
     const double t_min = curv > 0.0 ? t - slope / curv : INF;
     const double step = std::min(t_min, nearest) - t;
-    if (step == INF) return false;
+    if (step == INF) return Step::UNBOUNDED;
     for (Index i = 0; i < n; ++i) {
       x[i] = static_cast<T>(wide(x[i]) + step * wide(d[i]));
       q[i] = static_cast<T>(wide(q[i]) + step * wide(hd[i]));
     }
     for (Index j = 0; j < m; ++j) y[j] = static_cast<T>(wide(y[j]) + step * wide(dy[j]));
     if (t_min <= nearest) break;
+    status = Step::CROSSED;
     slope += step * curv;
     t = nearest;
     if (e >= n) {  // a row starts or stops to count
@@ -375,12 +383,13 @@ bool search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename
     tx[e] = static_cast<T>(INF);
     --moving;
   }
-  return true;
+  return status;
 }
 
 // ------------------------------------------------------------------------------------- one pass
 
-// Minimize one pass over the box from x to the residual tol. Returns the Newton solves, or -1 if it
+// Minimize one pass over the box from x to the residual tol, or until a full Newton step leaves no
+// bound to release: that is the minimizer, up to rounding. Returns the Newton solves, or -1 if it
 // stopped without a minimizer. y = Ax on return.
 template <class H_, class A_>
 Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
@@ -399,6 +408,7 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
   }
   data::mul(w.A, x, n1, w.y);
   Index nF = NO_FACTOR;
+  bool full = false;  // the last step was the full Newton step of one piece
   for (Index solves = 0; solves < budget; ++solves) {
     for (Index i = 0; i < n1; ++i) g[i] = q[i];
     for (Index j = 0; j < m; ++j) {
@@ -428,7 +438,8 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
     }
     const double residual = std::max(phi, beta);
     if (solves == 0) tol = std::max(tol_min, std::min(tol, settings::PREDICT_PASS_TOL * residual));
-    if (residual <= std::max(tol, settings::PREDICT_NOISE * rules::eps_of(w) * noise)) {
+    if (residual <= std::max(tol, settings::PREDICT_NOISE * rules::eps_of(w) * noise) ||
+        (full && beta <= phi)) {
       return solves;
     }
     if (engine::asked_to_stop(w, p) != engine::CONTINUE) return -1;
@@ -442,15 +453,21 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
       nF = dense_newton(H, w, rho, sig, side, held, g, d, nF, w.rb.data, v.tx);
       if (nF < 0) return -1;
     }
+    bool clipped = false;
     for (Index i = 0; i < n1; ++i) {  // a variable that would leave its bound the wrong way stays
-      if ((x[i] <= lb[i] && d[i] < T(0)) || (x[i] >= ub[i] && d[i] > T(0))) d[i] = T(0);
+      if ((x[i] <= lb[i] && d[i] < T(0)) || (x[i] >= ub[i] && d[i] > T(0))) {
+        d[i] = T(0);
+        clipped = true;
+      }
     }
     for (Index i = 0; i < n1; ++i) hd[i] = static_cast<T>(rho * wide(d[i]));
     metric::mul_add(H, static_cast<const T*>(d), hd);
     data::mul(w.A, static_cast<const T*>(d), n1, w.dy);
     w.cnt[workspace::EV_PREDICTION] += 1;
     w.cnt[workspace::EV_SOLVES] += 1;
-    if (!search(H, w, rho, v, q, d, hd)) return -1;
+    const Step status = search(H, w, rho, v, q, d, hd);
+    if (status == Step::UNBOUNDED) return -1;
+    full = status == Step::FULL && !clipped;
   }
   return budget;
 }
@@ -503,6 +520,35 @@ double violation(const Workspace<A_>& w) {
     out = std::max(out, std::abs(v) / std::max(1.0, std::abs(b)));
   }
   return out;
+}
+
+// Whether the violation of the rows by y, weighted by sig, proves that no point of the box
+// satisfies them: a Farkas certificate, in w.cert. A penalized row proves nothing.
+template <class A_>
+bool inconsistent(const Workspace<A_>& w, const typename A_::Entry* sig, double tol) {
+  using T = typename A_::Entry;
+  const Index n = w.n1 - 1;
+  T* c = w.cert;
+  T* y = w.cert + w.n1;
+  double size = 0.0;
+  for (Index j = 0; j < w.m; ++j) {
+    const bool hard = wide(w.cap[j]) == INF;
+    y[j] = hard ? static_cast<T>(wide(sig[j]) * miss(w.y[j], w.lbA[j], w.ubA[j])) : T(0);
+    size = std::max(size, wide(std::abs(y[j])));
+  }
+  if (size == 0.0) return false;
+  for (Index j = 0; j < w.m; ++j) y[j] = static_cast<T>(wide(y[j]) / size);
+  c[n] = T(0);
+  for (Index i = 0; i < n; ++i) {
+    double s = 0.0;
+    const Index end = data::col_end(w.A, i);
+    for (Index q = data::col_begin(w.A, i); q < end; ++q) {
+      s -= wide(data::col_val(w.A, i, q) * y[data::col_row(w.A, i, q)]);
+    }
+    const bool on_infinite = s > 0.0 ? wide(w.ub[i]) == INF : wide(w.lb[i]) == -INF;
+    c[i] = on_infinite && std::abs(s) <= tol ? T(0) : static_cast<T>(s);
+  }
+  return certificate::farkas_ok(w, tol);
 }
 
 // Whether the workspace holds the multipliers of an earlier solve.
@@ -566,7 +612,6 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
   bool found = false;
   bool feasible = false;  // x_pass holds a feasible point of an earlier pass
   double last = INF;
-  Index misses = 0;
   Index fails = 0;
   Index budget = max_iter;
   if (p.max_solves < workspace::NO_LIMIT) {  // leave the engine a share of the limit
@@ -583,14 +628,11 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
       w.fk[i] = static_cast<T>(wide(w.f[i]) - weight * wide(w.xk[i]));
     }
     for (Index j = 0; j < m; ++j) v.shift[j] = v.sig[j] > T(0) ? lam[j] / v.sig[j] : T(0);
-    const Index solves = minimize_pass(H, w, weight, p, v, tol, p.tol_dual,
-                                       std::min(budget, settings::PREDICT_MAX_SOLVES));
+    const auto before = w.cnt[workspace::EV_PREDICTION];
+    const Index solves = minimize_pass(H, w, weight, p, v, tol, p.tol_dual, budget);
     const bool broken = solves < 0;
-    if (broken) {
-      ++fails;
-    } else {  // stopped at the limit of a pass is fine: the method allows inexact passes
-      budget -= solves;
-    }
+    budget -= static_cast<Index>(w.cnt[workspace::EV_PREDICTION] - before);  // a broken pass too
+    if (broken) ++fails;
     if (budget <= 0 || fails > settings::PREDICT_MAX_FAILS) break;
     const double used = weight;
     if (proximal) {
@@ -617,10 +659,9 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
       change = std::min(change, std::pow(eps, settings::PREDICT_MAX_RATIO) * weight / penalty);
     }
     raise(change);
-    misses = missed > std::max(settings::PREDICT_STUCK * last, p.tol_primal) ? misses + 1 : 0;
     const auto [free, rows] = codes(w);
-    if (misses >= settings::PREDICT_MAX_MISSES) break;
     last = missed;
+    if (solves == 0 && missed > p.tol_primal && inconsistent(w, v.sig, p.tol_primal)) break;
     const bool first = number == 0 && !warm;
     if (missed <= p.tol_primal && !first) {  // feasible as it is
       if (settled) {
