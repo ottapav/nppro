@@ -54,14 +54,15 @@ void reduce_rows(const Fit& fit, const Factor<T>& H) {
   metric::load_triangle(H, read_only(fit.R.W));
 }
 
-// The metric of a fit with at most as many rows as variables: C~ and d~ themselves.
+// The metric of a fit with at most as many rows as variables: C~ and d~ themselves. d: NULL to keep
+// the target that H holds.
 template <class T>
 void load_rows(Matrix<const T> C, const T* d, const double* D, double c, const Factor<T>& H) {
   const double s = std::sqrt(c);
   for (Index q = 0; q < C.rows; ++q) {
     for (Index i = 0; i < C.cols; ++i) H.Ct[i][q] = static_cast<T>(s * wide(C[q][i]) * D[i]);
     H.g[q] = T(1);
-    H.d[q] = static_cast<T>(s * wide(d[q]));
+    if (d != nullptr) H.d[q] = static_cast<T>(s * wide(d[q]));
   }
   H.rest[0] = T(0);
   metric::describe(H);

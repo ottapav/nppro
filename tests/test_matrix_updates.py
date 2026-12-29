@@ -92,6 +92,30 @@ def test_a_semidefinite_h_and_back() -> None:
     _same(solver, data)
 
 
+@pytest.mark.parametrize("sparse", [False, True])
+def test_a_zero_h_and_back(sparse: bool) -> None:
+    """``H = 0`` is an LP (it was ignored up to 2.0.0), and the solver still takes another ``H``."""
+    data = _data(4)
+
+    def store(a: Any) -> Any:
+        return CsrMatrix.from_dense(a) if sparse else a
+
+    solver = Solver(Problem(**{**data, "H": store(data["H"])}))
+    first = solver.solve().objective
+    r = solver.update(H=store(0.0 * data["H"])).solve()
+    lp = Solver(Problem(**{**data, "H": None})).solve()
+    assert r.status is lp.status is Status.OPTIMAL
+    assert r.objective == pytest.approx(lp.objective, abs=1e-8)
+    assert abs(r.objective - first) > 1e-3
+    _same(solver.fork(), {**data, "H": None})
+    if not sparse:
+        v = np.ones(25)
+        semidefinite = solver.fork().update_hessian(v).solve()
+        ref = Solver(Problem(**{**data, "H": np.outer(v, v)})).solve()
+        assert semidefinite.objective == pytest.approx(ref.objective, abs=1e-6)
+    _same(solver.update(H=store(data["H"])), data)
+
+
 def test_bad_matrices_change_nothing() -> None:
     data = _data(2)
     solver = Solver(Problem(**data))

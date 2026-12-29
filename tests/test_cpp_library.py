@@ -17,7 +17,7 @@ import pytest
 
 from c_library import CError, CSolver, Outcome
 from cpp_core import EACH_NPPRO, require_build
-from nppro import Options, Problem, Result, Solver
+from nppro import CsrMatrix, Options, Problem, Result, Solver
 from nppro.convex.problem import sparse_copy
 from nppro.core.arrays import DType, FloatArray
 from nppro.testing import (
@@ -185,6 +185,170 @@ def test_a_new_target(path: Path, dtype: DType) -> None:
     _same(ours.update(lbC=d, ubC=d).solve(), theirs.update(d=d).solve())
 
 
+def _sequence(rng: np.random.Generator, n: int, m: int) -> Iterator[dict[str, Any]]:
+    """``H`` (of every rank, 0 too) and ``A`` (with fewer entries each time) one after the other."""
+    Q, A = rng.standard_normal((n, n)), rng.standard_normal((m, n))
+    for rank in (n, n, n // 2, 0, n, 1, n):
+        Q += 0.1 * rng.standard_normal((n, n))
+        yield {"H": Q[:rank].T @ Q[:rank]}
+        A = (A + 0.1 * rng.standard_normal((m, n))) * (rng.random((m, n)) < 0.97)
+        yield {"A": A, "f": 5.0 * rng.standard_normal(n)}
+        yield {"H": Q.T @ Q + np.eye(n), "A": -A, "ub": np.full(n, 0.5 + rng.random())}
+
+
+@EACH_NPPRO
+@BOTH
+@pytest.mark.parametrize("sparse", ["", "A", "H", "HA"])
+def test_new_matrices(path: Path, dtype: DType, sparse: str) -> None:
+    """The bits of ``Solver.update``, through every kind of ``H``."""
+
+    def store(name: str, M: FloatArray) -> Any:
+        return CsrMatrix.from_dense(M, dtype) if name in sparse else M.astype(dtype)
+
+    seen: Counter[str] = Counter()
+    for seed in range(4):
+        rng = np.random.default_rng(seed)
+        n, m = int(rng.integers(3, 25)), int(rng.integers(1, 30))
+        data = {k: store(k, v) for k, v in next(_sequence(rng, n, m)).items()}
+        data["A"] = store("A", rng.standard_normal((m, n)))
+        problem = Problem(f=5.0 * rng.standard_normal(n), lb=-1.0, ub=1.0, lbA=-0.5, ubA=0.7,
+                          dtype=dtype, **data)  # fmt: skip
+        ours, theirs = Solver(problem), CSolver(path, problem)
+        for change in _sequence(rng, n, m):
+            new = {k: store(k, v) if k in "HA" else v.astype(dtype) for k, v in change.items()}
+            r = ours.update(**new).solve()
+            _same(r, theirs.update(**new).solve())
+            seen[r.status.name] += 1
+        if m > 1:  # more entries than at first: no room
+            if "A" in sparse:
+                full = CSolver(
+                    path, Problem(None, np.ones(n), store("A", np.eye(m, n)), dtype=dtype)
+                )
+                with pytest.raises(CError, match="BAD_MEMORY"):
+                    full.update(A=store("A", np.ones((m, n))))
+            ones = np.ones((m, n))
+            other = ones if "A" in sparse else CsrMatrix.from_dense(ones, dtype)
+            with pytest.raises(CError, match="BAD_ARGUMENT"):  # the other storage
+                theirs.update(A=other)
+        if "H" in sparse:
+            diagonal = CSolver(path, Problem(store("H", np.eye(n)), np.ones(n), dtype=dtype))
+            with pytest.raises(CError, match="BAD_MEMORY"):
+                diagonal.update(H=store("H", np.eye(n) + 0.1))
+    assert seen["OPTIMAL"] > 60
+
+
+@EACH_NPPRO
+def test_new_sparse_patterns(path: Path) -> None:
+    """Each one is ordered again for the prediction, which starts cold here from a new ``x0``."""
+    rng = np.random.default_rng(8)
+    n, m = 80, 40
+
+    def rows(share: float) -> FloatArray:
+        out: FloatArray = rng.standard_normal((m, n)) * (rng.random((m, n)) < share)
+        return out
+
+    def hessian(share: float) -> FloatArray:
+        B = rng.standard_normal((n, n)) * (rng.random((n, n)) < share)
+        out: FloatArray = B.T @ B + np.eye(n)
+        return out
+
+    store = CsrMatrix.from_dense
+    f = 5.0 * rng.standard_normal(n)
+    problem = Problem(store(hessian(0.1)), f, store(rows(0.3)), -1.0, 1.0, lbA=-0.3, ubA=0.2)
+    ours, theirs = Solver(problem), CSolver(path, problem)
+    _same(ours.solve(), theirs.solve())
+    for share in (0.0, 0.01, 0.03, 0.005, 0.02):
+        new: dict[str, Any] = {"H": store(hessian(share)), "A": store(rows(2.0 * share))}
+        x0 = 3.0 * rng.standard_normal(n)
+        _same(ours.update(**new).solve(x0), theirs.update(**new, x0=x0).solve())
+        _same(ours.solve(), theirs.solve())
+
+
+@EACH_NPPRO
+@BOTH
+def test_new_rows_of_a_fit(path: Path, dtype: DType) -> None:
+    """A new ``C``, with and without a new target or new ranges (Gauss-Newton)."""
+    for seed, mc in itertools.product(range(3), (4, 10, 11, 40, 400)):
+        rng = np.random.default_rng(seed)
+        C, d = rng.standard_normal((mc, 10)), rng.standard_normal(mc)
+        A = rng.standard_normal((6, 10))
+        kinds: tuple[dict[str, Any], ...] = (
+            {"d": d}, {"lbC": d - 0.2, "ubC": d + 0.3}, {"lbC": d, "ubC": d, "wC": 0.4},
+        )  # fmt: skip
+        for kind in kinds:
+            problem = Problem(None, 0.1 * rng.standard_normal(10), A, -0.4, 0.4, lbA=-0.3, ubA=0.3,
+                              C=C, dtype=dtype, **kind)  # fmt: skip
+            ours, theirs = Solver(problem), CSolver(path, problem)
+            _same(ours.solve(), theirs.solve())
+            for step in range(4):
+                new: dict[str, Any] = {"C": (C + 0.1 * rng.standard_normal(C.shape)).astype(dtype)}
+                if step % 2:
+                    e = d + 0.1 * rng.standard_normal(mc)
+                    new |= {"d": e} if "d" in kind else {"lbC": e, "ubC": e + 0.5}
+                    new = {k: np.asarray(v, dtype=dtype) for k, v in new.items()}
+                if step == 3:
+                    new["A"] = (1.1 * A).astype(dtype)
+                _same(ours.update(**new).solve(), theirs.update(**new).solve())
+
+
+@EACH_NPPRO
+@BOTH
+def test_new_weights(path: Path, dtype: DType) -> None:
+    """Weights that change, that become hard bounds, and that come back."""
+    for seed in range(6):
+        rng = np.random.default_rng(seed)
+        n, m = 12, 9
+        Q, A = rng.standard_normal((n, n)), rng.standard_normal((m, n))
+        some = np.where(np.arange(n) % 2 == 0, 0.5, INF)
+        problem = Problem(Q.T @ Q, 6.0 * rng.standard_normal(n), A, -0.3, 0.3, lbA=-0.2, ubA=0.2,
+                          wx=some, wA=1.0, dtype=dtype)  # fmt: skip
+        ours, theirs = Solver(problem), CSolver(path, problem)
+        _same(ours.solve(), theirs.solve())
+        changes: tuple[dict[str, Any], ...] = (
+            {"wx": 3.0 * some}, {"wA": np.full(m, 0.1), "f": problem.f * 2},
+            {"wx": np.full(n, INF), "wA": np.full(m, INF)}, {"wA": np.full(m, 0.7)},
+            {"wx": some[::-1], "H": Q.T @ Q + np.eye(n), "A": 0.9 * A},
+        )  # fmt: skip
+        for change in changes:
+            new = {k: np.asarray(v, dtype=dtype) for k, v in change.items()}
+            _same(ours.update(**new).solve(), theirs.update(**new).solve())
+        lb = np.ones(n, dtype=dtype)
+        with pytest.raises(CError, match="BAD_ARGUMENT"):  # a range that is inverted
+            theirs.update(wx=np.ones(n), lb=lb)
+
+
+@EACH_NPPRO
+def test_a_refused_matrix_changes_nothing(path: Path) -> None:
+    rng = np.random.default_rng(5)
+    n, m = 8, 5
+    Q, A, f = rng.standard_normal((n, n)), rng.standard_normal((m, n)), rng.standard_normal(n)
+    H = Q.T @ Q
+    skew, indefinite = H.copy(), H - 1.5 * np.linalg.eigvalsh(H)[1] * np.eye(n)
+    skew[0, 1] += 1.0
+    for store in (np.asarray, CsrMatrix.from_dense):
+        p = Problem(store(H), f, store(A), -0.3, 0.3, ubA=0.1)
+        solver = CSolver(path, p)
+        before = solver.solve()
+        good = {"A": store(2.0 * A), "f": -f}
+        for bad, error in (
+            ({"H": store(skew)}, "BAD_ARGUMENT"), ({"H": store(H * np.nan)}, "BAD_ARGUMENT"),
+            ({"H": store(indefinite)}, "NOT_CONVEX"), ({"H": store(-H)}, "NOT_CONVEX"),
+            ({"H": store(H), "A": store(A * INF)}, "BAD_ARGUMENT"),
+            ({"H": store(H), "lb": np.full(n, np.nan)}, "BAD_ARGUMENT"),
+        ):  # fmt: skip
+            with pytest.raises(CError, match=error):
+                solver.update(**(good | bad))
+            after = solver.solve()
+            assert after.status == "OPTIMAL"
+            assert np.max(abs(after.x - before.x)) < 1e-12
+            assert abs(after.objective - before.objective) < 1e-12
+        expected = Solver(Problem(store(H), -f, store(2.0 * A), -0.3, 0.3, ubA=0.1)).solve()
+        assert np.max(abs(solver.update(**good).solve().x - expected.x)) < 1e-9
+    lp = CSolver(path, Problem(None, f, A, -0.3, 0.3))  # no room for H
+    with pytest.raises(CError, match="BAD_ARGUMENT"):
+        lp.update(H=H)
+
+
 @EACH_NPPRO
 @BOTH
 def test_a_fit_after_an_unbounded_one(path: Path, dtype: DType) -> None:
@@ -282,9 +446,10 @@ def test_bad_arguments_are_refused(path: Path) -> None:
         assert after.x.tobytes() == before.x.tobytes() and after.objective == before.objective
     with pytest.raises(CError, match="BAD_ARGUMENT"):
         CSolver(path, soft).update(d=np.ones(2), lbC=np.ones(2))
-    for name in ("wx", "wA", "C"):  # not to be changed
+    for name in ("wx", "wA", "C"):  # there is no room for them
         with pytest.raises(CError, match="BAD_ARGUMENT"):
             CSolver(path, p).update(**{name: np.ones(4)})
+    assert CSolver(path, p).update(wx=np.full(2, INF)).solve().status == "OPTIMAL"  # none
 
 
 @EACH_NPPRO
@@ -357,8 +522,9 @@ def test_the_memory(path: Path) -> None:
     assert setup(start + 4, s.bytes) == 2
     assert setup(0, s.bytes) == 2
     # what the solver in Python holds, and room for the ordering
-    assert s.bytes < 1.2 * Solver(p).memory_footprint
-    assert CSolver(path, p, Options(predict=False)).bytes < 1.1 * Solver(p).memory_footprint
+    held = Solver(p).memory_footprint + 1500  # and its struct
+    assert s.bytes < 1.2 * held
+    assert CSolver(path, p, Options(predict=False)).bytes < 1.1 * held
 
 
 @EACH_NPPRO

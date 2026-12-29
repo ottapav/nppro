@@ -9,8 +9,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - C library: build options that leave out a precision, sparse matrices or least squares. A library for dense
   problems in one precision has about 100 to 200 kB of code instead of 1.7 MB. A problem that needs a part left out is
   refused with the new error `NPPRO_NOT_BUILT`.
+- C library: `nppro_update` takes new matrices `H`, `A` and `C` and new weights `wx` and `wA`, in the memory of the
+  setup and with a warm start.
 
 ### Fixed
+- `Solver.update(H=...)` with a zero `H` was ignored, and the solver went on with the old `H`; with a sparse `H`
+  it raised a wrong error. The problem is a linear program then, and can take another `H` later.
 - The tests of the C++ core that need no Python run again: since the C library was added, `ctest` found none.
 
 ## [2.0.0] - 2026-12-29
