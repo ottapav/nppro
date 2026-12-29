@@ -3,7 +3,24 @@
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor version could change the API).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-29
+
+The solver is C++ now. Nothing is compiled at the first solve any more, which took a minute or two, and the
+package needs only numpy. The results are the same, and all existing calls work.
+
+### Changed
+- The package is compiled: wheels for Linux (x86-64 and ARM), macOS (Apple silicon) and Windows (x86-64),
+  each for Python 3.12 and later. Elsewhere, for example on Alpine Linux or a Mac with an Intel
+  processor, pip compiles the source and needs g++ or clang.
+- numba is no longer a dependency. The Python code that it compiled stays as the reference for tests
+  (`NPPRO_BACKEND=numba`).
+- The switches for development `NPPRO_TRACE`, `NPPRO_PROFILE` and `NPPRO_CHECK` need `NPPRO_BACKEND=numba`.
+
+### Deprecated
+- `nppro.compile()` does nothing, warns and returns 0. It will be removed in 3.0.0.
+
+### Removed
+- The variable `NPPRO_CPP` of 1.5.0: the C++ core is always built.
 
 ### Added
 - A C library with the interface `nppro.h`, for programs without Python: QPs, LPs and all kinds of least

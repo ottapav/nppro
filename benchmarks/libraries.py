@@ -16,7 +16,7 @@ more than ``1e-6``, and the objective agrees with that of HiGHS to a relative ``
 HiGHS result, if the relative duality gap is below ``1e-6``. A MIP counts as solved if the
 objective agrees with the published optimum. *Wrong* is a claim of optimality or infeasibility
 that the reference contradicts. Both solvers run on one thread; the time is setup plus solve,
-after a first solve that compiles. HiGHS also reads the files, for both solvers.
+after a first solve that loads the solver. HiGHS also reads the files, for both solvers.
 
 MIPLIB calls an instance *easy*, *hard* or *open* (no proven optimum yet). QPLIB gives no status,
 only the objective of the best point it knows. Both are read from the sites at every run and
@@ -51,7 +51,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 SETS = {"qplib": "qplib", "miplib": "miplib", "miplib-mip": "miplib"}
-COMPILE = 1800.0  # seconds allowed for the first run, which compiles the solver
 STATUSES = ("easy", "hard", "open")  # of MIPLIB
 AGREE = 1e-6  # relative difference of two objectives, and absolute violation of a constraint
 
@@ -173,12 +172,7 @@ def _nppro_relaxation(path: str, timeout: float) -> dict[str, Any]:
 
     _, problem, _, sign, offset = read(path)
     options = nppro.Options(time_limit=timeout)
-    small = nppro.Problem(
-        None if problem.H is None else np.eye(2), [1.0, 1.0], [[1.0, 1.0]], lb=0.0, lbA=1.0
-    )
-    nppro.Solver(small, options).solve()
-    first = nppro.Options(time_limit=timeout, max_iter=1)
-    nppro.Solver(problem, first).solve()  # compiles for this storage
+    nppro.solve_lp([1.0, 1.0], [[1.0, 1.0]], lb=0.0, lbA=1.0)  # loads the solver
     t0 = time.perf_counter()
     r = nppro.Solver(problem, options).solve()
     out: dict[str, Any] = {"time": time.perf_counter() - t0, "status": r.status.name}
@@ -192,11 +186,11 @@ def _nppro_relaxation(path: str, timeout: float) -> dict[str, Any]:
     return out
 
 
-def _nppro_mip(path: str, timeout: float, nodes: int = 10**9) -> dict[str, Any]:
+def _nppro_mip(path: str, timeout: float) -> dict[str, Any]:
     from nppro.discrete.tree import TreeRules, branch_and_bound
 
     _, problem, integer, sign, offset = read(path)
-    rules = TreeRules(branching="most_fractional", node_limit=nodes)
+    rules = TreeRules(branching="most_fractional", node_limit=10**9)
     t0 = time.perf_counter()
     r = branch_and_bound(problem, integer, rules)  # the time limit kills the process
     out: dict[str, Any] = {"time": time.perf_counter() - t0, "status": r.status.upper()}
@@ -228,9 +222,7 @@ def _highs(path: str, timeout: float, relax: bool) -> dict[str, Any]:
 def _child(job: str, path: str, timeout: float, conn: Any) -> None:
     try:
         run = {"relaxation": _nppro_relaxation, "mip": _nppro_mip}
-        if job == "mip-compile":
-            out = _nppro_mip(path, timeout, nodes=5)
-        elif job in run:
+        if job in run:
             out = run[job](path, timeout)
         else:
             out = _highs(path, timeout, job == "highs-relaxation")
@@ -346,7 +338,6 @@ def main() -> None:
     statuses = library.get("statuses")
     if statuses is not None and len(now) == library["total"]:  # else the recorded ones
         statuses = {s: list(now.values()).count(s) for s in STATUSES}
-    compiled = False
     rows: list[dict[str, Any]] = []
     for item in library["instances"]:
         if args.only and item["name"] not in args.only:
@@ -366,12 +357,7 @@ def main() -> None:
             row |= {"verdict": "no_data", "message": str(e)[:200]}
             print(f"{item['name']:24s} no data: {e}", flush=True)
             continue
-        if not compiled:  # numba's cache is empty on a new machine: compile outside the clock
-            t0 = time.perf_counter()
-            run("mip-compile" if mip else "relaxation", path, min(args.timeout, 5.0), COMPILE)
-            print(f"compiled in {time.perf_counter() - t0:.0f} s", flush=True)
-            compiled = True
-        # a MIP has no time limit inside the search: it is stopped after the compile time
+        # a MIP has no time limit inside the search: it is stopped
         row["nppro"] = run("mip" if mip else "relaxation", path, args.timeout, 60 if mip else 120)
         row["highs"] = run("highs" if mip else "highs-relaxation", path, args.timeout, 60)
         row["verdict"] = (

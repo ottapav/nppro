@@ -9,7 +9,7 @@ subject to  lb  ≤ x  ≤ ub
 `H` is symmetric positive semidefinite (or absent: an LP). Bounds may be `±inf`; an equality
 is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 
-**Contents:** [Entry points](#entry-points) · [First solve](#first-solve) ·
+**Contents:** [Entry points](#entry-points) · [Installation](#installation) ·
 [Statuses](#what-a-status-guarantees) · [Options](#options) ·
 [Warm start](#repeated-solves-warm-start-update) · [Least squares](#least-squares) ·
 [Exact penalties](#bounds-that-may-be-violated-exact-penalties) ·
@@ -28,15 +28,18 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 | `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` (or `lbC=…, ubC=…`, and `wC=…`) instead of `H` for least squares `+ fᵀx` |
 | `Solver(problem, options)` | static workspace for repeated solves |
 | `presolve(problem)` | structure of `A` analysed once (`Solver(presolved)`) |
-| `nppro.compile(dtypes)` | compile ahead of the [first solve](#first-solve) |
 | `kkt_residuals`, `certificate_residuals` | independent checks of a result (the residuals in extended precision, with no code of the solver) |
 
-## First solve
+## Installation
 
-The core is compiled on first use and cached on disk next to the package. That takes a minute or
-two after an install or upgrade; later processes load the cache in well under a second. Call
-`nppro.compile()` at build time to move that cost, and set `NUMBA_CACHE_DIR` for a read-only
-installation.
+`pip install nppro` brings a compiled package for Linux with glibc (x86-64 and ARM), macOS (Apple silicon)
+and Windows (x86-64), for Python 3.12 and later. On x86-64 it uses AVX2 where the processor has it; the
+results are the same. Elsewhere pip compiles the source package, in a few minutes, with g++ or
+clang. On Windows that is the clang of Visual Studio, with `CMAKE_GENERATOR_TOOLSET=ClangCL` in the
+environment.
+
+Nothing is compiled when you solve. Up to version 1.5.0 the first solve compiled the core;
+`nppro.compile()`, which did so ahead of it, does nothing now and will be removed in 3.0.0.
 
 ## What a status guarantees
 

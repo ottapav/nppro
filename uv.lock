@@ -1467,7 +1467,6 @@ wheels = [
 name = "nppro"
 source = { editable = "." }
 dependencies = [
-    { name = "numba" },
     { name = "numpy" },
 ]
 
@@ -1475,6 +1474,7 @@ dependencies = [
 bench = [
     { name = "highspy" },
     { name = "hypothesis" },
+    { name = "numba" },
     { name = "osqp" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -1493,6 +1493,7 @@ compare = [
     { name = "jaxopt" },
     { name = "kvxopt" },
     { name = "matplotlib" },
+    { name = "numba" },
     { name = "osqp" },
     { name = "piqp" },
     { name = "proxsuite" },
@@ -1517,6 +1518,7 @@ dev = [
     { name = "highspy" },
     { name = "hypothesis" },
     { name = "mypy" },
+    { name = "numba" },
     { name = "osqp" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -1533,6 +1535,7 @@ lint = [
 test = [
     { name = "highspy" },
     { name = "hypothesis" },
+    { name = "numba" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
@@ -1544,6 +1547,7 @@ testsets = [
     { name = "highspy" },
     { name = "hypothesis" },
     { name = "matplotlib" },
+    { name = "numba" },
     { name = "osqp" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -1555,15 +1559,13 @@ testsets = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "numba", specifier = ">=0.68" },
-    { name = "numpy", specifier = ">=2.3" },
-]
+requires-dist = [{ name = "numpy", specifier = ">=2.3" }]
 
 [package.metadata.requires-dev]
 bench = [
     { name = "highspy", specifier = ">=1.10" },
     { name = "hypothesis", specifier = ">=6.100" },
+    { name = "numba", specifier = ">=0.68" },
     { name = "osqp", specifier = ">=1.0" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-cov", specifier = ">=6" },
@@ -1582,6 +1584,7 @@ compare = [
     { name = "jaxopt", specifier = ">=0.8" },
     { name = "kvxopt", specifier = ">=1.3" },
     { name = "matplotlib", specifier = ">=3.10" },
+    { name = "numba", specifier = ">=0.68" },
     { name = "osqp", specifier = ">=1.0" },
     { name = "piqp", specifier = ">=0.6" },
     { name = "proxsuite", specifier = ">=0.7" },
@@ -1606,6 +1609,7 @@ dev = [
     { name = "highspy", specifier = ">=1.10" },
     { name = "hypothesis", specifier = ">=6.100" },
     { name = "mypy", specifier = ">=1.17" },
+    { name = "numba", specifier = ">=0.68" },
     { name = "osqp", specifier = ">=1.0" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-cov", specifier = ">=6" },
@@ -1622,6 +1626,7 @@ lint = [
 test = [
     { name = "highspy", specifier = ">=1.10" },
     { name = "hypothesis", specifier = ">=6.100" },
+    { name = "numba", specifier = ">=0.68" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-cov", specifier = ">=6" },
     { name = "pytest-xdist", specifier = ">=3.6" },
@@ -1633,6 +1638,7 @@ testsets = [
     { name = "highspy", specifier = ">=1.10" },
     { name = "hypothesis", specifier = ">=6.100" },
     { name = "matplotlib", specifier = ">=3.10" },
+    { name = "numba", specifier = ">=0.68" },
     { name = "osqp", specifier = ">=1.0" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-cov", specifier = ">=6" },

@@ -1,6 +1,6 @@
 name: macOS
 
-# The compiled tests on macOS, apart from CI: arm64 runners are scarce, and a job that GitHub cannot
+# The tests on macOS, apart from CI: arm64 runners are scarce, and a job that GitHub cannot
 # place within 15 minutes ("not acquired by Runner of type hosted") is cancelled, which turns its
 # whole run red, whatever continue-on-error says. A cancelled run here has tested nothing.
 
@@ -36,5 +36,5 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install
         run: uv sync --python ${{ matrix.python }} --group dev
-      - name: "Test (compiled - behaviour, allocation, speed)"
-        run: uv run pytest --ignore=tests/test_compile.py
+      - name: Test
+        run: uv run pytest

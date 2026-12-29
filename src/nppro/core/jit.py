@@ -35,6 +35,8 @@ PROFILE: bool = os.environ.get("NPPRO_PROFILE", "0") == "1"
 # NPPRO_CHECK=1 compiles the working-set invariant checks in (invariants.check, every
 # iteration; diagnostics only). Cache off, as above.
 CHECK: bool = os.environ.get("NPPRO_CHECK", "0") == "1"
+if cpp is not None and (TRACE or PROFILE or CHECK):
+    raise ImportError("NPPRO_TRACE, NPPRO_PROFILE and NPPRO_CHECK need NPPRO_BACKEND=numba")
 
 
 def _drop_stale_cache() -> None:

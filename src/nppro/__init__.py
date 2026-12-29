@@ -61,4 +61,4 @@ __all__ = [
     "solve_qp",
     "solve_svm",
 ]
-__version__ = "1.5.0"
+__version__ = "2.0.0"

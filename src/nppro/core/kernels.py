@@ -1,4 +1,4 @@
-"""In-place numba kernels for the face factor (ROADMAP §4.4, §7.3).
+"""In-place kernels for the face factor (ROADMAP §4.4, §7.3).
 
 Every kernel works on views of the workspace, takes all sizes as arguments and
 never allocates. ``W`` is row-major and every loop streams along rows.
