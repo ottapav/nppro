@@ -259,7 +259,6 @@ def main() -> None:
         for s in (OTHERS if args.solvers is None else args.solvers)
         if s in qpsolvers.available_solvers and s != "nppro"
     )
-    nppro.compile()
     run(5, 1.0, 3, solvers, args.seed)  # warm-up: first calls of every solver and code path
     results = []
     for q in args.q:

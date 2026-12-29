@@ -39,8 +39,8 @@
 <path d="M527 355L532 364L537 355Z" fill="#818b98"/>
 <rect x="8" y="366" width="624" height="84" rx="10" fill="#1c1c1c" stroke="#1c1c1c" stroke-width="1.5"/>
 <text x="320.0" y="396" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="600" fill="#ffffff">NPPro active-set solver</text>
-<text x="320.0" y="418" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#c9d1d9">compiled with numba; only needs numpy and numba</text>
-<text x="320.0" y="438" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#c9d1d9">nppro.compile() compiles ahead, at build time</text>
+<text x="320.0" y="418" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#c9d1d9">written in C++; only needs numpy</text>
+<text x="320.0" y="438" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#c9d1d9">also a C library: nppro.h</text>
 <path d="M320.0 452V477" stroke="#818b98" stroke-width="2" fill="none"/>
 <path d="M315.0 475L320.0 484L325.0 475Z" fill="#818b98"/>
 <rect x="8" y="486" width="624" height="90" rx="10" fill="#f6f8fa" stroke="#d1d9e0" stroke-width="1.5"/>

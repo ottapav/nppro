@@ -51,7 +51,7 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 
 | ID | Decision | Reason |
 |---|---|---|
-| D1 | Python ≥ 3.12. Runtime dependencies: **numpy + numba**. scipy is for tests only | scipy's BLAS wrappers copy any strided view, measured at 720 KB per call for n_F = 300, which breaks static memory. Numba kernels work in place on views of the workspace: 0 bytes allocated, 0.36 ms vs 1.9 ms for scipy at n_F = 800 |
+| D1 | Python ≥ 3.12. Runtime dependency: **numpy** (and numba before 2.0.0, now for tests). scipy is for tests only | scipy's BLAS wrappers copy any strided view, measured at 720 KB per call for n_F = 300, which breaks static memory. Numba kernels work in place on views of the workspace: 0 bytes allocated, 0.36 ms vs 1.9 ms for scipy at n_F = 800 |
 | D2 | Dense first; sparse follows in Python once the dense path is done (M11, master plan E3). Iterative KKT solves (MINRES) are not pursued | The thesis targets n, m ≤ 1000, dense |
 | D3 | **One face factor `W = [U | X]` plus `R_S`** (dyadic) serves the Newton step, the projection, the multipliers and the LP mode (§4) | Synergy between the method and the updates: one storage, one kernel set, no factor ever out of date |
 | D4 | **Euclidean projected path while few rows are active, H-metric projection otherwise.** On a QP face whose projection holds at most `n_F/8` rows (32 at most) and whose active rows are all in the factor, the step follows the paper's projected path (Alg. 1): every bound and row it meets is activated, many per Newton solve (`core/path.py`, §4.3; box QPs since 2026-12-14, faces with rows since 2026-12-16). Otherwise, and for LP and Phase I, the step stops at the first breakpoint and the direction is re-solved on the new face with the updated factor | The Euclidean projection makes a bound O(1) and a row O(n_F² + m n_F); the cost model and the measurements put the break-even with the re-solve near `K/n_F ≈ 0.15`. The H-metric re-solve gives exactly the Newton direction of the new face, the multipliers and `Hd` with no extra mat-vec, and needs no second factor |
@@ -63,8 +63,8 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 | D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `solve_ls`, `Solver`, `CsrMatrix`, `SparseInputWarning`, `compile`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `certificate_residuals`, `testing`. Everything else lives in `nppro.core` | Internals stay free to change |
 | D11 | **Presolve is a separate, explicit step.** `nppro.presolve()` returns a `PresolvedProblem` that the solver accepts in place of a `Problem`. The solver never presolves. At solve time only an O(n+m), allocation-free data map runs (new bounds in, multipliers out) | Presolve cost stays out of the solve call. It can run once at setup, or offline before deployment |
 | D12 | **Convexity checked once, semidefinite `H` through a proximal loop.** `Solver` setup tries a Cholesky of `H − δ·max|H|·I` in the workspace (δ = 1e-11, float32 1e-5): success means `H` is solved directly (`ρ = 0`, one pass). Otherwise a Cholesky of `H + ρI` decides: success means semidefinite (proximal loop, §6.6), failure raises `ValueError` (not convex). `ρ = prox_rho·max|H|`; a given `prox_rho` asks for `H − ρ/100·I` instead | `H + ρI ≻ 0` holds on every face, so `reset`/`free_var` never meet an indefinite block. The proximal loop reuses the warm-start path and changes only `f`, so a semidefinite `H` costs no new engine code and no new factor. Until 2026-12-23 the direct margin was `ρ/100`: badly scaled but positive definite problems then went through hundreds of proximal passes (§6.6). A direct solve that ends in a numerical error restarts in the proximal loop |
-| D13 | **Compiled core, Python shell.** Everything in `core` is a plain `@njit` function over arrays (state is a `NamedTuple` of arrays). Python classes only own the arrays and make one compiled call per `solve()` | No per-iteration Python overhead, which dominates for the small n of MPC. The same code runs as plain Python with `NUMBA_DISABLE_JIT=1` for debugging and coverage. Valid for the prototype stage; after the freeze the production core is C++ (§11.2) and this code remains the reference implementation |
-| D14 | **MIT license.** Runtime dependencies (numpy, numba) are permissive; copyleft packages (quadprog GPL-2.0, qpsolvers LGPL-3.0) are test and benchmark dependencies only and are never imported by the library | Maximum reuse in MPC and embedded settings. The original NPPro is listed as commercial in qpsolvers, so ownership of the thesis algorithm is to be confirmed with CTU before the first release |
+| D13 | **Compiled core, Python shell.** Since 2.0.0 the core is C++; its reference, `core`, is written the same way: everything in it is a plain `@njit` function over arrays (state is a `NamedTuple` of arrays). Python classes only own the arrays and make one compiled call per `solve()` | No per-iteration Python overhead, which dominates for the small n of MPC. The same code runs as plain Python with `NUMBA_DISABLE_JIT=1` for debugging and coverage. Valid for the prototype stage; after the freeze the production core is C++ (§11.2) and this code remains the reference implementation |
+| D14 | **MIT license.** The runtime dependency (numpy) is permissive; copyleft packages (quadprog GPL-2.0, qpsolvers LGPL-3.0) are test and benchmark dependencies only and are never imported by the library | Maximum reuse in MPC and embedded settings. The original NPPro is listed as commercial in qpsolvers, so ownership of the thesis algorithm is to be confirmed with CTU before the first release |
 | D15 | **Certified statuses and cheap facial reduction.** `INFEASIBLE` and `UNBOUNDED` are returned only with a certificate that passed an O(nm) check (Farkas vector or recession ray), otherwise `NUMERICAL_ERROR`. Implicit equalities proved by a reducing certificate become `FIXED` before the engine runs. All certificates come from work already done (the start pass over `A`, the Phase I multipliers, the unbounded step); no extra LP is solved (§6.7) | A wrong `INFEASIBLE` or `UNBOUNDED` is worse than an honest failure, and the check costs one mat-vec. Implicit equalities are active at every feasible point, so treating them as inequalities only produces zero-length release/re-block cycles (E13 class) and unbounded multiplier sets |
 
 ## 3. Architecture
@@ -519,7 +519,7 @@ from one minimized face to the next, and a working set has one minimum, so none 
 twice, and there are finitely many.
 
 Without that limit the argument has a gap: a falling objective does not stop the engine from
-going round the same faces for ever. It happened until 1.5.0 on fits of a few rows that are
+going round the same faces for ever. It happened before the limit (PR #111) on fits of a few rows that are
 unbounded or nearly so (2026-12-28): five iterations a round, two early releases, each round a
 little lower, `MAX_ITER` in 72 of 4400 random fits of 1 to 5 rows in a half-open box. The limit
 changed no result of the test sets, nor of 4300 other random QPs and fits (default options); a
@@ -816,6 +816,9 @@ another common source, are presolve's job (M6).
 ## 7. Implementation details
 
 ### 7.1 Compiled core, Python shell (D13)
+
+*Since 2.0.0 the package runs on the C++ core* ([docs/cpp-port.md](docs/cpp-port.md)). This section describes
+its reference in Python, which numba compiles in the tests.
 
 *Translation readiness (master plan R9).* Everything below holds, and in addition `core` is written so that a
 C++ port is a mechanical translation (§11.2): explicit loops with a fixed summation order,
@@ -1200,8 +1203,8 @@ Open, in order of importance:
 
 ### 11.2 C++ core
 
-*Status (2026-12-12).* The production core is C++, written after the Python prototype is
-confirmed. The delivery strategy, phases and gates are in `MASTER_PLAN.md` (§1.1, §7.4,
+*Done in 2.0.0 (December 2026); what follows is the plan and its measurements.* The production core
+is C++, written after the Python prototype was confirmed. The delivery strategy, phases and gates are in `MASTER_PLAN.md` (§1.1, §7.4,
 E5 freeze, E6 translation T0–T7); this section keeps the measurements and the interface that
 the translation starts from.
 

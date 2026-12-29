@@ -221,7 +221,7 @@ def test_a_fit_of_one_row_ends_at_far_bounds(far: float) -> None:
     assert abs(float((C @ r.x - d)[0])) <= 1e-6
 
 
-@pytest.mark.parametrize("seed", [44, 309, 489, 929, 1215, 1762])  # MAX_ITER until 1.5.0
+@pytest.mark.parametrize("seed", [44, 309, 489, 929, 1215, 1762])  # MAX_ITER before PR #111
 def test_a_fit_of_few_rows_in_a_half_open_box_ends(seed: int) -> None:
     rng = np.random.default_rng(seed)
     n, rows = int(rng.integers(5, 30)), int(rng.integers(1, 4))

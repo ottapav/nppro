@@ -1,6 +1,7 @@
 name: Release
 
-# Publishes to PyPI when a GitHub release is published.
+# Publishes the wheels and the source package to PyPI when a GitHub release is published. If GitHub
+# finds no macOS runner and cancels that wheel, nothing is published: re-run the failed jobs.
 # One-time setup on PyPI: add a trusted publisher for this repository
 # (workflow: workflow.yml, environment: pypi). No token is stored in GitHub.
 
@@ -15,17 +16,20 @@ env:
   UV_LOCKED: "1"  # uv.lock is the dependency set: fail if it is out of date, never re-resolve
 
 jobs:
-  build:
+  wheels:
+    uses: ./.github/workflows/wheels.yml
+
+  source:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           python-version: "3.15"
-      - run: uv build
+      - run: uv build --sdist
       - uses: actions/upload-artifact@v4
         with:
-          name: dist
+          name: source
           path: dist/
 
   coverage:
@@ -40,6 +44,7 @@ jobs:
       - run: uv sync --python 3.15 --group dev
       - name: Tests with line coverage (JIT disabled, as in CI)
         env:
+          NPPRO_BACKEND: numba
           NUMBA_DISABLE_JIT: "1"
         run: uv run pytest --cov=nppro --cov-report=xml
       - name: Upload coverage reports to Codecov
@@ -50,7 +55,7 @@ jobs:
           fail_ci_if_error: false
 
   publish:
-    needs: build
+    needs: [wheels, source]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -58,6 +63,6 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: dist
           path: dist/
+          merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

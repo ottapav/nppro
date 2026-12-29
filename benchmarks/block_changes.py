@@ -61,7 +61,7 @@ def main() -> None:
         import qpsolvers
 
         others = [s for s in others if s in qpsolvers.available_solvers]
-    Solver(problem(5, 5, 0)).solve()  # compile
+    Solver(problem(5, 5, 0)).solve()  # loads the solver
     print(f"{'n':>4} {'m':>5} {'active':>6} | {'solves on':>9} {'off':>5} | {'ms on':>8} {'off':>8}"
           + "".join(f" {s:>9}" for s in others))  # fmt: skip
     for n, m in SIZES:

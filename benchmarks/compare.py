@@ -4,7 +4,8 @@ All solvers run on the same machine in the same job, one process per solve, so t
 be compared problem by problem (``benchmarks/plot.py`` draws the performance profile).
 
 * **nppro** is called as ``testsets.py`` calls it: directly, setup and solve timed together,
-  after a first call that compiles. It counts as found only with status ``OPTIMAL``.
+  after a first call, in which some solvers compile. It counts as found only with status
+  ``OPTIMAL``.
 * **The others** (``--solvers``; default OSQP, DAQP, quadprog; ``all`` for every solver that
   qpsolvers finds installed) go through ``qpsolvers.solve_problem`` with the settings
   qpbenchmark uses at this accuracy (``SolverSettings.set_eps_abs(tol)``, ``set_eps_rel(0)``,

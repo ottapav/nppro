@@ -3,7 +3,7 @@
 For the tests ``test_cpp_*.py``. They run where the port has been built::
 
     cmake --preset gcc && cmake --build --preset gcc
-    NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py
+    NPPRO_CPP_BUILD=build/gcc NPPRO_BACKEND=numba pytest tests/test_cpp_*.py
 
 Several builds are separated as in ``PATH``: numba then compiles the reference only once.
 """
@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from inside import PARTS
 from nppro.core import data, metric
 from nppro.core.arrays import DType, FloatArray
 from nppro.core.data import Csr, Matrix
@@ -51,12 +52,12 @@ def _each(name: str) -> pytest.MarkDecorator:
 EACH, EACH_NPPRO = _each("core_calls"), _each("nppro")
 
 
-def require_build() -> None:
-    """Skip the module that calls this unless there is a build, and numba to compare it with."""
+def require_build(*, numba: bool = True) -> None:
+    """Skip the module that calls this unless there is a build, and ``numba`` to compare it with."""
     if _BUILD is None:
         pytest.skip("NPPRO_CPP_BUILD names no build of the C++ port", allow_module_level=True)
-    if os.environ.get("NUMBA_DISABLE_JIT") == "1":
-        pytest.skip("the compiled code is the reference", allow_module_level=True)
+    if numba and not PARTS:
+        pytest.skip("needs NPPRO_BACKEND=numba", allow_module_level=True)
 
 
 class _Args(ctypes.Structure):

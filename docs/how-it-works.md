@@ -80,7 +80,7 @@ are detected in the same start pass and held fixed.
 
 ```
 presolve()   once, optional   structure of A             → PresolvedProblem
-Solver(...)  setup            workspace, compiled kernels, data map
+Solver(...)  setup            workspace, scaled data, data map
 solve()      every call       map data → start pass (certificates, forcing rows)
                               → prediction of the working set (rows, cold start)
                               → Phase I if x is still infeasible → proximal loop of engine.iterate
@@ -179,12 +179,12 @@ Every problem goes through one engine and one set of kernels (which parts each p
   once by `Solver`. Their size is known before setup: for n = m = 1000 the workspace is
   33 MB in float64 (17 MB in float32), and `Solver.estimate_footprint`, which also counts the
   scaled copy of `H` and the outputs, gives 42 MB (21 MB). `solve()` allocates
-  no arrays inside the engine: a test counts the allocations in a compiled loop of every face
-  operation.
-- **Compiled core, thin Python shell.** Everything under `nppro.core` is a plain numba
-  function over arrays. The Python classes own the arrays and make one compiled call per
-  solve, so there is no per-iteration Python overhead. With `NUMBA_DISABLE_JIT=1` the same
-  code runs as plain Python for debugging and coverage. float64 and float32 each compile once.
+  no arrays inside the engine: the C library calls no function that allocates, and a test
+  checks it.
+- **C++ core, thin Python shell.** The core is C++17 functions over arrays. The Python classes own
+  the arrays and make one call per solve, so there is no per-iteration Python overhead. The
+  modules of `nppro.core` are the reference of the C++ code: the same functions in Python, one
+  file for one, with the same results to the last bit ([more](cpp-port.md)).
 - **Warm start.** `update()` overwrites `f`, the bounds or a least-squares target in place and
   keeps the final face factor. Rows added to or removed from a least-squares problem, and
   low-rank changes of `H`, update their factor in `O(n²)` each; new matrices `H` and `A` keep the

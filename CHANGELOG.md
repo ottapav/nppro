@@ -5,15 +5,36 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Fixed
+- Least squares with fewer rows than variables that is unbounded, or nearly so, could run until the
+  iteration limit and return `MAX_ITER` (72 of 4400 random fits with 1 to 5 rows and half-open bounds). It
+  now ends as `UNBOUNDED`, or `OPTIMAL` where wide bounds hold it. Other results do not change.
+
+## [2.0.0] - 2026-12-29
+
+The solver is C++ now. Nothing is compiled at the first solve any more, which took a minute or two, and the
+package needs only numpy. The results are the same, and all existing calls work.
+
+### Changed
+- The package is compiled: wheels for Linux (x86-64 and ARM), macOS (Apple silicon) and Windows (x86-64),
+  each for Python 3.12 and later. Elsewhere, for example on Alpine Linux or a Mac with an Intel
+  processor, pip compiles the source and needs g++ or clang.
+- numba is no longer a dependency. The Python code that it compiled stays as the reference for tests
+  (`NPPRO_BACKEND=numba`).
+- The switches for development `NPPRO_TRACE`, `NPPRO_PROFILE` and `NPPRO_CHECK` need `NPPRO_BACKEND=numba`.
+
+### Deprecated
+- `nppro.compile()` does nothing, warns and returns 0. It will be removed in 3.0.0.
+
+### Removed
+- The variable `NPPRO_CPP` of 1.5.0: the C++ core is always built.
+
 ### Added
 - A C library with the interface `nppro.h`, for programs without Python: QPs, LPs and all kinds of least
   squares, dense and sparse, in double and single precision, with the same results as the package. It has no
   dependencies and allocates no memory ([NPPro from C](docs/c-interface.md)).
 
 ### Fixed
-- Least squares with fewer rows than variables that is unbounded, or nearly so, could run until the
-  iteration limit and return `MAX_ITER` (72 of 4400 random fits with 1 to 5 rows and half-open bounds). It
-  now ends as `UNBOUNDED`, or `OPTIMAL` where wide bounds hold it. Other results do not change.
 - `Solver.update(d=...)` of a least-squares problem with an ill-conditioned `C` and active bounds or rows:
   the solution was less accurate than that of a new solver, by up to 3e-11 of its size at `κ(C)` = 1e5 and
   2e-7 at 1e9. It is as accurate now. With such a `C` the update takes longer from about 50 variables on.

@@ -29,7 +29,8 @@ subject to  lb  ≤ x  ≤ ub
 - **Exact.** You get the solution with its multipliers, or a certificate that there is none.
 - **One interface** for quadratic and linear programs, least squares, soft constraints, and the
   derivatives of the solution.
-- **Easy to install.** Python, compiled with numba. It needs only numpy and numba.
+- **Easy to install.** Compiled packages for Linux, macOS and Windows that need only numpy, and a
+  [C library](docs/c-interface.md) without any dependencies.
 
 ## Install
 
@@ -37,8 +38,8 @@ subject to  lb  ≤ x  ≤ ub
 pip install nppro
 ```
 
-Python 3.12 or newer on Linux, macOS or Windows. The first solve compiles the core, which takes a
-minute or two, once per installation ([compile it ahead](docs/user-guide.md#first-solve)).
+Python 3.12 or newer on Linux (x86-64 and ARM), macOS (Apple silicon) or Windows (x86-64). Elsewhere
+pip compiles the source, which needs [g++ or clang](docs/user-guide.md#installation).
 
 ## Quick start
 

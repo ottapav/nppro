@@ -1,18 +1,16 @@
-# Porting the core to C++
+# The C++ core and its reference
 
-What a C++ version of `nppro.core` has to reproduce, where the border is, and how it is tested.
-The strategy, the order of the steps (T0–T7) and the acceptance classes (A–F) are in
-[MASTER_PLAN.md](../MASTER_PLAN.md) §7.4; the measurements that led to them are in
-[ROADMAP.md](../ROADMAP.md) §11.2.
+The package runs on a core in C++17 with a plain C interface, since 2.0.0. `nppro.core`, in Python and
+compiled by numba, is its **reference**: the specification that tests and development use, not a
+dependency of the package. This page says how the two correspond, where the border is and how it is
+tested. The acceptance classes (A–F) are in [MASTER_PLAN.md](../MASTER_PLAN.md) §7.4, the
+measurements that led to the port in [ROADMAP.md](../ROADMAP.md) §11.2.
 
-## State
-
-The language is C++17 with a plain C interface (decided 2026-12-27). Ported: `arrays`, `settings`,
-`kernels`, `data`, `pairs`, `rows`, `metric`, `workspace`, `wset`, `face`, `ldl`, and the solve:
-`rules`, `cycle`, `certificate`, `start`, `path`, `engine`, `prox`, `predict`, `driver`, `measure`,
-`refinement`; around them `penalty` and `soft`; and what Python calls before and after a solve:
-`scaling`, `presolve_map`, `sensitivity`. So Python can do everything on the C++ core (next section).
 The code is in `cpp/src`, one header per module of `core`, with the names of the reference.
+**A change of an algorithm goes into the reference first, and into `cpp/src` in the same pull request.** The
+job `cpp` in CI compares the two.
+
+## Build
 
 A C program needs no Python: `solver.hpp` does what `nppro.Solver` does (setup, new vectors, solve,
 result) in memory of the caller, and `capi.cpp` offers it as [`nppro.h`](c-interface.md).
@@ -22,25 +20,26 @@ sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
 cmake --preset gcc                                # or clang, cpp20, sanitize
 cmake --build --preset gcc
 ctest --preset gcc                                # the recorded calls and problems, the C library
-NPPRO_CPP_BUILD=build/gcc pytest tests/test_cpp_*.py   # against numba, or the C++ core of the package
+export NPPRO_CPP_BUILD=build/gcc
+pytest tests/test_cpp_library.py                  # the C library against the package
+NPPRO_BACKEND=numba pytest tests/test_cpp_*.py    # each module against the reference
 ```
 
-### Python on the C++ core
-
-The published package is pure Python on numba. Built from source with `NPPRO_CPP=1` it also holds the
-C++ core, and `NPPRO_BACKEND=cpp` takes it (`core/backend.py`). This needs g++ or clang; with Visual Studio
-its clang, `CMAKE_GENERATOR_TOOLSET=ClangCL` in the environment. The workflow `wheels.yml` builds wheels
-with the C++ core for Linux, macOS and Windows and tests them; they are not published yet.
+The package builds the core with scikit-build-core (`pyproject.toml`), with g++ or clang; with Visual
+Studio its clang, `CMAKE_GENERATOR_TOOLSET=ClangCL` in the environment. `NPPRO_BACKEND=numba` makes it
+run on the reference (`core/backend.py`), if numba is installed.
 
 ```bash
-NPPRO_CPP=1 uv sync --group dev                   # again after a change in cpp/
-NPPRO_BACKEND=cpp .venv/bin/pytest                # the tests of the package on the C++ core
-NPPRO_CPP=1 pip install --no-binary nppro nppro   # for a user, from the next release on
+uv sync --group dev                               # again after a change in cpp/
+.venv/bin/pytest                                  # the package
+NPPRO_BACKEND=numba .venv/bin/pytest              # on the reference, and the bits of both
 ```
 
+## The Python module
+
 * The functions that Python calls are marked `@jit_entry` in `core`, some 30 of them: the three complete
-  calls, and small ones for setup, presolve, updates and derivatives. With `cpp` each is replaced by the
-  function of the same name in the port. numba is not imported, so nothing is compiled at the first solve.
+  calls, and small ones for setup, presolve, updates and derivatives. Each is replaced by the
+  function of the same name in C++. numba is not imported.
 * `cpp/python/module.cpp` (nanobind) reads the arguments of the reference and works in the arrays
   that Python allocated. It refuses an array that it would have to copy.
 * The functions behind them (`@jit`) stay plain Python that nothing calls. `tests/test_backend.py` checks
@@ -50,7 +49,7 @@ NPPRO_CPP=1 pip install --no-binary nppro nppro   # for a user, from the next re
 * There are two modules, for plain x86-64 and for AVX2; the processor decides, `NPPRO_ISA=base` forces
   the plain one. One binary serves Python 3.12 and later (stable ABI).
 
-### Differences from the reference
+## Differences from the reference
 
 What differs in form, not in results:
 
@@ -70,9 +69,6 @@ What differs in form, not in results:
   the library calls no function that allocates.
 * `cpp/src/settings.hpp` is generated: `python tools/cpp_settings.py --update` after a change of
   `core/settings.py`.
-
-A change of a ported function in `core` needs the same change in `cpp/src`: the job `cpp` in CI compares
-the two.
 
 Every test runs twice, on code for plain x86-64 and for AVX2. Both give the same bits, so a library
 can hold both and choose at run time.
@@ -118,15 +114,16 @@ the weights of the fit that `H` holds at the end, for the derivatives.
 Nothing in them allocates memory for data or raises. The clock and the
 interrupt flag are the only contact with the outside (`jit.clock`, `cnt[INTERRUPT]`): a callback in C++.
 
-## What is compiled, and what is not
+## What is in C++, and what is not
 
-| Part | State | Port |
-|---|---|---|
-| `kernels`, `pairs`, `data`, `metric`, `face`, `ldl` (but `make_plan`) | compiled | T1, T2 |
-| `rules`, `path`, `cycle`, `certificate`, `start`, `engine`, `predict`, `prox`, `driver`, `measure`, `refinement`, `penalty`, `rows`, `soft` | compiled | T3, T4 |
-| `scaling`, `presolve_map`, `sensitivity`, `propagate` | compiled, called from Python | T3 |
-| `workspace` (sizes, layout), `setup`, `ldl.make_plan` | Python around compiled loops, outside a solve | T4 |
-| `api`, `problem`, `options`, `result`, `presolve`, `derivative` | Python | stays |
+| Part | State |
+|---|---|
+| `kernels`, `pairs`, `data`, `metric`, `face`, `ldl` (but `make_plan`), `rules`, `path`, `cycle`, `certificate`, `start`, `engine`, `predict`, `prox`, `driver`, `measure`, `refinement`, `penalty`, `rows`, `soft` | C++, one call per solve |
+| `scaling`, `presolve_map`, `sensitivity` | C++, called before and after a solve |
+| `workspace` (sizes, layout), `setup`, `ldl.make_plan` | Python around C++ loops, outside a solve; all in C++ in the C library |
+| `api`, `problem`, `options`, `result`, `presolve`, `derivative` | Python |
+| the log of `engine`, `profile`, `invariants` | for development, in the reference only |
+| `discrete` (`propagate`), a prototype | Python |
 
 NumPy products of undefined order are left in one place, outside the compiled calls:
 `setup.compressed_target` (a new target `d` of a tall fit). A port matches it to rounding (class D),
