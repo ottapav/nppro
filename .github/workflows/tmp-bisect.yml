@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "trace", rev: origin/multiplier-rules, modes: plain }
+          - { name: "rules", rev: origin/multiplier-rules, modes: plain perm1 perm2 perm3 noise1 noise2 noise3 }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,34 +37,9 @@ jobs:
         with:
           python-version: "3.14"
       - run: uv sync --python 3.14 --group test
-      - name: Trace each solve
-        run: |
-          python3 - <<'P'
-          import re
-          p='src/nppro/core/predict.py'; s=open(p).read()
-          a="        if max(phi, beta) <= max(tol, PREDICT_NOISE * eps * noise) or (full and beta <= phi):\n"
-          assert a in s
-          s=s.replace(a, """        if TRACE and (solves < 3 or (solves > 300 and solves % 997 < 14)) and solves < 6000:
-                    cnt = 0
-                    fre = 0
-                    big = 0.0
-                    val = 0.0
-                    for j in range(m):
-                        cnt += side[j] != 0.0
-                        big = max(big, sig[j])
-                        val += 0.5 * col[j] * col[j] / sig[j] if sig[j] > 0.0 else 0.0
-                    for i in range(n):
-                        fre += lb[i] < x[i] < ub[i]
-                        val += 0.5 * x[i] * (q[i] + w.fk[i])
-                    print('it', solves, 'phi', phi, 'beta', beta, 'tol', tol, 'floor', PREDICT_NOISE * eps * noise, 'rows', cnt, 'free', fre, 'rho', rho, 'sig', big, 'full', full, 'val', val)
-          """.replace("\n                ","\n        ")+a)
-          open(p,'w').write(s)
-          P
-          sed -n '/if TRACE and (solves/,/full and beta/p' src/nppro/core/predict.py
       - name: Solve
         env:
-          NPPRO_TRACE: '1'
-          NPPRO_BACKEND: numba
+          NPPRO_TRACE: ${{ matrix.trace || '0' }}
         run: |
           set -o pipefail
-          uv run python -u /tmp/diag/diag.py ${{ matrix.modes }} | grep --line-buffered -E "^(predict:|RESULT|it )"
+          uv run python -u /tmp/diag/diag.py ${{ matrix.modes }} | grep --line-buffered -E "^(predict:|RESULT)"
