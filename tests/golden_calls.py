@@ -284,6 +284,11 @@ def solve_calls() -> list[Call]:
     def fit(C: FloatArray, d: FloatArray) -> Problem:
         return Problem(None, f, A, lb=-0.3, ub=0.4, lbA=-0.5, ubA=0.5, C=C, d=d)
 
+    # the engine reaches the limit of releases in a row before a face is minimized
+    one_row = Problem(
+        None, [-2, 1, 3, 0, -3], C=[[7, 8, 6, 7, 3]], d=[3],
+        lb=[-1, -1, -1e4, -1e4, 0], ub=[1e4, 2, 3, 2, 1],
+    )  # fmt: skip
     engine_only = Options(predict=False)
     qp = random_qp(12, 6, seed=1)[0]
     lp = random_lp(10, 7, seed=2)[0]
@@ -308,6 +313,7 @@ def solve_calls() -> list[Call]:
         "fit_tall": (fit(C, d), None),
         "fit_wide": (fit(C[:4], d[:4]), None),
         "fit_dependent": (fit(dependent, d), None),
+        "fit_one_row": (one_row, None),
         "infeasible": (random_infeasible(8, 5, seed=6)[0], None),
         "unbounded": (random_unbounded_psd_qp(8, 4, rank=4, seed=7)[0], None),
         "iteration_limit": (qp, Options(predict=False, max_iter=3)),

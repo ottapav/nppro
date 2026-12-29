@@ -43,7 +43,8 @@ affine rows restrict how they can move. Each iteration does exactly one of three
    When `β` dominates (`Γ‖φ‖ < ‖β‖`, tested separately for variables and rows), the
    constraints with wrong-sign multipliers are released together, not one at a time. This
    is what lets the method change many constraints per iteration where a classical active-set
-   method changes one.
+   method changes one. After `n + m` such releases in a row the face is minimized first, so the
+   method cannot go round the same faces for ever.
 3. **Exit.** When both `φ` and `β` are below tolerance, the point is a KKT point. Before
    returning `OPTIMAL`, the solver recomputes the gradient and the row activities exactly
    and checks stationarity, the duality gap and the constraint violation.

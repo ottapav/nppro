@@ -227,11 +227,11 @@ struct Residuals {
 };
 
 // Release constraints if the rule says so: proportioning by family for a QP, else one at a time at
-// a face minimizer. moved: the last step had positive length.
+// a face minimizer. early: a release before the face is minimized is allowed.
 template <class A_>
 bool release_constraints(const Workspace<A_>& w, const Params& p, const Residuals& at, bool lp,
-                         bool degenerate, bool moved) {
-  const bool proportion = !lp && !degenerate && moved;
+                         bool degenerate, bool early) {
+  const bool proportion = early && !lp && !degenerate;
   const bool x =
       at.beta_x > at.thresh && (at.phi_ok || (proportion && p.gamma_x * at.phi < at.beta_x));
   const bool a =

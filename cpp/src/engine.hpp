@@ -144,6 +144,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   bool is_virtual = false;  // the tied constraints block by virtual slacks
   Index restores = 0;
   Index same_face = 0;       // full Newton steps without a change of the working set
+  Index early = 0;           // releases since the last minimized face: at most n' + m in a row
   double floor_phi = INF;    // phi of the last refinement below the rounding floor
   double last_refine = INF;  // the last refining Newton step on this face
   Index refines = 0;
@@ -256,8 +257,14 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       }
       break;
     }
-    if (rules::release_constraints(w, p, {thresh, phi, phi_ok, beta_x, beta_a}, lp, is_virtual,
-                                   !last_zero)) {
+    const bool released = rules::release_constraints(w, p, {thresh, phi, phi_ok, beta_x, beta_a},
+                                                     lp, is_virtual, !last_zero && early < n1 + m);
+    if (phi_ok) {
+      early = 0;
+    } else if (released) {
+      early += 1;
+    }
+    if (released) {
       w.cnt[workspace::EV_RELEASES] += 1;
       last_refine = INF;
       same_face = 0;

@@ -38,6 +38,7 @@ State: release 1.5.0 (2026-12-28).
 | F10 | Sec. 3.2.2 | Deleting a column of the Hessian factor shifts the entries right of it in **every** row, not only in the rows below it | `dyadic_delete` works on all rows of `W` and carries `X` along | E11 |
 | F11 | Sec. 3.2 | **Dependent active rows** in Phase II are not discussed, and there is no numerical test for them | Rank test with a conditioning-aware threshold in `add_row`; a dependent row stays active as `DEPENDENT` outside the factor and is re-tested when the face grows | E8, E12, §7.5 |
 | F12 | Sec. 3, Phase I | "The same algorithm, with minor modifications" solves the LP (8); the modifications are not given | The same engine with the identity metric: step capped only by breakpoints, one release at a time, degeneracy handled as in F9 | E7, D9 |
+| F13 | Alg. 2, (31) | Nothing bounds the number of proportioning releases between two minimized faces: with a singular or nearly singular Hessian the loop can go round the same faces for ever while the objective falls a little each time (72 of 4400 random fits with 1 to 5 rows hit the iteration limit) | At most as many in a row as there are variables and rows, then the face is minimized first. The number of iterations between two minimized faces is bounded, and no face is minimized twice | E14, §6.3 |
 
 ## 3. Extended or changed
 

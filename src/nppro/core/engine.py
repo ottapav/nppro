@@ -283,6 +283,7 @@ def iterate(
     restored = False  # the active rows were put back onto their bounds since the last step
     restores = 0
     same_face = 0  # full Newton steps without a change of the working set
+    early = 0  # releases since the last minimized face: at most n' + m in a row
     hnorm = rules.matrix_row_norm(H, rho)  # for the rounding floor of the residuals
     anorm = data.max_abs(w.A)
     virtual = FALSE  # the tied constraints block by virtual slacks (rules.enter_virtual)
@@ -448,8 +449,13 @@ def iterate(
             break
         t0 = timer_start()
         released = rules.release_constraints(
-            w, p, thresh, phi, phi_ok, beta_x, beta_a, lp, virtual, not last_zero,
+            w, p, thresh, phi, phi_ok, beta_x, beta_a, lp, virtual,
+            not last_zero and early < n1 + m,
         )  # fmt: skip
+        if phi_ok:
+            early = 0
+        elif released:
+            early += 1
         timer_stop(w, P_RELEASE, t0)
         if released:
             w.cnt[EV_RELEASES] += 1
