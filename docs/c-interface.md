@@ -65,8 +65,9 @@ int main(void) {
 ## What it covers
 
 QPs, LPs, least squares, also with ranges and robust, and bounds that may be violated at a price;
-every status, multipliers and certificates; new vectors, new matrices and changes of low rank with a warm start.
-Only in Python so far: presolve and derivatives.
+every status, multipliers and certificates; new vectors, new matrices and changes of low rank with a warm start;
+derivatives of the solution. Only in Python: presolve, which is done once and offline, and the outer loop of
+nonlinear least squares, whose steps are `nppro_update` with a new `C`.
 
 ### New matrices
 
@@ -122,6 +123,21 @@ cmake -B build -DBUILD_TESTING=OFF -DNPPRO_SINGLE=OFF -DNPPRO_SPARSE=OFF -DNPPRO
 `nppro_setup` refuses a problem that needs a part left out, with `NPPRO_NOT_BUILT`, and `nppro_size` returns 0.
 A function of a precision left out is missing when the program is linked. The presets `small` and `small_f32`
 build and test such libraries.
+
+### Derivatives
+
+How the solution depends on the data, for tuning a controller or for training through a QP. `nppro_gradient` gives
+the gradient of a scalar `L(x)` with respect to all data at once, `nppro_derivative` the change of the solution
+for one change of the data. Each costs a solve with the factor that is there:
+
+```c
+void *work = malloc(nppro_derivative_size(solver));
+nppro_gradient_result g;
+if (nppro_gradient(solver, work, nppro_derivative_size(solver), dL_dx, &g) == NPPRO_OK) use(g.f, g.ubA);
+```
+
+The gradients of the matrices have rank two; [`nppro.h`](../cpp/include/nppro.h) gives them as products of these
+vectors.
 
 ## Memory
 
