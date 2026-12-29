@@ -52,7 +52,7 @@ Nothing is compiled when you solve. Up to version 1.5.0 the first solve compiled
 | `MAX_ITER` | `Options.max_iter` was reached; `x` is the last feasible iterate, and no worse than a feasible start. If no feasible point was found before the limit, `x` violates constraints: `message` says so, `primal_residual` by how much. |
 | `TIME_LIMIT` | `Options.time_limit` was reached; `x` as for `MAX_ITER`. |
 | `INTERRUPTED` | Ctrl-C during the solve (see below); `x` as for `MAX_ITER`. |
-| `NUMERICAL_ERROR` | The factorization broke down, a final check failed, or the run **cycled** (the working set and the iterate repeated exactly: `message` says "cycling"; rare since degenerate points are resolved exactly, see below). The solver has already restarted from the last iterate with a larger proximal weight (up to twice), and from the origin if it had started from a prediction. `x` is the last good iterate. |
+| `NUMERICAL_ERROR` | The factorization broke down, a final check failed, or the run **cycled** (the working set and the iterate repeated exactly: `message` says "cycling"; rare since degenerate points are resolved exactly, see below). The solver has already restarted from the last iterate with a larger proximal weight (up to twice), and from the origin if it had started from a prediction. `x` is the last good iterate, and feasible if a feasible point was known. |
 
 Solver code never raises on numerical trouble; invalid input raises `ValueError`.
 
@@ -89,9 +89,24 @@ reads none of them but that one, for the limit.
 `tol_rel` defaults to `tol_dual`), `max_iter` (limit on the Newton solves of the whole solve,
 `Result.events["newton_solves"]` is the number used), `time_limit`, `scaling` (Ruiz scaling by powers of
 two, exact; default on), `predict` (find the working set of a problem with rows by a few Newton
-solves before the first iteration; default on), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
+solves before the first iteration; default on, see [below](#the-prediction-predict)), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
 `gamma_x`, `gamma_y` (proportioning parameters of the paper), `verbose`. All are validated in
 `Options`.
+
+### The prediction (`predict`)
+
+With many active rows, the active-set method alone needs a Newton solve or more per row. The
+prediction finds most of the working set in a few solves, by treating the rows as penalties
+([how](projected-search.md)).
+
+- **It runs** if there are rows and the start is cold, or the start violates a row.
+- **It is skipped** with bounds only, and for a feasible warm start with multipliers (the usual MPC step).
+- **It only proposes.** From a feasible start, its point replaces `x` only if it is feasible and has a
+  lower objective. So `x` stays feasible and the objective never rises. The active-set iterations
+  decide the result.
+- **Turn it off** with `Options(predict=False)` (C: `no_prediction = 1`) to save its memory in C, to run
+  the active-set method alone for a comparison, or if a problem is faster without it. The solution has
+  the same objective; with several optimal points, `x` may differ.
 
 Residual tolerances are checked on the unscaled problem; if the scaled solve meets them there but
 the unscaled one does not, the solver tightens its internal tolerances and continues from the

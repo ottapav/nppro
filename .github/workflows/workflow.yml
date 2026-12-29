@@ -1,13 +1,21 @@
 name: Release
 
-# Publishes the wheels and the source package to PyPI when a GitHub release is published. If GitHub
-# finds no macOS runner and cancels that wheel, nothing is published: re-run the failed jobs.
+# Publishes the wheels and the source package to PyPI when a GitHub release is published. The macOS
+# wheel follows on its own, because its runners are scarce: if GitHub finds none and cancels it, the
+# rest is published all the same. Re-run the failed jobs later to add it; until then, pip on a Mac
+# compiles the source. Started by hand, the workflow publishes a tag that is not on PyPI yet.
 # One-time setup on PyPI: add a trusted publisher for this repository
 # (workflow: workflow.yml, environment: pypi). No token is stored in GitHub.
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: the tag to publish, for example v2.0.0
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -18,11 +26,22 @@ env:
 jobs:
   wheels:
     uses: ./.github/workflows/wheels.yml
+    with:
+      os: '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]'
+      ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+
+  macos:
+    uses: ./.github/workflows/wheels.yml
+    with:
+      os: '["macos-latest"]'
+      ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
 
   source:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           python-version: "3.15"
@@ -35,6 +54,7 @@ jobs:
   coverage:
     # Coverage of the released commit for the badge in the README. A separate job: it does
     # not delay or block publishing.
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +83,21 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: "{source,wheel-ubuntu*,wheel-windows*}"
           path: dist/
           merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+
+  publish-macos:
+    # Adds its wheel to the release that `publish` has made.
+    needs: [macos, publish]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-macos-latest
+          path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

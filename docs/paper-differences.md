@@ -10,7 +10,7 @@ where an item here is the same issue.
 
 Three lists follow: what the paper has and the code does not (§1), where the code fixes an error
 or a gap of the paper (§2), and where it extends or deliberately changes the method (§3).
-State: release 1.5.0 (2026-12-28).
+State: version 2.0.0 (2026-12-29).
 
 ## 1. In the paper, missing here
 
@@ -20,7 +20,7 @@ State: release 1.5.0 (2026-12-28).
 | Sec. 2.2, (6) | Phase I finds the **nearest** feasible point to `x0` | Phase I finds *a* feasible point: `x0` is clipped to the box, then the LP (8) drives the row violation to zero. Distance to `x0` is not minimized | ROADMAP §6.5 |
 | Sec. 2.2, (7) | Phase I by **one linear system** when all finite constraints are linearly independent | Dropped on purpose: it gives the same result as the general case and would be a second code path | ROADMAP §6.5 |
 | Sec. 2.1, (2)–(5) | **Bound tightening** from the affine rows, in preprocessing | Not in the convex presolve, which keeps no postsolve state for implied bounds (static memory). Forcing rows are detected in the start pass and certified (§3). The same propagation exists for the mixed-integer layer (`nppro/discrete/propagate.py`) | ROADMAP E10, §6.7 |
-| Sec. 4 | Generated **C code** (double and single precision, no dependencies); interfaces for C++, MATLAB and Simulink; Hessian accepted in **economic (upper-triangle) storage** | Python with numba kernels; float32 is supported. A C++ core behind a C ABI is planned after the Python prototype is frozen. Packed triangular storage is planned for the factors, not for the input `H` | docs/history.md M10, §11.2; MASTER_PLAN |
+| Sec. 4 | Generated **C code** (double and single precision, no dependencies); interfaces for C++, MATLAB and Simulink; Hessian accepted in **economic (upper-triangle) storage** | A C++ core without dependencies behind a C interface, in double and single precision ([C interface](c-interface.md)); no code is generated, and there is no MATLAB or Simulink interface. `H` is given in full storage | docs/history.md M10, §11.2; MASTER_PLAN |
 
 ## 2. Fixed: errors and gaps of the paper
 
@@ -56,6 +56,9 @@ State: release 1.5.0 (2026-12-28).
 | Exact ratio test | Harris ratio test for rows (relaxed by `tol_primal`, best-conditioned pivot), exact for the box. Ties within tolerance are activated together and snapped to their bound | §6.3 |
 | Stopping test (28)–(29) | Exit also requires the part of the duality gap made by `φ`, an exact gradient, the active rows restored onto their bounds (`face.restore`) and the exact row violation below `100·tol_primal`. On failure, a restart from the current point with a fresh factor | §6.3, §7.7 |
 | – | Stagnation guard, refactorization policy (after `refactor_every` updates; rebuild when more than a quarter of the face changes), deterministic results | §4.5, §6.3 |
+
+| Rows met by the search join the projection | On a cold or infeasible start a **second search** treats the rows as penalties and proposes a point and a working set. Every penalty problem is solved before multipliers and penalties change | [side by side](projected-search.md) |
+| The iterates of Phase II are feasible | Kept as a rule for the whole solve: from a feasible start `x` stays feasible and the objective never rises. A proposed point replaces `x` only if it is feasible and better | [how it works](how-it-works.md) |
 
 ### 3.2 Preprocessing and data
 

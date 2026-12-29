@@ -63,8 +63,9 @@ code with it function by function, also with sanitizers. macOS has a workflow of
 Set the version in `src/nppro/__init__.py` and `CITATION.cff`, date the entry in `CHANGELOG.md`, merge,
 and publish a release on GitHub. The workflow `Release` then builds a wheel for each platform
 (`wheels.yml`), runs the test suite on it, and publishes the wheels and the source package to PyPI
-when all of them have passed. If GitHub finds no macOS runner and cancels that wheel, re-run the
-failed jobs.
+when Linux and Windows have passed. The macOS wheel is added when it has passed too. If GitHub finds no
+macOS runner and cancels it, re-run the failed jobs later; until then, pip on a Mac compiles the source.
+If a release was not published, start `Release` by hand with its tag.
 
 ## Package layout
 

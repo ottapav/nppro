@@ -52,9 +52,10 @@ class Options:
     predict : bool
         Predict the working set of a problem with affine rows before the first iteration, by a few
         Newton solves that treat the rows as penalties and change many of them at once. Used at
-        a cold start and when the start point violates a row (instead of Phase I). The active-set
-        iterations start from the prediction and decide the result; ``False`` starts them
-        directly.
+        a cold start and when the start point violates a row (before Phase I); skipped for a
+        feasible warm start with multipliers. The result is a proposal: it replaces a feasible
+        start only if it is feasible and lowers the objective. The active-set iterations start
+        from it and decide the result; ``False`` starts them directly.
     scaling : bool
         Equilibrate the problem (Ruiz scaling by powers of two, exact) before solving. The
         result is always in the units of the problem.

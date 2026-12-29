@@ -22,7 +22,7 @@ minimize ½xᵀHx + fᵀx    subject to    lb ≤ x ≤ ub  (bounds),   lbA ≤ 
 | Cost of a row event | `O(n_F² + m·n_F)`: a new column of the projection | `O(n + m)`, as for a bound |
 | Dependent rows | end the path | cannot occur |
 | Start | a feasible point (Phase I) | any point in the box |
-| Result | a step | the working set, from which the active-set iterations start |
+| Result | a step | a proposal: a point and a working set, from which the active-set iterations start |
 
 ## The two algorithms
 
@@ -79,7 +79,7 @@ repeat                            (search)
   stop if d no longer descends
 
 release wrong bounds    (proportioning)
-at the minimum of φ:  λ_j ← σ_j·(signed distance)
+only at the minimum of φ:  λ_j ← σ_j·(signed distance)
                       σ_j ← 10 σ_j  (or 100 σ_j),
                       bounded if H is singular
 rows with λ_j ≠ 0 = predicted active rows
@@ -115,9 +115,31 @@ Three consequences:
 
 And the price:
 
-* the rows are satisfied only in the limit of a few passes (`λ` and `σ` updated between them),
-* so the search **predicts**, and the active-set method decides. It starts from the predicted
+* the rows are satisfied only after a few passes (`λ` and `σ` updated between them),
+* so the search **proposes**, and the active-set method decides. It starts from the predicted
   set, usually needs a few iterations, and makes the same final checks as always.
+
+## The rules
+
+Three rules for the passes, none of which adds a parameter:
+
+1. **A pass is solved before `λ` and `σ` change.** The method of multipliers is defined that way.
+2. **A pass can end exactly.** `φ` is piecewise quadratic and convex. After a full Newton step
+   that meets no breakpoint and leaves no bound to release, the point is its minimizer. Otherwise
+   a pass ends at its tolerance.
+3. **Infeasible only with a proof.** When `x` stands still, the change of `λ` is tested as a
+   Farkas certificate. Without a proof the passes go on.
+
+As a safety net, a pass that is not solved after `n + m` Newton solves ends the prediction, and so
+do repeated breakdowns and a limit on the number of passes. Phase I and the engine then solve the
+problem without it.
+
+And one rule for the result:
+
+4. **A feasible start is kept.** The passes may break rows on their way, so their result is only a
+   candidate. It is made feasible by Phase I if needed, and replaces `x` only if it is feasible and
+   has a lower objective. From a feasible start, `x` therefore stays feasible and the objective
+   never rises, also when the solve is stopped by a limit.
 
 ## One run
 
@@ -137,19 +159,19 @@ The passes met 850 breakpoints in 25 solves, 34 per solve. The active-set iterat
 
 ## Measured
 
-Prediction on and off, everything else equal (`benchmarks/block_changes.py`, median of 5 random
-problems, one thread):
+Prediction off and on, everything else equal (`benchmarks/block_changes.py`, median of 5 random
+problems, one thread, C++ core, 2026-12-29):
 
 | n × m | active | Newton solves | time |
 |---|---|---|---|
-| 200 × 10 | 94 | 13 → 13 | 3.0 → 1.8 ms |
-| 200 × 300 | 186 | 339 → 32 | 66 → 15 ms |
-| 200 × 1000 | 192 | 492 → 48 | 169 → 35 ms |
-| 400 × 400 | 346 | 511 → 29 | 353 → 71 ms |
+| 200 × 10 | 94 | 13 → 13 | 2.6 → 1.7 ms |
+| 200 × 300 | 186 | 339 → 32 | 60 → 14 ms |
+| 200 × 1000 | 192 | 492 → 48 | 161 → 34 ms |
+| 400 × 400 | 346 | 511 → 29 | 335 → 61 ms |
 
 With few rows the thesis search was already good, and the number of solves is the same. The
-gain appears where rows dominate. On the 143 test-set problems with `n ≤ 700` both ways solve all
-at 1e-6; Maros–Mészáros problems take 2.1× less time (geometric mean). More in
+gain appears where rows dominate. When the prediction was introduced, on the 143 test-set problems with `n ≤ 700` both ways solved all
+at 1e-6, and Maros–Mészáros problems took 2.1× less time (geometric mean). More in
 [the decision record](decisions/M14-block-changes.md).
 
 ## When each one runs
@@ -159,6 +181,7 @@ at 1e-6; Maros–Mészáros problems take 2.1× less time (geometric mean). More
 | Bounds only | thesis search |
 | Rows, cold start, or a start that violates a row | new search first, then the engine |
 | Rows, feasible warm start (MPC) | engine: thesis search with few active rows, else one breakpoint at a time |
+| `predict=False` | thesis search, after Phase I if the start violates a row |
 | LP | the same as a QP: new search on a cold or infeasible start (with `H = 0` and a proximal weight `ρ`), then the engine: thesis search with few active rows, else one breakpoint at a time |
 
 ## What is known and what is ours

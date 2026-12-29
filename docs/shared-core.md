@@ -86,21 +86,21 @@ of them a QP runs too. (Derivatives without the solve before them.)
 <!-- shares:start -->
 | Problem | Statements it runs | A QP runs them too | Where the others are |
 |---|---|---|---|
-| QP | 2984 | 100% | – |
-| QP, semidefinite H | 3186 | 93% | `prox` 121, `cycle` 33, `certificate` 20 |
-| LP | 2403 | 96% | `certificate` 41, `predict` 39, `engine` 4 |
-| Least squares | 3485 | 78% | `metric` 229, `prox` 170, `kernels` 79 |
-| Rows added and removed | 2754 | 86% | `metric` 207, `kernels` 78, `rows` 63 |
-| Nonlinear least squares | 3720 | 73% | `metric` 229, `soft` 218, `prox` 182 |
-| Soft and robust fit, SVM | 3787 | 72% | `soft` 285, `metric` 242, `prox` 168 |
-| Penalties, hinge SVM | 3112 | 93% | `penalty` 163, `predict` 46, `engine` 3 |
-| Derivatives | 318 | 51% | `sensitivity` 100, `kernels` 38, `metric` 18 |
+| QP | 3019 | 100% | – |
+| QP, semidefinite H | 3221 | 93% | `prox` 121, `cycle` 33, `certificate` 20 |
+| LP | 2487 | 94% | `certificate` 73, `predict` 58, `engine` 4 |
+| Least squares | 3520 | 78% | `metric` 229, `prox` 170, `kernels` 79 |
+| Rows added and removed | 2788 | 86% | `metric` 207, `kernels` 78, `rows` 63 |
+| Nonlinear least squares | 3816 | 72% | `metric` 229, `soft` 217, `prox` 182 |
+| Soft and robust fit, SVM | 3822 | 72% | `soft` 284, `metric` 242, `prox` 168 |
+| Penalties, hinge SVM | 3166 | 92% | `penalty` 170, `predict` 56, `rules` 4 |
+| Derivatives | 316 | 51% | `sensitivity` 98, `kernels` 38, `metric` 18 |
 
-1784 statements run in every one of these solves (all rows but the last).
+1818 statements run in every one of these solves (all rows but the last).
 <!-- shares:end -->
 
-Statements are not time. Half of the QPs start without a prediction and may need Phase I, which is an LP;
-against QPs without it, an LP shares 90 %. `python tools/shared_core.py --update` measures again and redraws
+Statements are not time. Half of the QPs start without a prediction and may need Phase I, which is an LP.
+`python tools/shared_core.py --update` measures again and redraws
 the figures.
 
 ## What it has brought
