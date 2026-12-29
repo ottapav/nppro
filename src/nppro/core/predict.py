@@ -38,7 +38,11 @@ One pass is the method of the engine on a box problem, with the same two ideas:
 
 A pass is a strictly convex, piecewise quadratic function. A full Newton step that crosses no
 event stays on one quadratic piece and ends at its minimizer, so if no bound is wrongly held
-there, the pass is solved, whatever rounding leaves of its gradient. No limit per pass is needed.
+there, the pass is solved, whatever rounding leaves of its gradient. The Newton matrix is that of
+the piece on which the search ended. Read from ``y`` instead, a row that rounding puts back on its
+bound would not count, and the same step would come again. A pass takes finitely many steps, but
+they can be tiny on a badly conditioned one: a pass that is not solved after as many Newton solves
+as there are variables and rows ends the prediction, and nothing is taken from it.
 
 The Newton matrix ``H_F + ρI + Σ σ_j a_j a_jᵀ`` (free variables ``F``, rows outside their
 range) is held as ``UᵀDU`` in the buffer ``W`` of the face factor: built anew for a pass, and
@@ -500,7 +504,10 @@ def _minimize_pass(
             g[i] = q[i]
         for j in range(m):
             col[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
-            side[j] = 0.0 if abs(col[j]) >= w.cap[j] else col[j]  # has curvature
+            if solves == 0:
+                side[j] = 0.0 if abs(col[j]) >= w.cap[j] else col[j]  # has curvature
+            else:  # as the search ended: at the bound of a row, y does not tell the side
+                side[j] = 1.0 if abs(side[j]) == 1.0 else 0.0
         data.mul_t_add(A, col, n1, g)
         noise = 0.0  # the rounding error of Ax, as the penalties amplify it
         for j in range(m):
@@ -705,12 +712,13 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         for j in range(m):
             shift[j] = lam[j] / sig[j] if sig[j] > 0.0 else 0.0
         before = w.cnt[EV_PREDICTION]
-        solves = _minimize_pass(H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, budget)
+        limit = min(budget, n1 - 1 + m)
+        solves = _minimize_pass(H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, limit)
         broken = solves < 0
         budget -= int(w.cnt[EV_PREDICTION] - before)  # those of a broken pass too
         if broken:
             fails += 1
-        if budget <= 0 or fails > PREDICT_MAX_FAILS:
+        if solves == limit or budget <= 0 or fails > PREDICT_MAX_FAILS:
             break
         used = weight
         if proximal:

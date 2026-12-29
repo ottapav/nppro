@@ -414,7 +414,11 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
     for (Index j = 0; j < m; ++j) {
       const T z = w.y[j] + shift[j];
       v.col[j] = static_cast<T>(push(z, w.lbA[j], w.ubA[j], sig[j], w.cap[j]));
-      side[j] = std::abs(v.col[j]) >= w.cap[j] ? T(0) : v.col[j];  // has curvature
+      if (solves == 0) {
+        side[j] = std::abs(v.col[j]) >= w.cap[j] ? T(0) : v.col[j];  // has curvature
+      } else {  // as the search ended: at the bound of a row, y does not tell the side
+        side[j] = std::abs(side[j]) == T(1) ? T(1) : T(0);
+      }
     }
     data::mul_t_add(w.A, static_cast<const T*>(v.col), n1, g);
     double noise = 0.0;  // the rounding error of Ax, as the penalties amplify it
@@ -629,11 +633,13 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
     }
     for (Index j = 0; j < m; ++j) v.shift[j] = v.sig[j] > T(0) ? lam[j] / v.sig[j] : T(0);
     const auto before = w.cnt[workspace::EV_PREDICTION];
-    const Index solves = minimize_pass(H, w, weight, p, v, tol, p.tol_dual, budget);
+    const Index limit = std::min(budget, n1 - 1 + m);
+    const Index solves = minimize_pass(H, w, weight, p, v, tol, p.tol_dual, limit);
     const bool broken = solves < 0;
     budget -= static_cast<Index>(w.cnt[workspace::EV_PREDICTION] - before);  // a broken pass too
     if (broken) ++fails;
-    if (budget <= 0 || fails > settings::PREDICT_MAX_FAILS) break;
+    // an unfinished pass ends the prediction: nothing is taken from it
+    if (solves == limit || budget <= 0 || fails > settings::PREDICT_MAX_FAILS) break;
     const double used = weight;
     if (proximal) {
       weight = broken ? weight * settings::PREDICT_RAISE : next_weight(weight, solves, least);

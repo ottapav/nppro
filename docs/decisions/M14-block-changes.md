@@ -199,9 +199,16 @@ solved, and the violation need not fall from pass to pass. Now:
    as a Farkas certificate. Standing still alone proves nothing (HS118 rests at a corner of the box until
    the multipliers have grown), and without the test an infeasible QP ran 30 empty passes.
 
+4. The Newton matrix is that of the piece on which the search ended. It was read from `y` again: a row that
+   the search had crossed, and that rounding put back on its bound, did not count, so the same step
+   came again, for ever (QBANDM, QSCFXM1, QFFFFF80, `roll3000`). The limit of 150 had hidden this too.
+5. A pass can still crawl: on QGFRDXPN it falls in every step, but by a few digits in a thousand solves. A
+   pass that is not solved after as many Newton solves as there are variables and rows ends the prediction.
+
 `PREDICT_MAX_SOLVES`, `PREDICT_STUCK` and `PREDICT_MAX_MISSES` are gone; no parameter is new.
 
-50 Maros-Meszaros problems (n, m up to 700), as QPs and without `H` as LPs, given and in two random
-orders, 300 runs: the same status and objective everywhere. Newton solves 20 401 → 13 169 (QP; most
-of it QFORPLAN) and 13 773 → 12 748 (LP); geometric mean 0.971 and 0.998. 36 random infeasible
-problems: median solves from half to the same.
+51 Maros-Meszaros problems (n 60 to 1000, up to 700 rows), as QPs and without `H` as LPs, given and in two
+random orders, 306 runs of at most 4 s: Newton solves 47 541 → about 36 000 (QP) and 31 796 → 30 043
+(LP), geometric mean 0.949 and 0.977; no objective differs, one LP goes from SUBOPTIMAL to OPTIMAL.
+36 random infeasible problems: median solves from half to the same. Slower: QGFRDXPN as an LP, where
+both versions mostly need more than 15 s.

@@ -303,6 +303,26 @@ def test_a_pass_ends_where_a_full_newton_step_ends(seed: int) -> None:
     np.testing.assert_allclose(x, np.clip(x - g / 1e4, -1.0, 1.0), atol=1e-9)
 
 
+@python_only
+def test_a_row_that_rounding_puts_on_its_bound_counts() -> None:
+    """``½(x − 1)²`` with the row ``x ≤ 0.1`` as a stiff penalty: the minimizer rounds to 0.1.
+
+    There the value of the row does not show that it counts. Without it in the Newton matrix, the
+    step to ``x = 1`` comes again and again, and the search never leaves the bound.
+    """
+    problem = Problem(np.eye(1), [-1.0], np.eye(1), -5.0, 5.0, -np.inf, 0.1)
+    e = engine_run(Solver(problem, Options(scaling=False)))
+    w = e.w
+    w.x[:] = 0.0
+    w.fk[:] = w.f
+    solves = predict._minimize_pass(
+        e.H, w, 0.0, e.params, np.array([1e17]), np.zeros(1), np.zeros(1), np.zeros(1),
+        1e-9, 1e-9, 50,
+    )  # fmt: skip
+    assert solves < 5
+    assert w.x[0] == pytest.approx(0.1, abs=1e-15)
+
+
 @pytest.mark.parametrize("limit", [20, 60, 200])
 def test_the_prediction_leaves_the_engine_its_share_of_the_limit(limit: int) -> None:
     d = np.load(Path(__file__).parent / "data" / "benchmarks" / "QSCAGR7.npz")
