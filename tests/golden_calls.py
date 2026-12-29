@@ -195,13 +195,19 @@ def record(
     }
 
 
+def arguments(call: Call) -> dict[str, Any]:
+    """Return the recorded arguments by name; one that was the same array as another is it again."""
+    args: dict[str, Any] = {}
+    for k, v in call["args"].items():
+        args[k] = args[v["same"]] if isinstance(v, dict) and "same" in v else decode(v)
+    return args
+
+
 def replay(call: Call) -> Call:
     """Make the recorded call again and return the new record."""
     module, function = call["function"].split(".")
     owner = {"kernels": kernels, "refinement": refinement, "penalty": penalty, "soft": soft}[module]
-    args: dict[str, Any] = {}
-    for k, v in call["args"].items():
-        args[k] = args[v["same"]] if isinstance(v, dict) and "same" in v else decode(v)
+    args = arguments(call)
     return record(call["name"], owner, function, *args.values(), names=args)
 
 
