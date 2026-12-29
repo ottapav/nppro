@@ -13,12 +13,22 @@ on:
       - ".github/workflows/wheels.yml"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      os:
+        description: runners as a JSON list; empty for all of them
+        type: string
+        default: ""
+      ref:
+        description: what to build; empty for the commit of the run
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # with the runners: Release calls this twice, and neither call may wait for the other
+  group: wheels-${{ github.workflow }}-${{ github.ref }}-${{ inputs.os }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -28,9 +38,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: >-
+          ${{ fromJSON(inputs.os
+          || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       - run: uvx cibuildwheel==4.4.0 --output-dir dist
       - uses: actions/upload-artifact@v4
