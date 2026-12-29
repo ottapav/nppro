@@ -97,6 +97,20 @@ nppro_error update(S* solver, const P* changes) {
   return solver->update(solver, changes);
 }
 
+template <class S, class T>
+nppro_error update_hessian(S* solver, std::int64_t count, const T* V, const T* g) {
+  return solver == nullptr ? NPPRO_BAD_ARGUMENT : solver->low_rank(solver, count, V, g);
+}
+template <class S, class T>
+nppro_error add_rows(S* solver, std::int64_t count, const T* C, const T* d, double forget) {
+  if (solver == nullptr || !(forget > 0.0 && forget <= 1.0)) return NPPRO_BAD_ARGUMENT;
+  return solver->rows(solver, count, C, d, forget);
+}
+template <class S, class T>
+nppro_error remove_rows(S* solver, std::int64_t count, const T* C, const T* d) {
+  return solver == nullptr ? NPPRO_BAD_ARGUMENT : solver->rows(solver, count, C, d, 0.0);
+}
+
 }  // namespace
 
 #if NPPRO_DOUBLE
@@ -109,6 +123,18 @@ nppro_error nppro_setup(void* memory, size_t bytes, const nppro_problem* problem
 }
 nppro_error nppro_update(nppro_solver* solver, const nppro_problem* changes) {
   return update(solver, changes);
+}
+nppro_error nppro_update_hessian(nppro_solver* solver, int64_t count, const double* V,
+                                 const double* g) {
+  return update_hessian(solver, count, V, g);
+}
+nppro_error nppro_add_rows(nppro_solver* solver, int64_t count, const double* C, const double* d,
+                           double forget) {
+  return add_rows(solver, count, C, d, forget);
+}
+nppro_error nppro_remove_rows(nppro_solver* solver, int64_t count, const double* C,
+                              const double* d) {
+  return remove_rows(solver, count, C, d);
 }
 nppro_status nppro_solve(nppro_solver* solver, nppro_result* result) {
   return solver->solve(solver, result);
@@ -125,6 +151,18 @@ nppro_error nppro_setup_f32(void* memory, size_t bytes, const nppro_problem_f32*
 }
 nppro_error nppro_update_f32(nppro_solver_f32* solver, const nppro_problem_f32* changes) {
   return update(solver, changes);
+}
+nppro_error nppro_update_hessian_f32(nppro_solver_f32* solver, int64_t count, const float* V,
+                                     const float* g) {
+  return update_hessian(solver, count, V, g);
+}
+nppro_error nppro_add_rows_f32(nppro_solver_f32* solver, int64_t count, const float* C,
+                               const float* d, double forget) {
+  return add_rows(solver, count, C, d, forget);
+}
+nppro_error nppro_remove_rows_f32(nppro_solver_f32* solver, int64_t count, const float* C,
+                                  const float* d) {
+  return remove_rows(solver, count, C, d);
 }
 nppro_status nppro_solve_f32(nppro_solver_f32* solver, nppro_result_f32* result) {
   return solver->solve(solver, result);

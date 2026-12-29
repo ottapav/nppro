@@ -126,7 +126,9 @@ typedef struct nppro_result {
   int64_t newton_solves;
 } nppro_result;
 
-/* A solver. It lies in the memory given to nppro_setup, which must not be moved. */
+/* A solver. It lies in the memory given to nppro_setup, which must not be moved. All that it knows
+   is there: a copy of the nppro_size() bytes is a checkpoint. Copied back to the same place, it
+   makes the solver go on from that moment, with the same bits. */
 typedef struct nppro_solver nppro_solver;
 
 /* The bytes that a solver for this problem needs, all it will ever use. It depends on the sizes, on
@@ -140,9 +142,9 @@ size_t nppro_size(const nppro_problem* problem, const nppro_options* options);
 nppro_error nppro_setup(void* memory, size_t bytes, const nppro_problem* problem,
                         const nppro_options* options, nppro_solver** solver);
 
-/* Change data: those that are not NULL in changes. The sizes stay and are not read. Vectors that were
-   absent can be given; H, C, d, lbC, ubC, wC and the weights wx and wA only to a problem that had
-   them, or the same kind of rows, at setup.
+/* Change data: those that are not NULL in changes. The sizes stay and are not read. Vectors that
+   were absent can be given; H, C, d, lbC, ubC, wC and the weights wx and wA only to a problem that
+   had them, or the same kind of rows, at setup.
 
    A matrix stays dense or sparse. A sparse one can have other entries, but not more than at setup
    (else NPPRO_BAD_MEMORY). The next solve starts from the last solution, and the scaling stays that
@@ -150,6 +152,26 @@ nppro_error nppro_setup(void* memory, size_t bytes, const nppro_problem* problem
 
    After an error the problem has not changed. */
 nppro_error nppro_update(nppro_solver* solver, const nppro_problem* changes);
+
+/* Add to a dense H the terms g[k] v v', where v is row k of V (count x n) and g[k] of either sign
+   (g NULL: all 1): a quasi-Newton step, a new measurement. If H is positive definite and no g[k] is
+   negative, the factor is updated with O(n^2) operations a term; else it is built again.
+   NPPRO_NOT_CONVEX, and no change of the problem, if the new H is not convex. */
+nppro_error nppro_update_hessian(nppro_solver* solver, int64_t count, const double* V,
+                                 const double* g);
+
+/* Add rows to a least-squares problem, C (count x n) with the targets d: recursive least squares.
+   The cost of the old rows is first multiplied by forget (at most 1, more than 0). Or remove rows,
+   given as they were added: a moving window. O(n^2) a row, and rows are not stored: afterwards a
+   new d needs a new C.
+
+   Only for a fit with d, without ranges and limits, that had more rows than variables at setup
+   (rows of zeros count). NPPRO_NOT_CONVEX, and no change, if the rows left would not determine x.
+ */
+nppro_error nppro_add_rows(nppro_solver* solver, int64_t count, const double* C, const double* d,
+                           double forget);
+nppro_error nppro_remove_rows(nppro_solver* solver, int64_t count, const double* C,
+                              const double* d);
 
 /* Solve, from the last solution and working set if there is one (x0 replaces the point). No memory
    is allocated. One solver is for one thread at a time; different ones are independent. */
@@ -199,6 +221,15 @@ nppro_error nppro_setup_f32(void* memory, size_t bytes, const nppro_problem_f32*
                             const nppro_options* options, nppro_solver_f32** solver);
 
 nppro_error nppro_update_f32(nppro_solver_f32* solver, const nppro_problem_f32* changes);
+
+nppro_error nppro_update_hessian_f32(nppro_solver_f32* solver, int64_t count, const float* V,
+                                     const float* g);
+
+nppro_error nppro_add_rows_f32(nppro_solver_f32* solver, int64_t count, const float* C,
+                               const float* d, double forget);
+
+nppro_error nppro_remove_rows_f32(nppro_solver_f32* solver, int64_t count, const float* C,
+                                  const float* d);
 
 nppro_status nppro_solve_f32(nppro_solver_f32* solver, nppro_result_f32* result);
 

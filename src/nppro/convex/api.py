@@ -491,8 +491,11 @@ class Solver:
         gs = weights[order] * eng.c
         H = old + ((scaled.T * gs) @ scaled).astype(self._dtype)
         H = 0.5 * (H + H.T)
-        definite = eng.weights.first == 0.0 and bool(np.all(gs > 0.0))
+        zero = eng.is_lp  # the factor is that of an LP then
+        definite = not zero and eng.weights.first == 0.0 and bool(np.all(gs > 0.0))
         kept = eng.replace_hessian(H, definite=definite)
+        if zero:
+            face.invalidate(eng.w)
         self._optimal = False
         eng.plan()  # the terms may fill in a sparse pattern
         if kept and eng.w.cnt[workspace.NF] > 0:

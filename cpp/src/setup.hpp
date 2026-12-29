@@ -46,11 +46,16 @@ struct Fit {
   double *e, *de, *x;  // (n,) scratch
 };
 
+// The factor R of all rows of [C | d].
+inline void factor_rows(const Fit& fit) {
+  rows::clear(fit.R);
+  rows::add(fit.R, fit.C, fit.d, {fit.all, fit.C.rows}, fit.tree);
+}
+
 // Reduce all rows of [C | d] to H, a triangle.
 template <class T>
 void reduce_rows(const Fit& fit, const Factor<T>& H) {
-  rows::clear(fit.R);
-  rows::add(fit.R, fit.C, fit.d, {fit.all, fit.C.rows}, fit.tree);
+  factor_rows(fit);
   metric::load_triangle(H, read_only(fit.R.W));
 }
 
@@ -123,8 +128,7 @@ template <class T>
 void set_target(const Fit& fit, const Factor<T>& H) {
   if (!compressed_target(fit, H)) {
     // the target of the row factor of [C~ | d~]; the triangle is that of the last one to rounding
-    rows::clear(fit.R);
-    rows::add(fit.R, fit.C, fit.d, {fit.all, fit.C.rows}, fit.tree);
+    factor_rows(fit);
     const Index n = fit.C.cols;
     for (Index i = 0; i < n; ++i) H.d[i] = static_cast<T>(fit.R.W[i][n]);
     H.rest[0] = static_cast<T>(0.5 * fit.R.W[n][n]);

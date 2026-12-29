@@ -108,7 +108,9 @@ class CSolver:
         self.n, self.m = problem.n, problem.m
         self.suffix = "" if problem.dtype is np.float64 else "_f32"
         self._size = self._function("size", c_size_t)
-        self._error = {k: self._function(k, c_int) for k in ("setup", "update")}
+        self._error = {k: self._function(k, c_int) for k in (
+            "setup", "update", "update_hessian", "add_rows", "remove_rows",
+        )}  # fmt: skip
         self._solve = self._function("solve", c_int)
         keep: list[Any] = []
         data = self._problem(problem, keep)
@@ -173,6 +175,27 @@ class CSolver:
             setattr(changes, name, take(value, keep))
         self._check(self._error["update"](self.solver, byref(changes)))
         return self
+
+    def _low_rank(self, name: str, rows: Any, values: Any, *more: Any) -> CSolver:
+        keep: list[Any] = []
+        rows = np.atleast_2d(rows)
+        self._check(self._error[name](
+            self.solver, c_int64(len(rows)), c_void_p(self._pointer(rows, keep)),
+            c_void_p(self._pointer(values, keep)), *more,
+        ))  # fmt: skip
+        return self
+
+    def update_hessian(self, V: Any, g: Any = None) -> CSolver:
+        """Call ``nppro_update_hessian``."""
+        return self._low_rank("update_hessian", V, g)
+
+    def add_rows(self, C: Any, d: Any, forget: float = 1.0) -> CSolver:
+        """Call ``nppro_add_rows``."""
+        return self._low_rank("add_rows", C, d, c_double(forget))
+
+    def remove_rows(self, C: Any, d: Any) -> CSolver:
+        """Call ``nppro_remove_rows``."""
+        return self._low_rank("remove_rows", C, d)
 
     def solve(self) -> Outcome:
         """Call ``nppro_solve`` and copy the result."""

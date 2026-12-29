@@ -1,7 +1,7 @@
 // A solver in memory of the caller, from the problem to its result: what nppro.h offers.
 //
 // It does what nppro.Solver does in Python (convex/api.py and convex/_engine_run.py), without
-// presolve, derivatives and changes of low rank. The names are those of the reference.
+// presolve and derivatives. The names are those of the reference.
 #pragma once
 
 #include <algorithm>
@@ -34,10 +34,14 @@
 struct nppro_solver {
   nppro_error (*update)(nppro_solver*, const nppro_problem*);
   nppro_status (*solve)(nppro_solver*, nppro_result*);
+  nppro_error (*low_rank)(nppro_solver*, std::int64_t, const double*, const double*);
+  nppro_error (*rows)(nppro_solver*, std::int64_t, const double*, const double*, double);
 };
 struct nppro_solver_f32 {
   nppro_error (*update)(nppro_solver_f32*, const nppro_problem_f32*);
   nppro_status (*solve)(nppro_solver_f32*, nppro_result_f32*);
+  nppro_error (*low_rank)(nppro_solver_f32*, std::int64_t, const float*, const float*);
+  nppro_error (*rows)(nppro_solver_f32*, std::int64_t, const float*, const float*, double);
 };
 
 namespace nppro::solver {
@@ -334,10 +338,11 @@ bool has_pattern(const M& A, Index rows, Index cols) {
   return true;
 }
 
+constexpr std::int64_t LARGEST = 268435456;  // 2^28: a size that is not more cannot overflow
+
 // The shape of a problem; false if its sizes and what is given do not go together.
 template <class T>
 bool examine(const Problem<T>& p, const nppro_options& o, Shape& shape) {
-  constexpr std::int64_t LARGEST = 268435456;  // 2^28, so that no size overflows
   if (p.n < 1 || p.m < 0 || p.mc < 0 || std::max({p.n, p.m, p.mc}) > LARGEST) return false;
   const auto n = static_cast<Index>(p.n), m = static_cast<Index>(p.m);
   const auto mc = static_cast<Index>(p.mc);
@@ -378,19 +383,49 @@ inline bool options_ok(const nppro_options& o) {
          !(o.time_limit > 0.0 && o.clock == nullptr);
 }
 
-// H is symmetric to rounding, and its pattern symmetric.
-template <class T>
-bool is_symmetric(const GivenHessian<T>& H) {
-  T largest = T(0), difference = T(0);
-  for (Index i = 0; i < H.rows; ++i) {
-    for (Index p = data::row_begin(H, i); p < data::row_end(H, i, H.cols); ++p) {
-      const Index q = data::find(H, data::row_col(H, i, p), i);
-      if (q < 0) return false;
-      largest = std::max(largest, std::abs(H.values[p]));
-      difference = std::max(difference, std::abs(H.values[p] - H.values[q]));
+// Where the entry (i, k) of a matrix with n columns is, or -1.
+template <class M>
+Index find(const M& A, Index n, Index i, Index k) {
+  if (!is_sparse(A)) return i * n + k;
+  const std::int64_t *begin = A.column + A.row_start[i], *end = A.column + A.row_start[i + 1];
+  const std::int64_t* found = std::lower_bound(begin, end, static_cast<std::int64_t>(k));
+  return found != end && *found == k ? static_cast<Index>(found - A.column) : -1;
+}
+
+// Call f(i, k, p) for the entries (i, k) of H, n x n; p is their position.
+template <class M, class F>
+void for_entries(const M& H, Index n, F f) {
+  for (Index i = 0; i < n; ++i) {
+    if (is_sparse(H)) {
+      for (auto p = static_cast<Index>(H.row_start[i]); p < H.row_start[i + 1]; ++p) {
+        f(i, static_cast<Index>(H.column[p]), p);
+      }
+    } else {
+      for (Index k = 0; k < n; ++k) f(i, k, i * n + k);
     }
   }
-  return wide(difference) <= settings::SYMMETRY_RTOL * std::max(1.0, wide(largest));
+}
+
+// H is symmetric to rounding, and its pattern symmetric.
+template <class M>
+bool is_symmetric(const M& H, Index n) {
+  double largest = 0.0, difference = 0.0;
+  bool pattern = true;
+  for_entries(H, n, [&](Index i, Index k, Index p) {
+    const Index q = find(H, n, k, i);
+    if (q < 0) {
+      pattern = false;
+      return;
+    }
+    largest = std::max(largest, wide(std::abs(H.values[p])));
+    difference = std::max(difference, wide(std::abs(H.values[p] - H.values[q])));
+  });
+  return pattern && difference <= settings::SYMMETRY_RTOL * std::max(1.0, largest);
+}
+
+template <class M>
+bool is_zero(const M& H, Index n) {
+  return std::all_of(H.values, H.values + entries(H, n, n), [](auto x) { return x == 0; });
 }
 
 // ------------------------------------------------------------------------------- the solver
@@ -441,16 +476,17 @@ class Solver : public Interface<typename A_::Entry>::Solver {
   refinement::Tolerances wanted_{};
   Index max_iter_ = 0;
   penalty::Penalties<T> penalties_{};
-  bool started_ = false;  // w.x is a solution, or a start that was given
+  bool started_ = false;       // w.x is a solution, or a start that was given
+  bool rows_changed_ = false;  // the rows of the fit are those in to_.fit.R, not C and d
 
   nppro_error init(const Problem<T>& p);
   double scale(const Problem<T>& p);
   void set_options();
-  GivenHessian<T> given_hessian(const Given& H) const;
+  T held(const Given& H, Index i, Index k, Index p) const;
   nppro_error matrices_ok(const Problem<T>& p) const;
   bool ranges_ok(const Problem<T>& p) const;
   template <class M>
-  bool choose_weights(const M& H);
+  bool choose_weights(const M& H, bool definite = false);
   void take_hessian(const Given& given);
   void take_rows(const Given& given);
   void take_fit(const T* C, const T* d);
@@ -461,12 +497,19 @@ class Solver : public Interface<typename A_::Entry>::Solver {
 
   static nppro_error change(Base* solver, const Problem<T>* changes);
   static nppro_status run(Base* solver, typename Interface<T>::Result* result);
+  static nppro_error change_hessian(Base* solver, std::int64_t count, const T* V, const T* g);
+  static nppro_error change_rows(Base* solver, std::int64_t count, const T* C, const T* d,
+                                 double forget);
+  bool take_rows_out(Index count, const T* C, const T* d);
+  void put_rows_in(Index count, const T* C, const T* d);
 };
 
 template <class H_, class A_>
 nppro_error Solver<H_, A_>::init(const Problem<T>& p) {
   this->update = &Solver::change;
   this->solve = &Solver::run;
+  this->low_rank = &Solver::change_hessian;
+  this->rows = &Solver::change_rows;
   const Index n = shape_.n, m = shape_.m;
   std::fill_n(to_.D, n, T(1));
   scaling_ = {to_.D, to_.E, 1.0};  // until it is found
@@ -521,14 +564,14 @@ nppro_error Solver<H_, A_>::init(const Problem<T>& p) {
 }
 
 // Choose the proximal weights and the limit of iterations for H; false, and no change, if it is not
-// convex. The face factor must be empty: its memory is scratch.
+// convex. The face factor must be empty: its memory is scratch. definite: H is known to be so.
 template <class H_, class A_>
 template <class M>
-bool Solver<H_, A_>::choose_weights(const M& H) {
+bool Solver<H_, A_>::choose_weights(const M& H, bool definite) {
   if (metric::rows(H) == 0) {
     weights_ = {0.0, 0.0, 0.0};
   } else {
-    const prox::Choice choice = prox::choose_weights(H, policy_, unit_, false, w_.perm, w_.W);
+    const prox::Choice choice = prox::choose_weights(H, policy_, unit_, definite, w_.perm, w_.W);
     if (!choice.convex) return false;
     weights_ = choice.weights;
     unit_ = choice.unit;
@@ -550,13 +593,11 @@ void Solver<H_, A_>::plan() {
 
 // ------------------------------------------------------------------------------- the matrices
 
-// H as it is held with the present scaling. If all entries are 0 it has no rows: a linear program.
+// The entry (i, k) of a given H, at p, as it is held: of its symmetric part, scaled.
 template <class H_, class A_>
-GivenHessian<typename A_::Entry> Solver<H_, A_>::given_hessian(const Given& H) const {
-  const Index n = shape_.n;
-  const auto used = [](T x) { return x != T(0); };
-  const bool any = std::any_of(H.values, H.values + entries(H, n, n), used);
-  return {H.values, H.row_start, H.column, scaling_.D, scaling_.c, w_.tmp, any ? n : 0, n};
+typename A_::Entry Solver<H_, A_>::held(const Given& H, Index i, Index k, Index p) const {
+  const T half = (H.values[p] + H.values[find(H, shape_.n, k, i)]) / T(2);
+  return static_cast<T>(((scaling_.c * wide(scaling_.D[i])) * wide(half)) * wide(scaling_.D[k]));
 }
 
 // The matrices that are given fit in the solver, and are numbers, and H is symmetric.
@@ -568,7 +609,7 @@ nppro_error Solver<H_, A_>::matrices_ok(const Problem<T>& p) const {
       return NPPRO_BAD_ARGUMENT;
     }
     if (entries(p.H, n, n) > shape_.nnz_h) return NPPRO_BAD_MEMORY;
-    if (!finite(p.H.values, entries(p.H, n, n)) || !is_symmetric(given_hessian(p.H))) {
+    if (!finite(p.H.values, entries(p.H, n, n)) || !is_symmetric(p.H, n)) {
       return NPPRO_BAD_ARGUMENT;
     }
   }
@@ -585,21 +626,16 @@ template <class H_, class A_>
 void Solver<H_, A_>::take_hessian([[maybe_unused]] const Given& given) {
   if constexpr (!FIT) {
     const Index n = shape_.n;
-    const GivenHessian<T> H = given_hessian(given);
     T* values = nullptr;
     if constexpr (SPARSE_H) {
-      H_metric_ = data::from_rows(H.start, H.column, H.values, n, n, false, to_.H);
+      H_metric_ = data::from_rows(given.row_start, given.column, given.values, n, n, false, to_.H);
       values = to_.H.values;
     } else {
       H_metric_ = to_.dense;
       values = to_.dense.data;
     }
-    for (Index i = 0; i < n; ++i) {
-      for (Index p = data::row_begin(H, i); p < data::row_end(H, i, n); ++p) {
-        values[p] = data::row_val(H, i, p);
-      }
-    }
-    H_metric_.rows = H.rows;
+    for_entries(given, n, [&](Index i, Index k, Index p) { values[p] = held(given, i, k, p); });
+    if (is_zero(given, n)) H_metric_.rows = 0;  // a linear program
   }
 }
 
@@ -822,14 +858,18 @@ nppro_error Solver<H_, A_>::change(Base* solver, const Problem<T>* changes) {
       (weights && !shape.penalized) || !vectors_ok<T>(p, shape) || !self.ranges_ok(p)) {
     return NPPRO_BAD_ARGUMENT;
   }
+  if (self.rows_changed_ && (p.d != nullptr) != (p.C != nullptr)) return NPPRO_BAD_ARGUMENT;
   const nppro_error error = self.matrices_ok(p);
   if (error != NPPRO_OK) return error;
   const bool new_h = !is_absent(p.H), new_a = !is_absent(p.A);
   if (new_h || new_a || (p.C != nullptr && !shape.soft)) face::invalidate(self.w_);
   if constexpr (!FIT) {
     if (new_h) {
-      const GivenHessian<T> H = self.given_hessian(p.H);
-      std::fill_n(H.row, H.cols, T(0));
+      auto H = computed(shape.n, self.w_.tmp, [&](Index i, Index k) {
+        const Index at = find(p.H, shape.n, i, k);
+        return at < 0 ? T(0) : self.held(p.H, i, k, at);
+      });
+      if (is_zero(p.H, shape.n)) H.rows = 0;
       if (!self.choose_weights(H)) return NPPRO_NOT_CONVEX;  // the last step that can fail
       self.take_hessian(p.H);
     }
@@ -844,6 +884,7 @@ nppro_error Solver<H_, A_>::change(Base* solver, const Problem<T>* changes) {
   Problem<T> vectors = p;
   if (p.C != nullptr) {
     self.take_fit(p.C, p.d);
+    self.rows_changed_ = false;
     if (!shape.soft) {
       self.choose_weights(self.H_metric_);
       vectors.d = nullptr;
@@ -852,6 +893,147 @@ nppro_error Solver<H_, A_>::change(Base* solver, const Problem<T>* changes) {
   if (shape.penalized && (p.wx != nullptr || p.wA != nullptr)) self.take_weights(p.wx, p.wA);
   self.set_vectors(vectors);
   return NPPRO_OK;
+}
+
+// ------------------------------------------------------------------------------- changes of low
+// rank
+
+// Add the terms g vv' to a dense H, v from the rows of V. If H is positive definite and no term is
+// negative, the factor of the face follows; else its memory is needed for the check of H.
+template <class H_, class A_>
+nppro_error Solver<H_, A_>::change_hessian(Base* solver, std::int64_t count, const T* V,
+                                           const T* g) {
+  const Shape& shape = static_cast<const Solver*>(solver)->shape_;
+  const Index n = shape.n;
+  if (FIT || SPARSE_H || !shape.has_h || count < 0 || count > LARGEST ||
+      (count > 0 && V == nullptr) || !finite(V, static_cast<Index>(count) * n) ||
+      !finite(g, static_cast<Index>(count))) {
+    return NPPRO_BAD_ARGUMENT;
+  }
+  if constexpr (!FIT && !SPARSE_H) {
+    auto& self = *static_cast<Solver*>(solver);
+    const Workspace<A_>& w = self.w_;
+    const Matrix<T> H = self.to_.dense;
+    const auto terms = static_cast<Index>(count);
+    const auto weight = [&](Index q) {
+      return (g == nullptr ? 1.0 : wide(g[q])) * self.scaling_.c;
+    };
+    const auto v = [&](Index q, Index i) {
+      return static_cast<T>(wide(V[q * n + i]) * wide(self.scaling_.D[i]));
+    };
+    const auto value = [&](Index i, Index k) {
+      double above = 0.0, below = 0.0;  // equal but for rounding
+      for (Index q = 0; q < terms; ++q) {
+        above += wide(v(q, i)) * weight(q) * wide(v(q, k));
+        below += wide(v(q, k)) * weight(q) * wide(v(q, i));
+      }
+      return T(0.5) * ((H[i][k] + static_cast<T>(above)) + (H[i][k] + static_cast<T>(below)));
+    };
+    const auto positive = [](T x) { return x >= T(0); };
+    const bool follow =
+        metric::rows(self.H_metric_) > 0 && self.weights_.first == 0.0 && each(g, terms, positive);
+    if (!follow) {
+      face::invalidate(w);
+      if (!self.choose_weights(computed(n, w.tmp, value))) return NPPRO_NOT_CONVEX;
+    }
+    for (Index i = 0; i < n; ++i) {
+      for (Index k = i; k < n; ++k) H[i][k] = H[k][i] = value(i, k);
+    }
+    self.H_metric_ = H;
+    self.plan();
+    if (follow) self.choose_weights(self.H_metric_, true);
+    w.tmp[n] = T(0);
+    for (Index q = 0; q < terms && follow && w.cnt[workspace::NF] > 0; ++q) {
+      if (weight(q) == 0.0) continue;
+      for (Index i = 0; i < n; ++i) w.tmp[i] = v(q, i);
+      if (face::change_metric(w, w.tmp, weight(q), self.params_.tau_dep) != face::OK) {
+        face::invalidate(w);
+      }
+    }
+  }
+  return NPPRO_OK;
+}
+
+// Add rows to a fit whose rows are held in a triangle, after the weight forget for the old ones, or
+// remove them (forget = 0).
+template <class H_, class A_>
+nppro_error Solver<H_, A_>::change_rows(Base* solver, std::int64_t count, const T* C, const T* d,
+                                        double forget) {
+  const Shape& shape = static_cast<const Solver*>(solver)->shape_;
+  if (!shape.fit || !shape.tri() || shape.soft || count < 0 || count > LARGEST ||
+      (count > 0 && (C == nullptr || d == nullptr)) ||
+      !finite(C, static_cast<Index>(count) * shape.n) || !finite(d, static_cast<Index>(count))) {
+    return NPPRO_BAD_ARGUMENT;
+  }
+  if constexpr (FIT) {
+    auto& self = *static_cast<Solver*>(solver);
+    const rows::RowFactor& R = self.to_.fit.R;
+    if (!self.rows_changed_) setup::factor_rows(self.to_.fit);  // of C and d until now
+    if (forget == 0.0) {
+      if (!self.take_rows_out(static_cast<Index>(count), C, d)) return NPPRO_NOT_CONVEX;
+    } else {
+      if (forget != 1.0) rows::forget(R, forget);
+      self.put_rows_in(static_cast<Index>(count), C, d);
+    }
+    self.rows_changed_ = true;
+    metric::load_triangle(self.H_metric_, read_only(R.W));
+    face::invalidate(self.w_);
+    self.choose_weights(self.H_metric_);
+  }
+  return NPPRO_OK;
+}
+
+// C and d are not needed any more: their memory takes the new rows, as many at a time as fit in.
+template <class H_, class A_>
+void Solver<H_, A_>::put_rows_in(Index count, const T* C, const T* d) {
+  const setup::Fit& fit = to_.fit;
+  const Index n = shape_.n, mc = shape_.mc, block = settings::FIT_BLOCK;
+  const Index most = mc < block ? mc : mc / block * block;
+  for (Index begin = 0; begin < count; begin += most) {
+    const Index size = std::min(most, count - begin);
+    for (Index k = 0; k < size * n; ++k) to_.C[k] = wide(C[begin * n + k]);
+    for (Index q = 0; q < size; ++q) fit.d[q] = wide(d[begin + q]);
+    rows::add(fit.R, fit.C, fit.d, {fit.all, size}, fit.tree);
+  }
+}
+
+// False, and no change, if the rows left would not determine x.
+template <class H_, class A_>
+bool Solver<H_, A_>::take_rows_out(Index count, const T* C, const T* d) {
+  const setup::Fit& fit = to_.fit;
+  const Matrix<double> R = fit.R.W;
+  const Index n = shape_.n;
+  // a copy of R, if it cannot be made from C and d: above the diagonal in the memory of the face
+  // factor, which is dropped in any case; the diagonal in scratch of the fit
+  auto* copy = reinterpret_cast<char*>(w_.W.data);
+  const auto each_row = [&](const auto& f) {
+    std::size_t at = 0;
+    for (Index i = 0; i < n; ++i) {
+      const std::size_t bytes = static_cast<std::size_t>(n - i) * sizeof(double);
+      f(R[i] + i + 1, copy + at, bytes);
+      at += bytes;
+    }
+  };
+  if (rows_changed_) {
+    face::invalidate(w_);
+    each_row([](double* row, char* to, std::size_t bytes) { std::memcpy(to, row, bytes); });
+    for (Index i = 0; i < n; ++i) fit.e[i] = R[i][i];
+    fit.de[0] = R[n][n];
+  }
+  double* row = fit.r;  // it has mc > n entries
+  for (Index q = 0; q < count; ++q) {
+    for (Index i = 0; i < n; ++i) row[i] = wide(C[q * n + i]);
+    row[n] = wide(d[q]);
+    if (rows::remove(fit.R, {row, 1, n, n}, row + n, {fit.all, 1})) continue;
+    if (rows_changed_) {
+      each_row(
+          [](double* to, const char* from, std::size_t bytes) { std::memcpy(to, from, bytes); });
+      for (Index i = 0; i < n; ++i) R[i][i] = fit.e[i];
+      R[n][n] = fit.de[0];
+    }
+    return false;
+  }
+  return true;
 }
 
 // ------------------------------------------------------------------------------- the solve

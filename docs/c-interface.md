@@ -65,8 +65,8 @@ int main(void) {
 ## What it covers
 
 QPs, LPs, least squares, also with ranges and robust, and bounds that may be violated at a price;
-every status, multipliers and certificates; new vectors and new matrices with a warm start. Only in Python so
-far: presolve, derivatives, changes of `H` of low rank, adding and removing rows of a fit, checkpoints.
+every status, multipliers and certificates; new vectors, new matrices and changes of low rank with a warm start.
+Only in Python so far: presolve and derivatives.
 
 ### New matrices
 
@@ -82,6 +82,23 @@ nppro_update(solver, &(nppro_problem){.H.values = H, .A.values = A, .f = f, .lbA
   other entries, but not more of them: at the setup, give the fullest pattern, with zeros where needed.
 * `H`, `C` and the weights `wx`, `wA` can only be replaced, not added: give them at the setup.
 * An `H` that is not convex is refused with `NPPRO_NOT_CONVEX`, and the problem stays as it was.
+
+A change of low rank costs less than a new matrix:
+
+* `nppro_update_hessian` adds terms `g·vvᵀ` to a dense `H`, for example those of a BFGS step.
+* `nppro_add_rows` and `nppro_remove_rows` change the rows of a least-squares problem, for a fit that follows its
+  measurements: recursive least squares, with forgetting, or a moving window. The number of rows is not limited,
+  because they are not stored.
+
+### Checkpoints
+
+The solver lies in the memory of the program, with all that it knows. So a copy of the `nppro_size` bytes is a
+checkpoint, and copied back **to the same place** it makes the solver go on from that moment, to the last bit:
+
+```c
+memcpy(saved, memory, size);  /* then try something */
+memcpy(memory, saved, size);  /* and return */
+```
 
 ## A small library
 
