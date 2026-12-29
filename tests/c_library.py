@@ -17,7 +17,8 @@ from nppro import CsrMatrix, Options, Problem
 from nppro.convex.problem import to_dense
 
 CLOCK = ctypes.CFUNCTYPE(c_double, c_void_p)
-ERRORS = ("NPPRO_OK", "NPPRO_BAD_ARGUMENT", "NPPRO_BAD_MEMORY", "NPPRO_NOT_CONVEX")
+ERRORS = ("NPPRO_OK", "NPPRO_BAD_ARGUMENT", "NPPRO_BAD_MEMORY", "NPPRO_NOT_CONVEX",
+          "NPPRO_NOT_BUILT")  # fmt: skip
 STATUS = {0: "OPTIMAL", 1: "MAX_ITER", 2: "NUMERICAL_ERROR", 3: "INFEASIBLE", 4: "UNBOUNDED",
           5: "TIME_LIMIT", 7: "SUBOPTIMAL"}  # fmt: skip
 VECTORS = ("f", "lb", "ub", "lbA", "ubA", "C", "d", "lbC", "ubC", "wC", "wx", "wA", "x0")

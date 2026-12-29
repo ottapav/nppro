@@ -42,7 +42,8 @@ typedef enum nppro_error {
   NPPRO_OK = 0,
   NPPRO_BAD_ARGUMENT = 1, /* a NaN, an infinite entry, a wrong size, data that do not go together */
   NPPRO_BAD_MEMORY = 2,   /* too few bytes, or not aligned to 8 */
-  NPPRO_NOT_CONVEX = 3    /* H has a negative eigenvalue */
+  NPPRO_NOT_CONVEX = 3,   /* H has a negative eigenvalue */
+  NPPRO_NOT_BUILT = 4     /* the library was built without sparse matrices or least squares */
 } nppro_error;
 
 /* The settings. 0 is the default everywhere. */
@@ -130,7 +131,8 @@ typedef struct nppro_solver nppro_solver;
 
 /* The bytes that a solver for this problem needs, all it will ever use. It depends on the sizes, on
    the storage and on which data are given, not on their values, except that weights and forces that
-   are all INFINITY count as absent. 0 if an argument is bad. */
+   are all INFINITY count as absent. 0 if an argument is bad, or if the library was built without
+   what the problem needs. */
 size_t nppro_size(const nppro_problem* problem, const nppro_options* options);
 
 /* Make a solver in memory, which is aligned to 8 bytes and holds nppro_size() bytes. The data are

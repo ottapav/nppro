@@ -32,5 +32,8 @@ endif()
 if(SKBUILD)  # built by pip or uv: pyproject.toml
   add_subdirectory(cpp/python)
 else()
+  if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)  # -DBUILD_TESTING=OFF: only the library. Here, or ctest finds no tests
+  endif()
   add_subdirectory(cpp)
 endif()
