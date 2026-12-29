@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from nppro import Problem, Solver
 from nppro.core import rules, settings, start
 from nppro.core.workspace import FIXED, FREE, LOWER, NF, UPPER, Workspace
 
@@ -115,6 +116,26 @@ def test_release_one_ignores_violations_below_tolerance() -> None:
     w.ws[1] = FIXED
     w.mu[0] = 1e-12
     assert rules.release_one(w, 1e-9) == 0
+
+
+def _release(w: Workspace, phi: float, phi_ok: bool) -> bool:
+    p = Solver(Problem(None, [1.0], lb=0.0))._eng.params
+    beta = rules.chopped_residual(w, 0, 3)
+    return rules.release_constraints(w, p, 1e-9, phi, phi_ok, beta, 0.0, False, True)
+
+
+def test_proportioning_releases_all_unless_a_constraint_is_tied() -> None:
+    """The rule knows neither the metric nor the problem class: it is that of QP, LP and Phase I."""
+    for tied in (False, True):
+        for phi_ok in (False, True):  # an early release, and one at a face minimizer
+            w = make(4, [0] * 4, [1] * 4, [0, 0, 0, 0.0 if tied else 0.5])
+            w.ws[:5] = [LOWER, LOWER, LOWER, FREE, FIXED]
+            w.mu[:3] = [5.0, 7.0, -1.0]  # wrong, more wrong, right
+            assert rules.any_tied(w, 1e-9) == tied
+            released = _release(w, 0.0 if phi_ok else 1.0, phi_ok)
+            assert released == (phi_ok or not tied)
+            expected = [FREE, FREE] if not tied else [LOWER, FREE if phi_ok else LOWER]
+            assert w.ws[:3].tolist() == [*expected, LOWER]
 
 
 def test_release_ignores_violations_below_tolerance() -> None:

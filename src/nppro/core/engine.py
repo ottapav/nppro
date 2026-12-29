@@ -6,13 +6,11 @@ describes, :func:`face.newton_direction` returns the Newton direction on it, and
 rules of :mod:`nppro.core.rules` decide between stepping and releasing. The
 objective is the linear term ``fk`` of the workspace and the metric is
 ``H + ρI`` of the face factor, or the identity when ``H`` has no rows (LP and
-Phase I). Both the step cap and the release size follow from the metric:
-
-* QP: Newton step capped at 1, proportioning releases all wrongly signed
-  constraints;
-* LP: step capped only by the first breakpoint (none: the problem is
-  unbounded, certified by a ray), a single constraint is released, and only
-  at a face minimizer.
+Phase I). Only the length of a step follows from the metric: a Newton step of a QP is capped
+at 1, a step of an LP only by a breakpoint (none: the problem is unbounded, certified by a
+ray). Constraints join and leave the working set by the same rules, many at once: the projected
+path activates what it meets, proportioning releases all wrongly signed constraints, except at a
+degenerate point (below).
 
 The engine works on all ``n' = n + 1`` variables, κ included: in the Phase I
 run κ is a free variable with its column in ``A``; otherwise it is ``FIXED``
@@ -21,7 +19,7 @@ at 0 with a zero column and takes no part.
 Each pass of the loop does exactly one of
 
 * an optimality exit (all residuals below tolerance, gradient verified exact),
-* a release (the proportioning test of the paper, or the LP rule), or
+* a release (the proportioning test of the paper), or
 * a step, capped at the first breakpoint (one ratio test over variables and rows:
   the box exact, the rows Harris); if blocked, the blocking constraints join the
   working set.
@@ -33,8 +31,9 @@ active rows come straight from the face solve.
 Degeneracy (ROADMAP §6.4): at the first step that does not lower the objective, the
 constraints tied at the point get virtual slacks (:func:`rules.enter_virtual`, Wolfe's
 perturbation, the lexicographic rule in effect). Until a real step of positive length leaves
-the point, or the point is optimal, the tied constraints block by their virtual slacks,
-constraints are released one at a time at face minimizers, and the path is not taken. Every
+the point, or the point is optimal, the tied constraints block by their virtual slacks and the
+path is not taken. Wherever a constraint is tied, before a stall too, constraints are released one
+at a time, at face minimizers. Every
 step of this local problem lowers its objective, so no working set repeats; the cycle
 detector (:mod:`nppro.core.cycle`) remains as a safety net.
 """
@@ -168,7 +167,7 @@ def _step(
 ) -> tuple[int, bool, bool, float]:  # fmt: skip
     """One step from the face's Newton direction: the projected path, or a ratio-test step.
 
-    On a QP face that the path takes (:func:`path.applies`; not at a degenerate point) the path
+    On a face that the path takes (:func:`path.applies`; not at a degenerate point) the path
     activates every constraint it meets (ROADMAP §4.3). Otherwise the step stops at the first
     breakpoint (``rules.ratio_test``; capped at 1 for a QP, uncapped for an LP), and the
     blocking constraint and its ties join the working set (``rules.activate``). An LP step
@@ -186,7 +185,7 @@ def _step(
     """
     m = w.A.shape[0]
     tol_primal = p.tol_primal
-    if not lp and not quiet and not refining and (m == 0 or path.applies(w, capacity)):
+    if not quiet and not refining and (m == 0 or path.applies(w, capacity)):
         t0 = timer_start()
         progress, activated, length = path.search(
             H, w, rho, tol_primal, p.tol_dual, p.tau_dep, capacity
@@ -194,7 +193,9 @@ def _step(
         timer_stop(w, P_PATH, t0)
         if TRACE:
             print("  path", length, "activated", activated, "stall", w.cnt[STALL])
-        return CONTINUE, progress, activated > 0, length
+        # An LP path that met nothing did not move: the ratio test decides about the ray
+        if not lp or activated > 0:
+            return CONTINUE, progress, activated > 0, length
     t0 = timer_start()
     rules.directions(w)
     floor = rules.rate_floor(w, quiet)
@@ -449,7 +450,7 @@ def iterate(
             break
         t0 = timer_start()
         released = rules.release_constraints(
-            w, p, thresh, phi, phi_ok, beta_x, beta_a, lp, virtual,
+            w, p, thresh, phi, phi_ok, beta_x, beta_a, virtual,
             not last_zero and early < n1 + m,
         )  # fmt: skip
         if phi_ok:

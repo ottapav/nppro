@@ -91,9 +91,10 @@ Step step(const H_& H, const Workspace<A_>& w, double rho, const Params& p, bool
           bool refining) {
   const bool lp = metric::rows(H) == 0;
   const Index capacity = path::row_capacity(w);
-  if (!lp && !is_virtual && !refining && (w.m == 0 || path::applies(w, capacity))) {
+  if (!is_virtual && !refining && (w.m == 0 || path::applies(w, capacity))) {
     const auto out = path::search(H, w, rho, p.tol_primal, p.tol_dual, p.tau_dep, capacity);
-    return {CONTINUE, out.progress, out.activated > 0, out.length};
+    // an LP path that met nothing did not move: the ratio test decides about the ray
+    if (!lp || out.activated > 0) return {CONTINUE, out.progress, out.activated > 0, out.length};
   }
   rules::directions(w);
   const double floor = rules::rate_floor(w, is_virtual);
@@ -258,7 +259,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       break;
     }
     const bool released = rules::release_constraints(w, p, {thresh, phi, phi_ok, beta_x, beta_a},
-                                                     lp, is_virtual, !last_zero && early < n1 + m);
+                                                     is_virtual, !last_zero && early < n1 + m);
     if (phi_ok) {
       early = 0;
     } else if (released) {

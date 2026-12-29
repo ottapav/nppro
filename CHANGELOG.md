@@ -13,6 +13,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - From a feasible start, `x` stays feasible and the objective never rises, however the solve ends. The
   result of the prediction replaces `x` only if it is feasible and better. Before, a solve stopped by a
   limit could lose a feasible start.
+- LPs and Phase I follow the same rules as QPs: several constraints are released at once
+  (proportioning), and the projected path adds several per step. Before, an LP released one at a
+  time. Where a constraint outside the working set sits at its bound, one is released at a time, now
+  in QPs too. This matters without the prediction (`predict=False`) and where it fails: random LPs
+  need 0.22 to 0.62 of the iterations; LPs with bounds and few rows can take twice the time.
 
 ## [2.0.0] - 2026-12-29
 

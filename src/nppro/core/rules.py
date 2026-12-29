@@ -257,9 +257,8 @@ def release(w: Workspace, k0: int, k1: int, tol: float) -> int:
 def release_one(w: Workspace, tol: float) -> int:
     """Release the constraint with the largest wrong-sign multiplier (above ``tol``).
 
-    The release of the identity metric (an LP vertex must not lose several constraints at
-    once) and of a degenerate point (the virtual perturbation pivots one constraint at a
-    time). Returns 1 if a constraint was released, else 0.
+    The release of a degenerate point, where the constraints that a larger release sets free would
+    come back one per solve. Returns 1 if a constraint was released, else 0.
     """
     best = tol
     pick: int = np.int64(-1)  # type: ignore[assignment]  # not a literal (set_code compiles once)
@@ -281,7 +280,7 @@ VARS = plain_int(0)
 @jit
 def release_constraints(
     w: Workspace, p: Params, thresh: float, phi: float, phi_ok: bool, beta_x: float,
-    beta_a: float, lp: bool, degenerate: bool, early: bool,
+    beta_a: float, degenerate: bool, early: bool,
 ) -> bool:  # fmt: skip
     """Release constraints from the working set if the rule says so; return whether it did.
 
@@ -289,24 +288,31 @@ def release_constraints(
     ``beta_a`` the largest wrong-sign multiplier of the variables and of the rows, ``early``
     whether a release before the face is minimized is allowed.
 
-    QP: the proportioning test, one per constraint family: release the wrongly signed
+    The rule is the same for a QP, an LP and Phase I.
+
+    The proportioning test, one per constraint family: release the wrongly signed
     constraints of the family when the face is minimized, or when the free residual is small
     against the chopped one (``γ·φ < β``), an early release. The engine allows none right after a
     zero-length step, which it would only undo, and at most ``n' + m`` between two minimized
-    faces: with more it could go round the same faces for ever (ROADMAP §6.3). LP,
-    and a QP at a degenerate point (``degenerate``: under the virtual perturbation): only at
-    a face minimizer, one constraint at a time, the largest violation. Releases by
-    proportioning at a degenerate point would let the zero-length steps take them back, in a
-    cycle (QBRANDY: period 686 iterations).
+    faces: with more it could go round the same faces for ever (ROADMAP §6.3).
+
+    At a degenerate point only at a face minimizer, one constraint at a time, the largest
+    violation. Degenerate is a point under the virtual perturbation (``degenerate``), and every
+    point where a constraint is tied (:func:`any_tied`), before a step stalls there. Releases by
+    proportioning would let the zero-length steps take them back, one per solve (the LP of QCAPRI:
+    3200 of 4300 iterations) or in a cycle (QBRANDY: period 686 iterations).
     """
-    proportion = early and not lp and not degenerate
+    proportion = early and not degenerate
     release_x = beta_x > thresh and (phi_ok or (proportion and p.gamma_x * phi < beta_x))
     release_a = beta_a > thresh and (phi_ok or (proportion and p.gamma_y * phi < beta_a))
     if not (release_x or release_a):
         return False
+    single = degenerate or any_tied(w, p.tol_primal)
+    if single and not phi_ok:
+        return False
     if TRACE:
-        print("  release", release_x, release_a)
-    if lp or degenerate:
+        print("  release", release_x, release_a, "single", single)
+    if single:
         release_one(w, thresh)
     else:
         n1 = n_vars(w)
@@ -716,6 +722,22 @@ def _tied_side(code: int, dep: int, value: float, lo: float, hi: float, tol: flo
     elif ignored(dep):
         return 0.0
     return -1.0 if code == LOWER else (1.0 if code == UPPER else 0.0)
+
+
+@jit
+def any_tied(w: Workspace, tol: float) -> bool:
+    """Whether some constraint is tied at the current point (:func:`_tied_side`): a degenerate one.
+
+    Equalities and κ are never tied.
+    """
+    n1 = n_vars(w)
+    for k in range(w.ws.shape[0]):
+        if k == n1 - 1 or w.lo[k] == w.hi[k]:
+            continue
+        dep = w.dep[k - n1] if k >= n1 and w.rpos[k - n1] < 0 else DEP_MEASURED
+        if _tied_side(w.ws[k], dep, w.val[k], w.lo[k], w.hi[k], tol) != 0.0:
+            return True
+    return False
 
 
 @jit

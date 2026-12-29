@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_30_20_eq",
-  "nppro": "1.3.0",
+  "nppro": "2.0.0",
   "n": 30,
   "m": 20,
   "dtype": "float64",
@@ -20,16 +20,16 @@
   },
   "status": "OPTIMAL",
   "objective": -311.1134846592974,
-  "iterations": 19,
-  "phase1_iterations": 5,
-  "updates": 19,
+  "iterations": 39,
+  "phase1_iterations": 6,
+  "updates": 51,
   "refactorizations": 4,
   "stats": {
-    "releases": 4,
-    "zero_steps": 5,
-    "degenerate_points": 3,
-    "virtual_steps": 2,
+    "releases": 7,
+    "zero_steps": 9,
+    "degenerate_points": 5,
+    "virtual_steps": 5,
     "prediction_solves": 0,
-    "newton_solves": 24
+    "newton_solves": 45
   }
 }
