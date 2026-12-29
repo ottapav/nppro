@@ -1,524 +1,524 @@
 {
  "miplib": {
-  "commit": "198dd20",
-  "date": "2026-12-28T20:02:25+00:00",
+  "commit": "3adb9d8",
+  "date": "2026-12-29T13:39:02+00:00",
   "rows": [
    {
-    "highs": 0.000671,
+    "highs": 0.000563,
     "m": 27,
     "n": 30,
     "name": "gen-ip054",
-    "nppro": 0.0021,
+    "nppro": 0.00105,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.000334,
+    "highs": 0.000341,
     "m": 4,
     "n": 34,
     "name": "markshare_4_0",
+    "nppro": 0.000322,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.000742,
+    "m": 24,
+    "n": 41,
+    "name": "gen-ip002",
+    "nppro": 0.000729,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00133,
+    "m": 63,
+    "n": 63,
+    "name": "neos5",
+    "nppro": 0.000736,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.000567,
+    "m": 7,
+    "n": 74,
+    "name": "markshare2",
+    "nppro": 0.000384,
+    "reference": "OPTIMAL",
+    "status": "hard",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.000694,
+    "m": 45,
+    "n": 86,
+    "name": "pk1",
     "nppro": 0.000593,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.000923,
-    "m": 24,
-    "n": 41,
-    "name": "gen-ip002",
-    "nppro": 0.00156,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.00181,
-    "m": 63,
-    "n": 63,
-    "name": "neos5",
-    "nppro": 0.00146,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.000677,
-    "m": 7,
-    "n": 74,
-    "name": "markshare2",
-    "nppro": 0.000738,
-    "reference": "OPTIMAL",
-    "status": "hard",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.00108,
-    "m": 45,
-    "n": 86,
-    "name": "pk1",
-    "nppro": 0.00108,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.00187,
+    "highs": 0.00131,
     "m": 13,
     "n": 151,
     "name": "mas74",
-    "nppro": 0.00698,
+    "nppro": 0.00319,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00179,
+    "highs": 0.00123,
     "m": 12,
     "n": 151,
     "name": "mas76",
-    "nppro": 0.015,
+    "nppro": 0.00299,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.0129,
+    "highs": 0.00814,
     "m": 161,
     "n": 156,
     "name": "assign1-5-8",
-    "nppro": 0.00773,
+    "nppro": 0.00372,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00177,
+    "highs": 0.00126,
     "m": 164,
     "n": 160,
     "name": "neos859080",
-    "nppro": 0.00239,
+    "nppro": 0.00135,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.000605,
+    "highs": 0.000598,
     "m": 100,
     "n": 200,
     "name": "enlight_hard",
-    "nppro": 0.00127,
+    "nppro": 0.000647,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00207,
+    "highs": 0.00137,
     "m": 51,
     "n": 220,
     "name": "mad",
-    "nppro": 0.00216,
+    "nppro": 0.00169,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00413,
+    "highs": 0.00264,
     "m": 402,
     "n": 253,
     "name": "neos-3754480-nidda",
-    "nppro": 0.0161,
+    "nppro": 0.00757,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00493,
+    "highs": 0.00328,
     "m": 865,
     "n": 254,
     "name": "graphdraw-domain",
-    "nppro": 0.0111,
+    "nppro": 0.00558,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00525,
+    "highs": 0.00342,
     "m": 195,
     "n": 270,
     "name": "mik-250-20-75-4",
-    "nppro": 0.00739,
+    "nppro": 0.00355,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.0015,
+    "highs": 0.00102,
     "m": 498,
     "n": 274,
     "name": "neos-3046615-murg",
-    "nppro": 0.00318,
+    "nppro": 0.00176,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00198,
+    "highs": 0.00134,
     "m": 396,
     "n": 322,
     "name": "glass4",
-    "nppro": 0.00303,
+    "nppro": 0.00165,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00167,
+    "highs": 0.00116,
     "m": 171,
     "n": 397,
     "name": "timtab1",
-    "nppro": 0.00421,
+    "nppro": 0.00249,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00257,
+    "highs": 0.00164,
     "m": 870,
     "n": 436,
     "name": "supportcase26",
-    "nppro": 0.00363,
+    "nppro": 0.00204,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.0483,
+    "highs": 0.0281,
     "m": 447,
     "n": 504,
     "name": "ran14x18-disj-8",
-    "nppro": 0.522,
+    "nppro": 0.212,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.0117,
+    "highs": 0.00765,
     "m": 620,
     "n": 520,
     "name": "fhnw-binpack4-4",
-    "nppro": 0.00244,
+    "nppro": 0.00172,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00465,
+    "highs": 0.00319,
     "m": 342,
     "n": 524,
     "name": "neos-2657525-crna",
-    "nppro": 0.00674,
+    "nppro": 0.00338,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.0141,
+    "highs": 0.00882,
     "m": 486,
     "n": 535,
     "name": "neos17",
-    "nppro": 0.238,
+    "nppro": 0.103,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00288,
+    "highs": 0.00185,
     "m": 450,
     "n": 600,
     "name": "sp150x300d",
-    "nppro": 0.196,
+    "nppro": 0.0853,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.006,
+    "highs": 0.00375,
     "m": 1046,
     "n": 728,
     "name": "ic97_potential",
-    "nppro": 0.0113,
+    "nppro": 0.00633,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00436,
+    "highs": 0.00269,
     "m": 107,
     "n": 888,
     "name": "neos-911970",
-    "nppro": 0.00486,
+    "nppro": 0.00231,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.00486,
+    "highs": 0.0031,
     "m": 550,
     "n": 990,
     "name": "exp-1-500-5-5",
-    "nppro": 0.166,
+    "nppro": 0.0578,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 8.29,
+    "highs": 4.6,
     "m": 1024,
     "n": 1024,
     "name": "cod105",
-    "nppro": 18.5,
+    "nppro": 8.91,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00366,
+    "m": 750,
+    "n": 1080,
+    "name": "tr12-30",
+    "nppro": 0.0083,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0402,
+    "m": 2295,
+    "n": 1166,
+    "name": "roll3000",
+    "nppro": 3.7,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00837,
+    "m": 424,
+    "n": 1205,
+    "name": "gmu-35-40",
+    "nppro": 0.155,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00769,
+    "m": 1701,
+    "n": 1344,
+    "name": "neos-4338804-snowy",
+    "nppro": 0.00334,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.136,
+    "m": 850,
+    "n": 1385,
+    "name": "neos-860300",
+    "nppro": 0.391,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0164,
+    "m": 111,
+    "n": 1456,
+    "name": "bppc4-08",
+    "nppro": 0.0976,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0104,
+    "m": 1655,
+    "n": 1462,
+    "name": "neos-3627168-kasai",
+    "nppro": 1.13,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00634,
+    "m": 1848,
+    "n": 1533,
+    "name": "neos-4954672-berkel",
+    "nppro": 0.304,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0212,
+    "m": 351,
+    "n": 1536,
+    "name": "csched008",
+    "nppro": 0.1,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.117,
+    "m": 2932,
+    "n": 1629,
+    "name": "ns1830653",
+    "nppro": 3.76,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.134,
+    "m": 2107,
+    "n": 1747,
+    "name": "mcsched",
+    "nppro": 7.2,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0415,
+    "m": 351,
+    "n": 1758,
+    "name": "csched007",
+    "nppro": 11.0,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0121,
+    "m": 435,
+    "n": 1919,
+    "name": "gmu-35-50",
+    "nppro": 0.153,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00554,
+    "m": 233,
+    "n": 2013,
+    "name": "50v-10",
+    "nppro": 0.0651,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0679,
+    "m": 1973,
+    "n": 2256,
+    "name": "uct-subprob",
+    "nppro": 0.406,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00944,
+    "m": 1026,
+    "n": 2298,
+    "name": "binkar10_1",
+    "nppro": 6.33,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0135,
+    "m": 479,
+    "n": 2375,
+    "name": "neos-3381206-awhea",
+    "nppro": 0.0187,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00451,
+    "m": 1388,
+    "n": 2376,
+    "name": "p200x1188c",
+    "nppro": 0.544,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00846,
+    "m": 1203,
+    "n": 2494,
+    "name": "icir97_tension",
+    "nppro": 0.087,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00532,
+    "m": 1750,
+    "n": 2500,
+    "name": "beasleyC3",
+    "nppro": 3.55,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.0131,
+    "m": 1062,
+    "n": 2550,
+    "name": "n5-3",
+    "nppro": 1.02,
+    "reference": "OPTIMAL",
+    "status": "easy",
+    "verdict": "solved"
+   },
+   {
+    "highs": 0.00508,
+    "m": 225,
+    "n": 2600,
+    "name": "pg5_34",
+    "nppro": 0.0535,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
     "highs": 0.0055,
-    "m": 750,
-    "n": 1080,
-    "name": "tr12-30",
-    "nppro": 0.0151,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.0658,
-    "m": 2295,
-    "n": 1166,
-    "name": "roll3000",
-    "nppro": 60.1,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "time_limit"
-   },
-   {
-    "highs": 0.0124,
-    "m": 424,
-    "n": 1205,
-    "name": "gmu-35-40",
-    "nppro": 0.675,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.00831,
-    "m": 1701,
-    "n": 1344,
-    "name": "neos-4338804-snowy",
-    "nppro": 0.00643,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.227,
-    "m": 850,
-    "n": 1385,
-    "name": "neos-860300",
-    "nppro": 1.7,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.0265,
-    "m": 111,
-    "n": 1456,
-    "name": "bppc4-08",
-    "nppro": 0.173,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.0174,
-    "m": 1655,
-    "n": 1462,
-    "name": "neos-3627168-kasai",
-    "nppro": 2.36,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.016,
-    "m": 1848,
-    "n": 1533,
-    "name": "neos-4954672-berkel",
-    "nppro": 0.716,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.0341,
-    "m": 351,
-    "n": 1536,
-    "name": "csched008",
-    "nppro": 0.329,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.199,
-    "m": 2932,
-    "n": 1629,
-    "name": "ns1830653",
-    "nppro": 5.87,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.23,
-    "m": 2107,
-    "n": 1747,
-    "name": "mcsched",
-    "nppro": 14.8,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.0685,
-    "m": 351,
-    "n": 1758,
-    "name": "csched007",
-    "nppro": 23.1,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.0189,
-    "m": 435,
-    "n": 1919,
-    "name": "gmu-35-50",
-    "nppro": 0.384,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.00906,
-    "m": 233,
-    "n": 2013,
-    "name": "50v-10",
-    "nppro": 0.15,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.122,
-    "m": 1973,
-    "n": 2256,
-    "name": "uct-subprob",
-    "nppro": 1.27,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.0146,
-    "m": 1026,
-    "n": 2298,
-    "name": "binkar10_1",
-    "nppro": 12.6,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.0249,
-    "m": 479,
-    "n": 2375,
-    "name": "neos-3381206-awhea",
-    "nppro": 0.037,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.00721,
-    "m": 1388,
-    "n": 2376,
-    "name": "p200x1188c",
-    "nppro": 1.19,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.014,
-    "m": 1203,
-    "n": 2494,
-    "name": "icir97_tension",
-    "nppro": 0.149,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.00881,
-    "m": 1750,
-    "n": 2500,
-    "name": "beasleyC3",
-    "nppro": 7.42,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.0216,
-    "m": 1062,
-    "n": 2550,
-    "name": "n5-3",
-    "nppro": 2.18,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.00833,
-    "m": 225,
-    "n": 2600,
-    "name": "pg5_34",
-    "nppro": 0.71,
-    "reference": "OPTIMAL",
-    "status": "easy",
-    "verdict": "solved"
-   },
-   {
-    "highs": 0.00961,
     "m": 125,
     "n": 2700,
     "name": "pg",
-    "nppro": 0.075,
+    "nppro": 0.0411,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 0.0152,
+    "highs": 0.00926,
     "m": 1920,
     "n": 2985,
     "name": "lotsize",
-    "nppro": 0.864,
+    "nppro": 0.439,
     "reference": "OPTIMAL",
     "status": "easy",
     "verdict": "solved"
@@ -531,11 +531,11 @@
   },
   "timeout": 60.0,
   "total": 240,
-  "version": "1.5.0"
+  "version": "2.0.0"
  },
  "miplib-mip": {
-  "commit": "198dd20",
-  "date": "2026-12-28T20:57:45+00:00",
+  "commit": "3adb9d8",
+  "date": "2026-12-29T14:45:06+00:00",
   "rows": [
    {
     "highs": 60.0,
@@ -565,11 +565,11 @@
     "verdict": "error"
    },
    {
-    "highs": 54.6,
+    "highs": 60.0,
     "m": 63,
     "n": 63,
     "name": "neos5",
-    "reference": "OPTIMAL",
+    "reference": "TIME_LIMIT_REACHED",
     "status": "easy",
     "verdict": "time_limit"
    },
@@ -601,11 +601,11 @@
     "verdict": "time_limit"
    },
    {
-    "highs": 57.8,
+    "highs": 60.0,
     "m": 12,
     "n": 151,
     "name": "mas76",
-    "reference": "OPTIMAL",
+    "reference": "TIME_LIMIT_REACHED",
     "status": "easy",
     "verdict": "time_limit"
    },
@@ -619,17 +619,17 @@
     "verdict": "time_limit"
    },
    {
-    "highs": 0.108,
+    "highs": 0.188,
     "m": 164,
     "n": 160,
     "name": "neos859080",
-    "nppro": 13.3,
+    "nppro": 14.1,
     "reference": "INFEASIBLE",
     "status": "easy",
     "verdict": "solved"
    },
    {
-    "highs": 4.15,
+    "highs": 6.62,
     "m": 100,
     "n": 200,
     "name": "enlight_hard",
@@ -665,7 +665,7 @@
     "verdict": "time_limit"
    },
    {
-    "highs": 11.2,
+    "highs": 17.0,
     "m": 195,
     "n": 270,
     "name": "mik-250-20-75-4",
@@ -674,11 +674,11 @@
     "verdict": "time_limit"
    },
    {
-    "highs": 48.5,
+    "highs": 60.0,
     "m": 498,
     "n": 274,
     "name": "neos-3046615-murg",
-    "reference": "OPTIMAL",
+    "reference": "TIME_LIMIT_REACHED",
     "status": "easy",
     "verdict": "error"
    },
@@ -692,11 +692,11 @@
     "verdict": "time_limit"
    },
    {
-    "highs": 38.8,
+    "highs": 60.0,
     "m": 171,
     "n": 397,
     "name": "timtab1",
-    "reference": "OPTIMAL",
+    "reference": "TIME_LIMIT_REACHED",
     "status": "easy",
     "verdict": "time_limit"
    },
@@ -737,7 +737,7 @@
     "verdict": "time_limit"
    },
    {
-    "highs": 4.25,
+    "highs": 6.57,
     "m": 486,
     "n": 535,
     "name": "neos17",
@@ -746,7 +746,7 @@
     "verdict": "time_limit"
    },
    {
-    "highs": 0.0303,
+    "highs": 0.0465,
     "m": 450,
     "n": 600,
     "name": "sp150x300d",
@@ -764,7 +764,7 @@
     "verdict": "time_limit"
    },
    {
-    "highs": 5.32,
+    "highs": 8.52,
     "m": 107,
     "n": 888,
     "name": "neos-911970",
@@ -773,7 +773,7 @@
     "verdict": "time_limit"
    },
    {
-    "highs": 2.57,
+    "highs": 4.18,
     "m": 550,
     "n": 990,
     "name": "exp-1-500-5-5",
@@ -989,19 +989,19 @@
   },
   "timeout": 60.0,
   "total": 240,
-  "version": "1.5.0"
+  "version": "2.0.0"
  },
  "qplib": {
-  "commit": "198dd20",
-  "date": "2026-12-28T20:57:03+00:00",
+  "commit": "3adb9d8",
+  "date": "2026-12-29T14:27:32+00:00",
   "rows": [
    {
     "best_known": -25.69766163,
-    "highs": 0.00402,
+    "highs": 0.00323,
     "m": 5,
     "n": 150,
     "name": "QPLIB_10050",
-    "nppro": 0.00242,
+    "nppro": 0.0016,
     "objective": -27.38233167239811,
     "reference": "OPTIMAL",
     "type": "CBL",
@@ -1009,11 +1009,11 @@
    },
    {
     "best_known": -33.85678866,
-    "highs": 0.00491,
+    "highs": 0.00387,
     "m": 5,
     "n": 175,
     "name": "QPLIB_10056",
-    "nppro": 0.00297,
+    "nppro": 0.00201,
     "objective": -35.32452924471348,
     "reference": "OPTIMAL",
     "type": "CBL",
@@ -1021,11 +1021,11 @@
    },
    {
     "best_known": -0.0,
-    "highs": 0.00247,
+    "highs": 0.00201,
     "m": 10,
     "n": 200,
     "name": "QPLIB_10069",
-    "nppro": 0.00281,
+    "nppro": 0.00367,
     "objective": 0.0,
     "reference": "OPTIMAL",
     "type": "CBL",
@@ -1033,11 +1033,11 @@
    },
    {
     "best_known": 6.325,
-    "highs": 0.0497,
+    "highs": 0.0323,
     "m": 48,
     "n": 235,
     "name": "QPLIB_3980",
-    "nppro": 0.0105,
+    "nppro": 0.0063,
     "objective": -2.858711981477313,
     "reference": "OPTIMAL",
     "type": "CBL",
@@ -1045,11 +1045,11 @@
    },
    {
     "best_known": 42.925,
-    "highs": 0.0376,
+    "highs": 0.025,
     "m": 61,
     "n": 300,
     "name": "QPLIB_3913",
-    "nppro": 0.0171,
+    "nppro": 0.0111,
     "objective": 32.54005893172101,
     "reference": "OPTIMAL",
     "type": "CBL",
@@ -1057,11 +1057,11 @@
    },
    {
     "best_known": 197.3338812,
-    "highs": 0.486,
+    "highs": 0.369,
     "m": 1040,
     "n": 1025,
     "name": "QPLIB_3871",
-    "nppro": 3.02,
+    "nppro": 2.14,
     "objective": 76.87035291674718,
     "reference": "OPTIMAL",
     "type": "DML",
@@ -1073,53 +1073,53 @@
     "m": 777,
     "n": 1546,
     "name": "QPLIB_8845",
-    "nppro": 9.45,
-    "objective": 10907992.493998801,
+    "nppro": 3.24,
+    "objective": 10907992.4939988,
     "reference": "TIME_LIMIT_REACHED",
     "type": "CCL",
     "verdict": "solved"
    },
    {
     "best_known": 99.48264828,
-    "highs": 0.0693,
+    "highs": 0.0575,
     "m": 1603,
     "n": 1600,
     "name": "QPLIB_4270",
-    "nppro": 2.82,
-    "objective": 97.60017785212584,
+    "nppro": 1.69,
+    "objective": 97.60017785212588,
     "reference": "OPTIMAL",
     "type": "CML",
     "verdict": "solved"
    },
    {
     "best_known": -0.56000837,
-    "highs": 3.14,
+    "highs": 2.43,
     "m": 3137,
     "n": 1998,
     "name": "QPLIB_3547",
-    "nppro": 2.04,
+    "nppro": 2.25,
     "objective": -0.8333333333299995,
     "reference": "OPTIMAL",
     "type": "DML",
     "verdict": "solved"
    },
    {
-    "highs": 0.0989,
+    "highs": 0.0774,
     "m": 1649,
     "n": 2890,
     "name": "QPLIB_9002",
-    "nppro": 182.0,
+    "nppro": 183.0,
     "reference": "SOLVE_ERROR",
     "type": "DCL",
     "verdict": "time_limit"
    },
    {
     "best_known": 557.84865,
-    "highs": 9.08,
+    "highs": 6.58,
     "m": 3150,
     "n": 3020,
     "name": "QPLIB_3792",
-    "nppro": 24.9,
+    "nppro": 16.8,
     "objective": 226.34409661388455,
     "reference": "OPTIMAL",
     "type": "DML",
@@ -1127,11 +1127,11 @@
    },
    {
     "best_known": 363.0938483,
-    "highs": 5.01,
+    "highs": 3.7,
     "m": 3100,
     "n": 3030,
     "name": "QPLIB_3698",
-    "nppro": 84.3,
+    "nppro": 61.2,
     "objective": 123.88983819169897,
     "reference": "OPTIMAL",
     "type": "DML",
@@ -1139,56 +1139,58 @@
    },
    {
     "best_known": 263.8991613,
-    "highs": 6.16,
+    "highs": 4.53,
     "m": 3280,
     "n": 3240,
     "name": "QPLIB_3694",
-    "nppro": 110.0,
+    "nppro": 81.2,
     "objective": 91.49210686678376,
     "reference": "OPTIMAL",
     "type": "DML",
     "verdict": "solved"
    },
    {
-    "highs": 130.0,
+    "highs": 180.0,
     "m": 11999,
     "n": 4001,
     "name": "QPLIB_8938",
     "nppro": 184.0,
-    "reference": "OPTIMAL",
+    "reference": "TIME_LIMIT_REACHED",
     "type": "DCL",
     "verdict": "time_limit"
    },
    {
     "best_known": 430.5765521,
-    "highs": 25.2,
+    "highs": 18.3,
     "m": 4650,
     "n": 4530,
     "name": "QPLIB_3861",
-    "nppro": 127.0,
+    "nppro": 114.0,
     "objective": 158.926478170865,
     "reference": "OPTIMAL",
     "type": "DML",
     "verdict": "solved"
    },
    {
-    "highs": 0.301,
+    "best_known": 2699111.513,
+    "highs": 0.243,
     "m": 838,
     "n": 5223,
     "name": "QPLIB_8906",
-    "nppro": 185.0,
+    "nppro": 8.73,
+    "objective": 2699111.51346571,
     "reference": "OPTIMAL",
     "type": "CCL",
-    "verdict": "time_limit"
+    "verdict": "solved"
    },
    {
     "best_known": 7193179.495,
-    "highs": 13.3,
+    "highs": 11.0,
     "m": 15690,
     "n": 6014,
     "name": "QPLIB_5577",
-    "nppro": 150.0,
-    "objective": 7128678.552212718,
+    "nppro": 132.0,
+    "objective": 7128678.552212723,
     "reference": "SOLVE_ERROR",
     "type": "DML",
     "verdict": "solved"
@@ -1198,7 +1200,7 @@
     "m": 5000,
     "n": 10000,
     "name": "QPLIB_8559",
-    "nppro": 200.0,
+    "nppro": 241.0,
     "reference": "TIME_LIMIT_REACHED",
     "type": "CCL",
     "verdict": "time_limit"
@@ -1208,7 +1210,6 @@
     "m": 7500,
     "n": 10000,
     "name": "QPLIB_8567",
-    "nppro": 268.0,
     "reference": "TIME_LIMIT_REACHED",
     "type": "CCL",
     "verdict": "time_limit"
@@ -1239,21 +1240,24 @@
     "verdict": "too_large"
    },
    {
-    "highs": 168.0,
+    "best_known": -0.001667867378,
+    "highs": 135.0,
     "m": 0,
     "n": 14400,
     "name": "QPLIB_8991",
+    "nppro": 148.0,
+    "objective": -0.0016678673779137274,
     "reference": "SOLVE_ERROR",
     "type": "CCB",
-    "verdict": "time_limit"
+    "verdict": "solved"
    },
    {
     "best_known": 3593.516294,
-    "highs": 3.86,
+    "highs": 3.61,
     "m": 0,
     "n": 15129,
     "name": "QPLIB_8792",
-    "nppro": 64.2,
+    "nppro": 83.3,
     "objective": 3593.5162939294055,
     "reference": "OPTIMAL",
     "type": "CCB",
@@ -1359,6 +1363,6 @@
   "statuses": null,
   "timeout": 180.0,
   "total": 453,
-  "version": "1.5.0"
+  "version": "2.0.0"
  }
 }
