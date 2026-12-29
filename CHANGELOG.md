@@ -3,21 +3,12 @@
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor version could change the API).
 
-## [Unreleased]
-
-### Changed
-- The prediction of the working set solves each of its penalty problems to the end, and gives up only
-  when the rows are proved inconsistent, not when the violation falls slowly. Three internal limits are
-  gone. Hard problems need fewer Newton solves (QFORPLAN a third); most others are unchanged. Results
-  can differ in the last digits.
-- From a feasible start, `x` stays feasible and the objective never rises, however the solve ends. The
-  result of the prediction replaces `x` only if it is feasible and better. Before, a solve stopped by a
-  limit could lose a feasible start.
-
 ## [2.0.0] - 2026-12-29
 
 The solver is C++ now. Nothing is compiled at the first solve any more, which took a minute or two, and the
-package needs only numpy. All existing calls work, and the results are the same but for the two fixes below.
+package needs only numpy. All existing calls work. The start of a solve is new too: hard problems need fewer
+steps, and a feasible start is never lost. Results can differ from 1.5.0 in the last digits, and so can the
+number of Newton solves; the two fixes below change more.
 
 ### Changed
 - The package is compiled: wheels for Linux (x86-64 and ARM), macOS (Apple silicon) and Windows (x86-64),
@@ -26,6 +17,13 @@ package needs only numpy. All existing calls work, and the results are the same 
 - numba is no longer a dependency. The Python code that it compiled stays as the reference for tests
   (`NPPRO_BACKEND=numba`).
 - The switches for development `NPPRO_TRACE`, `NPPRO_PROFILE` and `NPPRO_CHECK` need `NPPRO_BACKEND=numba`.
+- The prediction of the working set solves each of its penalty problems to the end, and gives up only when
+  the rows are proved inconsistent, not when the violation falls slowly. Three internal limits are gone.
+  Most problems need about as many Newton solves as before, hard ones often fewer: the MIPLIB relaxation
+  `roll3000` 4 400 instead of 18 200.
+- From a feasible start, `x` stays feasible and the objective never rises, however the solve ends. The result
+  of the prediction replaces `x` only if it is feasible and better. Before, a solve stopped by a limit could
+  lose a feasible start.
 
 ### Deprecated
 - `nppro.compile()` does nothing, warns and returns 0. It will be removed in 3.0.0.
