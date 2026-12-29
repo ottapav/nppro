@@ -312,6 +312,12 @@ void keep_feasible(const Workspace<A_>& w, double tol) {
 template <class A_>
 bool pull_back(const Workspace<A_>& w, double tol) {
   using T = typename A_::Entry;
+  const auto finite = [](T v) { return std::abs(wide(v)) < INF; };
+  if (!std::all_of(w.x, w.x + w.n1, finite)) {  // left by a solve that broke down
+    std::copy(w.safe, w.safe + w.n1, w.x);
+    row_activity(w);
+    return true;
+  }
   row_activity(w);
   if (row_violation(w, w.y) <= tol) return false;
   T* ys = w.dy;
@@ -329,6 +335,30 @@ bool pull_back(const Workspace<A_>& w, double tol) {
   }
   row_activity(w);
   return true;
+}
+
+// Whether the objective 1/2 x'Hx + f'x, penalties included, is lower at x than at x0: the gradient
+// halfway times the step. Scratch: g, tmp, dy.
+template <class H_, class A_>
+bool lowers(const H_& H, const Workspace<A_>& w, const typename A_::Entry* x0) {
+  using T = typename A_::Entry;
+  for (Index i = 0; i < w.n1; ++i) w.tmp[i] = static_cast<T>(0.5 * wide(w.x[i] + x0[i]));
+  metric::gradient_term(H, static_cast<const T*>(w.tmp), w.g);
+  double change = 0.0;
+  for (Index i = 0; i < w.n1 - 1; ++i) {
+    double gi = wide(w.f[i]);
+    if (i < metric::rows(H)) gi += wide(w.g[i]);
+    change += gi * (wide(w.x[i]) - wide(x0[i]));
+  }
+  data::mul(w.A, static_cast<const T*>(w.x), w.n1, w.y);
+  data::mul(w.A, x0, w.n1, w.dy);
+  const auto miss = [&](Index j, T y) {
+    return std::max({wide(w.lbA[j] - y), wide(y - w.ubA[j]), 0.0});
+  };
+  for (Index j = 0; j < w.m; ++j) {
+    if (wide(w.cap[j]) < INF) change += wide(w.cap[j]) * (miss(j, w.y[j]) - miss(j, w.dy[j]));
+  }
+  return change < 0.0;
 }
 
 // The direction of every constraint into dv: 0 for the face, and below the rounding of A_j d.

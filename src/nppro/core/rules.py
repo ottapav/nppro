@@ -401,6 +401,12 @@ def pull_back(w: Workspace, tol: float) -> bool:
     ``w.safe`` if ``x`` was not. Returns whether ``x`` changed; ``y`` is then exact.
     """
     n1 = n_vars(w)
+    for i in range(n1):
+        if not abs(w.x[i]) < INF:  # left by a solve that broke down
+            for q in range(n1):
+                w.x[q] = w.safe[q]
+            row_activity(w)
+            return True
     row_activity(w)
     if row_violation(w, w.y) <= tol:
         return False
@@ -416,6 +422,34 @@ def pull_back(w: Workspace, tol: float) -> bool:
         w.x[i] = w.safe[i] + t * (w.x[i] - w.safe[i])
     row_activity(w)
     return True
+
+
+@jit
+def lowers(H: Metric, w: Workspace, x0: FloatArray) -> bool:
+    """Whether ``½xᵀHx + fᵀx``, penalties included, is lower at ``w.x`` than at ``x0``.
+
+    The difference of a quadratic is its gradient halfway times the step: the objectives, which
+    share most of their digits near the solution, are not subtracted. ``g``, ``tmp`` and ``dy``
+    are scratch.
+    """
+    n1 = n_vars(w)
+    for i in range(n1):
+        w.tmp[i] = 0.5 * (w.x[i] + x0[i])
+    metric.gradient_term(H, w.tmp, w.g)
+    change = 0.0
+    for i in range(n1 - 1):
+        gi = np.float64(w.f[i])
+        if i < metric.rows(H):
+            gi += w.g[i]
+        change += gi * (np.float64(w.x[i]) - x0[i])
+    data.mul(w.A, w.x, n1, w.y)
+    data.mul(w.A, x0, n1, w.dy)
+    for j in range(w.A.shape[0]):
+        if w.cap[j] < INF:
+            now = max(w.lbA[j] - w.y[j], w.y[j] - w.ubA[j], 0.0)
+            before = max(w.lbA[j] - w.dy[j], w.dy[j] - w.ubA[j], 0.0)
+            change += np.float64(w.cap[j]) * (np.float64(now) - before)
+    return bool(change < 0.0)
 
 
 @jit

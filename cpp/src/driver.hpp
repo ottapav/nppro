@@ -2,6 +2,8 @@
 // nppro/core/driver.py.
 #pragma once
 
+#include <algorithm>
+
 #include "arrays.hpp"
 #include "certificate.hpp"
 #include "engine.hpp"
@@ -72,8 +74,11 @@ Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   start::Rows rows = start::row_start(w, tol);
   if (rows == start::ROWS_INCONSISTENT) return engine::INFEASIBLE;
   if (rows == start::ROWS_INFEASIBLE) return infeasible(w, tol);
+  bool kept = false;  // best holds a feasible start: what the prediction proposes has to beat it
   if (first && p.predict && w.m > 0 &&
       (rows == start::ROWS_VIOLATED || !predict::has_multipliers(w))) {
+    kept = rows == start::ROWS_OK;
+    std::copy(w.x, w.x + w.n1, w.best);
     const bool found = predict::working_set(H, w, rho, p, max_iter);
     certificate::clear(w);
     if (found && face::transition(H, w, rho, p.tau_dep) == face::OK) face::restore(H, w);
@@ -86,11 +91,20 @@ Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   }
   if (rows == start::ROWS_VIOLATED) {
     const Status status = phase1(w, p, max_iter);
-    if (status != engine::OPTIMAL) return status;
+    if (status == engine::OPTIMAL) {
+      rows = start::ROWS_OK;
+    } else if (!kept) {
+      return status;
+    }
+  }
+  if (kept && (rows != start::ROWS_OK || !rules::lowers(H, w, w.best))) {
+    std::copy(w.best, w.best + w.n1, w.x);
+    settle(H, w, rho, p, false);
   }
   for (Index i = 0; i < w.n1; ++i) w.safe[i] = w.x[i];
   const Status status = prox::minimize_proximal(H, w, rho, p, max_iter);
-  if (engine::stopped(status) && rules::pull_back(w, tol)) engine::finalize(H, w, 0.0, false);
+  const bool ended = engine::stopped(status) || status == engine::NUMERICAL_ERROR;
+  if (ended && rules::pull_back(w, tol)) engine::finalize(H, w, 0.0, false);
   if (status == engine::OPTIMAL && !certificate::is_zero(w)) certificate::repair(w);
   return status;
 }
@@ -129,8 +143,16 @@ Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::We
   }
   if (status == engine::NUMERICAL_ERROR && w.cnt[workspace::EV_PREDICTION] != 0) {
     discard(w);
-    for (Index i = 0; i < w.n1; ++i) w.x[i] = 0;
+    const bool kept = feasible(w, p.tol_primal);
+    std::copy(w.x, w.x + w.n1, w.best);
+    std::fill(w.x, w.x + w.n1, 0);
     restart(weights.first);
+    if (kept && status != engine::OPTIMAL && status != engine::UNBOUNDED &&
+        !(feasible(w, p.tol_primal) && rules::lowers(H, w, w.best))) {  // the better of the two
+      std::copy(w.best, w.best + w.n1, w.x);
+      settle(H, w, weights.first, p, false);
+      engine::finalize(H, w, 0.0, false);
+    }
   }
   if (w.cnt[workspace::ATTEMPTS] > 1) face::invalidate(w);  // it holds the weight of a restart
   const bool outside = engine::stopped(status) && !feasible(w, p.tol_primal);

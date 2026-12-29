@@ -236,13 +236,25 @@ def _clip(w: Workspace) -> None:
 
 
 @jit
+def _hard_violation(w: Workspace, P: Penalties) -> float:
+    """Largest violation by ``w.y`` of a row that is not penalized."""
+    n1 = n_vars(w)
+    miss = 0.0
+    for j in range(w.y.shape[0]):
+        if P.weights[n1 + j] == INF:
+            miss = max(miss, w.lbA[j] - w.y[j], w.y[j] - w.ubA[j])
+    return miss
+
+
+@jit
 def _predict(
     H: Metric, w: Workspace, P: Penalties, rho: float, p: Params, max_iter: int, tol: float
 ) -> tuple[bool, bool]:
     """Move ``w.x`` to the predicted solution, penalties included; return ``(tried, found)``.
 
     Only for penalized rows; the sides of penalized variables change in blocks on the way of
-    the runs. A warm start is predicted only if it violates a hard row.
+    the runs. A warm start is predicted only if it violates a hard row. From a start that satisfies
+    the hard rows, only a point that does too and costs less is taken.
     """
     n1 = n_vars(w)
     if not p.predict:
@@ -251,16 +263,20 @@ def _predict(
         if P.soft[q] < n1:
             return False, False
     _clip(w)
-    if predict.has_multipliers(w):
-        miss = 0.0
-        for j in range(w.y.shape[0]):
-            if P.weights[n1 + j] == INF:
-                miss = max(miss, w.lbA[j] - w.y[j], w.y[j] - w.ubA[j])
-        if miss <= tol:
-            return False, False
+    kept = _hard_violation(w, P) <= tol
+    if kept and predict.has_multipliers(w):
+        return False, False
+    for i in range(n1):
+        w.best[i] = w.x[i]
     for j in range(w.cap.shape[0]):
         w.cap[j] = P.weights[n1 + j]
     found = predict.working_set(H, w, rho, p, max_iter)
+    if kept:
+        _clip(w)
+        if _hard_violation(w, P) > tol or not rules.lowers(H, w, w.best):
+            found = False
+            for i in range(n1):
+                w.x[i] = w.best[i]
     for j in range(w.cap.shape[0]):
         w.cap[j] = INF
     return True, found
