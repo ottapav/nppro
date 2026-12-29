@@ -10,6 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   when the rows are proved inconsistent, not when the violation falls slowly. Three internal limits are
   gone. Hard problems need fewer Newton solves (QFORPLAN a third); most others are unchanged. Results
   can differ in the last digits.
+- From a feasible start, `x` stays feasible and the objective never rises, however the solve ends. The
+  result of the prediction replaces `x` only if it is feasible and better. Before, a solve stopped by a
+  limit could lose a feasible start.
 
 ## [2.0.0] - 2026-12-29
 

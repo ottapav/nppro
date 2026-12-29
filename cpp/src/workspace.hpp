@@ -87,7 +87,7 @@ struct Counts {
 
 constexpr Counts counts(Index n, Index m, bool dense_a) {
   const auto [n1, p] = sizes(n, m);
-  const Index floats = (dense_a ? m * n1 : 0) + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 11 * n1 +
+  const Index floats = (dense_a ? m * n1 : 0) + n1 * (n1 + p) + p * p + 7 * (n1 + m) + 12 * n1 +
                        4 * m + 4 * p + n + (2 * n1 + 2 * p + ROW_BLOCK) * ROW_BLOCK +
                        path_floats(n, m);
   const Index ints = 2 * n1 + 2 * p + m + 2 * ROW_BLOCK + path_ints(n, m);
@@ -137,7 +137,7 @@ struct Workspace {
   Matrix<T> zb, tb, sb, rb, cb;
   std::int32_t *perm, *pos, *rows, *rpos, *order, *block;
   std::int8_t *dep, *ws, *wk;
-  T *snap_x, *safe;
+  T *snap_x, *safe, *best;
   std::int8_t* snap_ws;
   std::int64_t* cnt;
   T *lam_x, *lam_A, *cert;
@@ -217,6 +217,7 @@ Workspace<A_> carve(Index n, Index m, const Buffers<typename A_::Entry>& buffers
   w.cb = f.take(p, ROW_BLOCK);
   w.snap_x = f.take(n1);
   w.safe = f.take(n1);
+  w.best = f.take(n1);
   w.lam_x = f.take(n);
   w.lam_A = f.take(m);
   w.cert = f.take(all);

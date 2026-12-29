@@ -63,6 +63,10 @@ def _attempt(
 
     The working set is predicted (:mod:`nppro.core.predict`) on the ``first`` pass of a problem
     with rows, unless a feasible point and multipliers carry over from an earlier solve.
+
+    From a feasible start every iterate is feasible, and the objective never rises. The prediction
+    keeps neither promise on its way, so it only proposes a point: its result, made feasible by
+    Phase I if needed, replaces ``x`` if it is feasible and lowers the objective.
     """
     tol_primal = p.tol_primal
     n = n_vars(w) - 1
@@ -79,12 +83,16 @@ def _attempt(
     timer_stop(w, P_START, t0)
     if rows == start.ROWS_INCONSISTENT:
         return engine.INFEASIBLE
+    kept = False  # w.best holds a feasible start
     if rows == start.ROWS_INFEASIBLE:
         return engine.INFEASIBLE if certificate.farkas_ok(w, tol_primal) else engine.NUMERICAL_ERROR
     if (
         first and p.predict and w.A.shape[0] > 0
         and (rows == start.ROWS_VIOLATED or not predict.has_multipliers(w))
     ):  # fmt: skip
+        kept = rows == start.ROWS_OK
+        for i in range(n_vars(w)):
+            w.best[i] = w.x[i]
         t0 = timer_start()
         found = predict.working_set(H, w, rho, p, max_iter)
         certificate.clear(w)
@@ -115,13 +123,20 @@ def _attempt(
             )
         start.phase1_restore(w)
         face.invalidate(w)  # it holds the identity metric: also if the solve ends here, or the
-        if not feasible:  # next one would start from it
+        if feasible:  # next one would start from it
+            rows = start.ROWS_OK
+        elif not kept:
             return status
+    if kept and (rows != start.ROWS_OK or not rules.lowers(H, w, w.best)):
+        for i in range(n_vars(w)):
+            w.x[i] = w.best[i]
+        settle(H, w, rho, p, FALSE)
     for i in range(n_vars(w)):
         w.safe[i] = w.x[i]
     status = prox.minimize_proximal(H, w, rho, p, max_iter)
     stopped = status in (engine.MAX_ITER, engine.TIME_LIMIT, engine.INTERRUPTED)
-    if stopped and rules.pull_back(w, tol_primal):  # no Newton solve: the limit holds
+    if (stopped or status == engine.NUMERICAL_ERROR) and rules.pull_back(w, tol_primal):
+        # (no Newton solve: the limit holds)
         engine.finalize(H, w, 0.0, FALSE)
     if status == engine.OPTIMAL and not certificate.is_zero(w):
         certificate.repair(w)
@@ -151,7 +166,8 @@ def minimize_with_restart(
     in rows the factor had judged dependent. The first attempt uses the weight
     ``weights.first`` (0: ``H`` is solved directly), the restart ``weights.retry``; a second
     restart with ``weights.last`` follows if that is not 0. If the solve
-    began with a prediction, the last restart leaves it behind: it starts from the origin.
+    began with a prediction, the last restart leaves it behind: it starts from the origin. That is
+    a candidate too: unless it ends ``OPTIMAL``, the better point of the two is returned.
     A solve stopped by the iteration limit, the time limit or Ctrl-C keeps its status;
     ``STOPPED_INFEASIBLE`` says whether its point violates a row; after :func:`rules.pull_back`
     that is the case where no feasible point was found before the stop. The
@@ -161,6 +177,7 @@ def minimize_with_restart(
     w.cnt[RESTART_ITER] = 0
     w.cnt[ATTEMPTS] = 1
     status = engine.NUMERICAL_ERROR
+    kept = False  # w.best holds a feasible point of the attempts before
     for attempt in range(4):
         if (attempt == 2 and not weights.last > 0.0) or (
             attempt == 3 and w.cnt[EV_PREDICTION] == 0
@@ -169,7 +186,9 @@ def minimize_with_restart(
         if attempt > 0:
             _discard(w)
         if attempt == 3:  # the restarts continued from a predicted point: another start
+            kept = _feasible(w, p.tol_primal)
             for i in range(n_vars(w)):
+                w.best[i] = w.x[i]
                 w.x[i] = 0.0
         rho = weights.first
         if attempt == 1:
@@ -181,6 +200,14 @@ def minimize_with_restart(
             print("attempt", attempt, "status", status)
         if status != engine.NUMERICAL_ERROR:
             break
+    if (
+        kept and status not in (engine.OPTIMAL, engine.UNBOUNDED)
+        and not (_feasible(w, p.tol_primal) and rules.lowers(H, w, w.best))
+    ):  # fmt: skip
+        for i in range(n_vars(w)):
+            w.x[i] = w.best[i]
+        settle(H, w, weights.first, p, FALSE)
+        engine.finalize(H, w, 0.0, FALSE)
     if w.cnt[ATTEMPTS] > 1:
         face.invalidate(w)  # the factor holds the weight of a restart, not the next solve's
     stopped = status in (engine.MAX_ITER, engine.TIME_LIMIT, engine.INTERRUPTED)

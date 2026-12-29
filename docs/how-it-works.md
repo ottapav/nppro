@@ -56,6 +56,9 @@ The same loop solves every problem class:
   changes as many constraints per Newton solve as a QP does. It mostly ends at the solution. The
   same loop then finishes without the term, in the identity metric: the direction is projected
   steepest descent, there is no step cap, and one constraint is released at a time.
+- **Feasible start:** `x` stays feasible and the objective never rises. The prediction may break rows
+  on its way, so it only proposes a point: that replaces `x` if it is feasible and better. A solve
+  that is stopped returns the best feasible point it has.
 - **Infeasible start:** the prediction above also gives a feasible point. If it fails, a Phase I
   LP finds one. It runs on the same workspace, with one extra variable `κ` that
   measures the violation.

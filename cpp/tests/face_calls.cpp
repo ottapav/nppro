@@ -21,7 +21,7 @@ void addresses(const Workspace<A>& w, std::int64_t* out) {
   put(w.f, w.lb, w.ub, w.lbA, w.ubA, data::values(w.A), w.val, w.lo, w.hi, w.dv, w.mu, w.vslack,
       w.vside, w.x, w.g, w.d, w.hd, w.w, w.tmp, w.xk, w.fk, w.y, w.dy, w.r, w.cap, w.W.data,
       w.RS.data, w.lam, w.t, w.u, w.v, w.zb.data, w.tb.data, w.sb.data, w.rb.data, w.cb.data,
-      w.perm, w.pos, w.rows, w.rpos, w.order, w.block, w.dep, w.ws, w.wk, w.snap_x, w.safe,
+      w.perm, w.pos, w.rows, w.rpos, w.order, w.block, w.dep, w.ws, w.wk, w.snap_x, w.safe, w.best,
       w.snap_ws, w.cnt, w.lam_x, w.lam_A, w.cert);
 }
 
