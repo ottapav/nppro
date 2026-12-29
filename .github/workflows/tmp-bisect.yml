@@ -16,18 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "trace 1-c07ae60", rev: c07ae60, trace: "1", modes: plain }
-          - { name: "trace 2-c09e33f", rev: c09e33f, trace: "1", modes: plain }
-          - { name: "trace 3-e7f9e49", rev: e7f9e49, trace: "1", modes: plain }
-          - { name: "trace 4-bc34089", rev: bc34089, trace: "1", modes: plain }
-          - { name: "trace 5-df1366d", rev: df1366d, trace: "1", modes: plain }
-          - { name: "trace 6-9ddaba3", rev: 9ddaba3, trace: "1", modes: plain }
-          - { name: "trace 7-main", rev: origin/main, trace: "1", modes: plain }
-          - { name: "robust c07ae60", rev: c07ae60, modes: perm1 perm2 perm3 noise1 noise2 noise3 }
-          - { name: "robust main", rev: origin/main, modes: perm1 perm2 perm3 noise1 noise2 noise3 }
-          - { name: "main rebuild-only", rev: origin/main, trace: "1", modes: plain, patch: "PREDICT_UPDATE_COST: int = 1000000" }
-          - { name: "main more-misses", rev: origin/main, trace: "1", modes: plain, patch: "PREDICT_MAX_MISSES: int = 20" }
-          - { name: "c07ae60 rebuild-only", rev: c07ae60, modes: plain, patch: "PREDICT_UPDATE_COST: int = 1000000" }
+          - { name: "main", rev: origin/main, modes: plain perm1 perm2 perm3 noise1 noise2 noise3 }
+          - { name: "rules", rev: origin/multiplier-rules, modes: plain perm1 perm2 perm3 noise1 noise2 noise3 }
     steps:
       - uses: actions/checkout@v4
         with:
