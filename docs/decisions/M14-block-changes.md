@@ -174,5 +174,41 @@ that the QP sets do not. Causes and changes:
   for good, and three of them threw the work away. Now the prediction goes on as long as the
   violation falls.
 
+  (Later every pass is solved and nothing is judged by the violation: the last section.)
+
 Still open: perold (Netlib) is not solved. The passes of the prediction stall at a violation of
 0.2, and the engine needs more than 20 000 iterations.
+
+## Every pass is solved (2026-12-29)
+
+`roll3000` (MIPLIB relaxation, n 1166, m 2295) took 7 s up to 1.3.0 and 70 to 120 s since 1.3.1, where
+only the last digits of the factor updates changed. The prediction gave up after six passes in a row
+that did not halve the violation. Most of those passes had been cut off at 150 Newton solves.
+Permuted or slightly perturbed copies of the problem showed the same toss of a coin before and after.
+
+Two of the rules had no basis in the method: the multipliers were updated from passes that were not
+solved, and the violation need not fall from pass to pass. Now:
+
+1. A pass is solved before the multipliers and weights change. Only the limit of the whole solve holds,
+   and the Newton solves of a pass that breaks down count too.
+2. A pass also ends after a full Newton step that crosses no event, clips no variable and leaves no bound
+   to release: that is the minimizer of a strictly convex, piecewise quadratic function. Without this, a
+   reordered QGROW7 repeats one step 18 000 times: its gradient stays at 2.1e-11 by rounding, for a
+   tolerance of 1.6e-11 and an estimated rounding floor of 2e-13.
+3. The prediction gives up only on a proof: when `x` stands still, the change of the multipliers is tested
+   as a Farkas certificate. Standing still alone proves nothing (HS118 rests at a corner of the box until
+   the multipliers have grown), and without the test an infeasible QP ran 30 empty passes.
+
+4. The Newton matrix is that of the piece on which the search ended. It was read from `y` again: a row that
+   the search had crossed, and that rounding put back on its bound, did not count, so the same step
+   came again, for ever (QBANDM, QSCFXM1, QFFFFF80, `roll3000`). The limit of 150 had hidden this too.
+5. A pass can still crawl: on QGFRDXPN it falls in every step, but by a few digits in a thousand solves. A
+   pass that is not solved after as many Newton solves as there are variables and rows ends the prediction.
+
+`PREDICT_MAX_SOLVES`, `PREDICT_STUCK` and `PREDICT_MAX_MISSES` are gone; no parameter is new.
+
+51 Maros-Meszaros problems (n 60 to 1000, up to 700 rows), as QPs and without `H` as LPs, given and in two
+random orders, 306 runs of at most 4 s: Newton solves 47 541 → about 36 000 (QP) and 31 796 → 30 043
+(LP), geometric mean 0.949 and 0.977; no objective differs, one LP goes from SUBOPTIMAL to OPTIMAL.
+36 random infeasible problems: median solves from half to the same. Slower: QGFRDXPN as an LP, where
+both versions mostly need more than 15 s.

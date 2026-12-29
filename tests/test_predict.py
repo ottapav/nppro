@@ -277,6 +277,102 @@ def test_a_degenerate_real_problem_is_predicted() -> None:
     assert r.phase1_iterations == 0 and r.iterations < 60
 
 
+@python_only  # one function of the core, which every compiled solve has inside
+@pytest.mark.parametrize("seed", range(10))
+def test_a_pass_ends_where_a_full_newton_step_ends(seed: int) -> None:
+    """No tolerance is needed: this one is below rounding, and small penalties give no floor."""
+    rng = np.random.default_rng(seed)
+    n, m = 12, 20
+    root, A = rng.normal(size=(n, n)), rng.normal(size=(m, n))
+    H = 1e4 * (root @ root.T + np.eye(n))
+    f = 1e3 * rng.normal(size=n)  # most variables end inside the box
+    e = engine_run(
+        Solver(Problem(H, f, A, -1.0, 1.0, -np.ones(m), np.ones(m)), Options(scaling=False))
+    )
+    w = e.w
+    w.x[:] = 0.0
+    w.fk[:] = w.f
+    sig = 1e-3 * np.ones(m)
+    solves = predict._minimize_pass(
+        e.H, w, 0.0, e.params, sig, np.zeros(m), np.zeros(m), np.zeros(m), 1e-300, 1e-300, 1000
+    )
+    assert 0 < solves < 30
+    x = w.x[:n]
+    y = A @ x
+    g = H @ x + f + A.T @ (sig * (y - np.clip(y, -1.0, 1.0)))
+    np.testing.assert_allclose(x, np.clip(x - g / 1e4, -1.0, 1.0), atol=1e-9)
+
+
+@python_only
+def test_a_row_that_rounding_puts_on_its_bound_counts() -> None:
+    """``½‖x − 1‖²`` with the row ``x₁ + x₂ ≤ 0.2`` as a stiff penalty: its value rounds to 0.2.
+
+    That does not show that the row counts. Without it in the Newton matrix, the step to ``x = 1``
+    comes again and again, and the search never leaves the bound.
+    """
+    problem = Problem(np.eye(2), -np.ones(2), np.ones((1, 2)), -5.0, 5.0, -np.inf, 0.2)
+    e = engine_run(Solver(problem, Options(scaling=False)))
+    w = e.w
+    w.x[:] = 0.0
+    w.fk[:] = w.f
+    solves = predict._minimize_pass(
+        e.H, w, 0.0, e.params, np.array([1e17]), np.zeros(1), np.zeros(1), np.zeros(1),
+        1e-9, 1e-9, 50,
+    )  # fmt: skip
+    assert solves < 5
+    np.testing.assert_allclose(w.x[:2], 0.1, atol=1e-15)
+
+
+@pytest.mark.parametrize("limit", [20, 60, 200])
+def test_the_prediction_leaves_the_engine_its_share_of_the_limit(limit: int) -> None:
+    d = np.load(Path(__file__).parent / "data" / "benchmarks" / "QSCAGR7.npz")
+    problem = Problem(d["H"], d["f"], d["A"], d["lb"], d["ub"], d["lbA"], d["ubA"])
+    r = Solver(problem, Options(max_iter=limit)).solve()
+    assert r.events["prediction_solves"] <= settings.PREDICT_SHARE * limit
+    assert r.events["newton_solves"] <= limit
+
+
+@python_only
+@pytest.mark.parametrize("seed", range(10))
+def test_only_a_proof_calls_the_rows_inconsistent(seed: int) -> None:
+    """The row ``Σx = b`` in the box ``|x| ≤ 1`` is out of reach only for ``|b| > n``.
+
+    At the corner ``x = -1`` it is violated either way: standing there proves nothing.
+    """
+    n = 5
+    rng = np.random.default_rng(seed)
+    A = np.vstack([np.ones(n), rng.normal(size=n)])
+    for b, impossible in ((n + 0.5, True), (n - 0.5, False)):
+        e = engine_run(
+            Solver(
+                Problem(np.eye(n), np.zeros(n), A, -1.0, 1.0, [b, -50.0], [np.inf, 50.0]),
+                Options(scaling=False),
+            )
+        )
+        w = e.w
+        w.x[:n] = -1.0
+        w.y[:] = A @ w.x[:n]
+        assert bool(predict._inconsistent(w, np.full(2, 1e3), 1e-9)) == impossible
+        w.cap[:] = 10.0  # a penalized row may be violated
+        assert not predict._inconsistent(w, np.full(2, 1e3), 1e-9)
+
+
+def test_infeasible_problems_are_given_up_when_that_is_proved() -> None:
+    rng = np.random.default_rng(3)
+    n, m = 40, 60
+    A = rng.normal(size=(m, n))
+    y = A @ rng.uniform(-0.5, 0.5, n)
+    lo, hi = y - rng.uniform(0, 1, m), y + rng.uniform(0, 1, m)
+    rows = np.vstack([A, A[0] + A[1]])  # its largest value is hi[0] + hi[1]
+    problem = Problem(
+        np.eye(n), rng.normal(size=n), rows, -3.0, 3.0,
+        np.r_[lo, hi[0] + hi[1] + 0.1], np.r_[hi, np.inf],
+    )  # fmt: skip
+    r = Solver(problem).solve()
+    assert r.status is Status.INFEASIBLE
+    assert r.certificate is not None
+
+
 def test_the_proximal_weight_follows_the_effort_of_a_pass() -> None:
     assert predict._next_weight(1.0, settings.PREDICT_EASY + 1, 0.0) == 1.0
     assert predict._next_weight(1.0, settings.PREDICT_EASY, 0.0) == settings.PREDICT_SHRINK
@@ -367,7 +463,8 @@ def test_the_search_ends_at_the_first_minimizer_of_the_projected_path(seed: int)
     q, hd = np.r_[h @ x0 + f, 0.0], np.r_[h @ direction, 0.0]
     scratch = [np.zeros(m), np.zeros(n + 1), np.zeros(m), np.zeros(m)]
     side, tx, ty, col = scratch
-    assert predict._search(h, w, 0.0, sig, shift, side, tx, ty, col, q, d, hd)
+    status = predict._search(h, w, 0.0, sig, shift, side, tx, ty, col, q, d, hd)
+    assert status != predict.UNBOUNDED
     # reference: the first local minimum on a fine grid of the path P(x0 + t d)
     ts = np.linspace(0.0, 4.0, 400001)
     step = 200
