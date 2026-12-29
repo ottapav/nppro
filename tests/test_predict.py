@@ -285,7 +285,7 @@ def test_a_pass_ends_where_a_full_newton_step_ends(seed: int) -> None:
     n, m = 12, 20
     root, A = rng.normal(size=(n, n)), rng.normal(size=(m, n))
     H = 1e4 * (root @ root.T + np.eye(n))
-    f = 1e5 * rng.normal(size=n)
+    f = 1e3 * rng.normal(size=n)  # most variables end inside the box
     e = engine_run(
         Solver(Problem(H, f, A, -1.0, 1.0, -np.ones(m), np.ones(m)), Options(scaling=False))
     )
@@ -305,12 +305,12 @@ def test_a_pass_ends_where_a_full_newton_step_ends(seed: int) -> None:
 
 @python_only
 def test_a_row_that_rounding_puts_on_its_bound_counts() -> None:
-    """``½(x − 1)²`` with the row ``x ≤ 0.1`` as a stiff penalty: the minimizer rounds to 0.1.
+    """``½‖x − 1‖²`` with the row ``x₁ + x₂ ≤ 0.2`` as a stiff penalty: its value rounds to 0.2.
 
-    There the value of the row does not show that it counts. Without it in the Newton matrix, the
-    step to ``x = 1`` comes again and again, and the search never leaves the bound.
+    That does not show that the row counts. Without it in the Newton matrix, the step to ``x = 1``
+    comes again and again, and the search never leaves the bound.
     """
-    problem = Problem(np.eye(1), [-1.0], np.eye(1), -5.0, 5.0, -np.inf, 0.1)
+    problem = Problem(np.eye(2), -np.ones(2), np.ones((1, 2)), -5.0, 5.0, -np.inf, 0.2)
     e = engine_run(Solver(problem, Options(scaling=False)))
     w = e.w
     w.x[:] = 0.0
@@ -320,7 +320,7 @@ def test_a_row_that_rounding_puts_on_its_bound_counts() -> None:
         1e-9, 1e-9, 50,
     )  # fmt: skip
     assert solves < 5
-    assert w.x[0] == pytest.approx(0.1, abs=1e-15)
+    np.testing.assert_allclose(w.x[:2], 0.1, atol=1e-15)
 
 
 @pytest.mark.parametrize("limit", [20, 60, 200])
