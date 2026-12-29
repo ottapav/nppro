@@ -3,17 +3,10 @@
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor version could change the API).
 
-## [Unreleased]
-
-### Fixed
-- Least squares with fewer rows than variables that is unbounded, or nearly so, could run until the
-  iteration limit and return `MAX_ITER` (72 of 4400 random fits with 1 to 5 rows and half-open bounds). It
-  now ends as `UNBOUNDED`, or `OPTIMAL` where wide bounds hold it. Other results do not change.
-
 ## [2.0.0] - 2026-12-29
 
 The solver is C++ now. Nothing is compiled at the first solve any more, which took a minute or two, and the
-package needs only numpy. The results are the same, and all existing calls work.
+package needs only numpy. All existing calls work, and the results are the same but for the two fixes below.
 
 ### Changed
 - The package is compiled: wheels for Linux (x86-64 and ARM), macOS (Apple silicon) and Windows (x86-64),
@@ -35,6 +28,9 @@ package needs only numpy. The results are the same, and all existing calls work.
   dependencies and allocates no memory ([NPPro from C](docs/c-interface.md)).
 
 ### Fixed
+- Least squares with fewer rows than variables that is unbounded, or nearly so, could run until the
+  iteration limit and return `MAX_ITER` (72 of 4400 random fits with 1 to 5 rows and half-open bounds). It
+  now ends as `UNBOUNDED`, or `OPTIMAL` where wide bounds hold it. Other results do not change.
 - `Solver.update(d=...)` of a least-squares problem with an ill-conditioned `C` and active bounds or rows:
   the solution was less accurate than that of a new solver, by up to 3e-11 of its size at `κ(C)` = 1e5 and
   2e-7 at 1e9. It is as accurate now. With such a `C` the update takes longer from about 50 variables on.
