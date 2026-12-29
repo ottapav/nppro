@@ -125,8 +125,8 @@ measured, and how many problems of QPLIB and MIPLIB 2017 it solves: [benchmarks]
 
 ## How it works
 
-NPPro keeps a feasible point and the set of constraints that are active there, and repeats
-three steps:
+NPPro keeps a feasible point, whose objective never rises, and the set of constraints that are
+active there. It repeats three steps:
 
 1. **Newton step.** Minimize the objective with the active constraints held. Follow the step
    along the constraints it meets, to the exact minimum on that path.
@@ -136,7 +136,7 @@ three steps:
 
 Steps 1 and 2 change many constraints at a time, where a classical active-set method changes one:
 32 Newton solves instead of 339 for a problem with 200 variables, 300 rows and 186 active
-constraints. One small factor serves every step and is updated, not rebuilt.
+constraints. (On a cold start, a [prediction](docs/projected-search.md) proposes the first set.) One small factor serves every step and is updated, not rebuilt.
 
 The [full description](docs/how-it-works.md) covers the method, the factorization and the safeguards;
 [the projected search](docs/projected-search.md) compares the published search with the new one.

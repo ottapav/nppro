@@ -87,8 +87,10 @@ are detected in the same start pass and held fixed.
 presolve()   once, optional   structure of A             → PresolvedProblem
 Solver(...)  setup            workspace, scaled data, data map
 solve()      every call       map data → start pass (certificates, forcing rows)
-                              → prediction of the working set (rows, cold start)
-                              → Phase I if x is still infeasible → proximal loop of engine.iterate
+                              → prediction of the working set (rows; cold or infeasible start)
+                              → Phase I if x is still infeasible
+                              → a feasible start stays unless the new x is feasible and better
+                              → proximal loop of engine.iterate
                               → exact verification, refinement → map back
 ```
 
@@ -206,5 +208,5 @@ Every problem goes through one engine and one set of kernels (which parts each p
   and working set. One that cannot reach the tolerance is reported as `SUBOPTIMAL`.
 - **No exceptions on numerical trouble.** A breakdown restarts the solve from the last
   iterate with a larger proximal weight (at most twice), and from the origin if it had started from
-  a prediction. If that fails, the solver returns
+  a prediction; the better of the two points is kept. If that fails, the solver returns
   `NUMERICAL_ERROR` with the last good iterate. Invalid input raises `ValueError`.

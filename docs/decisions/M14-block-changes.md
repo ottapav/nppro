@@ -212,3 +212,15 @@ random orders, 306 runs of at most 4 s: Newton solves 47 541 → about 36 000 (Q
 (LP), geometric mean 0.949 and 0.977; no objective differs, one LP goes from SUBOPTIMAL to OPTIMAL.
 36 random infeasible problems: median solves from half to the same. Slower: QGFRDXPN as an LP, where
 both versions mostly need more than 15 s.
+
+## The prediction only proposes (2026-12-29)
+
+The passes keep the bounds but may break rows. Their point used to replace `x` at once, also when the
+solve had started from a feasible point, so a solve that was stopped could return an infeasible or
+worse point than its start. Now a feasible start is stored (`w.best`), and the point of the prediction,
+made feasible by Phase I if needed, replaces it only if it is feasible and has a lower objective
+(`rules.lowers`). The same holds for the last restart, from the origin, which has to beat the point it
+left, and for penalized rows. A run that broke down is pulled back to the feasible set like a stopped one.
+
+1487 solves from feasible starts, stopped at different limits: none returned an infeasible or worse point
+(before: 4 infeasible ones).
