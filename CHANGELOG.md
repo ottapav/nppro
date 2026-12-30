@@ -17,6 +17,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The C library is built and tested for bare Cortex-M4 and Cortex-M7 processors, on emulated boards.
 
 ### Fixed
+- A problem without a feasible point could be called `UNBOUNDED`, if its cost falls along a ray and its rows
+  contradict each other by little (about 1e-5; more in single precision, or after an earlier unbounded solve). It is
+  `INFEASIBLE` now.
 - C library: on processors with 32-bit addresses every solve ended at once with `NPPRO_MAX_ITER`.
 - `Solver.update(H=...)` with a zero `H` was ignored, and the solver went on with the old `H`; with a sparse `H`
   it raised a wrong error. The problem is a linear program then, and can take another `H` later.

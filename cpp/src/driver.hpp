@@ -116,6 +116,37 @@ bool feasible(const Workspace<A_>& w, double tol) {
   return rules::row_violation(w, w.y) <= tol;
 }
 
+// Whether a feasible point is known beyond doubt: x, the last one kept, or the origin.
+template <class A_>
+bool known_feasible(const Workspace<A_>& w, double tol) {
+  using T = typename A_::Entry;
+  if (rules::surely_feasible(w, w.x, tol) || rules::surely_feasible(w, w.safe, tol)) return true;
+  for (Index i = 0; i < w.n1; ++i) w.best[i] = std::min(std::max(T(0), w.lb[i]), w.ub[i]);
+  return rules::surely_feasible(w, w.best, tol);
+}
+
+// The verdict on an UNBOUNDED solve that knows no feasible point, without which a ray proves
+// nothing. Phase I looks for one from the origin; the ray, which does not depend on it, is kept.
+template <class H_, class A_>
+Status feasible_ray(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
+                    Index max_iter) {
+  const Index iters = w.cnt[workspace::ITER];
+  const Index before = w.cnt[workspace::PHASE1_ITER];
+  std::copy(w.cert, w.cert + w.n1, w.best);
+  for (Index i = 0; i < w.n1; ++i) {
+    w.x[i] = std::min(std::max(typename A_::Entry(0), w.lb[i]), w.ub[i]);
+  }
+  Status status = engine::OPTIMAL;
+  if (settle(H, w, rho, p, true) == start::ROWS_VIOLATED) {
+    status = phase1(w, p, max_iter);
+    w.cnt[workspace::PHASE1_ITER] += before;
+    w.cnt[workspace::ITER] = iters;
+  }
+  if (status != engine::OPTIMAL) return status;
+  certificate::set_ray(w, w.best);
+  return engine::UNBOUNDED;
+}
+
 // Count the work of an attempt that ended in a numerical error and forget its factor.
 template <class A_>
 void discard(const Workspace<A_>& w) {
@@ -153,6 +184,9 @@ Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::We
       settle(H, w, weights.first, p, false);
       engine::finalize(H, w, 0.0, false);
     }
+  }
+  if (status == engine::UNBOUNDED && !known_feasible(w, p.tol_primal)) {
+    status = feasible_ray(H, w, weights.first, p, max_iter);
   }
   if (w.cnt[workspace::ATTEMPTS] > 1) face::invalidate(w);  // it holds the weight of a restart
   const bool outside = engine::stopped(status) && !feasible(w, p.tol_primal);

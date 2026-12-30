@@ -48,7 +48,7 @@ Nothing is compiled when you solve. Up to version 1.5.0 the first solve compiled
 | `OPTIMAL` | A KKT point whose residuals, **measured on the problem as you gave it (unscaled)**, are within `Options.tol_primal` (bound violation, relative to `max(1, |bound|)`), `tol_dual` and `tol_rel` (stationarity and duality gap). `Result.ok` is true. |
 | `SUBOPTIMAL` | The solver stopped at a KKT point, but after a refinement the unscaled stationarity or duality gap still misses the tolerance: the tolerance is below what the rounding errors of *this* problem allow (an ill-scaled `H` of norm 1e14 will do it). `x`, `lam_*` and the residuals are delivered; `message` names the limiting term and the residuals say by how much. Not `ok`. |
 | `INFEASIBLE` | No point satisfies the constraints. `Result.certificate` is a Farkas vector that `certificate_residuals(problem, result).is_valid()` checks. Inconsistent bounds (`lb > ub`) are reported without a certificate. |
-| `UNBOUNDED` | The objective decreases without limit along a ray (`Result.certificate`). Never for a strictly convex QP. |
+| `UNBOUNDED` | The objective decreases without limit along a ray (`Result.certificate`). `Result.x` satisfies the rows, but for rounding. Never for a strictly convex QP. |
 | `MAX_ITER` | `Options.max_iter` was reached; `x` is the last feasible iterate, and no worse than a feasible start. If no feasible point was found before the limit, `x` violates constraints: `message` says so, `primal_residual` by how much. |
 | `TIME_LIMIT` | `Options.time_limit` was reached; `x` as for `MAX_ITER`. |
 | `INTERRUPTED` | Ctrl-C during the solve (see below); `x` as for `MAX_ITER`. |

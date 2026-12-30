@@ -382,6 +382,30 @@ def row_violation(w: Workspace, y: FloatArray) -> float:
 
 
 @jit
+def surely_feasible(w: Workspace, x: FloatArray, tol: float) -> bool:
+    """Whether ``x`` satisfies all constraints to within ``tol``, whatever rounding hides.
+
+    To the violation of a row it adds what :func:`row_violation` deducts. Far from the origin that
+    alone exceeds the tolerance: a point there cannot be told from an infeasible one.
+    """
+    n = n_vars(w) - 1
+    eps = eps_of(w)
+    for i in range(n):
+        if not w.lb[i] <= x[i] <= w.ub[i]:
+            return False
+    for j in range(w.A.shape[0]):
+        y, size = data.row_dot_abs0(w.A, np.int64(j), x, n)
+        error = ROUNDING * eps * size
+        lo = w.lbA[j]
+        hi = w.ubA[j]
+        if abs(lo) < INF and not lo - y + error <= tol * max(1.0, abs(lo)):
+            return False
+        if abs(hi) < INF and not y - hi + error <= tol * max(1.0, abs(hi)):
+            return False
+    return True
+
+
+@jit
 def keep_feasible(w: Workspace, tol: float) -> None:
     """Keep ``x`` in ``w.safe`` if it satisfies the rows (one product with ``A``, in ``dy``)."""
     n1 = n_vars(w)
