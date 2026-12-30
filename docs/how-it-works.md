@@ -78,7 +78,10 @@ with `NUMERICAL_ERROR` rather than running to the iteration limit.
 **Certified failures.** `INFEASIBLE` is returned only with a Farkas vector and `UNBOUNDED`
 only with a recession ray. Both come from work the solver has already done, such as the
 start pass over `A`, the Phase I multipliers and the step that found no breakpoint, and
-both pass an independent check. Rows whose bounds force their variables (implicit equalities)
+both pass an independent check. A ray proves nothing if there is no feasible point, and far
+along it rounding hides the violation of a row. So `UNBOUNDED` also needs a point known to be
+feasible whatever rounding hides; without one, the problem is solved again from the origin.
+Rows whose bounds force their variables (implicit equalities)
 are detected in the same start pass and held fixed.
 
 ## From start to result

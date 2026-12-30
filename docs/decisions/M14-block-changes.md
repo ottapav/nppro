@@ -224,3 +224,17 @@ left, and for penalized rows. A run that broke down is pulled back to the feasib
 
 1487 solves from feasible starts, stopped at different limits: none returned an infeasible or worse point
 (before: 4 infeasible ones).
+
+## A ray needs a feasible point (2026-12-30)
+
+On a problem with a ray of falling cost the prediction runs to `|x|` of about 1e9. There the rounding error of
+`Ax` is 1e-6 and more, and `rules.row_violation` deducts it, so rows that contradict each other by 1e-5 looked
+satisfied: Phase I was skipped and the problem called `UNBOUNDED`. Now that needs a point that satisfies the rows
+whatever rounding hides (`rules.surely_feasible`: the allowance is added, not deducted). `x`, the last feasible
+point kept and the origin are tried; without one the problem is solved again from the origin, without a prediction.
+
+9000 infeasible problems with a ray (six families, margins 1e-6 to 0.1): 559 called unbounded before, none now.
+1500 solvers that came back from an unbounded solve: 772 before, none now; without the prediction 188 before, none
+now. 9000 unbounded problems: 8937 recognized before, 8931 now; the six end as they do without the prediction.
+
+Tried and left: asking this of every predicted point. A solution with large values would lose its prediction.

@@ -168,6 +168,11 @@ def minimize_with_restart(
     restart with ``weights.last`` follows if that is not 0. If the solve
     began with a prediction, the last restart leaves it behind: it starts from the origin. That is
     a candidate too: unless it ends ``OPTIMAL``, the better point of the two is returned.
+
+    ``UNBOUNDED`` needs a feasible point besides the ray. A prediction may follow the ray so far
+    that rounding hides the violation of a row. If no other point is known to be feasible
+    (:func:`_known_feasible`), the problem is solved again from the origin.
+
     A solve stopped by the iteration limit, the time limit or Ctrl-C keeps its status;
     ``STOPPED_INFEASIBLE`` says whether its point violates a row; after :func:`rules.pull_back`
     that is the case where no feasible point was found before the stop. The
@@ -178,15 +183,19 @@ def minimize_with_restart(
     w.cnt[ATTEMPTS] = 1
     status = engine.NUMERICAL_ERROR
     kept = False  # w.best holds a feasible point of the attempts before
+    feasible = False  # a feasible point is known
+    doubtful = False  # a ray was found, but no feasible point is known
     for attempt in range(4):
-        if (attempt == 2 and not weights.last > 0.0) or (
-            attempt == 3 and w.cnt[EV_PREDICTION] == 0
+        if (
+            (attempt in (1, 2) and doubtful)
+            or (attempt == 2 and not weights.last > 0.0)
+            or (attempt == 3 and w.cnt[EV_PREDICTION] == 0 and not doubtful)
         ):
             continue
         if attempt > 0:
             _discard(w)
         if attempt == 3:  # the restarts continued from a predicted point: another start
-            kept = _feasible(w, p.tol_primal)
+            kept = not doubtful and _feasible(w, p.tol_primal)
             for i in range(n_vars(w)):
                 w.best[i] = w.x[i]
                 w.x[i] = 0.0
@@ -198,6 +207,12 @@ def minimize_with_restart(
         status = _attempt(H, H0, w, rho, p, max_iter, attempt == 0)
         if TRACE:
             print("attempt", attempt, "status", status)
+        if status not in (engine.NUMERICAL_ERROR, engine.UNBOUNDED) or attempt == 3:
+            break
+        feasible = feasible or _known_feasible(w, p.tol_primal)
+        doubtful = status == engine.UNBOUNDED and not feasible
+        if doubtful:
+            status = engine.NUMERICAL_ERROR
         if status != engine.NUMERICAL_ERROR:
             break
     if (
@@ -225,6 +240,16 @@ def _feasible(w: Workspace, tol: float) -> bool:
     """
     rules.row_activity(w)
     return bool(rules.row_violation(w, w.y) <= tol)
+
+
+@jit
+def _known_feasible(w: Workspace, tol: float) -> bool:
+    """Whether a feasible point is known beyond doubt: ``x``, the last one kept, or the origin."""
+    if rules.surely_feasible(w, w.x, tol) or rules.surely_feasible(w, w.safe, tol):
+        return True
+    for i in range(n_vars(w)):
+        w.best[i] = min(max(0.0, w.lb[i]), w.ub[i])
+    return rules.surely_feasible(w, w.best, tol)
 
 
 @jit

@@ -44,7 +44,7 @@
 <circle cx="413.5" cy="165.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="446.5" cy="165.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="512.5" cy="165.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
-<rect x="536" y="160" width="52.1751" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<rect x="536" y="160" width="52.1775" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
 <text x="632" y="170" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#1c1c1c">93%</text>
 <path d="M8 180H632" fill="none" stroke="#d1d9e0" stroke-width="1"/>
 <text x="8" y="199" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#1c1c1c">LP</text>
@@ -53,7 +53,7 @@
 <circle cx="314.5" cy="194.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="347.5" cy="194.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="380.5" cy="194.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
-<rect x="536" y="189" width="52.8026" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<rect x="536" y="189" width="52.4051" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
 <text x="632" y="199" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#1c1c1c">94%</text>
 <path d="M8 209H632" fill="none" stroke="#d1d9e0" stroke-width="1"/>
 <text x="8" y="228" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#1c1c1c">Least squares</text>
@@ -66,7 +66,7 @@
 <circle cx="446.5" cy="223.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="479.5" cy="223.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="512.5" cy="223.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
-<rect x="536" y="218" width="43.6864" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<rect x="536" y="218" width="43.6934" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
 <text x="632" y="228" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#1c1c1c">78%</text>
 <path d="M8 238H632" fill="none" stroke="#d1d9e0" stroke-width="1"/>
 <text x="8" y="257" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#1c1c1c">Rows added and removed</text>
@@ -77,7 +77,7 @@
 <circle cx="380.5" cy="252.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="413.5" cy="252.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="479.5" cy="252.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
-<rect x="536" y="247" width="48.066" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<rect x="536" y="247" width="48.0717" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
 <text x="632" y="257" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#1c1c1c">86%</text>
 <path d="M8 267H632" fill="none" stroke="#d1d9e0" stroke-width="1"/>
 <text x="8" y="286" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#1c1c1c">Nonlinear least squares</text>
@@ -90,7 +90,7 @@
 <circle cx="446.5" cy="281.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="479.5" cy="281.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="512.5" cy="281.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
-<rect x="536" y="276" width="40.5031" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<rect x="536" y="276" width="40.5113" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
 <text x="632" y="286" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#1c1c1c">72%</text>
 <path d="M8 296H632" fill="none" stroke="#d1d9e0" stroke-width="1"/>
 <text x="8" y="315" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#1c1c1c">Soft and robust fit, SVM</text>
@@ -103,7 +103,7 @@
 <circle cx="446.5" cy="310.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="479.5" cy="310.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="512.5" cy="310.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
-<rect x="536" y="305" width="40.2637" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<rect x="536" y="305" width="40.1355" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
 <text x="632" y="315" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#1c1c1c">72%</text>
 <path d="M8 325H632" fill="none" stroke="#d1d9e0" stroke-width="1"/>
 <text x="8" y="344" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#1c1c1c">Penalties, hinge SVM</text>
@@ -114,7 +114,7 @@
 <circle cx="380.5" cy="339.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="413.5" cy="339.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
 <circle cx="512.5" cy="339.5" r="6" fill="#0969da" stroke="#0969da" stroke-width="2"/>
-<rect x="536" y="334" width="51.7372" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
+<rect x="536" y="334" width="51.7399" height="11" rx="2" fill="#0969da" stroke="none" stroke-width="1.5"/>
 <text x="632" y="344" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#1c1c1c">92%</text>
 <path d="M8 354H632" fill="none" stroke="#d1d9e0" stroke-width="1"/>
 <text x="8" y="373" text-anchor="start" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#1c1c1c">Derivatives</text>
