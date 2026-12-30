@@ -17,7 +17,7 @@ result) in memory of the caller, and `capi.cpp` offers it as [`nppro.h`](c-inter
 
 ```bash
 sudo apt install cmake ninja-build g++ clang      # CMake 3.24 or newer
-cmake --preset gcc                                # or clang, cpp20, sanitize
+cmake --preset gcc                                # or clang, cpp20, small, small_f32, sanitize
 cmake --build --preset gcc
 ctest --preset gcc                                # the recorded calls and problems, the C library
 export NPPRO_CPP_BUILD=build/gcc

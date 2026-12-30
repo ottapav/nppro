@@ -19,6 +19,9 @@ cmake --install build --prefix ~/.local
 * `-DCMAKE_CXX_FLAGS=-march=x86-64-v3` (AVX2, processors since about 2013) or `-march=native` makes larger
   problems faster. The results stay the same.
 
+* `-DNPPRO_DOUBLE=OFF`, `-DNPPRO_SINGLE=OFF`, `-DNPPRO_SPARSE=OFF` and `-DNPPRO_LEAST_SQUARES=OFF` leave out what
+  a program does not need ([below](#a-small-library)).
+
 In a CMake project: `find_package(nppro CONFIG REQUIRED)` and `target_link_libraries(app PRIVATE nppro::nppro)`.
 Otherwise: `cc app.c -lnppro -lm`.
 
@@ -64,6 +67,29 @@ int main(void) {
 QPs, LPs, least squares, also with ranges and robust, and bounds that may be violated at a price;
 every status, multipliers and certificates; new vectors with a warm start. Only in Python so far:
 presolve, derivatives, new matrices or rows in a solver, checkpoints.
+
+## A small library
+
+The library contains a solver for every storage and both precisions. A controller needs one of them:
+
+| Contents (x86-64, g++ 13) | Fast (`Release`) | `-O2` | Small (`MinSizeRel`) |
+|---|---|---|---|
+| everything | 1670 kB | 1050 kB | 760 kB |
+| dense, double precision | 192 kB | 124 kB | 96 kB |
+| dense, single precision | 218 kB | 126 kB | 98 kB |
+| A warm solve in double precision, 20 variables, 10 rows | 4.8 µs | 6.4 µs | 11 µs |
+
+`-O2` is a good choice for a controller: a third smaller, and 1 to 34 % slower on five QPs with 4 to 100
+variables. The smallest build takes about twice the time. The results are the same, to the last bit.
+
+```bash
+cmake -B build -DBUILD_TESTING=OFF -DNPPRO_SINGLE=OFF -DNPPRO_SPARSE=OFF -DNPPRO_LEAST_SQUARES=OFF \
+      -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG"
+```
+
+`nppro_setup` refuses a problem that needs a part left out, with `NPPRO_NOT_BUILT`, and `nppro_size` returns 0.
+A function of a precision left out is missing when the program is linked. The presets `small` and `small_f32`
+build and test such libraries.
 
 ## Memory
 
