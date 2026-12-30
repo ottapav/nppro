@@ -316,6 +316,13 @@ double row_violation(const Workspace<A_>& w, const typename A_::Entry* y) {
   return out;
 }
 
+// Whether x satisfies every row to within tol; y is computed anew.
+template <class A_>
+bool feasible(const Workspace<A_>& w, double tol) {
+  row_activity(w);
+  return row_violation(w, w.y) <= tol;
+}
+
 // Whether x satisfies all constraints to within tol, whatever rounding hides.
 template <class A_>
 bool surely_feasible(const Workspace<A_>& w, const typename A_::Entry* x, double tol) {
@@ -634,7 +641,7 @@ void leave_virtual(const Workspace<A_>& w) {
 template <class A_>
 double rate_floor(const Workspace<A_>& w, bool is_virtual) {
   if (!is_virtual) return -1.0;
-  return settings::VIRTUAL_NOISE * eps_of(w) * norm_inf(w.dv, w.n1 + w.m);
+  return settings::ROUNDING * eps_of(w) * norm_inf(w.dv, w.n1 + w.m);
 }
 
 // The tied constraint that the direction reaches first in virtual slack; an equality row outside

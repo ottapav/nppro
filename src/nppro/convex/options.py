@@ -24,9 +24,10 @@ class Options:
     tol_primal : float or None
         Tolerance on constraint violation and on "at a bound", relative to
         ``max(1, |bound|)``. ``None`` chooses ``1e-9`` (float64) or ``1e-4`` (float32).
-        The solver never uses more than that default, in its decisions (which
-        constraints sit at a bound, ties, the Harris ratio test) or its checks: a
-        looser value has no effect, a tighter one tightens both.
+        The point returned is ``OPTIMAL`` only if it violates no bound by more. In its
+        decisions (which constraints sit at a bound, ties, the Harris ratio test) the
+        solver never uses more than the default: a looser value makes only the check
+        at the end looser.
     tol_dual : float or None
         Absolute tolerance on the dual residuals: the free and chopped residuals of
         the paper (stationarity and the sign of the multipliers) and the duality gap.
@@ -144,12 +145,11 @@ class Options:
     def _proximal_weights(self, dtype: DType) -> prox.Weights:
         """Return the proximal weights of the attempts for ``dtype``, relative to ``max|H|``.
 
-        A given ``prox_rho`` is the only one: no weight is left for a third attempt (0).
+        A given ``prox_rho`` is the only one. (No third weight here: that is for a direct solve.)
         """
         if self.prox_rho is not None:
             return prox.Weights(float(self.prox_rho), float(self.prox_rho), 0.0)
-        name = dtype.__name__
-        return prox.Weights(*settings.PROX_WEIGHTS[name], settings.PROX_LAST_WEIGHT[name])
+        return prox.Weights(*settings.PROX_WEIGHTS[dtype.__name__], 0.0)
 
     def _direct_margin(self, dtype: DType) -> float:
         """Return δ of the direct solve (a given ``prox_rho`` replaces it by ``ρ/100``)."""

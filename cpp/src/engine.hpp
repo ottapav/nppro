@@ -126,6 +126,29 @@ Status asked_to_stop(const Workspace<A_>& w, const Params& p) {
   return now > p.deadline ? TIME_LIMIT : CONTINUE;
 }
 
+// Refine the multipliers of a minimized face, whose free residual (w.tmp) is their error, while a
+// correction halves it and it is above thresh. Whether they changed.
+template <class H_, class A_>
+bool refine_multipliers(const H_& H, const Workspace<A_>& w, double thresh) {
+  if (w.cnt[K] == 0) return false;
+  bool changed = false;
+  double error = rules::free_residual_norm(w);
+  while (error > thresh) {
+    face::correct_multipliers(H, w);
+    face::reduced_gradient(w);
+    const double now = rules::free_residual_norm(w);
+    if (!(now <= error / settings::REFINE_GAIN)) {
+      std::copy(w.u, w.u + w.cnt[K], w.lam);
+      face::reduced_gradient(w);
+      break;
+    }
+    error = now;
+    changed = true;
+  }
+  if (changed) rules::multipliers(w);
+  return changed;
+}
+
 // Minimize 1/2 x'Hx + fk'x (fk'x if H has no rows) from the feasible x and ws.
 //
 // fresh = false: w.g and w.y are exact. final = false: no finalize() after an optimal run.
@@ -144,7 +167,6 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   const double anorm = data::max_abs(w.A);
   const double eps = rules::eps_of(w);
   bool g_exact = true;
-  bool y_exact = true;      // an LP has always an exact gradient, but y follows its steps
   bool at_min = false;      // x is the minimizer on the current face: no solve needed
   bool last_zero = false;   // the previous step was blocked at length zero
   bool restored = false;    // the active rows were put back onto their bounds since the last step
@@ -154,7 +176,6 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   Index early = 0;           // releases since the last minimized face: at most n' + m in a row
   double floor_phi = INF;    // phi of the last refinement below the rounding floor
   double last_refine = INF;  // the last refining Newton step on this face
-  Index refines = 0;
   Status status = MAX_ITER;
   for (Index pass = 0; pass < max_iter; ++pass) {
     if (w.cnt[workspace::EV_SOLVES] >= p.max_solves) break;
@@ -180,7 +201,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
         break;
       }
       refresh(H, w, rho);
-      g_exact = y_exact = true;
+      g_exact = true;
       at_min = false;
     }
     if (face::transition(H, w, rho, p.tau_dep) != face::OK) {
@@ -233,25 +254,23 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       }
       if (!g_exact) {  // verify with a fresh gradient before the exit
         refresh(H, w, rho);
-        g_exact = y_exact = true;
+        g_exact = true;
         at_min = false;
         continue;
       }
-      if (refine && metric::refines_by_step(H) && refines < settings::ENGINE_MAX_REFINE &&
-          w.cnt[NF] > w.cnt[K]) {
+      if (refine && metric::refines_by_step(H) && w.cnt[NF] > w.cnt[K]) {
         // least squares: the Newton step corrects what phi cannot see; while it at least halves
         for (Index i = 0; i < n1; ++i) w.tmp[i] = 0;
         for (Index r = 0; r < w.cnt[NF]; ++r) w.tmp[w.perm[r]] = w.d[r];
         const double size = metric::fit_norm(H, w.tmp);
         const double least = eps * std::sqrt(hnorm) * rules::norm_inf(w.x, n1);
-        if (least < size && size <= 0.5 * last_refine) {
+        if (least < size && size <= last_refine / settings::REFINE_GAIN) {
           last_refine = size;
-          ++refines;
           // a step that changes the fit by more than rounding may activate constraints
           const bool correction = size <= settings::ROUNDING * least;
           const Step s = step(H, w, rho, p, false, correction);
           if (s.length >= 0.0) {
-            g_exact = y_exact = false;
+            g_exact = false;
             restored = false;
             at_min = !s.blocked;
             if (s.blocked) last_refine = INF;  // another face
@@ -259,13 +278,14 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
           }
         }
       }
-      status = OPTIMAL;
-      if (m > 0) {
-        if (!y_exact) rules::row_activity(w);
-        if (rules::row_violation(w, w.y) > settings::ENGINE_ROW_VIOLATION * p.tol_primal) {
-          status = NUMERICAL_ERROR;
+      if (refine_multipliers(H, w, thresh)) {  // a small one may have had the wrong sign
+        const double beta = rules::chopped_residual(w, 0, n1 + m);
+        if (beta > thresh) {
+          at_min = true;
+          continue;
         }
       }
+      status = OPTIMAL;  // for the face: whether the rows held is measured at the end of the solve
       break;
     }
     const bool released = rules::release_constraints(w, p, {thresh, phi, phi_ok, beta_x, beta_a},
@@ -303,7 +323,6 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
         last_zero = true;
         at_min = false;
         g_exact = lp;
-        y_exact = false;
         restored = false;
         continue;
       }
@@ -323,7 +342,6 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       break;
     }
     g_exact = lp;
-    y_exact = false;
     restored = false;
     w.cnt[STALL] = s.progress ? 0 : w.cnt[STALL] + 1;
     at_min = !s.blocked;

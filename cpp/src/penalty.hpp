@@ -153,7 +153,7 @@ std::int8_t new_side(const Penalties<T>& P, Index q, T total, T limit) {
 // one that is farthest out (the first of equal ones).
 template <class A_, class T>
 Index cross(const Workspace<A_>& w, const Penalties<T>& P, double tol, bool single) {
-  const double floor = settings::PENALTY_ROUNDING * rules::eps_of(w);
+  const double floor = settings::ROUNDING * rules::eps_of(w);
   const auto multiplier = [&](Index k) {
     return (k < w.n1 ? w.lam_x[k] : w.lam_A[k - w.n1]) + P.force[k];
   };
@@ -278,6 +278,7 @@ Solution minimize(const H_& H, const Workspace<A_>& w, const Penalties<T>& P,
   if (feasible) {
     choose(w, P, p.tol_primal);
     if (found) driver::settle(H, w, weights.first, p, true);
+    const double noise = settings::ROUNDING * rules::eps_of(w);
     double best = INF;
     bool single = false;
     Index moved = 1;
@@ -293,7 +294,7 @@ Solution minimize(const H_& H, const Workspace<A_>& w, const Penalties<T>& P,
       moved = cross(w, P, engine::dual_threshold(p, scale), single);
       if (moved == 0) break;
       // no progress since the last run: a degenerate point
-      single = best < INF && !(cost < best - settings::PENALTY_PROGRESS * std::abs(best));
+      single = best < INF && !(cost < best - noise * std::abs(best));
       best = std::min(best, cost);
       apply(w, P);
     }

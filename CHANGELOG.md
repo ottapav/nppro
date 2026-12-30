@@ -6,6 +6,16 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Changed
+- `OPTIMAL` now also means that the bounds hold: a result that violates one by more than `tol_primal` (relative to
+  `max(1, |bound|)`) is `SUBOPTIMAL`, like one that misses `tol_dual`, and the message says by how much. Before, the
+  solver accepted 100 times its tolerance, and more where rounding hid it, and called the result `OPTIMAL`. With
+  the default `1e-9` this concerns solutions or bounds of about 1e6 and more and rows that nearly depend on each
+  other. If that accuracy is enough, set `tol_primal`: it is the measure of this check now, also when it is
+  larger than the default.
+- Where the solver gave up with `NUMERICAL_ERROR` because its point violated the bounds, it goes on from there
+  and returns the result with its residuals, `OPTIMAL` if it meets the tolerances and `SUBOPTIMAL` if not.
+- Presolved problems: `primal_residual` and the status refer to the original rows. A row that is a large multiple
+  of another could miss the tolerance unnoticed.
 - LPs and Phase I follow the same rules as QPs: several constraints are released at once
   (proportioning), and the projected path adds several per step. Before, an LP released one at a
   time. Where a constraint outside the working set sits at its bound, one is released at a time, now
@@ -14,8 +24,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - A solve no longer repeats work: products with `A` and `H` that are known, the activity range of rows
   that cannot be forced, residuals of rows that hold for certain. The results keep every bit. A warm solve after
   a small change takes 0.2 to 0.75 of the time from 20 variables on, least with many rows.
+- 21 internal thresholds are gone. Each was varied by a factor of ten or more on 7600 problems, and they decided
+  nothing; the rest follows one rule for rounding and one for refinement. Infeasible problems need about half of
+  the Newton solves, because a prediction that breaks down is not tried again.
 
 ### Fixed
+- Problems with nearly dependent rows (copies of a row that differ by 1e-10 to 1e-5, for example) end
+  `NUMERICAL_ERROR` less often. The search for a feasible point goes on from the point of the least violation
+  unless the problem is proved infeasible, and the multipliers are refined.
 - Linear programs with penalized bounds (`wx`, `wA`) that are unbounded without them: when the start violated a
   hard row, some were called infeasible or ended in a numerical error although they have a solution (92 of 30 000
   random LPs, most with `predict=False`). The solve went on from a point far out on the ray (1e16 and more).

@@ -34,7 +34,7 @@ typedef enum nppro_status {
   NPPRO_INFEASIBLE = 3,      /* no point satisfies the constraints */
   NPPRO_UNBOUNDED = 4,       /* the objective falls forever */
   NPPRO_TIME_LIMIT = 5,      /* stopped at time_limit */
-  NPPRO_SUBOPTIMAL = 7       /* optimal, but rounding keeps the residuals above the tolerance */
+  NPPRO_SUBOPTIMAL = 7       /* the best point found, but a residual misses its tolerance */
 } nppro_status;
 
 /* What nppro_setup and nppro_update return. */

@@ -34,9 +34,9 @@ from nppro.core.jit import FALSE, TRUE, jit, jit_entry
 from nppro.core.measure import Output
 from nppro.core.metric import Metric
 from nppro.core.prox import Weights
-from nppro.core.refinement import Report
+from nppro.core.refinement import Report, Tolerances
 from nppro.core.scaling import Scaling
-from nppro.core.settings import INF, PENALTY_PROGRESS, PENALTY_ROUNDING
+from nppro.core.settings import INF, ROUNDING
 from nppro.core.workspace import (
     DEPENDENT,
     FIXED,
@@ -198,7 +198,7 @@ def cross(w: Workspace, P: Penalties, tol: float, single: bool) -> int:
     ``single``: only the one that is farthest out (the first of equal ones).
     """
     n1 = n_vars(w)
-    floor = PENALTY_ROUNDING * eps_of(w)
+    floor = ROUNDING * eps_of(w)
     count = 0
     most = 0.0
     worst: int = np.int64(-1)  # type: ignore[assignment]  # not a literal (_new_side compiles once)
@@ -293,7 +293,7 @@ def _without_prediction(p: Params) -> Params:
 @jit_entry
 def minimize(
     H: Metric, H0: FloatArray, w: Workspace, P: Penalties, weights: Weights, p: Params,
-    max_iter: int, scaling: Scaling, out: Output, tol: float, rel: float,
+    max_iter: int, scaling: Scaling, out: Output, wanted: Tolerances,
 ) -> tuple[Report, float]:  # fmt: skip
     """Solve with the penalties ``P`` from ``w.x`` (the arguments of ``minimize_refined``).
 
@@ -303,6 +303,7 @@ def minimize(
     """
     n = n_vars(w) - 1
     c = scaling.c
+    noise = ROUNDING * eps_of(w)
     counts = refinement.no_counts()
     enter(w, P)
     tried, found = _predict(H, w, P, weights.first, p, max_iter, p.tol_primal)
@@ -314,7 +315,7 @@ def minimize(
     report = Report(code, refinement.no_measures(), False, counts)
     feasible = True
     if rules.row_violation(w, w.y) > p.tol_primal:
-        report = refinement.minimize_refined(H, H0, w, weights, p, max_iter, scaling, out, tol, rel)
+        report = refinement.minimize_refined(H, H0, w, weights, p, max_iter, scaling, out, wanted)
         counts = refinement.add_counts(counts, report.counts)
         code = report.code
         if code == engine.UNBOUNDED:  # far out no digit is left: a point near the origin instead
@@ -323,7 +324,7 @@ def minimize(
                 w.f[i] = 0.0
             _clip(w)
             report = refinement.minimize_refined(
-                H, H0, w, weights, p, max_iter, scaling, out, tol, rel
+                H, H0, w, weights, p, max_iter, scaling, out, wanted
             )
             counts = refinement.add_counts(counts, report.counts)
             code = report.code
@@ -337,7 +338,7 @@ def minimize(
         moved = 1
         for _ in range(max_iter):
             report = refinement.minimize_refined(
-                H, H0, w, weights, p, max_iter, scaling, out, tol, rel
+                H, H0, w, weights, p, max_iter, scaling, out, wanted
             )
             counts = refinement.add_counts(counts, report.counts)
             code = report.code
@@ -351,7 +352,7 @@ def minimize(
             if moved == 0:
                 break
             # no progress since the last run: a degenerate point
-            single = best < INF and not cost < best - PENALTY_PROGRESS * abs(best)
+            single = best < INF and not cost < best - noise * abs(best)
             best = min(best, cost)
             apply(w, P)
         if moved > 0:

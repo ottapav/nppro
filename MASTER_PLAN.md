@@ -53,32 +53,22 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 
 ### 0.1 Goal: transparent and reliable, through simplicity
 
-*Set by the owner on 2026-12-30. The rules, numbers and order below are the proposal for it.*
+*Set by the owner on 2026-12-30, who accepted the rules and the order below the same day (Q21 to Q24).*
 
 NPPro is to be a solver whose **answers can be trusted** and whose **steps can be explained**. Both
 come from the same source: fewer rules, each with a reason. Speed follows; it is not the first goal.
 
 | Promise | What it means | Today |
 |---|---|---|
-| **A status says what is true** | `OPTIMAL`: every residual, in the user's units, is within the tolerance the user set. `INFEASIBLE`, `UNBOUNDED`: a certificate that was checked | certificates: yes. `OPTIMAL`: a row may miss by 100 tolerances (`ENGINE_ROW_VIOLATION`, scaled). With nearly dependent rows 56 of 273 `OPTIMAL` results miss, the worst by 498; without them none of 904. `Result.primal_residual` shows it, the status does not |
+| **A status says what is true** | `OPTIMAL`: every residual, in the user's units, is within the tolerance the user set. `INFEASIBLE`, `UNBOUNDED`: a certificate that was checked | yes. The residuals are measured once, at the end, and this alone decides: 12 988 `OPTIMAL` results checked independently, no tolerance missed. Up to 2.1.0 a row could miss by 100 tolerances |
 | **A solve can be followed** | the result tells which stages ran, what each one did and which rescue was needed | `Result.events` counts some of it. The iteration log exists only in the Python reference, not in the C++ core that users run |
-| **Every rule has a reason** | a proof or a measurement, written where the rule stands | the engine ends (`ROADMAP.md` §6.3), the prediction converges ([docs/convergence.md](docs/convergence.md), new). 77 settings; for 32 of the 56 tested, making them four to ten times larger or smaller changes no result and hardly the work (below) |
+| **Every rule has a reason** | a proof or a measurement, written where the rule stands | the engine ends (`ROADMAP.md` §6.3), the prediction converges ([docs/convergence.md](docs/convergence.md), new). 56 settings, 77 before (below) |
 
-**The settings, measured** (2026-12-30, scratch build with run-time settings, dense float64). Each
-of the 56 settings that a dense QP or LP reads was made four to ten times smaller and larger (counts
-also off), 1 664 solves each: random, integer (degenerate), nearly dependent, badly scaled and
-infeasible problems, small Maros–Mészáros problems, cold and warm, prediction on and off.
-
-| Effect of the change | Settings |
-|---|---|
-| no solve changes at all | 19, among them five of the proximal loop, two of the three of the cycle detector, the limits of the scaling |
-| no result changes, less than 2 % more or fewer Newton solves | 13, eight of them of the prediction |
-| up to two results change, or more than 2 % of the solves | 12, nine of them of the prediction |
-| three or more results change | 12: the tolerance, two of rounding (`ROUNDING`, `FACE_RESTORE`), two of scaling, `FACE_TAU_DEP`, the retry weight of the proximal loop, `ENGINE_ROW_VIOLATION`, `ENGINE_N_VIRTUAL`, `ENGINE_N_RESTORE`, `REFINE_TRIES`, `SETTLE_MOVES` |
-
-So none of the 19 settings of the prediction decides about more than two results. A setting without
-effect here may still guard a case that this set does not contain. It is a candidate, not yet a
-verdict.
+**The settings, measured** (2026-12-30). Three independent studies changed the settings
+one at a time, by a factor of four to ten and more in both directions, on up to 7 600 problems. They agree:
+about ten to twelve settings decide about right answers, most of the others about nothing that can
+be told from rounding. 21 are gone since then, 56 are left
+([the record](docs/decisions/M14-status-and-settings.md)).
 
 ### 0.2 Rules
 
@@ -101,20 +91,20 @@ One pull request per step, each of value on its own. Steps 1 to 6 come before ne
 
 | # | Step | Why | Done when |
 |---|---|---|---|
-| 1 | **Honest `OPTIMAL`.** The final check uses the tolerance of the user, for rows too; what misses is `SUBOPTIMAL` and says by how much. After the branch `near-dependent-rows`, which works on the same check | promise 1 | no `OPTIMAL` above its tolerance in the standing families; the message names the row |
+| 1 | **Honest `OPTIMAL`.** The final check uses the tolerance of the user, for the bounds too; what misses is `SUBOPTIMAL`, and the message says by how much | promise 1 | done: [the record](docs/decisions/M14-status-and-settings.md) |
 | 2 | **The proof of the prediction** | was the oldest gap in this plan | done: [docs/convergence.md](docs/convergence.md) |
-| 3 | **One rule for the passes.** After every pass `σ` ten times larger, `ρ` a hundred times smaller; the working set is handed to the engine when two passes agree on it; a pass that breaks down ends the prediction. No judging of "easy", "slow" or "settled" passes | what the proof assumes then holds by construction; 8 of its 19 settings go (`FAST_GROWTH`, `SLOW`, `LOWER`, `MAX_FAILS`, `EASY`, `VERY_EASY`, `RAISE`, `SETTLED`) | prototype measured, see below. Both cores, no status lost on the test sets |
-| 4 | **Every setting on trial.** The sweep above becomes a script in `benchmarks/`; what has no effect there or on the large sets is removed or derived from `ε` and the size | rules 2 and 3 | each setting that stays has a test that fails without it; the count is locked |
+| 3 | **One rule for the weights of the passes.** After every pass `ρ` a hundred times smaller and `σ` ten times larger, both up to a fixed bound, so that `σ` never falls. No judging of "easy" passes. (The rules for slow passes and for breakdowns went with step 1) | what the proof assumes then holds by construction; two more settings go (`PREDICT_EASY`, `PREDICT_VERY_EASY`), 10 of 19 stay | prototype measured, see below. Both cores, no result lost on the test sets |
+| 4 | **Every setting on trial.** Half done: 21 are gone. The sweep becomes a script in `benchmarks/`; what has no effect there or on the large sets is removed or derived from `ε` and the size | rules 2 and 3 | each setting that stays has a test that fails without it; the count is locked |
 | 5 | **A solve you can follow.** One line per stage in `Result`: start, passes, Phase I, engine, check, and every rescue (restart, refinement, restoration), with solves and residuals. The same from C++, Python and C | promise 2 | one worked example in the user guide; no rescue without a line |
 | 6 | **One solver.** Python uses the complete solver of the C library (`cpp/src/solver.hpp`) through a thin binding. Its set-up code in Python goes | rule 5; it also takes a cold 5 × 5 solve from 155 to 9 µs | same bits as today; less Python code |
 | 7 | **Warm starts: rows that a release frees in vain return together** | halves the Newton solves after a large change, without a parameter | prototype measured (126 000 solves); both cores |
 
-*Prototype of step 3* (C++ only) against today, Newton solves, geometric means: 29 Maros–Mészáros problems
-with 300 to 1 000 variables 1.07, the same as LPs 0.90; 44 smaller ones 1.06 and 0.98; random dense problems
-with 100 to 400 variables 1.11 (QP) and 1.05 (LP); ten small random families 1.03 to 1.16, on average 1.10. No
-status differs there, and the time is about equal. On 2 700 solves of hard families 1.03: nine with nearly
-dependent rows go from `OPTIMAL` to `SUBOPTIMAL` and eleven the other way, and one objective differs by 1 %.
-QGFRDXPN was left out: its passes are known to crawl.
+*Prototype of step 3* (C++ only) against today, Newton solves, geometric means: 73 Maros–Mészáros
+problems with up to 1 000 variables, each in three random orders, 1.00 and as LPs 0.99; random dense problems and ten
+small random families 0.98 to 1.00; 2 700 solves of hard families 1.00. No result is lost. The rule for easy
+passes, which it removes, was kept in the study of the settings because of 63 % more iterations on real
+problems without it; that did not show again here, and has to be checked in the pull request.
+Tried and dropped: to hand over when two passes agree on the working set (5 to 16 % more solves).
 
 **After that**, in this order: independent benchmark results and the closed-loop comparison; time on
 a real board (E6 T7); the decision on `discrete` (E1, checkpoint 1 of §7.3).
@@ -141,7 +131,8 @@ nonconvex QPs, new problem classes. Each needs a decision of the owner.
 | Independent benchmark results | own runs only (§2.1) |
 | Warm-started closed-loop comparison, more than one problem family | the main claim of the method |
 | Kernel benchmark against LAPACK (GEQRF, GEQP3, GELS; ill-conditioned matrices) | requested by the owner, not built |
-| Nearly dependent rows | mostly solved on the branch `near-dependent-rows`; two rows closer than about 1e-8 on the face still end in `NUMERICAL_ERROR` |
+| Nearly dependent rows | mostly solved ([the record](docs/decisions/M14-near-dependent-rows.md)); two rows closer than about 1.5e-8 on the face still cannot be held together and end `SUBOPTIMAL` |
+| Options that never help | `gamma_x`, `gamma_y`, `refactor_every`, `prox_rho`: candidates to deprecate, and to remove in 3.0 (Q25) |
 | Large sparse problems | the dense face factor is the bottleneck above about 1000 variables, by decision (`docs/decisions/M11-sparse-factor.md`) |
 | Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft or robust rows exclude each other; derivatives are missing for presolved and row-updated problems; `update_hessian` needs a dense `H` |
 | Mixed-integer layer | reference tree only; 3.5–4.1 times the iterations per node of BnB-DAQP (E1) |
@@ -150,8 +141,7 @@ nonconvex QPs, new problem classes. Each needs a decision of the owner.
 
 ### 0.6 For the owner to decide
 
-Q21 to Q24 in [§10](#10-open-decisions): the strict `OPTIMAL`, the price of a simplification, the pause for new
-features, the name of the prediction.
+Q25 in [§10](#10-open-decisions): the options that never help.
 
 *History.* The order of 2026-12-26 (solve logic into the compiled core, C++ before `discrete`) is carried
 out up to its step 4; its step 5, E1, now follows the steps above.
@@ -1205,10 +1195,11 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | Q18 | Is path-following (homotopy) pursued | no (§2.4.4); revisit only if Phase I nodes dominate the node cost in E1 S0 |
 | Q19 | Nonconvex extension | **Nonlinear least squares is in (owner, 2026-12-27):** its step is a constrained fit, consecutive steps are related, and it touches nothing below `convex`. The rest is out of scope; keep §2.4.5 as the record and keep the data model open to single-row updates |
 | Q20 | Translate the convex solver to C++ before `discrete` | **Decided (owner, 2026-12-26): yes.** `convex` is released and stable; sparse is closed at its present scope |
-| Q21 | May `OPTIMAL` come with a row that misses the tolerance? (step 1 of §0.3) | no: `SUBOPTIMAL`, with the row and the size of the miss. Some solves of nearly dependent rows that are `OPTIMAL` today change their status |
-| Q22 | What may a simplification cost? (rule 4 of §0.2) | at most 10 % more Newton solves on average over the families, and in total no fewer problems solved |
-| Q23 | Do new features, and the decision on `discrete`, wait for steps 1 to 6 of §0.3? | yes |
-| Q24 | The name of the prediction | "multiplier phase": it computes multipliers, it does not guess. With step 3, which touches the same code |
+| Q21 | May `OPTIMAL` come with a row that misses the tolerance? (step 1 of §0.3) | **Decided (owner, 2026-12-30): no.** `SUBOPTIMAL`, with the size of the miss |
+| Q22 | What may a simplification cost? (rule 4 of §0.2) | **Decided (owner, 2026-12-30):** at most 10 % more Newton solves on average over the families, and in total no fewer problems solved |
+| Q23 | Do new features, and the decision on `discrete`, wait for steps 1 to 6 of §0.3? | **Decided (owner, 2026-12-30): yes** |
+| Q24 | The name of the prediction | **Decided (owner, 2026-12-30): "multiplier phase"**: it computes multipliers, it does not guess. With step 3, which touches the same code |
+| Q25 | `gamma_x`, `gamma_y`, `refactor_every`, `prox_rho`: no value was better than the default on 3 800 solves | deprecate them in the next version, remove them in 3.0. They are public, so nothing was changed |
 
 ---
 
@@ -1333,7 +1324,7 @@ decide and to execute. **Competitive:** positioned against real alternatives, wi
 | # | Criterion | Finding | Resolution |
 |---|---|---|---|
 | F41 | coherence | features and speed drove the order; no goal decided between them | the goal of the owner: transparent and reliable through simplicity (§0.1), with rules (§0.2) |
-| F42 | completeness | the number of settings had grown to 77, and nobody had measured which matter | swept: 12 of the 56 that a dense QP or LP reads change three results or more (§0.1); steps 3 and 4 |
+| F42 | completeness | the number of settings had grown to 77, and nobody had measured which matter | swept: 12 of the 56 that a dense QP or LP reads change three results or more; 21 removed, steps 3 and 4 |
 | F43 | correctness | `OPTIMAL` promises residuals within the tolerance, the exit check allows a row 100 of them | step 1, Q21 |
 | F44 | completeness | no convergence argument for the prediction | [docs/convergence.md](docs/convergence.md) |
 

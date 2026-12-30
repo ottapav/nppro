@@ -85,9 +85,9 @@ def dense_path(data: PathData) -> PathResult:
     fixed: list[tuple[int, int]] = []
     hit_rows: list[tuple[int, int]] = []
     least = 1e-13 * (1.0 + float(np.abs(data.d0).max(initial=0.0)))
-    # a projected direction shorter than 1e-6·|d0| has vanished: core/path.py cannot tell its
+    # a projected direction of the size of rounding has vanished: core/path.py cannot tell its
     # updated norm from rounding, and both must stop at the same place
-    vanished = 1e-12 * float(data.d0 @ data.d0)
+    vanished = 16.0 * np.finfo(np.float64).eps * float(data.d0 @ data.d0)
     first = True
     while S.size:
         C = data.A[np.ix_(T, S)]

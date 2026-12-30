@@ -491,7 +491,7 @@ Solution minimize(const Factor<T>& H, const Workspace<A_>& w, const SoftRows& S,
         continue;
       }
     } else if (code == engine::OPTIMAL || code == engine::SUBOPTIMAL) {
-      const double enough = wanted.tol + wanted.rel * report.measures.dual_scale;
+      const double enough = wanted.dual + wanted.rel * report.measures.dual_scale;
       dual += gradient_error(w, S, scaling, enough - dual);
       if (dual <= enough) break;
       outside(S, S.y_new);
@@ -509,7 +509,7 @@ Solution minimize(const Factor<T>& H, const Workspace<A_>& w, const SoftRows& S,
       }
     } else if (code == engine::MAX_ITER && w.cnt[workspace::EV_SOLVES] < p.max_solves) {
       // the engine came to no end with these rows, often few: go on from where it got to
-      if (report.measures.primal > p.tol_primal) break;
+      if (report.measures.violation > p.tol_primal) break;
       if (based) {
         toward_new(S);
       } else {

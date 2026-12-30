@@ -35,7 +35,7 @@ from nppro.core import engine, face, kernels, metric, prox, refinement, rows
 from nppro.core.arrays import FloatArray, Int8Array, Int64Array
 from nppro.core.jit import FALSE, TRUE, clock, jit, jit_entry, plain_int
 from nppro.core.measure import Measures, Output
-from nppro.core.refinement import Report
+from nppro.core.refinement import Report, Tolerances
 from nppro.core.rows import RowFactor, Tree
 from nppro.core.scaling import Scaling
 from nppro.core.settings import FACTOR_RANK, INF, ROUNDING
@@ -511,7 +511,7 @@ def _set_linear_term(w: Workspace, f: FloatArray, scaling: Scaling) -> None:
 @jit_entry
 def minimize(
     H: metric.Factor, H0: FloatArray, w: Workspace, S: SoftRows, policy: prox.Policy, p: Params,
-    scaling: Scaling, out: Output, tol: float, rel: float, warm: bool,
+    scaling: Scaling, out: Output, wanted: Tolerances, warm: bool,
 ) -> tuple[Report, prox.Weights]:  # fmt: skip
     """Solve with the soft rows ``S`` from ``w.x`` (the arguments of ``minimize_refined``).
 
@@ -542,7 +542,7 @@ def minimize(
         face.invalidate(w)
         weights, unit, _ = prox.choose_weights(H, policy, unit, FALSE, w.perm, w.W)
         limit = policy.proximal_limit if weights.first > 0.0 else policy.limit
-        report = refinement.minimize_refined(H, H0, w, weights, p, limit, scaling, out, tol, rel)
+        report = refinement.minimize_refined(H, H0, w, weights, p, limit, scaling, out, wanted)
         counts = refinement.add_counts(counts, report.counts)
         code = report.code
         dual = report.measures.dual
@@ -570,7 +570,7 @@ def minimize(
                 code = engine.MAX_ITER
                 continue
         elif code in (engine.OPTIMAL, engine.SUBOPTIMAL):
-            enough = tol + rel * report.measures.dual_scale
+            enough = wanted.dual + wanted.rel * report.measures.dual_scale
             dual += _gradient_error(w, S, scaling, enough - dual)
             if dual <= enough:
                 break
@@ -587,7 +587,7 @@ def minimize(
                 continue
         elif code == engine.MAX_ITER and w.cnt[EV_SOLVES] < p.max_solves:
             # the engine came to no end with these rows, often few: go on from where it got to
-            if report.measures.primal > p.tol_primal:
+            if report.measures.violation > p.tol_primal:
                 break
             if based:
                 _toward_new(S)
@@ -606,5 +606,7 @@ def minimize(
         activate(S, FALSE)
     _set_linear_term(w, S.f, scaling)
     q = report.measures
-    measures = Measures(q.primal, dual, q.gap, q.dual_scale, q.gap_scale, _objective(S))
+    measures = Measures(
+        q.primal, q.violation, dual, q.gap, q.dual_scale, q.gap_scale, _objective(S)
+    )
     return Report(code, measures, report.has_cert and code == report.code, counts), weights
