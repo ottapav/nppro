@@ -275,7 +275,7 @@ def postsolve_primal(
         if pm.kind[j] == SINGLE:
             y = np.float64(pm.scale[j]) * (np.float64(w.x[t]) * np.float64(scale.D[t]))
         elif pm.kind[j] == KEPT:
-            hi, lo = pairs.row_dot(w.A, t, w.x, n, a, b)
+            hi, lo = pairs.row_dot(w.A, np.int64(t), w.x, n, a, b)
             unit = np.float64(pm.scale[j]) / np.float64(scale.E[t])
             y, e = unit * np.float64(hi), unit * np.float64(lo)
         primal, violation = add_violation(primal, violation, (lbA[j] - y) - e, np.float64(lbA[j]))

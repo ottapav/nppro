@@ -466,7 +466,7 @@ def iterate(
                             last_refine = INF  # another face
                         continue
             if refine_multipliers(H, w, thresh):  # a small one may have had the wrong sign
-                beta = rules.chopped_residual(w, 0, n1 + m)
+                beta = rules.chopped_residual(w, VARS, n1 + m)
                 if beta > thresh:
                     at_min = True
                     continue
