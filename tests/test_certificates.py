@@ -149,14 +149,17 @@ def test_corrupted_certificates_are_rejected_by_the_checker() -> None:
 
 
 @python_only
-def test_a_certificate_that_fails_its_check_gives_numerical_error_not_a_false_status(
+def test_a_certificate_that_fails_its_check_gives_no_false_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     infeasible, _ = random_infeasible(8, 10, seed=1)
     unbounded, _ = random_unbounded_lp(8, 6, seed=1)
     monkeypatch.setattr(certificate, "farkas_ok", lambda w, tol: False)
     monkeypatch.setattr(certificate, "ray_ok", lambda H, w, c, tp, td: False)
-    assert Solver(infeasible).solve().status is Status.NUMERICAL_ERROR
+    r = Solver(infeasible).solve()  # no proof: the point of the least violation, and it says so
+    assert r.status is Status.SUBOPTIMAL
+    assert "a bound is violated" in r.message
+    assert r.primal_residual > 1e-3
     assert Solver(unbounded).solve().status is Status.NUMERICAL_ERROR
 
 

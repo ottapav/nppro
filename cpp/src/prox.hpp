@@ -62,7 +62,7 @@ Choice choose_weights(const H_& H, const Policy& policy, double unit, bool defin
         policy.given ? settings::DIRECT_MARGIN_GIVEN * retry : policy.margin * unit;
     kind = metric::definiteness(H, perm, -strict, retry, W);
   }
-  if (kind != 0) return {{first, retry, relative.last * unit}, unit, kind == 1};
+  if (kind != 0) return {{first, retry, 0.0}, unit, kind == 1};
   if (metric::refines_by_step(H)) return {{0.0, retry, 0.0}, unit, true};
   if (policy.given) return {{0.0, 0.0, 0.0}, unit, true};
   return {{0.0, first, retry}, unit, true};
@@ -105,6 +105,14 @@ void step_back(const Workspace<A_>& w) {
   for (Index k = 0; k < w.n1 + w.m; ++k) wset::set_code(w, k, w.wk[k]);
 }
 
+// The status of an engine run with a weight that can be raised again. One too small for a nearly
+// dependent face shows in the rows, which drift off their bounds: NUMERICAL_ERROR.
+template <class A_>
+Status with_rows(const Workspace<A_>& w, const Params& p, Status status) {
+  const bool drifted = status == engine::OPTIMAL && !rules::feasible(w, p.tol_primal);
+  return drifted ? engine::NUMERICAL_ERROR : status;
+}
+
 // Solve a least-squares problem to the accuracy of its factor, from a point near its solution.
 template <class H_, class A_>
 Status finish_fit(const H_& H, const Workspace<A_>& w, double hnorm, const Params& p,
@@ -119,11 +127,12 @@ Status finish_fit(const H_& H, const Workspace<A_>& w, double hnorm, const Param
     Status status = engine::MAX_ITER;
     Index iters = 0;
     double last = INF;
-    for (Index pass = 0; pass < settings::ENGINE_MAX_REFINE; ++pass) {
+    for (Index pass = 1;; ++pass) {
       status = engine::iterate(H, w, rho, p, max_iter - iters, true, false, true);
+      status = with_rows(w, p, status);
       iters += w.cnt[ITER];
       w.cnt[ITER] = iters;
-      w.cnt[OUTER_ITER] = pass + 1;
+      w.cnt[OUTER_ITER] = pass;
       if (status != engine::OPTIMAL) break;
       for (Index i = 0; i < n1; ++i) w.tmp[i] = w.x[i] - w.xk[i];
       const double step = metric::fit_norm(H, static_cast<const T*>(w.tmp));
@@ -133,7 +142,8 @@ Status finish_fit(const H_& H, const Workspace<A_>& w, double hnorm, const Param
         step_back(w);  // not from far out on the ray: the next solve starts at x
         return engine::UNBOUNDED;
       }
-      if (step <= least * rules::norm_inf(w.x, n1) || step > 0.5 * last) return status;
+      const bool better = step <= last / settings::REFINE_GAIN;  // (not if it is NaN)
+      if (!better || step <= least * rules::norm_inf(w.x, n1)) return status;
       last = step;
       std::copy(w.ws, w.ws + n1 + w.m, w.wk);
       centre(w, rho);
@@ -227,8 +237,9 @@ Status minimize_proximal(const H_& H, const Workspace<A_>& w, double rho, const 
     status = engine::iterate(H, w, rho, p, max_iter - iters, fresh, false, false);
     passes += 1;
     iters += w.cnt[ITER];
+    if (rho < rho_first) status = with_rows(w, p, status);
     if (status == engine::NUMERICAL_ERROR && rho < rho_first) {  // shrunk too far
-      rho = std::min(settings::PROX_RAISE * rho, rho_first);
+      rho = rho_first;
       rho_floor = rho;
       reweight(w, rho);
       fresh = true;

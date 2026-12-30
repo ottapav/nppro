@@ -48,6 +48,10 @@ bool call_with(const char* name, CoreArgs& a) {
       return run<H, A, Vector<const T>, V, V, double*, double*>(a, CALL(scaling::compute));
     }
   }
+  if (is("presolve_map.postsolve_primal")) {
+    return run<map::PresolveMap<T>, nppro::Workspace<A>, nppro::Scaling<T>, map::Bounds<const T>>(
+        a, CALL(map::postsolve_primal));
+  }
   if (is("sensitivity.add_products")) {
     return run<H, A, Vector<const T>, const T*, T*, T*>(a, CALL(sensitivity::add_products));
   }
@@ -70,7 +74,7 @@ bool call_any(const char* name, CoreArgs& a) {
 
 template <class T>
 bool call_setup(const char* name, CoreArgs& a) {
-  if (std::strncmp(name, "presolve_map.", 13) == 0) return call_map<T>(name + 13, a);
+  if (std::strncmp(name, "presolve_map.", 13) == 0 && call_map<T>(name + 13, a)) return true;
   if (std::strcmp(name, "scaling.apply_bounds") == 0) {
     using V = Vector<const T>;
     return run<V, V, T*, T*, T*, T*>(a, CALL(scaling::apply_bounds));

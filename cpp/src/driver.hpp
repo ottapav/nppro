@@ -51,9 +51,17 @@ Status phase1(const Workspace<A_>& w, const Params& p, Index max_iter) {
   w.cnt[workspace::PHASE1_ITER] = w.cnt[workspace::ITER];
   w.cnt[workspace::ITER] = 0;  // those of the main run, which may not follow
   if (status == engine::OPTIMAL && !start::phase1_feasible(w, p.tol_primal)) {
+    // the certificate of the forcing rows is overwritten: keep it in scratch
+    std::copy(w.cert, w.cert + w.n1, w.safe);
+    std::copy(w.cert + w.n1, w.cert + w.n1 + w.m, w.dy);
     certificate::repair(w);  // signs on what the forcing rows fixed (still in w.cert)
     certificate::fill_multipliers(w, p.tol_primal);
-    status = infeasible(w, p.tol_primal);
+    if (certificate::farkas_ok(w, p.tol_primal)) {
+      status = engine::INFEASIBLE;
+    } else {  // no proof: go on from the point of the least violation, which the end measures
+      std::copy(w.safe, w.safe + w.n1, w.cert);
+      std::copy(w.dy, w.dy + w.m, w.cert + w.n1);
+    }
   }
   start::phase1_restore(w);
   face::invalidate(w);  // it holds the identity metric
@@ -91,11 +99,9 @@ Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   }
   if (rows == start::ROWS_VIOLATED) {
     const Status status = phase1(w, p, max_iter);
-    if (status == engine::OPTIMAL) {
-      rows = start::ROWS_OK;
-    } else if (!kept) {
-      return status;
-    }
+    if (status != engine::OPTIMAL && !kept) return status;
+    // a feasible start is worth more than the point of the least violation
+    if (status == engine::OPTIMAL && (!kept || rules::feasible(w, tol))) rows = start::ROWS_OK;
   }
   if (kept && (rows != start::ROWS_OK || !rules::lowers(H, w, w.best))) {
     std::copy(w.best, w.best + w.n1, w.x);
@@ -107,13 +113,6 @@ Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   if (ended && rules::pull_back(w, tol)) engine::finalize(H, w, 0.0, false);
   if (status == engine::OPTIMAL && !certificate::is_zero(w)) certificate::repair(w);
   return status;
-}
-
-// Whether x satisfies every row to within tol; y is computed anew.
-template <class A_>
-bool feasible(const Workspace<A_>& w, double tol) {
-  rules::row_activity(w);
-  return rules::row_violation(w, w.y) <= tol;
 }
 
 // Whether a feasible point is known beyond doubt: x, the last one kept, or the origin.
@@ -143,6 +142,8 @@ Status feasible_ray(const H_& H, const Workspace<A_>& w, double rho, const Param
     w.cnt[workspace::ITER] = iters;
   }
   if (status != engine::OPTIMAL) return status;
+  if (!rules::feasible(w, p.tol_primal))
+    return engine::NUMERICAL_ERROR;  // the point of least violation
   certificate::set_ray(w, w.best);
   return engine::UNBOUNDED;
 }
@@ -174,12 +175,13 @@ Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::We
   }
   if (status == engine::NUMERICAL_ERROR && w.cnt[workspace::EV_PREDICTION] != 0) {
     discard(w);
-    const bool kept = feasible(w, p.tol_primal);
+    const bool kept = rules::feasible(w, p.tol_primal);
     std::copy(w.x, w.x + w.n1, w.best);
     std::fill(w.x, w.x + w.n1, 0);
     restart(weights.first);
     if (kept && status != engine::OPTIMAL && status != engine::UNBOUNDED &&
-        !(feasible(w, p.tol_primal) && rules::lowers(H, w, w.best))) {  // the better of the two
+        !(rules::feasible(w, p.tol_primal) &&
+          rules::lowers(H, w, w.best))) {  // the better of the two
       std::copy(w.best, w.best + w.n1, w.x);
       settle(H, w, weights.first, p, false);
       engine::finalize(H, w, 0.0, false);
@@ -189,7 +191,7 @@ Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::We
     status = feasible_ray(H, w, weights.first, p, max_iter);
   }
   if (w.cnt[workspace::ATTEMPTS] > 1) face::invalidate(w);  // it holds the weight of a restart
-  const bool outside = engine::stopped(status) && !feasible(w, p.tol_primal);
+  const bool outside = engine::stopped(status) && !rules::feasible(w, p.tol_primal);
   w.cnt[workspace::STOPPED_INFEASIBLE] = outside ? 1 : 0;
   return status;
 }

@@ -68,7 +68,6 @@ from nppro.core.rules import breakpoint_of, made_progress, objective
 from nppro.core.settings import (
     INF,
     PATH_ROW_SHARE,
-    PATH_VANISHED,
     ROUNDING,
 )
 from nppro.core.workspace import (
@@ -630,6 +629,7 @@ def _explicit(
         if not _border(A, tau, np.int64(prow[q]), np.int64(q), nF, perm, st, pa, pv[1], G, prow):
             break
         kk += 1
+    vanished = ROUNDING * eps_of(w)  # ‖d‖² below this part of ‖d₀‖² is rounding
     while True:
         # The constraint of the event is activated in every case below. If the projection
         # cannot take it (the face rows dependent on S in the Euclidean metric, the projection
@@ -676,7 +676,7 @@ def _explicit(
             if di != 0.0:  # (0 on the frozen positions, whose gs may still hold a breakpoint)
                 slope += gs[r] * di
                 dd += di * di
-        if slope >= 0.0 or dd <= PATH_VANISHED * dd0:
+        if slope >= 0.0 or dd <= vanished * dd0:
             break
         if kk > 0:
             while nz < kk:

@@ -526,13 +526,13 @@ bool step(const Plan& P, Index n, const T* Av, const T* Hv, Matrix<T> W, double 
   double last = settings::INF;
   double error = settings::INF;
   const double floor = settings::ROUNDING * kernels::machine_eps<T>();
-  for (Index k = 0; k < settings::LDL_MAX_REFINE; ++k) {
+  while (true) {
     for (Index t = 0; t < N; ++t) e[t] = r[t];
     solve(P, Lx, D, e);
     for (Index t = 0; t < N; ++t) x[t] += e[t];
     error = residual(P, Av, Hv, diag, b, x, r, y);
     if (!(error < settings::INF)) return false;
-    if (error <= floor || !(error <= last / settings::LDL_REFINE_GAIN)) break;
+    if (error <= floor || !(error <= last / settings::REFINE_GAIN)) break;
     last = error;
   }
   if (!(error <= last)) {  // the last correction made it worse: take it back

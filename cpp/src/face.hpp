@@ -103,8 +103,7 @@ Index prove(const H_& H, const Workspace<A_>& w) {
     kernels::ldl_solve(read_only(w.RS), kk, c);
     double carried = own * moved.size;
     for (Index q = 0; q < kk; ++q) {
-      carried += wide(std::abs(c[q])) *
-                 (settings::PROVE_MARGIN * wide(std::abs(e[q])) + own * wide(ea[q]));
+      carried += wide(std::abs(c[q])) * (wide(std::abs(e[q])) + own * wide(ea[q]));
     }
     if (std::abs(moved.s) > carried) {
       w.dep[j] = DEP_PROVEN;
@@ -923,6 +922,36 @@ void backward(Matrix<const T> W, T* d, const T* t, Index nF, Index kk, bool hm) 
   }
 }
 
+// The multipliers of the rows in the factor for the gradient -w.w on the free variables, into
+// w.lam, and with them w.d and w.dy, from which backward() makes the direction.
+template <class A_>
+void solve_multipliers(const Workspace<A_>& w, bool hm) {
+  const Matrix<const typename A_::Entry> W = read_only(w.W), RS = read_only(w.RS);
+  const Index nF = w.cnt[NF];
+  const Index kk = w.cnt[K];
+  auto *ww = w.w, *lam = w.lam, *t = w.dy;  // dy: scratch of size m >= kk
+  forward(W, ww, lam, nF, kk, hm);
+  if (kk > 0) {
+    kernels::ldl_solve(RS, kk, lam);
+    project(W, ww, lam, w.d, t, nF, kk, hm);
+    kernels::ldl_solve(RS, kk, t);  // the second projection
+    for (Index q = 0; q < kk; ++q) lam[q] += t[q];
+  } else {
+    for (Index i = 0; i < nF; ++i) w.d[i] = ww[i];
+  }
+}
+
+// Correct w.lam by the free part of g + A'lam (w.tmp), which exact multipliers would not have. The
+// old ones are kept in w.u. Overwrites w.d.
+template <class H_, class A_>
+void correct_multipliers(const H_& H, const Workspace<A_>& w) {
+  const Index kk = w.cnt[K];
+  for (Index q = 0; q < kk; ++q) w.u[q] = w.lam[q];
+  for (Index r = 0; r < w.cnt[NF]; ++r) w.w[r] = -w.tmp[w.perm[r]];
+  solve_multipliers(w, metric::rows(H) > 0);
+  for (Index q = 0; q < kk; ++q) w.lam[q] += w.u[q];
+}
+
 // g + A'lam by variable, into w.tmp.
 template <class A_>
 void reduced_gradient(const Workspace<A_>& w) {
@@ -937,22 +966,12 @@ template <class H_, class A_>
 void newton_direction(const H_& H, const Workspace<A_>& w) {
   using T = typename A_::Entry;
   const bool hm = metric::rows(H) > 0;
-  const Matrix<const T> W = read_only(w.W), RS = read_only(w.RS);
   const Index nF = w.cnt[NF];
   const Index kk = w.cnt[K];
-  T *ww = w.w, *d = w.d, *lam = w.lam, *hd = w.hd;
-  T* t = w.dy;  // scratch of size m >= kk
-  for (Index r = 0; r < nF; ++r) ww[r] = -w.g[w.perm[r]];
-  forward(W, ww, lam, nF, kk, hm);
-  if (kk > 0) {
-    kernels::ldl_solve(RS, kk, lam);
-    project(W, ww, lam, d, t, nF, kk, hm);
-    kernels::ldl_solve(RS, kk, t);  // the second projection
-    for (Index q = 0; q < kk; ++q) lam[q] += t[q];
-  } else {
-    for (Index i = 0; i < nF; ++i) d[i] = ww[i];
-  }
-  backward(W, d, t, nF, kk, hm);
+  T *d = w.d, *hd = w.hd;
+  for (Index r = 0; r < nF; ++r) w.w[r] = -w.g[w.perm[r]];
+  solve_multipliers(w, hm);
+  backward(read_only(w.W), d, static_cast<const T*>(w.dy), nF, kk, hm);
   reduced_gradient(w);
   for (Index r = 0; r < nF; ++r) hd[r] = hm ? T(0) - w.tmp[w.perm[r]] : d[r];
 }
@@ -963,7 +982,7 @@ bool restore(const H_& H, const Workspace<A_>& w) {
   using T = typename A_::Entry;
   const Index nF = w.cnt[NF];
   const Index kk = w.cnt[K];
-  const double act = settings::FACE_RESTORE * kernels::machine_eps<T>();
+  const double eps = kernels::machine_eps<T>();
   T *t = w.t, *v = w.w;
   bool off = false;
   for (Index q = 0; q < kk; ++q) {
@@ -971,7 +990,7 @@ bool restore(const H_& H, const Workspace<A_>& w) {
     const T b = w.ws[w.n1 + j] == UPPER ? w.ubA[j] : w.lbA[j];
     const auto row = data::row_dot_abs(w.A, j, w.x, w.n1, std::abs(b));
     t[q] = static_cast<T>(wide(b) - row.s);
-    if (wide(std::abs(t[q])) > act * wide(row.size)) off = true;
+    if (wide(std::abs(t[q])) > eps * wide(row.size)) off = true;
   }
   if (!off) return false;
   kernels::ldl_solve(read_only(w.RS), kk, t);

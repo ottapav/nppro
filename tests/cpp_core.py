@@ -67,13 +67,13 @@ class _Args(ctypes.Structure):
         ("array", ctypes.c_void_p * 72),
         ("rows", ctypes.c_ssize_t * 72),
         ("cols", ctypes.c_ssize_t * 72),
-        ("integer", ctypes.c_ssize_t * 16),
-        ("number", ctypes.c_double * 16),
+        ("integer", ctypes.c_ssize_t * 20),
+        ("number", ctypes.c_double * 20),
         ("bits", ctypes.c_int),
         ("single", ctypes.c_int),
         ("storage", ctypes.c_char),
         ("storage_a", ctypes.c_char),
-        ("result", ctypes.c_double * 16),
+        ("result", ctypes.c_double * 20),
     ]
 
 

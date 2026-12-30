@@ -20,6 +20,7 @@ from nppro.convex.problem import sparse_copy
 from nppro.core import metric, presolve_map, scaling, sensitivity
 from nppro.core.arrays import DType, FloatArray
 from nppro.core.presolve_map import EMPTY, KEPT, SINGLE, MapState, PresolveMap
+from nppro.core.workspace import Workspace
 from nppro.testing import random_lp, random_qp
 
 require_build()
@@ -85,6 +86,7 @@ def test_the_map_of_presolve(path: Path, dtype: DType) -> None:
     draw = Draw(np.random.default_rng(12), dtype)
     outcomes: Counter[int] = Counter()
     codes: Counter[int] = Counter()
+    violated = 0
     for _ in range(3000):
         n, m, mr = draw.size(1, 6), draw.size(0, 7), draw.size(0, 4)
         pm = _map(draw, n, m, mr)
@@ -108,6 +110,18 @@ def test_the_map_of_presolve(path: Path, dtype: DType) -> None:
         vx, vy, x, y = draw(n), draw(mr), draw(n), draw(m)
         check(lib, presolve_map, "postsolve_dual", (pm, ms, vx, vy, x, y))
         check(lib, presolve_map, "postsolve_ray", (pm, vx, vy, x, y))
+        D, E = (np.exp2(draw.rng.integers(-3, 3, k), dtype=dtype) for k in (n, mr))
+        for thin in (False, True):
+            rows = draw(mr, n + 1)
+            w = Workspace.allocate(n, mr, dtype, dense_a=not thin)
+            if isinstance(w.A, np.ndarray) and not thin:
+                w.A[:] = rows
+            else:
+                w = w._replace(A=sparse(rows, kappa=True))
+            w.x[:] = draw(n + 1)
+            scale = scaling.Scaling(D, E, 0.5)
+            found = check(lib, presolve_map, "postsolve_primal", (pm, w, scale, *original))
+            violated += found[0] > 0.0
         ws = draw.rng.choice([0, -1, 1, 2], n + 1 + mr).astype(np.int8)
         dep = draw.rng.integers(0, 6, mr).astype(np.int8)
         out = np.zeros(n + m, np.int8)
@@ -116,6 +130,7 @@ def test_the_map_of_presolve(path: Path, dtype: DType) -> None:
         codes.update(out[n:].tolist())
     assert set(outcomes) == {0, 1, 2, 3, 4}
     assert set(codes) == {0, -1, 1, 2, 3}
+    assert violated > 1000
 
 
 # ----------------------------------------------------------------------------- the derivatives

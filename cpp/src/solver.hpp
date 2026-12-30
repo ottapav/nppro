@@ -727,14 +727,14 @@ void Solver<H_, A_>::set_options() {
   const nppro_options& o = options_;
   const Index n = shape_.n, m = shape_.m;
   const auto given = [](double value, double otherwise) { return value > 0.0 ? value : otherwise; };
+  const double tol_primal = given(o.tol_primal, settings::TOLERANCE<T>);
   const double tol_dual = given(o.tol_dual, settings::TOLERANCE<T>);
   const double tol_rel = o.tol_rel < 0.0 ? 0.0 : given(o.tol_rel, tol_dual);
   // a scaled residual is c D_i times that of the problem: the largest factor is on the safe side
   const double smallest = wide(*std::min_element(scaling_.D, scaling_.D + n));
-  wanted_ = {tol_dual, tol_rel};
+  wanted_ = {tol_primal, tol_dual, tol_rel};
   params_.tau_dep = settings::FACE_TAU_DEP<T>;
-  params_.tol_primal =
-      std::min(given(o.tol_primal, settings::TOLERANCE<T>), settings::TOLERANCE<T>);
+  params_.tol_primal = std::min(tol_primal, settings::TOLERANCE<T>);
   params_.tol_dual = tol_dual * std::min(1.0, scaling_.c * smallest);
   params_.tol_rel = tol_rel;
   params_.gamma_x = given(o.gamma_x, 1.0);
@@ -752,8 +752,7 @@ void Solver<H_, A_>::set_options() {
   if (own) {
     policy_.relative = {o.prox_rho, o.prox_rho, 0.0};
   } else {
-    policy_.relative = {settings::PROX_WEIGHTS<T>[0], settings::PROX_WEIGHTS<T>[1],
-                        settings::PROX_LAST_WEIGHT<T>};
+    policy_.relative = {settings::PROX_WEIGHTS<T>[0], settings::PROX_WEIGHTS<T>[1], 0.0};
   }
   policy_.margin = settings::DIRECT_MARGIN<T>;
   policy_.given = own;

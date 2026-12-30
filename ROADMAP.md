@@ -597,10 +597,12 @@ smaller fixed limit (3 to 10) costs up to 16 % more iterations without the predi
   `NUMERICAL_ERROR` before the rule.
 - **Dependent rows in LP.** Long LP steps let rows that are in the span of the
   active ones (`DEPENDENT`) drift, because nothing in the ratio test sees them. Two
-  defences: a tighter `τ_dep` (§7.5), and an exit check that accepts a row violation
-  of at most `100·tol_primal` (`settings.ENGINE_ROW_VIOLATION`; the rounding error of `y` is
-  additive). A failed check restarts the solve from the current point (at most twice) with a
-  fresh factor (`driver.minimize_with_restart`) before `NUMERICAL_ERROR` is returned.
+  defences: a tighter `τ_dep` (§7.5), and the violation of the bounds is measured at the end of the
+  solve like the other residuals (`refinement.minimize_refined`): a miss continues the solve from
+  the point with a fresh factor, and what is left makes the result `SUBOPTIMAL`. (Until 2.1.0 the
+  engine accepted `100·tol_primal` by itself, and the result was `OPTIMAL`.) Within the proximal loop
+  the rows also tell that a weight is too small for the face: beyond `tol_primal` the weight goes up
+  again (`prox._with_rows`).
 - **`DEPENDENT` rows stay active (M7).** A row in the span of the factor rows on the face is
   kept active (`ws = DEPENDENT`): every direction of the face leaves it at its bound. When the
   face grows (a variable freed, a row removed), `face.transition` re-tests the `DEPENDENT` rows
@@ -990,7 +992,10 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 
 ### 7.5 Engine details
 
-- **Numerical constants** (initial values, tuned in M8):
+- **Numerical constants** (initial values, tuned in M8). All of them are in `core/settings.py`. In
+  December 2026 each was varied by a factor of ten and more on 7600 problems, and 21 that decide
+  nothing were removed ([measurements](docs/decisions/M14-status-and-settings.md)). A new one needs
+  a measurement that the general rules (`ROUNDING`, `REFINE_GAIN`, the tolerances) do not do:
 
   | Constant | float64 | float32 | Use |
   |---|---|---|---|
@@ -999,7 +1004,6 @@ oracle, and the tests discard those cases: either answer is acceptable there.
   | `τ_tie` | `16·eps·max(1, ‖x‖∞)` | same | ties between blocking constraints |
   | `N_VIRTUAL` | 1 | 1 | steps without progress before the virtual perturbation (§6.4) |
   | `LEVEL` | 1e-6 | 1e-6 | slacks of a tie inside the virtual problem, relative to the smallest (§6.4) |
-  | `NOISE_RATE` | 1024 | 1024 | rates within `NOISE_RATE·eps·max|dv|` are noise under the virtual perturbation |
   | `refactor_every` | 100 | 100 | updates between refactorizations (§4.5) |
 
 - **Dependence test.** A row is dependent if `ρ² ≤ θ²·zᵀz` (`add_row`), or if
@@ -1103,9 +1107,10 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
   Aᵀlam_A‖∞` and the duality gap `|xᵀHx + fᵀx + Σ bound·multiplier|`, computed from the
   workspace without allocating, reported by `Result.primal_residual`, `dual_residual`,
   `duality_gap`; the KKT oracle (`kkt_residuals`) also reports the gap.
-- **Refinement** (`refinement.minimize_refined`): an `OPTIMAL` result whose residuals miss the tolerances is
-  re-solved from its point and working set with the dual tolerances divided by four times the
-  miss (at least ten), at most twice, only while each attempt halves the miss, with the full
+- **Refinement** (`refinement.minimize_refined`): the measured violation of the bounds (relative to
+  `max(1, |bound|)`), stationarity and gap decide the status. If one misses its tolerance, the solve is
+  repeated from the point and its working set, for stationarity and gap with the dual tolerances
+  divided by four times the miss (at least ten), only while each attempt halves the miss, with the full
   iteration budget (a cycling one is stopped by the cycle detection); a refinement that does
   not end optimal is undone by one more solve with the original tolerances. The counters of
   `Result` add up all solves.
@@ -1115,10 +1120,11 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
 The milestones M0 to M14, with what was measured and tried at each, are in
 [docs/history.md](docs/history.md). What they left open, in order of importance:
 
-1. **Tight rows that are nearly dependent.** A row measured dependent has no multiplier and can
-   drift, and Phase I can end at `κ ≈ 1e-7` (test family `experiments/near_dependent`,
-   `tests/test_near_dependent.py`). The candidate is DAQP's exchange: a blocking row that depends
-   on the working set replaces one of the rows it depends on, chosen by sign (M13 item 1).
+1. **Tight rows that are nearly dependent.** A row that differs from the active ones by less than
+   about `√eps` on the face cannot join the factor, is ignored and drifts by up to 1e-7
+   (`tests/test_near_dependent.py`). DAQP's exchange was tried and does not help, because the row
+   often depends on an equality; it needs another factor or a presolve step
+   ([measurements](docs/decisions/M14-near-dependent-rows.md)).
 2. **Warm starts in the closed loop.** DAQP takes about a quarter of the time of a warm NPPro
    ([docs/benchmarks.md](docs/benchmarks.md#closed-loop)).
 3. **Degenerate LPs without prediction**: the length of the path depends on which of the

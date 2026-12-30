@@ -130,9 +130,9 @@ Three rules for the passes, none of which adds a parameter:
 3. **Infeasible only with a proof.** When `x` stands still, the change of `λ` is tested as a
    Farkas certificate. Without a proof the passes go on.
 
-As a safety net, a pass that is not solved after `n + m` Newton solves ends the prediction, and so
-do repeated breakdowns and a limit on the number of passes. Phase I and the engine then solve the
-problem without it.
+As a safety net, a pass that is not solved after `n + m` Newton solves or that breaks down ends the
+prediction, and so does a limit on the number of passes. Phase I and the engine then go on from the
+last pass that was solved, or from the start if there is none.
 
 And one rule for the result:
 

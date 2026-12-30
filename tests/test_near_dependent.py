@@ -65,3 +65,52 @@ def test_a_row_the_factor_cannot_hold_does_not_stall_the_run(seed: int) -> None:
     r = Solver(problem, options).solve()
     assert r.status is Status.OPTIMAL, r.message
     assert r.objective == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+
+
+@pytest.mark.parametrize("predict", [True, False])
+def test_phase_1_accepts_a_violation_that_nothing_proves_necessary(predict: bool) -> None:
+    """At ``δ = 1e-8`` Phase I stops at ``κ`` of about 1e-8: 53 of 300 seeds failed without it."""
+    options = Options(tol_primal=1e-6, tol_dual=1e-6, tol_rel=0.0, predict=predict)
+    for seed in (8, 9, 12, 15, 18, 21, 52, 62, 63, 68, 75, 84):
+        problem, optimum = near_dependent_qp(seed, 1e-8)
+        r = Solver(problem, options).solve()
+        assert r.status is Status.OPTIMAL, (seed, r.message)
+        assert r.objective == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+
+
+def _lp_with_copied_rows(seed: int, delta: float, margin: float = 0.0) -> Problem:
+    """An LP in a box, some rows of which are scaled copies of others up to ``delta``.
+
+    With a ``margin`` one more row contradicts a combination of the others by it.
+    """
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(5, 60)), int(rng.integers(8, 80))
+    A = rng.normal(size=(m, n))
+    x = rng.uniform(size=n)
+    C = rng.normal(size=(n, n))
+    of = rng.integers(0, m, m // 4)
+    copies = A[of] * rng.uniform(0.5, 2.0, (of.size, 1)) + delta * rng.normal(size=(of.size, n))
+    equal = rng.random(m) < 0.15
+    slack = np.where(equal | (rng.random(m) < 0.5), 0.0, rng.random(m))
+    ubA = np.r_[A @ x + slack, copies @ x]
+    lbA = np.r_[np.where(equal, A @ x, -np.inf), np.full(of.size, -np.inf)]
+    A = np.vstack([A, copies])
+    if margin > 0.0:
+        y = rng.random(ubA.size) * (rng.random(ubA.size) < 0.4)
+        A, lbA, ubA = np.vstack([A, y @ A]), np.r_[lbA, y @ ubA + margin], np.r_[ubA, np.inf]
+    f = 0.5 * rng.normal(size=n) - C.T @ (C @ x)
+    return Problem(None, f, A, 0.0, x + rng.integers(0, 3, n), lbA, ubA)
+
+
+@pytest.mark.parametrize("predict", [True, False])
+def test_the_multipliers_of_nearly_dependent_rows_are_refined(predict: bool) -> None:
+    """The factor squares their conditioning: ``λ`` lost the digits that ``x`` kept."""
+    for seed in range(60):
+        r = Solver(_lp_with_copied_rows(seed, 1e-5), Options(predict=predict)).solve()
+        assert r.status is Status.OPTIMAL, (seed, r.message)
+
+
+def test_a_small_contradiction_is_still_infeasible() -> None:
+    for seed in range(40):
+        r = Solver(_lp_with_copied_rows(seed, 1e-8, margin=1e-6)).solve()
+        assert r.status is Status.INFEASIBLE, (seed, r.message)

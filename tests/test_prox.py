@@ -177,10 +177,9 @@ def test_prox_rho_must_be_positive() -> None:
 
 # --------------------------------------------------------------- the two-stage weight
 def test_default_weights_start_small_and_retry_with_the_safe_one() -> None:
-    first, retry, last = Options()._proximal_weights(np.float64)
-    assert first < retry < last and retry == 1e-4
-    first32, retry32, last32 = Options()._proximal_weights(np.float32)
-    assert first32 < retry32 < last32
+    assert Options()._proximal_weights(np.float64) == (1e-6, 1e-4, 0.0)
+    first32, retry32, _ = Options()._proximal_weights(np.float32)
+    assert first32 < retry32
     assert Options(prox_rho=3e-5)._proximal_weights(np.float64) == (3e-5, 3e-5, 0.0)
 
 
@@ -246,7 +245,7 @@ def test_a_badly_conditioned_definite_hessian_is_solved_directly() -> None:
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
-def test_the_weights_of_the_three_attempts(dtype: type[np.floating]) -> None:
+def test_the_weights_of_the_attempts(dtype: type[np.floating]) -> None:
     def weights(h: np.ndarray, **options: float) -> tuple[float, float, float]:
         problem = Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0, dtype=dtype)
         solver = Solver(problem, Options(scaling=False, **options))  # type: ignore[arg-type]
@@ -255,7 +254,6 @@ def test_the_weights_of_the_three_attempts(dtype: type[np.floating]) -> None:
     definite, semidefinite = np.diag([2.0, 1.0]), np.diag([2.0, 0.0])
     direct, small, safe = weights(definite)  # a direct solve, then two proximal restarts
     assert direct == 0.0 < small < safe
-    small_, safe_, last = weights(semidefinite)
-    assert (small_, safe_) == (small, safe) and safe < last
+    assert weights(semidefinite) == (small, safe, 0.0)
     assert weights(definite, prox_rho=1e-4) == (0.0, 0.0, 0.0)
     assert weights(semidefinite, prox_rho=1e-4) == (2e-4, 2e-4, 0.0)

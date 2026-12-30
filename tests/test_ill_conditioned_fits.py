@@ -124,9 +124,12 @@ def test_the_error_is_that_of_a_stable_method(kind: str, kappa: float) -> None:
     for seed in range(6):
         C, d, kw = fit(kind, kappa, seed)
         r = solve_ls(C, d, **kw)
-        # x reaches 1e4 and more in a noisy fit: the absolute gap is then below rounding
+        # with κ = 1e12, x reaches 1e8 in a noisy fit and 1e6 between equalities: the tolerance of
+        # the gap and of a row is then below rounding, and the last bits decide about the status
         assert r.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
-        assert r.status is Status.OPTIMAL or (kind == "noisy" and kappa == 1e12)
+        assert r.status is Status.OPTIMAL or (kind in ("noisy", "equalities") and kappa == 1e12)
+        if "A" in kw:
+            assert r.primal_residual <= 4 * EPS * np.max(np.abs(kw["A"]) @ np.abs(r.x))
         assert error_in_bounds(C, d, r, kw) <= 10.0
 
 

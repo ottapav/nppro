@@ -84,6 +84,7 @@ bool call_face_of(const char* name, CoreArgs& a) {
   if (is("invalidate")) return run<W>(a, CALL(face::invalidate));
   if (is("change_metric")) return run<W, V, double, double>(a, CALL(face::change_metric));
   if (is("prove")) return run<H, W>(a, CALL(face::prove));
+  if (is("correct_multipliers")) return run<H, W>(a, CALL(face::correct_multipliers));
   if (is("fix_var")) return run<H, W, Index, double>(a, CALL(face::fix_var));
   if (is("free_var")) return run<H, W, Index, double>(a, CALL(face::free_var));
   if (is("reset")) return run<H, W, double, double>(a, CALL(face::reset));
