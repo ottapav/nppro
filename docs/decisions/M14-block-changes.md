@@ -231,10 +231,24 @@ On a problem with a ray of falling cost the prediction runs to `|x|` of about 1e
 `Ax` is 1e-6 and more, and `rules.row_violation` deducts it, so rows that contradict each other by 1e-5 looked
 satisfied: Phase I was skipped and the problem called `UNBOUNDED`. Now that needs a point that satisfies the rows
 whatever rounding hides (`rules.surely_feasible`: the allowance is added, not deducted). `x`, the last feasible
-point kept and the origin are tried; without one the problem is solved again from the origin, without a prediction.
+point kept and the origin are tried. If none is, Phase I looks for one from the origin, and the ray, which does not
+depend on the point, is kept (`driver._feasible_ray`).
 
-9000 infeasible problems with a ray (six families, margins 1e-6 to 0.1): 559 called unbounded before, none now.
-1500 solvers that came back from an unbounded solve: 772 before, none now; without the prediction 188 before, none
-now. 9000 unbounded problems: 8937 recognized before, 8931 now; the six end as they do without the prediction.
+| 1500 random problems each | 2.0.0 | now |
+|---|---|---|
+| infeasible LPs with a ray, three families: called unbounded | 559 of 4500 | 0 |
+| 40 variables, 5 rows, infeasible by 1e-5: called unbounded | 1378 | 0 |
+| nearly dependent rows, infeasible: called unbounded | 59 | 0 |
+| infeasible, single precision (602): called unbounded | 189 | 0 |
+| a solver that comes back from an unbounded solve: called unbounded | 772 | 0 |
+| unbounded problems of all these families: recognized | 10 319 | 10 318 |
 
-Tried and left: asking this of every predicted point. A solution with large values would lose its prediction.
+The price: Phase I on unbounded LPs whose start is infeasible, about 30 Newton solves instead of 3.
+
+Rejected:
+
+* Judging every predicted point so. Where the solution itself is large (`|x|` from 1e6) up to a third of 1500
+  right `OPTIMAL` results became `NUMERICAL_ERROR`, and a few `INFEASIBLE`.
+* Judging the point without an allowance, and Phase I from it. Cheaper (about 10 Newton solves), but far out
+  Phase I cannot see the violation either: 37 of 4500, and 213 of 1500 solvers that come back, stayed wrong.
+* A second solve from the origin. It loses the ray: 138 right answers less with nearly dependent rows.

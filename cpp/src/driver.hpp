@@ -125,6 +125,28 @@ bool known_feasible(const Workspace<A_>& w, double tol) {
   return rules::surely_feasible(w, w.best, tol);
 }
 
+// The verdict on an UNBOUNDED solve that knows no feasible point, without which a ray proves
+// nothing. Phase I looks for one from the origin; the ray, which does not depend on it, is kept.
+template <class H_, class A_>
+Status feasible_ray(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
+                    Index max_iter) {
+  const Index iters = w.cnt[workspace::ITER];
+  const Index before = w.cnt[workspace::PHASE1_ITER];
+  std::copy(w.cert, w.cert + w.n1, w.best);
+  for (Index i = 0; i < w.n1; ++i) {
+    w.x[i] = std::min(std::max(typename A_::Entry(0), w.lb[i]), w.ub[i]);
+  }
+  Status status = engine::OPTIMAL;
+  if (settle(H, w, rho, p, true) == start::ROWS_VIOLATED) {
+    status = phase1(w, p, max_iter);
+    w.cnt[workspace::PHASE1_ITER] += before;
+    w.cnt[workspace::ITER] = iters;
+  }
+  if (status != engine::OPTIMAL) return status;
+  certificate::set_ray(w, w.best);
+  return engine::UNBOUNDED;
+}
+
 // Count the work of an attempt that ended in a numerical error and forget its factor.
 template <class A_>
 void discard(const Workspace<A_>& w) {
@@ -135,42 +157,36 @@ void discard(const Workspace<A_>& w) {
 
 // Solve the problem held in w from the point x. A numerical error gets a restart from the last
 // iterate with the next weight, and at last, if the solve began with a prediction, from the origin.
-// So does a ray without a point that is known to be feasible.
 template <class H_, class A_>
 Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::Weights& weights,
                              const Params& p, Index max_iter) {
   w.cnt[workspace::RESTART_ITER] = 0;
   w.cnt[workspace::ATTEMPTS] = 1;
-  Status status = engine::NUMERICAL_ERROR;
-  bool known = false, doubtful = false;  // a feasible point; a ray without one
-  const auto solve = [&](double rho, bool first) {
-    status = attempt(H, w, rho, p, max_iter, first);
-    if (status != engine::NUMERICAL_ERROR && status != engine::UNBOUNDED) return;
-    known = known || known_feasible(w, p.tol_primal);
-    doubtful = status == engine::UNBOUNDED && !known;
-    if (doubtful) status = engine::NUMERICAL_ERROR;
-  };
-  solve(weights.first, true);
-  if (status == engine::NUMERICAL_ERROR && !doubtful) {
+  Status status = attempt(H, w, weights.first, p, max_iter, true);
+  const auto restart = [&](double rho) { status = attempt(H, w, rho, p, max_iter, false); };
+  if (status == engine::NUMERICAL_ERROR) {
     discard(w);
-    solve(weights.retry, false);
+    restart(weights.retry);
   }
-  if (status == engine::NUMERICAL_ERROR && !doubtful && weights.last > 0.0) {
+  if (status == engine::NUMERICAL_ERROR && weights.last > 0.0) {
     discard(w);
-    solve(weights.last, false);
+    restart(weights.last);
   }
-  if (status == engine::NUMERICAL_ERROR && (doubtful || w.cnt[workspace::EV_PREDICTION] != 0)) {
+  if (status == engine::NUMERICAL_ERROR && w.cnt[workspace::EV_PREDICTION] != 0) {
     discard(w);
-    const bool kept = !doubtful && feasible(w, p.tol_primal);
+    const bool kept = feasible(w, p.tol_primal);
     std::copy(w.x, w.x + w.n1, w.best);
     std::fill(w.x, w.x + w.n1, 0);
-    status = attempt(H, w, weights.first, p, max_iter, false);
+    restart(weights.first);
     if (kept && status != engine::OPTIMAL && status != engine::UNBOUNDED &&
         !(feasible(w, p.tol_primal) && rules::lowers(H, w, w.best))) {  // the better of the two
       std::copy(w.best, w.best + w.n1, w.x);
       settle(H, w, weights.first, p, false);
       engine::finalize(H, w, 0.0, false);
     }
+  }
+  if (status == engine::UNBOUNDED && !known_feasible(w, p.tol_primal)) {
+    status = feasible_ray(H, w, weights.first, p, max_iter);
   }
   if (w.cnt[workspace::ATTEMPTS] > 1) face::invalidate(w);  // it holds the weight of a restart
   const bool outside = engine::stopped(status) && !feasible(w, p.tol_primal);
