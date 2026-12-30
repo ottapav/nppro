@@ -894,8 +894,8 @@ void backward(Matrix<const T> W, T* d, const T* t, Index nF, Index kk, bool hm) 
   }
 }
 
-// The multipliers of the rows in the factor for the gradient -w.w on the free variables, into w.lam,
-// and with them w.d and w.dy, from which backward() makes the direction.
+// The multipliers of the rows in the factor for the gradient -w.w on the free variables, into
+// w.lam, and with them w.d and w.dy, from which backward() makes the direction.
 template <class A_>
 void solve_multipliers(const Workspace<A_>& w, bool hm) {
   const Matrix<const typename A_::Entry> W = read_only(w.W), RS = read_only(w.RS);
