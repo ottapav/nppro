@@ -32,6 +32,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Problems with nearly dependent rows (copies of a row that differ by 1e-10 to 1e-5, for example) end
   `NUMERICAL_ERROR` less often. The search for a feasible point goes on from the point of the least violation
   unless the problem is proved infeasible, and the multipliers are refined.
+- Linear programs with penalized bounds (`wx`, `wA`) that are unbounded without them: when the start violated a
+  hard row, some were called infeasible or ended in a numerical error although they have a solution (92 of 30 000
+  random LPs, most with `predict=False`). The solve went on from a point far out on the ray (1e16 and more).
 
 ## [2.1.0] - 2026-12-30
 
