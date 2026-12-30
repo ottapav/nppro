@@ -298,6 +298,24 @@ double row_violation(const Workspace<A_>& w, const typename A_::Entry* y) {
   return out;
 }
 
+// Whether x satisfies all constraints to within tol, whatever rounding hides.
+template <class A_>
+bool surely_feasible(const Workspace<A_>& w, const typename A_::Entry* x, double tol) {
+  const Index n = w.n1 - 1;
+  for (Index i = 0; i < n; ++i) {
+    if (!(w.lb[i] <= x[i] && x[i] <= w.ub[i])) return false;
+  }
+  const double eps = eps_of(w);
+  for (Index j = 0; j < w.m; ++j) {
+    const auto [y, size] = data::row_dot_abs0(w.A, j, x, n);
+    const double error = settings::ROUNDING * eps * size;
+    const double lo = wide(w.lbA[j]), hi = wide(w.ubA[j]);
+    if (std::abs(lo) < INF && !(lo - y + error <= tol * std::max(1.0, std::abs(lo)))) return false;
+    if (std::abs(hi) < INF && !(y - hi + error <= tol * std::max(1.0, std::abs(hi)))) return false;
+  }
+  return true;
+}
+
 // Keep x in w.safe if it satisfies the rows (one product with A, in dy).
 template <class A_>
 void keep_feasible(const Workspace<A_>& w, double tol) {

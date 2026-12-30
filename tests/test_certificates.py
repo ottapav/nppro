@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -61,6 +62,56 @@ def test_planted_rays_are_found_and_verified(seed: int) -> None:
     assert res.is_valid(1e-6)
     own = replace(r, certificate=np.concatenate([planted.vector, np.zeros(m)]))
     assert certificate_residuals(problem, own).is_valid(1e-9)
+
+
+def _with_a_ray(seed: int, margin: float) -> dict[str, Any]:
+    """An LP whose cost falls along a ray, and whose rows contradict each other by ``margin``.
+
+    ``y'A >= 0``, ``x >= 0`` and ``y'b = -margin``; a negative ``margin`` makes it feasible.
+    """
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(3, 40)), int(rng.integers(3, 40))
+    ray = np.where(rng.random(n) < 0.4, rng.random(n), 0.0)
+    ray[0] = 1.0
+    along = ray / (ray @ ray)
+    A = rng.standard_normal((m, n))
+    y = np.zeros(m)
+    some = rng.choice(m, int(rng.integers(2, min(m, 8) + 1)), replace=False)
+    y[some] = rng.uniform(0.2, 1.0, some.size)
+    A -= np.outer(A @ ray + (y == 0.0) * rng.random(m), along)
+    slack = np.where((ray > 0.0) | (rng.random(n) < 0.5), 0.0, rng.random(n))
+    last = some[-1]
+    others = y.copy()
+    others[last] = 0.0
+    A[last] = (slack - others @ A) / y[last]
+    b = A @ np.where(slack > 0.0, 0.0, rng.random(n)) + (y == 0.0) * rng.random(m)
+    b[last] = (-margin - others @ b) / y[last]
+    f = rng.standard_normal(n)
+    f -= along * (f @ ray + 0.5)
+    return {"H": None, "f": f, "A": A, "lb": 0.0, "ubA": b}
+
+
+@pytest.mark.parametrize("predict", [True, False])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_ray_does_not_hide_that_the_rows_contradict_each_other(
+    dtype: type[np.floating[Any]], predict: bool
+) -> None:
+    """Far along the ray, rounding hides the margin: 2.0.0 called a part of these unbounded."""
+    margin = 1e-5 if dtype is np.float64 else 0.03
+    options = Options(predict=predict)
+    for seed in range(60):
+        data = _with_a_ray(seed, margin)
+        r = Solver(Problem(**data, dtype=dtype), options).solve()
+        assert r.status is Status.INFEASIBLE, seed
+        if dtype is np.float32:
+            continue
+        # a solver that comes back along the ray from the feasible problem
+        feasible = Problem(**_with_a_ray(seed, -0.1))
+        solver = Solver(feasible, options)
+        first = solver.solve()
+        assert first.status is Status.UNBOUNDED, seed
+        assert certificate_residuals(feasible, first).is_valid(1e-6)
+        assert solver.update(ubA=data["ubA"]).solve().status is not Status.UNBOUNDED, seed
 
 
 def test_a_one_row_proof_needs_no_iteration() -> None:
