@@ -7,7 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 The C library can do what the Python solver does between two solves: new matrices, changes of low rank,
 checkpoints and derivatives. It fits on a microcontroller, and works there: with 32-bit addresses 2.0.0 did not.
-For Python this version fixes one error, in `Solver.update(H=0)`.
+For Python it fixes two wrong answers: infeasible problems that were called unbounded, and `Solver.update(H=0)`.
 
 ### Added
 - C library: build options that leave out a precision, sparse matrices or least squares. A library for dense
