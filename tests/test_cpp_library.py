@@ -349,6 +349,132 @@ def test_a_refused_matrix_changes_nothing(path: Path) -> None:
         lp.update(H=H)
 
 
+def _near(ours: Result, theirs: Outcome, dtype: DType) -> None:
+    """The same solution to rounding, where the reference adds in another order."""
+    tol = 1e-8 if dtype is np.float64 else 2e-3
+    assert ours.status.name == theirs.status == "OPTIMAL"
+    assert np.max(abs(ours.x - theirs.x)) <= tol * max(1.0, float(np.max(abs(ours.x))))
+    assert abs(ours.objective - theirs.objective) <= tol * max(1.0, abs(ours.objective))
+
+
+@EACH_NPPRO
+@BOTH
+def test_a_hessian_that_changes_by_low_rank(path: Path, dtype: DType) -> None:
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        n, m = 14, 9
+        Q, A = rng.standard_normal((n, n)), rng.standard_normal((m, n))
+        problem = Problem(Q.T @ Q + np.eye(n), 4.0 * rng.standard_normal(n), A, -0.5, 0.5, lbA=-0.4,
+                          ubA=0.4, dtype=dtype)  # fmt: skip
+        ours, theirs = Solver(problem), CSolver(path, problem)
+        _same(ours.solve(), theirs.solve())
+        v: FloatArray = rng.standard_normal((6, n)).astype(dtype)
+        for k in range(3):  # one term at a time that keeps the factor: the same bits
+            g = np.array([0.5 + k], dtype=dtype)
+            _same(ours.update_hessian(v[k], g).solve(), theirs.update_hessian(v[k], g).solve())
+        _near(ours.update_hessian(v[:4]).solve(), theirs.update_hessian(v[:4]).solve(), dtype)
+        g = np.array([1.0, -0.4, 0.0], dtype=dtype)  # as BFGS
+        _near(ours.update_hessian(v[:3], g).solve(), theirs.update_hessian(v[:3], g).solve(), dtype)
+        before = theirs.solve()
+        with pytest.raises(CError, match="NOT_CONVEX"):
+            theirs.update_hessian(v[5], np.array([-1e3]))
+        after = theirs.solve()
+        assert np.max(abs(before.x - after.x)) < (1e-10 if dtype is np.float64 else 1e-4)
+        # from H = 0, through a semidefinite one
+        zero = np.zeros((n, n), dtype=dtype)
+        _near(ours.update(H=zero).solve(), theirs.update(H=zero).solve(), dtype)
+        for V in (v[:2], 3.0 * np.eye(n)):
+            r = theirs.update_hessian(V).solve()
+            assert r.status == "OPTIMAL"
+            best = ours.update_hessian(V).solve().objective
+            assert abs(r.objective - best) < (1e-6 if dtype is np.float64 else 1e-2)
+    sparse = CSolver(path, sparse_copy(problem))
+    lp = CSolver(path, Problem(None, problem.f, lb=0.0, dtype=dtype))
+    for solver, V in ((sparse, v), (lp, v), (theirs, v * np.nan)):
+        with pytest.raises(CError, match="BAD_ARGUMENT"):
+            solver.update_hessian(V)
+
+
+@EACH_NPPRO
+@BOTH
+def test_rows_that_come_and_go(path: Path, dtype: DType) -> None:
+    """Recursive least squares and a moving window."""
+    rng = np.random.default_rng(1)
+    n = 8
+    for mc in (n + 1, 23, 60):
+        C: FloatArray = rng.standard_normal((200, n)).astype(dtype)
+        d: FloatArray = rng.standard_normal(200).astype(dtype)
+        box: dict[str, Any] = {"lb": -0.2, "ub": 0.2, "dtype": dtype}
+        fit = Problem(None, np.zeros(n), C=C[:mc], d=d[:mc], **box)
+        ours, theirs = Solver(fit), CSolver(path, fit)
+        _same(ours.solve(), theirs.solve())
+        e = rng.standard_normal(mc).astype(dtype)  # a target after which R is not that of C, d
+        ours.update(d=e)
+        theirs.update(d=e)
+        for k in range(mc, mc + 5):  # the same rotations: the same bits
+            _same(ours.add_rows(C[k], d[k]).solve(), theirs.add_rows(C[k], d[k : k + 1]).solve())
+            old = k - mc
+            ours.remove_rows(C[old], e[old])
+            _same(ours.solve(), theirs.remove_rows(C[old], e[old : old + 1]).solve())
+        many = slice(100, 100 + 2 * mc)  # more than fit into the memory at once
+        ours.add_rows(C[many], d[many], forget=0.5)
+        _near(ours.solve(), theirs.add_rows(C[many], d[many], forget=0.5).solve(), dtype)
+        held = theirs.solve()
+        with pytest.raises(CError, match="NOT_CONVEX"):  # rows that were never in
+            theirs.remove_rows(100.0 * C[:n], d[:n])
+        after = theirs.solve()
+        assert np.max(abs(after.x - held.x)) < (1e-11 if dtype is np.float64 else 1e-5)
+        _near(ours.add_rows(C[0], d[0]).solve(), theirs.add_rows(C[0], d[:1]).solve(), dtype)
+        with pytest.raises(CError, match="BAD_ARGUMENT"):  # C is not kept
+            theirs.update(d=e)
+        with pytest.raises(CError, match="BAD_ARGUMENT"):
+            theirs.update(C=C[:mc])
+        _same(Solver(fit).solve(), CSolver(path, fit).solve())
+        theirs.update(C=C[:mc], d=d[:mc])
+        _near(Solver(fit).solve(), theirs.solve(), dtype)
+        theirs.update(d=e)
+        fresh = Problem(None, np.zeros(n), C=C[:mc], d=e, **box)
+        _near(Solver(fresh).solve(), theirs.solve(), dtype)
+        # refused at the first change: C and d are still those of the fit
+        solver = CSolver(path, fit)
+        with pytest.raises(CError, match="NOT_CONVEX"):
+            solver.remove_rows(100.0 * C[:n], d[:n])
+        _near(Solver(fresh).solve(), solver.update(d=e).solve(), dtype)
+    few = Problem(None, np.zeros(n), C=C[:n], d=d[:n], dtype=dtype)
+    soft = Problem(None, np.zeros(n), C=C[:20], lbC=-1.0, ubC=1.0, dtype=dtype)
+    qp = Problem(np.eye(n), np.zeros(n), dtype=dtype)
+    for problem in (few, soft, qp):
+        with pytest.raises(CError, match="BAD_ARGUMENT"):
+            CSolver(path, problem).add_rows(C[0], d[:1])
+    for forget in (0.0, -1.0, 1.1, np.nan):
+        with pytest.raises(CError, match="BAD_ARGUMENT"):
+            theirs.add_rows(C[0], d[:1], forget)
+
+
+@EACH_NPPRO
+def test_a_copy_of_the_memory_is_a_checkpoint(path: Path) -> None:
+    rng = np.random.default_rng(2)
+    p = random_qp(20, 12, seed=2)[0]
+    C, d = rng.standard_normal((40, 20)), rng.standard_normal(40)
+    fit = Problem(None, p.f, p.A, -0.2, 0.2, C=C, d=d)
+    soft = Problem(None, p.f, p.A, -0.2, 0.2, C=C, lbC=d - 0.1, ubC=d + 0.1)
+    for problem in (p, sparse_copy(p), fit, soft):
+        solver = CSolver(path, problem)
+        solver.solve()
+        saved = solver.memory.copy()
+
+        def go_on(solver: CSolver = solver) -> list[Outcome]:
+            return [solver.update(f=k * p.f, ub=np.full(20, 0.1 * k)).solve() for k in range(1, 4)]
+
+        first = go_on()
+        if problem is p:
+            solver.update(A=np.ones((12, 20)), H=np.eye(20)).solve()
+        solver.memory[:] = saved
+        for a, b in zip(first, go_on(), strict=True):
+            assert a.status == b.status and a.x.tobytes() == b.x.tobytes()
+            assert a.lam_A.tobytes() == b.lam_A.tobytes() and a.iterations == b.iterations
+
+
 @EACH_NPPRO
 @BOTH
 def test_a_fit_after_an_unbounded_one(path: Path, dtype: DType) -> None:

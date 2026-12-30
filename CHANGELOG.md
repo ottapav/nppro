@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   refused with the new error `NPPRO_NOT_BUILT`.
 - C library: `nppro_update` takes new matrices `H`, `A` and `C` and new weights `wx` and `wA`, in the memory of the
   setup and with a warm start.
+- C library: `nppro_update_hessian` for changes of `H` of low rank, `nppro_add_rows` and `nppro_remove_rows` for
+  recursive least squares and moving windows. A copy of the solver's memory is a checkpoint.
 
 ### Fixed
 - `Solver.update(H=...)` with a zero `H` was ignored, and the solver went on with the old `H`; with a sparse `H`
