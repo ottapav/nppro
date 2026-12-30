@@ -132,7 +132,6 @@ nonconvex QPs, new problem classes. Each needs a decision of the owner.
 | Warm-started closed-loop comparison, more than one problem family | the main claim of the method |
 | Kernel benchmark against LAPACK (GEQRF, GEQP3, GELS; ill-conditioned matrices) | requested by the owner, not built |
 | Nearly dependent rows | mostly solved ([the record](docs/decisions/M14-near-dependent-rows.md)); two rows closer than about 1.5e-8 on the face still cannot be held together and end `SUBOPTIMAL` |
-| Options that never help | `gamma_x`, `gamma_y`, `refactor_every`, `prox_rho`: candidates to deprecate, and to remove in 3.0 (Q25) |
 | Large sparse problems | the dense face factor is the bottleneck above about 1000 variables, by decision (`docs/decisions/M11-sparse-factor.md`) |
 | Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft or robust rows exclude each other; derivatives are missing for presolved and row-updated problems; `update_hessian` needs a dense `H` |
 | Mixed-integer layer | reference tree only; 3.5–4.1 times the iterations per node of BnB-DAQP (E1) |
@@ -141,7 +140,7 @@ nonconvex QPs, new problem classes. Each needs a decision of the owner.
 
 ### 0.6 For the owner to decide
 
-Q25 in [§10](#10-open-decisions): the options that never help.
+Nothing at present (Q21 to Q25 in [§10](#10-open-decisions) are decided).
 
 *History.* The order of 2026-12-26 (solve logic into the compiled core, C++ before `discrete`) is carried
 out up to its step 4; its step 5, E1, now follows the steps above.
@@ -1016,7 +1015,7 @@ entry; the exact thresholds are guesses and are to be revisited with the S0 data
    evaluation order of sums, invariants for divisions as in §11.3 of the roadmap).
 4. The public contract of §4.2 is final; the Python API is reviewed.
 5. The **golden-artifact corpus** is complete, versioned and format-documented (below).
-6. The default options and constants (`τ_dep`, `N_stall`, `refactor_every`, proximal weights, …) are
+6. The default options and constants (`τ_dep`, `N_stall`, proximal weights, …) are
    recorded as the specification values.
 
 **After the freeze.** An algorithm change needs a change record that updates the specification
@@ -1199,7 +1198,7 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | Q22 | What may a simplification cost? (rule 4 of §0.2) | **Decided (owner, 2026-12-30):** at most 10 % more Newton solves on average over the families, and in total no fewer problems solved |
 | Q23 | Do new features, and the decision on `discrete`, wait for steps 1 to 6 of §0.3? | **Decided (owner, 2026-12-30): yes** |
 | Q24 | The name of the prediction | **Decided (owner, 2026-12-30): "multiplier phase"**: it computes multipliers, it does not guess. With step 3, which touches the same code |
-| Q25 | `gamma_x`, `gamma_y`, `refactor_every`, `prox_rho`: no value was better than the default on 3 800 solves | deprecate them in the next version, remove them in 3.0. They are public, so nothing was changed |
+| Q25 | `gamma_x`, `gamma_y`, `refactor_every`, `prox_rho`: no value was better than the default on 3 800 solves | **Decided (owner, 2026-12-30): fixed constants**, described in `core/settings.py`. The names are accepted with a warning and without an effect until 3.0 |
 
 ---
 

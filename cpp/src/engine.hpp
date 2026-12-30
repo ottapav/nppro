@@ -195,15 +195,6 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       status = NUMERICAL_ERROR;
       break;
     }
-    if (w.cnt[workspace::SINCE_REFACT] >= p.refactor_every) {
-      if (face::reset(H, w, rho, p.tau_dep) != face::OK) {
-        status = NUMERICAL_ERROR;
-        break;
-      }
-      refresh(H, w, rho);
-      g_exact = true;
-      at_min = false;
-    }
     if (face::transition(H, w, rho, p.tau_dep) != face::OK) {
       status = NUMERICAL_ERROR;
       break;

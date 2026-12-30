@@ -113,9 +113,8 @@ struct Read {
     fields(v, out.primal, out.dual, out.rel);
   }
   static void get(nb::handle v, nppro::Params& out) {
-    fields(v, out.tau_dep, out.tol_primal, out.tol_dual, out.tol_rel, out.gamma_x, out.gamma_y,
-           out.refactor_every, out.deadline, out.interruptible, out.predict, out.prox_floor,
-           out.max_solves);
+    fields(v, out.tau_dep, out.tol_primal, out.tol_dual, out.tol_rel, out.deadline,
+           out.interruptible, out.predict, out.prox_floor, out.max_solves);
   }
   template <class T>
   static void get(nb::handle v, nppro::Scaling<T>& out) {
@@ -132,7 +131,7 @@ struct Read {
   }
 
   static void get(nb::handle v, nppro::prox::Policy& out) {
-    fields(v, out.relative, out.margin, out.given, out.limit, out.proximal_limit);
+    fields(v, out.relative, out.margin, out.limit, out.proximal_limit);
   }
   static void get(nb::handle v, nppro::rows::RowFactor& out) {
     fields(v, out.W, out.scale, out.s, out.block, out.weights, out.q, out.sig);

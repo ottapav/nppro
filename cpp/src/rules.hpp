@@ -250,9 +250,9 @@ bool release_constraints(const Workspace<A_>& w, const Params& p, const Residual
                          bool degenerate, bool early) {
   const bool proportion = early && !degenerate;
   const bool x =
-      at.beta_x > at.thresh && (at.phi_ok || (proportion && p.gamma_x * at.phi < at.beta_x));
+      at.beta_x > at.thresh && (at.phi_ok || (proportion && settings::GAMMA * at.phi < at.beta_x));
   const bool a =
-      at.beta_a > at.thresh && (at.phi_ok || (proportion && p.gamma_y * at.phi < at.beta_a));
+      at.beta_a > at.thresh && (at.phi_ok || (proportion && settings::GAMMA * at.phi < at.beta_a));
   if (!x && !a) return false;
   if (degenerate || any_tied(w, p.tol_primal)) {
     if (!at.phi_ok) return false;

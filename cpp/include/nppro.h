@@ -53,15 +53,17 @@ typedef struct nppro_options {
   double tol_primal; /* violation of a bound, relative to max(1, |bound|); 0: 1e-9 (_f32: 1e-4) */
   double tol_dual;   /* absolute part of the tolerance on the residuals; 0: 1e-9 (_f32: 1e-4) */
   double tol_rel;    /* relative part; 0: as tol_dual, negative: none */
-  double prox_rho;   /* proximal weight for a semidefinite H, relative to max|H|; 0: chosen */
-  double gamma_x;    /* larger: bounds are released later; 0: 1 */
-  double gamma_y;    /* the same for the rows of A */
-  double time_limit; /* seconds for one call of nppro_solve; 0: none. It needs clock */
+  /* prox_rho, gamma_x, gamma_y and refactor_every have no effect since 2.2.0, where the solver has
+     fixed values for them. They keep the layout and will be removed in 3.0.0. */
+  double prox_rho;
+  double gamma_x;
+  double gamma_y;
+  double time_limit;              /* seconds for one call of nppro_solve; 0: none. It needs clock */
   double (*clock)(void* context); /* the time in seconds; INFINITY stops the solve */
   void* context;                  /* given to clock */
-  int64_t refactor_every;         /* updates between rebuilds of the factor; 0: when needed */
-  int no_prediction;              /* 1: do not predict the working set of a cold start */
-  int no_scaling;                 /* 1: do not equilibrate the problem */
+  int64_t refactor_every;
+  int no_prediction; /* 1: do not predict the working set of a cold start */
+  int no_scaling;    /* 1: do not equilibrate the problem */
 } nppro_options;
 
 /* ------------------------------------------------------------------------ double precision */

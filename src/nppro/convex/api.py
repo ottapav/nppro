@@ -91,7 +91,7 @@ class Solver:
     problem : Problem or PresolvedProblem
         The problem. ``H`` must be positive semidefinite (or absent: a linear
         program). A positive definite ``H`` is solved directly, a semidefinite
-        (or nearly singular) one by a proximal loop around the same engine (``Options.prox_rho``).
+        (or nearly singular) one by a proximal loop around the same engine.
         The data are copied into the solver (:meth:`update` changes them). For a
         :class:`~nppro.PresolvedProblem`
         the workspace has the size of the reduced problem; data, solution,
@@ -103,8 +103,8 @@ class Solver:
     ------
     ValueError
         If ``H`` is not convex: it has an eigenvalue below ``−ρ``, where ``ρ``
-        is the proximal weight (``Options.prox_rho`` times the largest entry of the
-        scaled ``H``).
+        is the proximal weight: ``1e-4`` (float32: ``1e-2``) times the largest entry of the
+        scaled ``H``.
 
     Examples
     --------

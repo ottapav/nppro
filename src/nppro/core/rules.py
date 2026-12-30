@@ -24,6 +24,7 @@ from nppro.core.jit import TRACE, jit, jit_inline, plain_int
 from nppro.core.kernels import rounding_gamma
 from nppro.core.metric import Metric
 from nppro.core.settings import (
+    GAMMA,
     INF,
     ROUNDING,
     VIRTUAL_LEVEL,
@@ -280,8 +281,8 @@ def release_constraints(
 
     The proportioning test, one per constraint family: release the wrongly signed
     constraints of the family when the face is minimized, or when the free residual is small
-    against the chopped one (``γ·φ < β``), an early release. The engine allows none right after a
-    zero-length step, which it would only undo, and at most ``n' + m`` between two minimized
+    against the chopped one (``GAMMA·φ < β``), an early release. The engine allows none right after
+    a zero-length step, which it would only undo, and at most ``n' + m`` between two minimized
     faces: with more it could go round the same faces for ever (ROADMAP §6.3).
 
     At a degenerate point only at a face minimizer, one constraint at a time, the largest
@@ -291,8 +292,8 @@ def release_constraints(
     3200 of 4300 iterations) or in a cycle (QBRANDY: period 686 iterations).
     """
     proportion = early and not degenerate
-    release_x = beta_x > thresh and (phi_ok or (proportion and p.gamma_x * phi < beta_x))
-    release_a = beta_a > thresh and (phi_ok or (proportion and p.gamma_y * phi < beta_a))
+    release_x = beta_x > thresh and (phi_ok or (proportion and GAMMA * phi < beta_x))
+    release_a = beta_a > thresh and (phi_ok or (proportion and GAMMA * phi < beta_a))
     if not (release_x or release_a):
         return False
     single = degenerate or any_tied(w, p.tol_primal)

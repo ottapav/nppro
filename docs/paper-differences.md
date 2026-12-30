@@ -55,7 +55,7 @@ State: version 2.1.0 (2026-12-30).
 | Infeasibility from Phase I `κ > 0` | **Certified statuses**: `INFEASIBLE` only with a checked Farkas vector, `UNBOUNDED` only with a checked ray, otherwise `NUMERICAL_ERROR`. Forcing rows found in the start pass are fixed as implicit equalities (cheap facial reduction), with multiplier repair | D15, §6.7 |
 | Exact ratio test | Harris ratio test for rows (relaxed by `tol_primal`, best-conditioned pivot), exact for the box. Ties within tolerance are activated together and snapped to their bound | §6.3 |
 | Stopping test (28)–(29) | Exit also requires the part of the duality gap made by `φ`, an exact gradient, and the active rows restored onto their bounds (`face.restore`). The violation of the bounds is measured with the other residuals at the end of the solve (`refinement.py`) | §6.3, §7.7 |
-| – | Stagnation guard, refactorization policy (after `refactor_every` updates; rebuild when more than a quarter of the face changes), deterministic results | §4.5, §6.3 |
+| – | Stagnation guard, refactorization policy (rebuild when an update breaks down or more than a quarter of the face changes), deterministic results | §4.5, §6.3 |
 
 | Rows met by the search join the projection | On a cold or infeasible start a **second search** treats the rows as penalties and proposes a point and a working set. Every penalty problem is solved before multipliers and penalties change | [side by side](projected-search.md) |
 | The iterates of Phase II are feasible | Kept as a rule for the whole solve: from a feasible start `x` stays feasible and the objective never rises. A proposed point replaces `x` only if it is feasible and better | [how it works](how-it-works.md) |
