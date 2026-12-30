@@ -204,6 +204,6 @@ What we have not seen in one method:
   large weights and returns a vertex-type solution with exact multipliers;
 * both stages on one dyadic factor, updated by the same rotations.
 
-This is our reading of the literature, not a systematic search. A convergence proof for the
-combination is not written down either. The end result does not depend on it, because the
-active-set method verifies every solution.
+This is our reading of the literature, not a systematic search. That the passes converge is proved in
+[convergence.md](convergence.md). The end result does not depend on it, because the active-set method
+verifies every solution.

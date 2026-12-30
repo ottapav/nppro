@@ -39,6 +39,9 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 
 ## 1. Quality requirements
 
+The goal above all of them is a transparent and reliable solver through simplicity
+([MASTER_PLAN.md](MASTER_PLAN.md) §0, which also has the order of the work and its rules).
+
 | Requirement | How it is designed in | How it is checked |
 |---|---|---|
 | **Efficient** | One face factor serves every step of the method (§4); each active-set change is an O(n²) or cheaper update; JIT-compiled kernels work in place on the workspace | Benchmarks from M2 on (time, iterations, updates vs refactorizations) against quadprog, HiGHS and OSQP |
