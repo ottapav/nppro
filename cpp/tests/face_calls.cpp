@@ -89,6 +89,7 @@ bool call_face_of(const char* name, CoreArgs& a) {
   if (is("reset")) return run<H, W, double, double>(a, CALL(face::reset));
   if (is("transition")) return run<H, W, double, double>(a, CALL(face::transition));
   if (is("newton_direction")) return run<H, W>(a, CALL(face::newton_direction));
+  if (is("reduced_gradient")) return run<W>(a, CALL(face::reduced_gradient));
   if (is("restore")) return run<H, W>(a, CALL(face::restore));
   return false;
 }
