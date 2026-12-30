@@ -180,7 +180,7 @@ Most vectors have a second life as scratch. Between two uses of the first meanin
 | `mu`, `vslack`, `vside` | multipliers, virtual perturbation | `predict`, `face.change_metric` (between solves) |
 | `dv`, `dy` | rates of the constraints | `path` (displacement), `face.restore`, `predict`, `measure` (`dy`) |
 | `zb`, `sb` | block of rows that join the factor | `path` (`N`, Gram factor), `predict` (`zb`), `measure` (`sb`) |
-| `rb`, `cb` | residuals of that block | `predict` (`rb`), in C++ a single row that joins |
+| `rb`, `cb` | residuals of that block | `predict` (`rb`), a row that joins by itself |
 | `t`, `u`, `v` | – | the face updates |
 | `order` | rows of the factor before a rebuild | `face.remove_rows` |
 | `r`, `cap` | weights and caps of a prediction | – |

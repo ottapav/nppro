@@ -284,6 +284,27 @@ def _block_s(
 
 
 @jit
+def _rows_alone(A: Matrix, w: Workspace, K0: int, b: int, nF: int, hm: bool) -> None:
+    """Do :func:`_block_y` and :func:`_block_s` for a few rows, one after the other.
+
+    The same bits, and faster: the loops run along a vector and not over the few columns of the
+    block.
+    """
+    y = w.rb.reshape(-1)  # free until _block_residual
+    s = w.cb.reshape(-1)
+    for c in range(b):
+        data.row_gather(A, np.int64(w.rows[K0 + c]), w.perm, nF, y)
+        if hm:
+            kernels.trsv_unit_t(w.W, nF, y)
+        kernels.gemv_xt(w.W, nF, K0, y, s)
+        kernels.trsv_unit_t(w.RS, K0, s)
+        for r in range(nF):
+            w.zb[r, c] = y[r]
+        for q in range(K0):
+            w.tb[q, c] = s[q]
+
+
+@jit
 def _block_schur(
     W: FloatArray, RS: FloatArray, zb: FloatArray, tb: FloatArray, sb: FloatArray,
     znorm2: FloatArray, K0: int, b: int, nF: int, hm: bool,
@@ -709,8 +730,11 @@ def _add_rows(
             continue
         # level-3 work on the block: Y, S, the Schur complement, its pivoted factorization
         nb = int(b)  # (a counter from 0: a literal type would compile a second copy)
-        _block_y(A, w.W, w.zb, w.perm, w.rows, K0, nb, nF, hm)
-        _block_s(w.W, w.RS, w.zb, w.tb, K0, nb, nF)
+        if nb <= ROW_BLOCK // 2:
+            _rows_alone(A, w, K0, nb, nF, hm)
+        else:
+            _block_y(A, w.W, w.zb, w.perm, w.rows, K0, nb, nF, hm)
+            _block_s(w.W, w.RS, w.zb, w.tb, K0, nb, nF)
         # the difference formula first; its pivots are accurate unless they cancel
         _block_schur(w.W, w.RS, w.zb, w.tb, w.sb, w.u, K0, nb, nF, hm)
         accepted = _block_ldl(
