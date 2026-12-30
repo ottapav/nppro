@@ -14,6 +14,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - A solve no longer repeats work: products with `A` and `H` that are known, the activity range of rows
   that cannot be forced, residuals of rows that hold for certain. The results keep every bit. A warm solve after
   a small change takes 0.2 to 0.75 of the time from 20 variables on, least with many rows.
+- The prediction of the working set follows one rule from pass to pass, and 11 internal constants are gone.
+  Statuses and objectives stay the same but at the rounding limit, the number of Newton solves changes by
+  a few percent either way.
 
 ## [2.1.0] - 2026-12-30
 

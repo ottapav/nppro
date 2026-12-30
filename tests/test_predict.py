@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -373,13 +374,51 @@ def test_infeasible_problems_are_given_up_when_that_is_proved() -> None:
     assert r.certificate is not None
 
 
-def test_the_proximal_weight_follows_the_effort_of_a_pass() -> None:
-    assert predict._next_weight(1.0, settings.PREDICT_EASY + 1, 0.0) == 1.0
-    assert predict._next_weight(1.0, settings.PREDICT_EASY, 0.0) == settings.PREDICT_SHRINK
-    assert predict._next_weight(1.0, settings.PREDICT_VERY_EASY, 0.0) == pytest.approx(
-        settings.PREDICT_SHRINK**2
-    )
-    assert predict._next_weight(1.0, 1, 0.5) == 0.5  # not below the least weight
+def _passes(monkeypatch: pytest.MonkeyPatch, problem: Problem, stop: int = 1000) -> list[Any]:
+    """Solve and return ``(ρ, σ, tolerance, x at the end)`` of every pass; pass ``stop`` fails."""
+    seen: list[Any] = []
+    solve = predict._minimize_pass
+
+    def observed(H: Any, w: Any, rho: float, p: Any, sig: Any, *rest: Any) -> int:
+        solves = -1 if len(seen) == stop else int(solve(H, w, rho, p, sig, *rest))
+        seen.append((rho, sig.copy(), rest[3], w.x.copy()))
+        if solves < 0:
+            w.x[:] = np.nan
+        return solves
+
+    monkeypatch.setattr(predict, "_minimize_pass", observed)
+    assert Solver(problem).solve().status is Status.OPTIMAL
+    return seen
+
+
+@python_only
+@pytest.mark.parametrize("kind", ["lp", "semidefinite", "definite"])
+def test_the_penalties_never_fall_and_the_proximal_weight_never_grows(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # what the convergence of the passes rests on: no pass moves away from a solution
+    problem = {
+        "lp": lambda: random_lp(12, 9, seed=3)[0],
+        "semidefinite": lambda: random_psd_qp(12, 8, rank=5, seed=4)[0],
+        "definite": lambda: random_qp(12, 9, seed=5)[0],
+    }[kind]()
+    seen = _passes(monkeypatch, problem)
+    assert len(seen) >= 2
+    for (rho, sig, tol, _), (rho_next, sig_next, tol_next, _) in pairwise(seen):
+        assert rho_next <= rho and tol_next <= tol
+        assert np.all(sig_next >= sig)
+        assert rho_next >= rho / settings.STEP * (1.0 - 1e-15)
+        assert np.all(sig_next <= sig * settings.STEP * (1.0 + 1e-15))
+
+
+@python_only
+@pytest.mark.parametrize("stop", [0, 2])
+def test_a_pass_that_cannot_be_solved_ends_the_prediction(
+    stop: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # nothing is taken from it: the engine goes on from the last pass that was solved
+    seen = _passes(monkeypatch, random_lp(12, 9, seed=3)[0], stop)
+    assert len(seen) == stop + 1
 
 
 # ------------------------------------------------------------------ the parts

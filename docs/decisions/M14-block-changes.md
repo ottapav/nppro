@@ -213,6 +213,38 @@ random orders, 306 runs of at most 4 s: Newton solves 47 541 → about 36 000 (Q
 36 random infeasible problems: median solves from half to the same. Slower: QGFRDXPN as an LP, where
 both versions mostly need more than 15 s.
 
+## One rule from pass to pass (2026-12-30)
+
+The rules between the passes had 18 constants. Each was varied alone, and then in groups, on 3862 problems
+with known answers, 928 runs of rescaled and shuffled real problems, and 137 larger ones. For comparison, `f`
+changed by 1e-13: 6 to 9 answers lost, 1 or 2 won, 1 % more Newton solves. Most constants did not do more.
+
+**Now:** after every pass `σ` is `STEP = 10` times larger, `ρ` and the tolerance ten times smaller, within the
+bounds of the arithmetic. A pass that cannot be solved ends the prediction. The last point that was solved goes
+to the engine or to Phase I, however far from feasible it is. `σ` never falls and `ρ` never grows, which the
+convergence of the passes rests on; before, `σ` could fall with its bound, and a pass that broke down reversed
+both.
+
+| Gone | It was |
+|---|---|
+| `EASY`, `VERY_EASY` | `ρ` fell only after passes of at most 15 Newton solves, twice after 3 |
+| `FAST_GROWTH`, `SLOW` | `σ` grew 100 times if a pass left 0.3 of the violation |
+| `MAX_FAILS`, `RAISE`, `LOWER` | three passes might break down and be repeated with other weights |
+| `NEAR` | a point farther than 0.03 from feasible was thrown away |
+| `GROWTH`, `SHRINK`, `PASS_TOL` | three names of the step of ten |
+| `NOISE` | 64, now `ROUNDING` like the other tests of rounding |
+
+| | right answers | Newton solves, geometric mean |
+|---|---|---|
+| 3862 problems of 39 kinds | 3784 → 3784 | 0.992 |
+| real problems, shuffled, rescaled, as LPs, in float32 | 908 → 908 of 928 | 0.996 |
+| 137 larger problems | 137 → 137 | 0.976, time 0.998 |
+
+Two problems at 1e-9 go to `SUBOPTIMAL` (QGROW15, QPCSTAIR), two come back (QSTAIR, QPCBOEI1).
+
+Tried and not taken: `SETTLED` = 0, the passes go on to the dual tolerance (1.5 to 3 % more solves); at most 20
+passes (21 % more on the rescaled problems); no limit on the passes (54 % more).
+
 ## The prediction only proposes (2026-12-29)
 
 The passes keep the bounds but may break rows. Their point used to replace `x` at once, also when the

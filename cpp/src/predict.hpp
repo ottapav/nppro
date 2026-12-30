@@ -441,8 +441,8 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
       }
     }
     const double residual = std::max(phi, beta);
-    if (solves == 0) tol = std::max(tol_min, std::min(tol, settings::PREDICT_PASS_TOL * residual));
-    if (residual <= std::max(tol, settings::PREDICT_NOISE * rules::eps_of(w) * noise) ||
+    if (solves == 0) tol = std::max(tol_min, std::min(tol, residual / settings::STEP));
+    if (residual <= std::max(tol, settings::ROUNDING * rules::eps_of(w) * noise) ||
         (full && beta <= phi)) {
       return solves;
     }
@@ -563,17 +563,9 @@ bool has_multipliers(const Workspace<A_>& w) {
          std::any_of(w.lam_x, w.lam_x + w.n1 - 1, nonzero);
 }
 
-// Proximal weight after a pass of that many Newton solves: smaller after an easy one.
-inline double next_weight(double rho, Index solves, double least) {
-  if (solves > settings::PREDICT_EASY) return rho;
-  const double shrink = solves > settings::PREDICT_VERY_EASY
-                            ? settings::PREDICT_SHRINK
-                            : settings::PREDICT_SHRINK * settings::PREDICT_SHRINK;
-  return std::max(rho * shrink, least);
-}
-
-// Predict the working set from x and the multipliers lam_A. true: ws is the prediction and x is
-// feasible or nearly so. false: x is as it was, ws undefined, the face factor empty.
+// Predict the working set from x and the multipliers lam_A. true: x is the point of the last pass
+// or of an earlier feasible one, or on the active rows of ws; it may violate rows. false: no pass
+// was solved, x is as it was, the face factor empty.
 template <class H_, class A_>
 bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& p, Index max_iter) {
   using T = typename A_::Entry;
@@ -582,11 +574,10 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
   const Index nh = metric::rows(H);
   T* lam = w.lam_A;
   const auto scratch = path::views(w);
-  T *x0 = scratch.pa, *x_pass = scratch.pb;
+  T* x_pass = scratch.pb;
   const Pass<T> v{w.r, w.mu + n1, w.vside + n1, w.vslack + n1, w.w, scratch.col};
   const double eps = rules::eps_of(w);
   const bool warm = has_multipliers(w);
-  std::copy(w.x, w.x + n1, x0);
   const bool proximal = rho > 0.0 || nh == 0;
   const double fnorm = rules::linear_norm(H, w.f, n1);
   const double size = fnorm == 0.0 ? 1.0 : fnorm;
@@ -608,15 +599,10 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
     v.sig[j] = s > 0.0 ? static_cast<T>(penalty / s) : T(0);
     if (v.sig[j] == T(0)) lam[j] = T(0);
   }
-  const auto raise = [&](double change) {
-    penalty *= change;
-    for (Index j = 0; j < m; ++j) v.sig[j] = static_cast<T>(wide(v.sig[j]) * change);
-  };
-  double tol = settings::PREDICT_PASS_TOL * std::max(1.0, fnorm);
+  double tol = std::max(1.0, fnorm) / settings::STEP;
   bool found = false;
+  bool solved = false;    // a pass was solved
   bool feasible = false;  // x_pass holds a feasible point of an earlier pass
-  double last = INF;
-  Index fails = 0;
   Index budget = max_iter;
   if (p.max_solves < workspace::NO_LIMIT) {  // leave the engine a share of the limit
     const auto left = static_cast<double>(p.max_solves - w.cnt[workspace::EV_SOLVES]);
@@ -632,41 +618,32 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
       w.fk[i] = static_cast<T>(wide(w.f[i]) - weight * wide(w.xk[i]));
     }
     for (Index j = 0; j < m; ++j) v.shift[j] = v.sig[j] > T(0) ? lam[j] / v.sig[j] : T(0);
-    const auto before = w.cnt[workspace::EV_PREDICTION];
     const Index limit = std::min(budget, n1 - 1 + m);
     const Index solves = minimize_pass(H, w, weight, p, v, tol, p.tol_dual, limit);
-    const bool broken = solves < 0;
-    budget -= static_cast<Index>(w.cnt[workspace::EV_PREDICTION] - before);  // a broken pass too
-    if (broken) ++fails;
-    // an unfinished pass ends the prediction: nothing is taken from it
-    if (solves == limit || budget <= 0 || fails > settings::PREDICT_MAX_FAILS) break;
-    const double used = weight;
-    if (proximal) {
-      weight = broken ? weight * settings::PREDICT_RAISE : next_weight(weight, solves, least);
-    }
-    if (broken) {  // take the pass back
+    if (solves < 0 || solves == limit) {  // not solved: nothing is taken from it
       std::copy(w.xk, w.xk + n1, w.x);
-      raise(std::max(settings::PREDICT_LOWER, curvature / penalty));
-      continue;
+      break;
     }
+    solved = true;
+    budget -= solves;
     for (Index j = 0; j < m; ++j) {
       const T z = w.y[j] + v.shift[j];
       lam[j] = static_cast<T>(push(z, w.lbA[j], w.ubA[j], v.sig[j], w.cap[j]));
     }
-    tol = std::max(settings::PREDICT_PASS_TOL * tol, p.tol_dual);
     const double missed = violation(w);
     double step = 0.0;
     for (Index i = 0; i < n1; ++i) step = std::max(step, wide(std::abs(w.x[i] - w.xk[i])));
-    const bool settled = used * step <= settled_below;  // always, without a proximal term
-    double change = number > 0 && missed > settings::PREDICT_SLOW * last
-                        ? settings::PREDICT_FAST_GROWTH
-                        : settings::PREDICT_GROWTH;
+    const bool settled = weight * step <= settled_below;  // always, without a proximal term
+    tol = std::max(tol / settings::STEP, p.tol_dual);
+    double change = settings::STEP;
     if (proximal) {
-      change = std::min(change, std::pow(eps, settings::PREDICT_MAX_RATIO) * weight / penalty);
+      weight = std::max(weight / settings::STEP, least);
+      const double most = std::pow(eps, settings::PREDICT_MAX_RATIO) * weight / penalty;
+      change = std::max(1.0, std::min(change, most));
     }
-    raise(change);
+    penalty *= change;
+    for (Index j = 0; j < m; ++j) v.sig[j] = static_cast<T>(wide(v.sig[j]) * change);
     const auto [free, rows] = codes(w);
-    last = missed;
     if (solves == 0 && missed > p.tol_primal && inconsistent(w, v.sig, p.tol_primal)) break;
     const bool first = number == 0 && !warm;
     if (missed <= p.tol_primal && !first) {  // feasible as it is
@@ -678,9 +655,7 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
       feasible = true;
       std::copy(w.x, w.x + n1, x_pass);
     }
-    if (!settled || first || rows > free || (4 * rows > free && missed > settings::PREDICT_NEAR)) {
-      continue;
-    }
+    if (!settled || first || rows > free) continue;
     std::copy(w.x, w.x + n1, w.xk);
     face::invalidate(w);
     if (face::reset(H, w, rho, p.tau_dep) == face::OK) {
@@ -696,11 +671,8 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
   rules::leave_virtual(w);  // its arrays were scratch: no constraint is tied
   std::copy(w.f, w.f + n1, w.fk);
   if (!found) {
-    found = feasible || last <= settings::PREDICT_NEAR;  // far better than starting over
-    if (feasible || !found) {
-      const T* start = feasible ? x_pass : x0;
-      std::copy(start, start + n1, w.x);
-    }
+    found = solved;  // the last point is a better start than the old one, feasible or not
+    if (feasible) std::copy(x_pass, x_pass + n1, w.x);
     face::invalidate(w);
   }
   return found;

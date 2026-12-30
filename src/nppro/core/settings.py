@@ -73,6 +73,9 @@ ROUNDING: float = 16.0
 SMALL_WEIGHT: float = 1e-100
 SMALL_SQUARE: float = 1e-200
 
+#: Weights and tolerances that change from pass to pass change by this factor.
+STEP: float = 10.0
+
 # ---------------------------------------------------------------- the data (convex/problem.py)
 SYMMETRY_RTOL: float = 1e-6  # H may be asymmetric by this times max(1, max|H|): rounding
 
@@ -153,32 +156,16 @@ PROX_FINISH: float = 0.01
 SETTLE_MOVES: int = 4  # moves of a predicted point onto its active rows; each may meet more rows
 
 # ---------------------------------------------------------------- prediction (predict.py)
-#: The first penalties make the penalty of a row as curved as H along it. They grow by
-#: ``PREDICT_GROWTH`` per pass, and by ``PREDICT_FAST_GROWTH`` when the pass left more than
-#: ``PREDICT_SLOW`` of the violation (a nearly linear objective, where the curvature of H says
-#: little about the multipliers). Larger first penalties need fewer passes with many more Newton
-#: solves each. All rows have the same ``σ_j‖a_j‖²``.
-PREDICT_GROWTH: float = 10.0
-PREDICT_FAST_GROWTH: float = 100.0
-PREDICT_SLOW: float = 0.3
-PREDICT_LOWER: float = 0.01  # of the penalties after a pass that broke down
-PREDICT_MAX_RATIO: float = -0.75  # σ_j‖a_j‖²/ρ ≤ ε to this power (5.5e11; float32 1.6e5)
+#: After every pass the penalties are ``STEP`` times larger, the proximal weight and the tolerance
+#: ``STEP`` times smaller. The first penalties make the penalty of a row as curved as H along it:
+#: larger ones need fewer passes with many more Newton solves each. All rows have the same
+#: ``σ_j‖a_j‖²``, and ``σ_j‖a_j‖²/ρ`` stays below ``ε`` to the power ``MAX_RATIO``.
+PREDICT_MAX_RATIO: float = -0.75  # 5.5e11; float32 1.6e5
 PREDICT_MAX_PASSES: int = 40
-PREDICT_MAX_FAILS: int = 3  # passes that broke down (a factor, an unbounded pass)
-PREDICT_PASS_TOL: float = 0.1  # each pass divides its first residual and the last tolerance by 10
 #: The proximal weight of a problem that is not strictly convex, in units of ``max|f|`` (scaled):
-#: the first one; the least one is √ε. ``EASY`` and ``VERY_EASY`` are Newton solves of a pass.
+#: the first one; the least one is √ε.
 PREDICT_WEIGHT: float = 1e-3
-PREDICT_EASY: int = 15
-PREDICT_VERY_EASY: int = 3
-PREDICT_SHRINK: float = 0.1  # of the weight after an easy pass; twice after a very easy one
-PREDICT_RAISE: float = 10.0  # of the weight after a pass that broke down
 PREDICT_SETTLED: float = 1e-6  # ρ‖x − x_k‖ of the last pass, in units of max|f|
-PREDICT_NOISE: float = 64.0  # rounding floor of the gradient of a pass: ε·max σ_j|a_jᵀx|
-#: The face factor of a prediction costs several Newton solves if it has many rows: it is built
-#: when the rows are few or violated by less than this (scaled). A last pass this close to
-#: feasible is handed to the engine too.
-PREDICT_NEAR: float = 0.03
 PREDICT_UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
 PREDICT_PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; else rebuild
 
