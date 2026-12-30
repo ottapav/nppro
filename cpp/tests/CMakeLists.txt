@@ -2,6 +2,15 @@
 # needs of the system.
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>")  # the core needs neither
 
+if(CMAKE_SYSTEM_NAME STREQUAL Generic)  # a bare processor: cpp/embedded
+  add_library(start OBJECT ../embedded/start.c)
+  link_libraries($<TARGET_OBJECTS:start>)
+  add_executable(measure ../embedded/measure.c)
+  target_link_libraries(measure PRIVATE nppro)
+  target_compile_definitions(measure PRIVATE ${NPPRO_PARTS})
+  add_test(NAME measure COMMAND measure)
+endif()
+
 add_executable(test_parts test_parts.cpp)
 target_link_libraries(test_parts PRIVATE nppro nppro_core)
 target_compile_definitions(test_parts PRIVATE ${NPPRO_PARTS})
@@ -32,7 +41,7 @@ if(CMAKE_NM AND CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
   add_test(NAME library_symbols
            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIBRARY=$<TARGET_FILE:nppro>
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/symbols.cmake)
-  if(NPPRO_DOUBLE)
+  if(NPPRO_DOUBLE AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME library_installed
              COMMAND ${CMAKE_COMMAND} -DBUILD=${PROJECT_BINARY_DIR} -DCC=${CMAKE_C_COMPILER}
                      -DEXAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/../examples

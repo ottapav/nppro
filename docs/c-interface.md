@@ -101,29 +101,6 @@ memcpy(saved, memory, size);  /* then try something */
 memcpy(memory, saved, size);  /* and return */
 ```
 
-## A small library
-
-The library contains a solver for every storage and both precisions. A controller needs one of them:
-
-| Contents (x86-64, g++ 13) | Fast (`Release`) | `-O2` | Small (`MinSizeRel`) |
-|---|---|---|---|
-| everything | 1670 kB | 1050 kB | 760 kB |
-| dense, double precision | 192 kB | 124 kB | 96 kB |
-| dense, single precision | 218 kB | 126 kB | 98 kB |
-| A warm solve in double precision, 20 variables, 10 rows | 4.8 µs | 6.4 µs | 11 µs |
-
-`-O2` is a good choice for a controller: a third smaller, and 1 to 34 % slower on five QPs with 4 to 100
-variables. The smallest build takes about twice the time. The results are the same, to the last bit.
-
-```bash
-cmake -B build -DBUILD_TESTING=OFF -DNPPRO_SINGLE=OFF -DNPPRO_SPARSE=OFF -DNPPRO_LEAST_SQUARES=OFF \
-      -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG"
-```
-
-`nppro_setup` refuses a problem that needs a part left out, with `NPPRO_NOT_BUILT`, and `nppro_size` returns 0.
-A function of a precision left out is missing when the program is linked. The presets `small` and `small_f32`
-build and test such libraries.
-
 ### Derivatives
 
 How the solution depends on the data, for tuning a controller or for training through a QP. `nppro_gradient` gives
@@ -138,6 +115,64 @@ if (nppro_gradient(solver, work, nppro_derivative_size(solver), dL_dx, &g) == NP
 
 The gradients of the matrices have rank two; [`nppro.h`](../cpp/include/nppro.h) gives them as products of these
 vectors.
+
+## A small library
+
+The library contains a solver for every storage and both precisions. A controller needs one of them:
+
+| Contents (x86-64, g++ 13) | Fast (`Release`) | `-O2` | Small (`MinSizeRel`) |
+|---|---|---|---|
+| everything | 2010 kB | 1270 kB | 920 kB |
+| dense, double precision | 234 kB | 149 kB | 115 kB |
+| dense, single precision | 261 kB | 152 kB | 117 kB |
+| A warm solve in double precision, 20 variables, 10 rows | 4.8 µs | 6.4 µs | 11 µs |
+
+`-O2` is a good choice for a controller: a third smaller, and 1 to 34 % slower on five QPs with 4 to 100
+variables. The smallest build takes about twice the time. The results are the same, to the last bit.
+
+```bash
+cmake -B build -DBUILD_TESTING=OFF -DNPPRO_SINGLE=OFF -DNPPRO_SPARSE=OFF -DNPPRO_LEAST_SQUARES=OFF \
+      -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG"
+```
+
+`nppro_setup` refuses a problem that needs a part left out, with `NPPRO_NOT_BUILT`, and `nppro_size` returns 0.
+A function of a precision left out is missing when the program is linked. The presets `small` and `small_f32`
+build and test such libraries.
+
+## Microcontrollers
+
+The library runs on a bare Cortex-M: it needs no operating system, no heap and no files, and it works with 32-bit
+addresses (`n + m` up to about 5000). The code for dense problems, g++ 13:
+
+| | `-O2` | Small (`-Os`) |
+|---|---|---|
+| Cortex-M7, double precision | 91 kB | 74 kB |
+| Cortex-M4, single precision | 114 kB | 87 kB |
+
+A model predictive controller with as many rows as variables, warm-started in a closed loop with disturbances
+([`measure.c`](../cpp/embedded/measure.c), `-O2`). The stack stays at about 2 kB for every size:
+
+| QP | M7, double: memory | instructions, median | worst | M4, single: memory | instructions, median | worst |
+|---|---|---|---|---|---|---|
+| 5 × 5 | 21 kB | 24 000 | 67 000 | 13 kB | 126 000 | 367 000 |
+| 10 × 10 | 34 kB | 54 000 | 208 000 | 20 kB | 323 000 | 1 195 000 |
+| 20 × 20 | 68 kB | 146 000 | 643 000 | 40 kB | 962 000 | 3 853 000 |
+| 40 × 40 | 165 kB | 500 000 | 2 572 000 | 95 kB | 3 508 000 | 17 168 000 |
+
+These are instructions counted by an emulator, **not times**: a real board has not been measured. The Cortex-M4
+needs five to seven times as many, because the solver adds up in double precision also when the data are single,
+and this processor computes that in software. So prefer a processor with a double-precision unit.
+
+To build the library, and to run its tests on the
+emulated boards of qemu:
+
+```bash
+sudo apt install gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib qemu-system-arm
+cmake --preset cortex-m7 && cmake --build --preset cortex-m7      # or cortex-m4
+ctest --preset cortex-m7
+```
+
+The toolchain file is [`cpp/embedded/cortex-m.cmake`](../cpp/embedded/cortex-m.cmake).
 
 ## Memory
 

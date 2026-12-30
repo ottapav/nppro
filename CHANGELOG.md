@@ -7,15 +7,17 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ### Added
 - C library: build options that leave out a precision, sparse matrices or least squares. A library for dense
-  problems in one precision has about 100 to 200 kB of code instead of 1.7 MB. A problem that needs a part left out is
+  problems in one precision has about 120 to 260 kB of code instead of 2 MB. A problem that needs a part left out is
   refused with the new error `NPPRO_NOT_BUILT`.
 - C library: `nppro_update` takes new matrices `H`, `A` and `C` and new weights `wx` and `wA`, in the memory of the
   setup and with a warm start.
 - C library: `nppro_update_hessian` for changes of `H` of low rank, `nppro_add_rows` and `nppro_remove_rows` for
   recursive least squares and moving windows. A copy of the solver's memory is a checkpoint.
 - C library: derivatives of the solution, `nppro_derivative` and `nppro_gradient`, in memory of the caller.
+- The C library is built and tested for bare Cortex-M4 and Cortex-M7 processors, on emulated boards.
 
 ### Fixed
+- C library: on processors with 32-bit addresses every solve ended at once with `NPPRO_MAX_ITER`.
 - `Solver.update(H=...)` with a zero `H` was ignored, and the solver went on with the old `H`; with a sparse `H`
   it raised a wrong error. The problem is a linear program then, and can take another `H` later.
 - The tests of the C++ core that need no Python run again: since the C library was added, `ctest` found none.
