@@ -1,7 +1,7 @@
 // A solver in memory of the caller, from the problem to its result: what nppro.h offers.
 //
 // It does what nppro.Solver does in Python (convex/api.py and convex/_engine_run.py), without
-// presolve and derivatives. The names are those of the reference.
+// presolve. The names are those of the reference.
 #pragma once
 
 #include <algorithm>
@@ -15,7 +15,9 @@
 
 #include "arrays.hpp"
 #include "data.hpp"
+#include "derivative.hpp"
 #include "face.hpp"
+#include "given.hpp"
 #include "ldl.hpp"
 #include "measure.hpp"
 #include "metric.hpp"
@@ -36,16 +38,31 @@ struct nppro_solver {
   nppro_status (*solve)(nppro_solver*, nppro_result*);
   nppro_error (*low_rank)(nppro_solver*, std::int64_t, const double*, const double*);
   nppro_error (*rows)(nppro_solver*, std::int64_t, const double*, const double*, double);
+  std::size_t derivative_bytes;
+  nppro_error (*derivative)(nppro_solver*, void*, const nppro_problem*, nppro_derivative_result*);
+  nppro_error (*gradient)(nppro_solver*, void*, const double*, nppro_gradient_result*);
 };
 struct nppro_solver_f32 {
   nppro_error (*update)(nppro_solver_f32*, const nppro_problem_f32*);
   nppro_status (*solve)(nppro_solver_f32*, nppro_result_f32*);
   nppro_error (*low_rank)(nppro_solver_f32*, std::int64_t, const float*, const float*);
   nppro_error (*rows)(nppro_solver_f32*, std::int64_t, const float*, const float*, double);
+  std::size_t derivative_bytes;
+  nppro_error (*derivative)(nppro_solver_f32*, void*, const nppro_problem_f32*,
+                            nppro_derivative_result_f32*);
+  nppro_error (*gradient)(nppro_solver_f32*, void*, const float*, nppro_gradient_result_f32*);
 };
 
 namespace nppro::solver {
 
+using given::entries;
+using given::find;
+using given::for_entries;
+using given::has_pattern;
+using given::is_absent;
+using given::is_sparse;
+using given::is_symmetric;
+using given::is_zero;
 using settings::INF;
 
 // The structs of nppro.h for a precision.
@@ -56,6 +73,8 @@ struct Interface<double> {
   using Matrix = nppro_matrix;
   using Problem = nppro_problem;
   using Result = nppro_result;
+  using Derivative = nppro_derivative_result;
+  using Gradient = nppro_gradient_result;
   using Solver = nppro_solver;
 };
 template <>
@@ -63,6 +82,8 @@ struct Interface<float> {
   using Matrix = nppro_matrix_f32;
   using Problem = nppro_problem_f32;
   using Result = nppro_result_f32;
+  using Derivative = nppro_derivative_result_f32;
+  using Gradient = nppro_gradient_result_f32;
   using Solver = nppro_solver_f32;
 };
 template <class T>
@@ -280,6 +301,33 @@ Memory<H_, A_> lay_out(Arena& a, const Shape& shape) {
   return to;
 }
 
+// What the derivatives need: memory of the caller, for one call.
+template <class T>
+struct DerivativeMemory {
+  derivative::Scratch<T> scratch;
+  derivative::Forces forces;
+  // the results
+  T *x, *lam_x, *lam_A;
+  T *f, *lb, *ub, *lbA, *ubA, *d, *lbC, *ubC, *wC, *force;
+};
+template <class T>
+DerivativeMemory<T> lay_out_derivative(Arena& a, const Shape& shape) {
+  const Index n = shape.n, m = shape.m, mc = shape.mc;
+  DerivativeMemory<T> to{};
+  derivative::Scratch<T>& s = to.scratch;
+  for (T** v : {&s.b, &s.z, &s.sb}) *v = a.take<T>(n + 1);
+  for (T** v : {&s.r, &s.mu, &s.sr}) *v = a.take<T>(m);
+  s.best = a.take<T>(n + 1 + m);
+  for (double** v : {&s.slope, &s.right, &s.dx, &s.dz, &s.hx}) *v = a.take<double>(n);
+  for (double** v : {&s.moved, &s.dmu, &s.ax}) *v = a.take<double>(m);
+  derivative::Forces& F = to.forces;
+  for (double** v : {&F.force, &F.lower, &F.upper, &F.push}) *v = a.take<double>(mc);
+  for (T** v : {&to.x, &to.lam_x, &to.f, &to.lb, &to.ub}) *v = a.take<T>(n);
+  for (T** v : {&to.lam_A, &to.lbA, &to.ubA}) *v = a.take<T>(m);
+  for (T** v : {&to.d, &to.lbC, &to.ubC, &to.wC, &to.force}) *v = a.take<T>(mc);
+  return to;
+}
+
 // ------------------------------------------------------------------------------- the checks
 
 // The vector v (NULL: absent, which is fine) holds numbers x with ok(x).
@@ -303,39 +351,6 @@ bool weights(const T* v, Index size) {
 template <class T>
 bool any_finite(const T* v, Index size) {
   return v != nullptr && std::any_of(v, v + size, [](T x) { return std::isfinite(x); });
-}
-
-template <class M>
-bool is_sparse(const M& A) {
-  return A.row_start != nullptr;
-}
-template <class M>
-bool is_absent(const M& A) {
-  return A.values == nullptr && A.row_start == nullptr;
-}
-template <class M>
-Index entries(const M& A, Index rows, Index cols) {
-  return is_sparse(A) ? static_cast<Index>(A.row_start[rows]) : rows * cols;
-}
-
-// The rows of a sparse matrix are in order, and their columns ascend within it.
-template <class M>
-bool has_pattern(const M& A, Index rows, Index cols) {
-  if (!is_sparse(A)) return true;
-  if (A.row_start[0] != 0) return false;
-  for (Index i = 0; i < rows; ++i) {
-    if (A.row_start[i + 1] < A.row_start[i]) return false;
-  }
-  const auto size = static_cast<Index>(A.row_start[rows]);
-  if (size > 0 && (A.column == nullptr || A.values == nullptr)) return false;
-  for (Index i = 0; i < rows; ++i) {
-    std::int64_t last = -1;
-    for (auto p = static_cast<Index>(A.row_start[i]); p < A.row_start[i + 1]; ++p) {
-      if (A.column[p] <= last || A.column[p] >= cols) return false;
-      last = A.column[p];
-    }
-  }
-  return true;
 }
 
 constexpr std::int64_t LARGEST = 268435456;  // 2^28: a size that is not more cannot overflow
@@ -381,51 +396,6 @@ inline bool options_ok(const nppro_options& o) {
   }
   return o.tol_rel < INF && !std::isnan(o.tol_rel) && o.max_iter >= 0 && o.refactor_every >= 0 &&
          !(o.time_limit > 0.0 && o.clock == nullptr);
-}
-
-// Where the entry (i, k) of a matrix with n columns is, or -1.
-template <class M>
-Index find(const M& A, Index n, Index i, Index k) {
-  if (!is_sparse(A)) return i * n + k;
-  const std::int64_t *begin = A.column + A.row_start[i], *end = A.column + A.row_start[i + 1];
-  const std::int64_t* found = std::lower_bound(begin, end, static_cast<std::int64_t>(k));
-  return found != end && *found == k ? static_cast<Index>(found - A.column) : -1;
-}
-
-// Call f(i, k, p) for the entries (i, k) of H, n x n; p is their position.
-template <class M, class F>
-void for_entries(const M& H, Index n, F f) {
-  for (Index i = 0; i < n; ++i) {
-    if (is_sparse(H)) {
-      for (auto p = static_cast<Index>(H.row_start[i]); p < H.row_start[i + 1]; ++p) {
-        f(i, static_cast<Index>(H.column[p]), p);
-      }
-    } else {
-      for (Index k = 0; k < n; ++k) f(i, k, i * n + k);
-    }
-  }
-}
-
-// H is symmetric to rounding, and its pattern symmetric.
-template <class M>
-bool is_symmetric(const M& H, Index n) {
-  double largest = 0.0, difference = 0.0;
-  bool pattern = true;
-  for_entries(H, n, [&](Index i, Index k, Index p) {
-    const Index q = find(H, n, k, i);
-    if (q < 0) {
-      pattern = false;
-      return;
-    }
-    largest = std::max(largest, wide(std::abs(H.values[p])));
-    difference = std::max(difference, wide(std::abs(H.values[p] - H.values[q])));
-  });
-  return pattern && difference <= settings::SYMMETRY_RTOL * std::max(1.0, largest);
-}
-
-template <class M>
-bool is_zero(const M& H, Index n) {
-  return std::all_of(H.values, H.values + entries(H, n, n), [](auto x) { return x == 0; });
 }
 
 // ------------------------------------------------------------------------------- the solver
@@ -477,6 +447,7 @@ class Solver : public Interface<typename A_::Entry>::Solver {
   Index max_iter_ = 0;
   penalty::Penalties<T> penalties_{};
   bool started_ = false;       // w.x is a solution, or a start that was given
+  bool optimal_ = false;       // to_.out is the solution of the present data
   bool rows_changed_ = false;  // the rows of the fit are those in to_.fit.R, not C and d
 
   nppro_error init(const Problem<T>& p);
@@ -501,6 +472,12 @@ class Solver : public Interface<typename A_::Entry>::Solver {
   static nppro_error change_rows(Base* solver, std::int64_t count, const T* C, const T* d,
                                  double forget);
   bool take_rows_out(Index count, const T* C, const T* d);
+  static nppro_error derive(Base* solver, void* memory, const Problem<T>* changes,
+                            typename Interface<T>::Derivative* result);
+  static nppro_error differentiate(Base* solver, void* memory, const T* v,
+                                   typename Interface<T>::Gradient* result);
+  double row_entry(Index q, Index i) const;
+  void take_forces(const derivative::Forces& F) const;
   void put_rows_in(Index count, const T* C, const T* d);
 };
 
@@ -510,6 +487,11 @@ nppro_error Solver<H_, A_>::init(const Problem<T>& p) {
   this->solve = &Solver::run;
   this->low_rank = &Solver::change_hessian;
   this->rows = &Solver::change_rows;
+  this->derivative = &Solver::derive;
+  this->gradient = &Solver::differentiate;
+  Arena counted(nullptr);
+  lay_out_derivative<T>(counted, shape_);
+  this->derivative_bytes = counted.most();
   const Index n = shape_.n, m = shape_.m;
   std::fill_n(to_.D, n, T(1));
   scaling_ = {to_.D, to_.E, 1.0};  // until it is found
@@ -634,7 +616,7 @@ void Solver<H_, A_>::take_hessian([[maybe_unused]] const Given& given) {
       H_metric_ = to_.dense;
       values = to_.dense.data;
     }
-    for_entries(given, n, [&](Index i, Index k, Index p) { values[p] = held(given, i, k, p); });
+    for_entries(given, n, n, [&](Index i, Index k, Index p) { values[p] = held(given, i, k, p); });
     if (is_zero(given, n)) H_metric_.rows = 0;  // a linear program
   }
 }
@@ -861,6 +843,7 @@ nppro_error Solver<H_, A_>::change(Base* solver, const Problem<T>* changes) {
   if (self.rows_changed_ && (p.d != nullptr) != (p.C != nullptr)) return NPPRO_BAD_ARGUMENT;
   const nppro_error error = self.matrices_ok(p);
   if (error != NPPRO_OK) return error;
+  self.optimal_ = false;
   const bool new_h = !is_absent(p.H), new_a = !is_absent(p.A);
   if (new_h || new_a || (p.C != nullptr && !shape.soft)) face::invalidate(self.w_);
   if constexpr (!FIT) {
@@ -936,6 +919,7 @@ nppro_error Solver<H_, A_>::change_hessian(Base* solver, std::int64_t count, con
       face::invalidate(w);
       if (!self.choose_weights(computed(n, w.tmp, value))) return NPPRO_NOT_CONVEX;
     }
+    self.optimal_ = false;
     for (Index i = 0; i < n; ++i) {
       for (Index k = i; k < n; ++k) H[i][k] = H[k][i] = value(i, k);
     }
@@ -976,6 +960,7 @@ nppro_error Solver<H_, A_>::change_rows(Base* solver, std::int64_t count, const 
       self.put_rows_in(static_cast<Index>(count), C, d);
     }
     self.rows_changed_ = true;
+    self.optimal_ = false;
     metric::load_triangle(self.H_metric_, read_only(R.W));
     face::invalidate(self.w_);
     self.choose_weights(self.H_metric_);
@@ -1036,6 +1021,115 @@ bool Solver<H_, A_>::take_rows_out(Index count, const T* C, const T* d) {
   return true;
 }
 
+// ------------------------------------------------------------------------------- derivatives
+
+// The entry of the rows C of a fit, in the units of the problem.
+template <class H_, class A_>
+double Solver<H_, A_>::row_entry([[maybe_unused]] Index q, [[maybe_unused]] Index i) const {
+  if constexpr (FIT) {
+    if (shape_.tri()) return to_.C[q * shape_.n + i];
+    return wide(H_metric_.Ct[i][q]) / (std::sqrt(scaling_.c) * wide(scaling_.D[i]));
+  }
+  return 0.0;
+}
+
+// The forces of the rows of a fit at the solution, and what they follow.
+template <class H_, class A_>
+void Solver<H_, A_>::take_forces([[maybe_unused]] const derivative::Forces& F) const {
+  if constexpr (FIT) {
+    const double s = std::sqrt(scaling_.c);
+    for (Index q = 0; q < shape_.mc; ++q) {
+      double y = 0.0;
+      for (Index i = 0; i < shape_.n; ++i) y += row_entry(q, i) * wide(to_.out.x[i]);
+      F.push[q] = 0.0;
+      if (!shape_.soft) {
+        F.force[q] = y - (shape_.tri() ? to_.fit.d[q] : wide(H_metric_.d[q]) / s);
+        F.lower[q] = F.upper[q] = 0.5;  // lbC = ubC = d
+        continue;
+      }
+      const soft::SoftRows& S = to_.soft;
+      const bool fitted = S.active[q] == soft::FITTED, equal = S.lo[q] == S.hi[q];
+      F.force[q] = fitted ? y - S.target[q] : S.target[q];
+      const bool below = S.target[q] == S.lo[q] && (!equal || F.force[q] < 0.0);
+      F.lower[q] = !fitted ? 0.0 : equal && F.force[q] == 0.0 ? 0.5 : below ? 1.0 : 0.0;
+      F.upper[q] = fitted ? 1.0 - F.lower[q] : 0.0;
+      if (S.active[q] == soft::PUSHED) F.push[q] = S.target[q] < 0.0 ? -1.0 : 1.0;
+    }
+  }
+}
+
+template <class H_, class A_>
+nppro_error Solver<H_, A_>::derive(Base* solver, void* memory, const Problem<T>* changes,
+                                   typename Interface<T>::Derivative* result) {
+  const auto& self = *static_cast<const Solver*>(solver);
+  const Problem<T>& p = *changes;
+  const Shape& shape = self.shape_;
+  const Index n = shape.n, m = shape.m, mc = shape.mc;
+  const bool new_h = !is_absent(p.H), new_a = !is_absent(p.A);
+  if ((new_h && (shape.fit || !has_pattern(p.H, n, n))) || (new_a && !has_pattern(p.A, m, n)) ||
+      (p.d != nullptr && !shape.fit) || p.C != nullptr || p.wx != nullptr || p.wA != nullptr ||
+      ((p.lbC != nullptr || p.ubC != nullptr || p.wC != nullptr) && !shape.soft) ||
+      p.x0 != nullptr || (new_h && !finite(p.H.values, entries(p.H, n, n))) ||
+      (new_a && !finite(p.A.values, entries(p.A, m, n))) || !finite(p.f, n) || !finite(p.lb, n) ||
+      !finite(p.ub, n) || !finite(p.lbA, m) || !finite(p.ubA, m) || !finite(p.d, mc) ||
+      !finite(p.lbC, mc) || !finite(p.ubC, mc) || !finite(p.wC, mc)) {
+    return NPPRO_BAD_ARGUMENT;
+  }
+  if (!self.optimal_ || self.rows_changed_) return NPPRO_NO_DERIVATIVE;
+  Arena arena(memory);
+  const DerivativeMemory<T> to = lay_out_derivative<T>(arena, shape);
+  self.take_forces(to.forces);
+  const derivative::FaceSystem<H_, A_> face{self.H_metric_, self.w_,       self.weights_.first,
+                                            self.params_,   self.scaling_, to.scratch};
+  const auto C = [&](Index q, Index i) { return self.row_entry(q, i); };
+  if (!derivative::change(face, to.forces, mc, C, p, self.to_.out, to.x, to.lam_x, to.lam_A)) {
+    return NPPRO_NO_DERIVATIVE;
+  }
+  *result = {to.x, to.lam_x, to.lam_A};
+  return NPPRO_OK;
+}
+
+template <class H_, class A_>
+nppro_error Solver<H_, A_>::differentiate(Base* solver, void* memory, const T* v,
+                                          typename Interface<T>::Gradient* result) {
+  const auto& self = *static_cast<const Solver*>(solver);
+  const Shape& shape = self.shape_;
+  const Index n = shape.n, m = shape.m, mc = shape.mc;
+  if (!finite(v, n)) return NPPRO_BAD_ARGUMENT;
+  if (!self.optimal_ || self.rows_changed_) return NPPRO_NO_DERIVATIVE;
+  Arena arena(memory);
+  const DerivativeMemory<T> to = lay_out_derivative<T>(arena, shape);
+  const derivative::Forces& F = to.forces;
+  self.take_forces(F);
+  const derivative::Scratch<T>& s = to.scratch;
+  const derivative::FaceSystem<H_, A_> face{self.H_metric_, self.w_,       self.weights_.first,
+                                            self.params_,   self.scaling_, s};
+  if (!derivative::adjoint(face, v)) return NPPRO_NO_DERIVATIVE;
+  for (Index i = 0; i < n; ++i) {
+    to.f[i] = static_cast<T>(0.0 - s.dz[i]);
+    to.lb[i] = static_cast<T>(s.dx[i] * face.lower(i));
+    to.ub[i] = static_cast<T>(s.dx[i] * face.upper(i));
+  }
+  for (Index j = 0; j < m; ++j) {
+    to.lbA[j] = static_cast<T>(s.dmu[j] * face.lower(n + j));
+    to.ubA[j] = static_cast<T>(s.dmu[j] * face.upper(n + j));
+  }
+  for (Index q = 0; q < mc; ++q) {
+    double pull = 0.0;
+    for (Index i = 0; i < n; ++i) pull += self.row_entry(q, i) * s.dz[i];
+    to.lbC[q] = static_cast<T>(F.lower[q] * pull);
+    to.ubC[q] = static_cast<T>(F.upper[q] * pull);
+    to.d[q] = static_cast<T>((F.lower[q] + F.upper[q]) * pull);
+    to.wC[q] = static_cast<T>(-F.push[q] * pull);
+    to.force[q] = static_cast<T>(F.force[q]);
+  }
+  const auto if_soft = [&](const T* values) { return shape.soft ? values : nullptr; };
+  const auto if_fit = [&](const T* values) { return shape.fit ? values : nullptr; };
+  *result = {to.f,         to.lb,           to.ub,           to.lbA,         to.ubA,
+             if_fit(to.d), if_soft(to.lbC), if_soft(to.ubC), if_soft(to.wC), if_fit(to.force)};
+  return NPPRO_OK;
+}
+
 // ------------------------------------------------------------------------------- the solve
 
 template <class H_, class A_>
@@ -1061,9 +1155,11 @@ nppro_status Solver<H_, A_>::run(Base* solver, typename Interface<T>::Result* re
     shift = found.shift;
   } else if (s.shape_.soft) {
     if constexpr (FIT) {
-      report = soft::minimize(s.H_metric_, s.w_, s.to_.soft, s.policy_, s.params_, s.scaling_,
-                              s.to_.out, s.wanted_, s.started_)
-                   .report;
+      const soft::Solution found =
+          soft::minimize(s.H_metric_, s.w_, s.to_.soft, s.policy_, s.params_, s.scaling_, s.to_.out,
+                         s.wanted_, s.started_);
+      report = found.report;
+      s.weights_ = found.weights;
     }
   } else {
     report = refinement::minimize_refined(s.H_metric_, s.w_, s.weights_, s.params_, s.max_iter_,
@@ -1071,6 +1167,7 @@ nppro_status Solver<H_, A_>::run(Base* solver, typename Interface<T>::Result* re
   }
   const auto status = static_cast<nppro_status>(report.code);
   s.started_ = !(s.shape_.soft && status == NPPRO_UNBOUNDED);
+  s.optimal_ = status == NPPRO_OPTIMAL || status == NPPRO_SUBOPTIMAL;
   if (!s.started_) {  // far out on the ray: no start to choose the first rows from
     std::fill_n(s.w_.x, s.shape_.n, T(0));
   }

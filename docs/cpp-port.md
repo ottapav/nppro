@@ -12,7 +12,7 @@ job `cpp` in CI compares the two.
 
 ## Build
 
-A C program needs no Python: `solver.hpp` does what `nppro.Solver` does (setup, new vectors, solve,
+A C program needs no Python: `solver.hpp` does what `nppro.Solver` does (setup, new data, solve,
 result) in memory of the caller, and `capi.cpp` offers it as [`nppro.h`](c-interface.md).
 
 ```bash

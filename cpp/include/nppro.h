@@ -43,7 +43,8 @@ typedef enum nppro_error {
   NPPRO_BAD_ARGUMENT = 1, /* a NaN, an infinite entry, a wrong size, data that do not go together */
   NPPRO_BAD_MEMORY = 2,   /* too few bytes, or not aligned to 8 */
   NPPRO_NOT_CONVEX = 3,   /* H has a negative eigenvalue */
-  NPPRO_NOT_BUILT = 4     /* the library was built without sparse matrices or least squares */
+  NPPRO_NOT_BUILT = 4,    /* the library was built without sparse matrices or least squares */
+  NPPRO_NO_DERIVATIVE = 5 /* there is no optimal solution of the present data, or not only one */
 } nppro_error;
 
 /* The settings. 0 is the default everywhere. */
@@ -177,6 +178,41 @@ nppro_error nppro_remove_rows(nppro_solver* solver, int64_t count, const double*
    is allocated. One solver is for one thread at a time; different ones are independent. */
 nppro_status nppro_solve(nppro_solver* solver, nppro_result* result);
 
+/* Derivatives of the solution of the last nppro_solve, which was optimal, with respect to the data.
+   They are those of the final working set. Where an active constraint has a zero multiplier (or a
+   soft row is exactly at the end of its range) that is one of the one-sided derivatives.
+
+   They need memory for one call, nppro_derivative_size() bytes aligned to 8. The results are in it.
+   Not after nppro_add_rows or nppro_remove_rows: NPPRO_NO_DERIVATIVE, until C is new. */
+size_t nppro_derivative_size(const nppro_solver* solver);
+
+/* The change of the solution to first order, for changes of the data: of H, f, A, the bounds, d,
+   lbC, ubC and wC (NULL: none; all finite). H and A may be dense or sparse. */
+typedef struct nppro_derivative_result {
+  const double *x, *lam_x, *lam_A;
+} nppro_derivative_result;
+
+nppro_error nppro_derivative(nppro_solver* solver, void* memory, size_t bytes,
+                             const nppro_problem* changes, nppro_derivative_result* result);
+
+/* The gradient of a scalar L(x) with respect to all data at once, from v = dL/dx (n). Where a pair
+   of bounds is equal, each gets half. NULL is what the problem does not have.
+
+   Those of the matrices have rank two, with x and lam_A of the solution:
+
+       dL/dH = (f x' + x f') / 2
+       dL/dA = lam_A f' - (lbA + ubA) x'
+       dL/dC = force f' - d x' */
+typedef struct nppro_gradient_result {
+  const double *f, *lb, *ub, *lbA, *ubA;
+  const double* d;              /* least squares; with ranges lbC + ubC */
+  const double *lbC, *ubC, *wC; /* with ranges or limits */
+  const double* force;          /* of the rows of C at the solution, for dL/dC: C x - d */
+} nppro_gradient_result;
+
+nppro_error nppro_gradient(nppro_solver* solver, void* memory, size_t bytes, const double* v,
+                           nppro_gradient_result* result);
+
 /* ----------------------------------------------------------------- single precision: the same */
 
 typedef struct nppro_matrix_f32 {
@@ -232,6 +268,26 @@ nppro_error nppro_remove_rows_f32(nppro_solver_f32* solver, int64_t count, const
                                   const float* d);
 
 nppro_status nppro_solve_f32(nppro_solver_f32* solver, nppro_result_f32* result);
+
+size_t nppro_derivative_size_f32(const nppro_solver_f32* solver);
+
+typedef struct nppro_derivative_result_f32 {
+  const float *x, *lam_x, *lam_A;
+} nppro_derivative_result_f32;
+
+nppro_error nppro_derivative_f32(nppro_solver_f32* solver, void* memory, size_t bytes,
+                                 const nppro_problem_f32* changes,
+                                 nppro_derivative_result_f32* result);
+
+typedef struct nppro_gradient_result_f32 {
+  const float *f, *lb, *ub, *lbA, *ubA;
+  const float* d;
+  const float *lbC, *ubC, *wC;
+  const float* force;
+} nppro_gradient_result_f32;
+
+nppro_error nppro_gradient_f32(nppro_solver_f32* solver, void* memory, size_t bytes, const float* v,
+                               nppro_gradient_result_f32* result);
 
 #ifdef __cplusplus
 }

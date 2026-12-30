@@ -452,6 +452,123 @@ def test_rows_that_come_and_go(path: Path, dtype: DType) -> None:
 
 
 @EACH_NPPRO
+@BOTH
+def test_derivatives(path: Path, dtype: DType) -> None:
+    """Those of ``Solver``, for every kind of problem and all data."""
+    tol = 1e-8 if dtype is np.float64 else 2e-3
+    seen: Counter[str] = Counter()
+
+    def close(a: Any, b: Any) -> None:
+        a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+        assert np.max(abs(a - b), initial=0.0) <= tol * (1.0 + np.max(abs(a), initial=0.0))
+
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        n, m = 11, 7
+        kind: dict[str, Any] = {"seed": seed, "dtype": dtype}
+        qp = random_qp(n, m, equality_fraction=0.2, **kind)[0]
+        A, f = rng.standard_normal((m, n)), rng.standard_normal(n)
+        rest: dict[str, Any] = {"lbA": -0.3, "ubA": 0.3, "dtype": dtype}
+        fits = []
+        for mc in (6, n, 30):
+            C, d = rng.standard_normal((mc, n)), rng.standard_normal(mc)
+            fits += [
+                Problem(None, 0.1 * f, A, -0.3, 0.3, C=C, d=d, **rest),
+                Problem(None, 0.1 * f, A, -0.3, 0.3, C=C, lbC=d - 0.3, ubC=d + 0.4, **rest),
+                Problem(None, 0.1 * f, A, -0.3, 0.3, C=C, lbC=d, ubC=d, wC=0.3, **rest),
+            ]
+        weak = Problem(qp.H, 5.0 * f, A, -0.2, 0.2, wx=0.5, wA=0.2, **rest)
+        for problem in (qp, sparse_copy(qp), random_lp(n, m, **kind)[0], weak, *fits):
+            ours, theirs = Solver(problem), CSolver(path, problem)
+            with pytest.raises(CError, match="NO_DERIVATIVE"):
+                theirs.gradient(f)
+            assert ours.solve().status.name == theirs.solve().status == "OPTIMAL"
+            sizes = {"f": n, "lb": n, "ub": n, "lbA": m, "ubA": m}
+            matrices = {"A": (m, n)} if problem.C is not None else {"A": (m, n), "H": (n, n)}
+            if problem.lbC is not None:
+                sizes |= dict.fromkeys(("lbC", "ubC", "wC"), problem.lbC.size)
+            elif problem.d is not None:
+                sizes["d"] = problem.d.size
+            data = {k: rng.standard_normal(size).astype(dtype) for k, size in sizes.items()}
+            data |= {k: rng.standard_normal(shape).astype(dtype) for k, shape in matrices.items()}
+            try:
+                expected = ours.derivative(**data)
+            except ValueError:
+                seen["none"] += 1
+                with pytest.raises(CError, match="NO_DERIVATIVE"):
+                    theirs.derivative(**data)
+                continue
+            got = theirs.derivative(**data)
+            for name in ("x", "lam_x", "lam_A"):
+                close(getattr(expected, name), got[name])
+            for name in data:  # one at a time; a matrix also sparse
+                one = data[name]
+                close(ours.derivative(**{name: one}).x, theirs.derivative(**{name: one})["x"])
+            some = data["A"] * (rng.random((m, n)) < 0.3)
+            sparse = theirs.derivative(A=CsrMatrix.from_dense(some, dtype))
+            close(ours.derivative(A=some).lam_x, sparse["lam_x"])
+            v: FloatArray = rng.standard_normal(n).astype(dtype)
+            g, h = ours.gradient(v), theirs.gradient(v)
+            for name in ("f", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC", "wC"):
+                if getattr(g, name) is not None:
+                    close(getattr(g, name), h[name])
+                elif name != "d":  # with ranges it is their sum
+                    assert h[name] is None, name
+            r = theirs.solve()  # the solver goes on
+            _same(ours.solve(), r)
+            close(g.A, np.outer(r.lam_A, h["f"]) - np.outer(h["lbA"] + h["ubA"], r.x))
+            if problem.C is None:
+                close(g.H, 0.5 * (np.outer(h["f"], r.x) + np.outer(r.x, h["f"])))
+                assert h["d"] is None and h["force"] is None
+            else:
+                close(g.C, np.outer(h["force"], h["f"]) - np.outer(h["d"], r.x))
+                seen["fit"] += 1
+            theirs.update(f=f)
+            with pytest.raises(CError, match="NO_DERIVATIVE"):  # of data that are not solved
+                theirs.gradient(v)
+            seen["all"] += 1
+    assert seen["all"] > 50 and seen["fit"] > 40
+
+
+@EACH_NPPRO
+def test_derivatives_that_are_refused(path: Path) -> None:
+    from ctypes import byref, c_size_t, c_void_p
+
+    qp = random_qp(6, 3, seed=1)[0]
+    fit = Problem(None, np.zeros(6), C=np.ones((8, 6)) + np.eye(8, 6), d=np.ones(8))
+    solver, other = CSolver(path, qp), CSolver(path, fit)
+    solver.solve()
+    other.solve()
+    ones = np.ones(8)
+    bad: tuple[tuple[CSolver, dict[str, Any]], ...] = (
+        (solver, {"f": np.nan * ones}), (solver, {"ub": INF * ones}), (solver, {"d": ones}),
+        (solver, {"wx": ones}), (solver, {"x0": ones}), (solver, {"wC": ones}),
+        (solver, {"A": np.full((3, 6), np.nan)}), (other, {"H": np.eye(6)}), (other, {"lbC": ones}),
+        (other, {"C": np.ones((8, 6))}),
+    )  # fmt: skip
+    for s, change in bad:
+        with pytest.raises(CError, match="BAD_ARGUMENT"):
+            s.derivative(**change)
+    with pytest.raises(CError, match="BAD_ARGUMENT"):
+        solver.gradient(np.full(6, np.nan))
+    size = int(solver._function("derivative_size", c_size_t)(solver.solver))
+    memory, out = np.zeros(size // 8 + 2), (c_void_p * 10)()
+    v = c_void_p(ones.ctypes.data)
+    for at, given in ((0, size), (memory.ctypes.data, size - 1), (memory.ctypes.data + 4, size)):
+        code = solver._error["gradient"](
+            solver.solver, c_void_p(at), c_size_t(given), v, byref(out)
+        )  # fmt: skip
+        assert code == 2
+    other.add_rows(np.ones(6), [1.0]).solve()
+    with pytest.raises(CError, match="NO_DERIVATIVE"):  # C is not kept
+        other.gradient(ones[:6])
+    line = CSolver(path, Problem(np.diag([1.0, 0.0]), np.zeros(2), lb=-1.0, ub=1.0))
+    assert line.solve().status == "OPTIMAL"  # but not the only one
+    with pytest.raises(CError, match="NO_DERIVATIVE"):
+        line.gradient(np.ones(2))
+
+
+@EACH_NPPRO
 def test_a_copy_of_the_memory_is_a_checkpoint(path: Path) -> None:
     rng = np.random.default_rng(2)
     p = random_qp(20, 12, seed=2)[0]

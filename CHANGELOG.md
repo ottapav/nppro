@@ -13,6 +13,7 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   setup and with a warm start.
 - C library: `nppro_update_hessian` for changes of `H` of low rank, `nppro_add_rows` and `nppro_remove_rows` for
   recursive least squares and moving windows. A copy of the solver's memory is a checkpoint.
+- C library: derivatives of the solution, `nppro_derivative` and `nppro_gradient`, in memory of the caller.
 
 ### Fixed
 - `Solver.update(H=...)` with a zero `H` was ignored, and the solver went on with the old `H`; with a sparse `H`
