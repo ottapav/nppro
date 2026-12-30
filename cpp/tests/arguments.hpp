@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <tuple>
+#include <type_traits>
 
 #include "core_calls.hpp"
 #include "data.hpp"
@@ -35,7 +36,10 @@ class Reader {
  public:
   explicit Reader(const CoreArgs& args) : a_(args) {}
 
-  void get(Index& v) { v = a_.integer[integer_++]; }
+  template <class I, class = std::enable_if_t<std::is_integral_v<I>>>
+  void get(I& v) {
+    v = static_cast<I>(a_.integer[integer_++]);
+  }
   void get(bool& v) { v = a_.integer[integer_++] != 0; }
   void get(double& v) { v = a_.number[number_++]; }
   void get(float& v) { v = static_cast<float>(a_.number[number_++]); }
