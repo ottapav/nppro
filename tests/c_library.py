@@ -142,6 +142,8 @@ class CSolver:
         return int(keep[-1].ctypes.data)
 
     def _matrix(self, M: Any, keep: list[Any]) -> CMatrix:
+        if isinstance(M, CMatrix):
+            return M
         if isinstance(M, CsrMatrix):
             return CMatrix(
                 self._pointer(M.data, keep), self._pointer(M.indptr, keep, np.int64),
@@ -162,12 +164,13 @@ class CSolver:
                 setattr(out, name, self._pointer(getattr(p, name), keep))
         return out
 
-    def update(self, **vectors: Any) -> CSolver:
+    def update(self, **data: Any) -> CSolver:
         """Call ``nppro_update``."""
         keep: list[Any] = []
         changes = CProblem()
-        for name, value in vectors.items():
-            setattr(changes, name, self._pointer(value, keep))
+        for name, value in data.items():
+            take = self._matrix if name in ("H", "A") else self._pointer
+            setattr(changes, name, take(value, keep))
         self._check(self._error["update"](self.solver, byref(changes)))
         return self
 

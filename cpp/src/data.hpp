@@ -9,7 +9,9 @@
 // and everything else is written once, for any storage M with these accessors.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 #include "arrays.hpp"
@@ -25,6 +27,20 @@ struct Csr {
   T* values;
   const std::int64_t *cptr, *crow, *cpos;
   T* row;  // scratch of load_row, zero between uses
+  Index rows, cols;
+};
+
+// The symmetric H of a caller, read as a solver will hold it: its symmetric part, scaled to c D H
+// D. So a new H is judged before the old one is given up. (Only in C++: the reference makes a
+// copy.) It is read by whole rows, with load_row, and on the diagonal.
+template <class T>
+struct GivenHessian {
+  using Entry = T;
+  const T* values;
+  const std::int64_t *start, *column;  // by rows, or NULL: dense
+  const T* D;
+  double c;
+  T* row;  // (n,) scratch, zero between uses
   Index rows, cols;
 };
 
@@ -288,6 +304,58 @@ void mul_t_add(const Csr<T>& A, const T* y, Index ncols, T* out) {
     const Index end = row_end(A, j, ncols);
     for (Index p = A.indptr[j]; p < end; ++p) out[A.indices[p]] += A.values[p] * yj;
   }
+}
+
+// ---------------------------------------------------------------------------- the H of a caller
+
+template <class T>
+Index row_begin(const GivenHessian<T>& H, Index i) {
+  return H.start == nullptr ? i * H.cols : static_cast<Index>(H.start[i]);
+}
+template <class T>
+Index row_end(const GivenHessian<T>& H, Index i, Index) {
+  return row_begin(H, i + 1);
+}
+template <class T>
+Index row_col(const GivenHessian<T>& H, Index i, Index p) {
+  return H.start == nullptr ? p - i * H.cols : static_cast<Index>(H.column[p]);
+}
+
+// Where the entry (i, k) is, or -1.
+template <class T>
+Index find(const GivenHessian<T>& H, Index i, Index k) {
+  if (H.start == nullptr) return i * H.cols + k;
+  const std::int64_t *begin = H.column + H.start[i], *end = H.column + H.start[i + 1];
+  const std::int64_t* found = std::lower_bound(begin, end, static_cast<std::int64_t>(k));
+  return found != end && *found == k ? static_cast<Index>(found - H.column) : -1;
+}
+
+// (The pattern is symmetric.)
+template <class T>
+T row_val(const GivenHessian<T>& H, Index i, Index p) {
+  const T half = (H.values[p] + H.values[find(H, row_col(H, i, p), i)]) / T(2);
+  return static_cast<T>(((H.c * wide(H.D[i])) * wide(half)) * wide(H.D[row_col(H, i, p)]));
+}
+
+template <class T>
+void load_row(const GivenHessian<T>& H, Index i) {
+  for (Index p = row_begin(H, i); p < row_end(H, i, H.cols); ++p) {
+    H.row[row_col(H, i, p)] = row_val(H, i, p);
+  }
+}
+template <class T>
+T loaded(const GivenHessian<T>& H, Index, Index k) {
+  return H.row[k];
+}
+template <class T>
+void unload_row(const GivenHessian<T>& H, Index i) {
+  for (Index p = row_begin(H, i); p < row_end(H, i, H.cols); ++p) H.row[row_col(H, i, p)] = T(0);
+}
+
+template <class T>
+T entry(const GivenHessian<T>& H, Index i, Index k) {
+  const Index p = find(H, i, k);
+  return p < 0 ? T(0) : row_val(H, i, p);
 }
 
 // ------------------------------------------------------------------- the kernels, any storage

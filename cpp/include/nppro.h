@@ -140,9 +140,15 @@ size_t nppro_size(const nppro_problem* problem, const nppro_options* options);
 nppro_error nppro_setup(void* memory, size_t bytes, const nppro_problem* problem,
                         const nppro_options* options, nppro_solver** solver);
 
-/* Change data: those that are not NULL in changes, all but matrices, wx and wA. The sizes stay and
-   are not read. Data that were absent can be given, but d, lbC, ubC and wC only to a problem that
-   has the same kind of rows. After an error nothing has changed. */
+/* Change data: those that are not NULL in changes. The sizes stay and are not read. Vectors that were
+   absent can be given; H, C, d, lbC, ubC, wC and the weights wx and wA only to a problem that had
+   them, or the same kind of rows, at setup.
+
+   A matrix stays dense or sparse. A sparse one can have other entries, but not more than at setup
+   (else NPPRO_BAD_MEMORY). The next solve starts from the last solution, and the scaling stays that
+   of the setup. The factor is built again for a new H, C or A.
+
+   After an error the problem has not changed. */
 nppro_error nppro_update(nppro_solver* solver, const nppro_problem* changes);
 
 /* Solve, from the last solution and working set if there is one (x0 replaces the point). No memory

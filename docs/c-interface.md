@@ -65,8 +65,23 @@ int main(void) {
 ## What it covers
 
 QPs, LPs, least squares, also with ranges and robust, and bounds that may be violated at a price;
-every status, multipliers and certificates; new vectors with a warm start. Only in Python so far:
-presolve, derivatives, new matrices or rows in a solver, checkpoints.
+every status, multipliers and certificates; new vectors and new matrices with a warm start. Only in Python so
+far: presolve, derivatives, changes of `H` of low rank, adding and removing rows of a fit, checkpoints.
+
+### New matrices
+
+`nppro_update` takes new matrices like new vectors, for a model that changes with time or is linearized at
+every step:
+
+```c
+nppro_update(solver, &(nppro_problem){.H.values = H, .A.values = A, .f = f, .lbA = lbA, .ubA = ubA});
+```
+
+* The next solve starts from the last solution and its active constraints; only the factor is built again.
+* No memory is needed beyond that of the setup. So the sizes and the storage stay, and a sparse matrix can have
+  other entries, but not more of them: at the setup, give the fullest pattern, with zeros where needed.
+* `H`, `C` and the weights `wx`, `wA` can only be replaced, not added: give them at the setup.
+* An `H` that is not convex is refused with `NPPRO_NOT_CONVEX`, and the problem stays as it was.
 
 ## A small library
 

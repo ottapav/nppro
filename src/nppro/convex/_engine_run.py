@@ -53,6 +53,8 @@ class EngineRun:
         dt = w.f.dtype.type
         n = scale.D.size
         self.opts, self.w, self.H, self.H0, self.scaling = opts, w, H, H0, scale
+        self.has_hessian = H is not H0  # the problem had one at setup: it can take another
+        self.sparse_hessian = isinstance(H, data.Csr)
         self.D, self.E, self.c = scale
         self.n, self.dtype = n, dt
         # least squares: the data (C, d), for a new target or new rows, or the factor of its rows
@@ -149,7 +151,7 @@ class EngineRun:
     # ------------------------------------------------------------------ the quadratic term
     @property
     def is_lp(self) -> bool:
-        """Whether the problem has no quadratic term."""
+        """Whether the problem has no quadratic term now: none was given, or the new one is 0."""
         return self.H is self.H0
 
     def fit_rows(self, R: RowFactor) -> None:
@@ -219,6 +221,8 @@ class EngineRun:
                     "problems are supported"
                 )
             self.weights, self.unit = weights, unit
+        else:
+            self.weights = prox.Weights(0.0, 0.0, 0.0)
         self.H = H
         proximal = self.weights.first > 0.0
         self.max_iter = self.policy.proximal_limit if proximal else self.policy.limit
