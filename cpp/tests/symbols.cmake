@@ -5,6 +5,7 @@ string(REGEX MATCHALL "U [^\n]+" symbols "${symbols}")
 list(TRANSFORM symbols REPLACE "U _?" "")
 list(FILTER symbols EXCLUDE REGEX "^(log2|pow|exp2|fmod|sqrt|rint|bcmp|memcmp|memcpy|memmove|memset|bzero)$")
 list(FILTER symbols EXCLUDE REGEX "^_*(stack_chk_(fail|guard)|GLOBAL_OFFSET_TABLE_)$")
+list(FILTER symbols EXCLUDE REGEX "^_*aeabi_[a-z0-9]+$")  # the arithmetic of the compiler, for ARM
 if(symbols)
   message(FATAL_ERROR "the library needs: ${symbols}")
 endif()

@@ -30,7 +30,7 @@ subject to  lb  ≤ x  ≤ ub
 - **One interface** for quadratic and linear programs, least squares, soft constraints, and the
   derivatives of the solution.
 - **Easy to install.** Compiled packages for Linux, macOS and Windows that need only numpy, and a
-  [C library](docs/c-interface.md) without any dependencies.
+  [C library](docs/c-interface.md) without any dependencies, also for microcontrollers.
 
 ## Install
 

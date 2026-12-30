@@ -17,7 +17,8 @@ from nppro import CsrMatrix, Options, Problem
 from nppro.convex.problem import to_dense
 
 CLOCK = ctypes.CFUNCTYPE(c_double, c_void_p)
-ERRORS = ("NPPRO_OK", "NPPRO_BAD_ARGUMENT", "NPPRO_BAD_MEMORY", "NPPRO_NOT_CONVEX")
+ERRORS = ("NPPRO_OK", "NPPRO_BAD_ARGUMENT", "NPPRO_BAD_MEMORY", "NPPRO_NOT_CONVEX",
+          "NPPRO_NOT_BUILT", "NPPRO_NO_DERIVATIVE")  # fmt: skip
 STATUS = {0: "OPTIMAL", 1: "MAX_ITER", 2: "NUMERICAL_ERROR", 3: "INFEASIBLE", 4: "UNBOUNDED",
           5: "TIME_LIMIT", 7: "SUBOPTIMAL"}  # fmt: skip
 VECTORS = ("f", "lb", "ub", "lbA", "ubA", "C", "d", "lbC", "ubC", "wC", "wx", "wA", "x0")
@@ -58,6 +59,11 @@ class CResult(ctypes.Structure):
         ("primal_residual", c_double), ("dual_residual", c_double), ("duality_gap", c_double),
         ("iterations", c_int64), ("newton_solves", c_int64),
     ]  # fmt: skip
+
+
+DERIVATIVE = {"x": "n", "lam_x": "n", "lam_A": "m"}  # the fields and their sizes
+GRADIENT = {"f": "n", "lb": "n", "ub": "n", "lbA": "m", "ubA": "m", "d": "mc", "lbC": "mc",
+            "ubC": "mc", "wC": "mc", "force": "mc"}  # fmt: skip
 
 
 class CError(ValueError):
@@ -105,9 +111,13 @@ class CSolver:
         self.lib = ctypes.CDLL(str(path))
         self.dtype = problem.dtype
         self.n, self.m = problem.n, problem.m
+        self.mc = 0 if problem.C is None else problem.C.shape[0]
         self.suffix = "" if problem.dtype is np.float64 else "_f32"
         self._size = self._function("size", c_size_t)
-        self._error = {k: self._function(k, c_int) for k in ("setup", "update")}
+        self._error = {k: self._function(k, c_int) for k in (
+            "setup", "update", "update_hessian", "add_rows", "remove_rows", "derivative",
+            "gradient",
+        )}  # fmt: skip
         self._solve = self._function("solve", c_int)
         keep: list[Any] = []
         data = self._problem(problem, keep)
@@ -141,6 +151,8 @@ class CSolver:
         return int(keep[-1].ctypes.data)
 
     def _matrix(self, M: Any, keep: list[Any]) -> CMatrix:
+        if isinstance(M, CMatrix):
+            return M
         if isinstance(M, CsrMatrix):
             return CMatrix(
                 self._pointer(M.data, keep), self._pointer(M.indptr, keep, np.int64),
@@ -161,14 +173,68 @@ class CSolver:
                 setattr(out, name, self._pointer(getattr(p, name), keep))
         return out
 
-    def update(self, **vectors: Any) -> CSolver:
+    def update(self, **data: Any) -> CSolver:
         """Call ``nppro_update``."""
         keep: list[Any] = []
-        changes = CProblem()
-        for name, value in vectors.items():
-            setattr(changes, name, self._pointer(value, keep))
-        self._check(self._error["update"](self.solver, byref(changes)))
+        self._check(self._error["update"](self.solver, byref(self._changes(data, keep))))
         return self
+
+    def _low_rank(self, name: str, rows: Any, values: Any, *more: Any) -> CSolver:
+        keep: list[Any] = []
+        rows = np.atleast_2d(rows)
+        self._check(self._error[name](
+            self.solver, c_int64(len(rows)), c_void_p(self._pointer(rows, keep)),
+            c_void_p(self._pointer(values, keep)), *more,
+        ))  # fmt: skip
+        return self
+
+    def update_hessian(self, V: Any, g: Any = None) -> CSolver:
+        """Call ``nppro_update_hessian``."""
+        return self._low_rank("update_hessian", V, g)
+
+    def add_rows(self, C: Any, d: Any, forget: float = 1.0) -> CSolver:
+        """Call ``nppro_add_rows``."""
+        return self._low_rank("add_rows", C, d, c_double(forget))
+
+    def remove_rows(self, C: Any, d: Any) -> CSolver:
+        """Call ``nppro_remove_rows``."""
+        return self._low_rank("remove_rows", C, d)
+
+    def derivative(self, **data: Any) -> dict[str, Any]:
+        """Call ``nppro_derivative`` for the changes ``data``."""
+        keep: list[Any] = []
+        return self._derived("derivative", byref(self._changes(data, keep)), DERIVATIVE)
+
+    def gradient(self, v: Any) -> dict[str, Any]:
+        """Call ``nppro_gradient``."""
+        keep: list[Any] = []
+        return self._derived("gradient", c_void_p(self._pointer(v, keep)), GRADIENT)
+
+    def _derived(self, name: str, argument: Any, fields: dict[str, str]) -> dict[str, Any]:
+        size = int(self._function("derivative_size", c_size_t)(self.solver))
+        memory = np.full(size // 8 + 9, 0x5A5A5A5A5A5A5A5A, dtype=np.int64)
+        out = (c_void_p * len(fields))()
+        at = c_void_p(memory.ctypes.data)
+        self._check(self._error[name](self.solver, at, c_size_t(size), argument, byref(out)))
+        assert np.all(memory[-(-size // 8) :] == 0x5A5A5A5A5A5A5A5A), "wrote too far"
+        return {
+            k: self._take(p, getattr(self, count), self.dtype)
+            for (k, count), p in zip(fields.items(), out, strict=True)
+        }
+
+    def _changes(self, data: dict[str, Any], keep: list[Any]) -> CProblem:
+        changes = CProblem()
+        for name, value in data.items():
+            take = self._matrix if name in ("H", "A") else self._pointer
+            setattr(changes, name, take(value, keep))
+        return changes
+
+    @staticmethod
+    def _take(at: int | None, size: int, kind: Any) -> Any:
+        if at is None:
+            return None
+        array = ctypes.cast(at, POINTER(ctypes.c_char * (size * np.dtype(kind).itemsize)))
+        return np.frombuffer(array.contents, dtype=kind).copy()
 
     def solve(self) -> Outcome:
         """Call ``nppro_solve`` and copy the result."""
@@ -176,14 +242,7 @@ class CSolver:
         status = self._solve(self.solver, byref(r))
         assert status == r.status
         assert np.all(self.memory[-(-self.bytes // 8) :] == 0x5A5A5A5A5A5A5A5A), "wrote too far"
-        n, m = self.n, self.m
-
-        def take(at: int | None, size: int, kind: Any) -> Any:
-            if at is None:
-                return None
-            array = ctypes.cast(at, POINTER(ctypes.c_char * (size * np.dtype(kind).itemsize)))
-            return np.frombuffer(array.contents, dtype=kind).copy()
-
+        n, m, take = self.n, self.m, self._take
         numbers = [getattr(r, name) for name in Outcome._fields[6:]]
         return Outcome(
             STATUS[status], take(r.x, n, self.dtype), take(r.lam_x, n, self.dtype),

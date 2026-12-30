@@ -273,7 +273,7 @@ class Solver:
         time-varying model) keep the solution, the multipliers and the working set as the
         start, the sizes and the storage (dense or sparse), and the scaling chosen at
         setup; the factor is built again. For a change of ``H`` of low rank see
-        :meth:`update_hessian`. Not for a presolved problem.
+        :meth:`update_hessian`. ``H = 0`` makes the problem an LP. Not for a presolved problem.
 
         ``d`` is the target of a least-squares problem, ``½‖Cx − d‖²``. For a ``C`` with
         more rows than columns the compressed target is
@@ -426,17 +426,21 @@ class Solver:
         eng = self._eng
         if H is not None and isinstance(eng.H, metric.Factor):
             raise ValueError("a least-squares problem has no H: use add_rows and remove_rows")
-        if H is not None and eng.is_lp:
+        if H is not None and not eng.has_hessian:
             raise ValueError("the problem is an LP: H cannot be added")
         new = Problem(H, np.zeros(self._n), A, dtype=self._dtype)  # checks shape, symmetry, values
         if A is not None and new.m != self._m:
             raise ValueError(f"A must have {self._m} rows, got {new.m}")
-        for name, value, held in (("H", new.H, eng.H), ("A", new.A, eng.w.A)):
-            given = H is not None if name == "H" else A is not None
-            if given and isinstance(value, CsrMatrix) != isinstance(held, data.Csr):
+        for name, given, value, sparse in (
+            ("H", new.H is not None, new.H, eng.sparse_hessian),
+            ("A", A is not None, new.A, isinstance(eng.w.A, data.Csr)),
+        ):
+            if given and isinstance(value, CsrMatrix) != sparse:
                 raise ValueError(f"{name} must stay dense or sparse, as at the setup")
         if new.H is not None:
             eng.replace_hessian(setup.scaled(_storage(new.H, kappa=False), eng.D, eng.D, eng.c))
+        elif H is not None:
+            eng.replace_hessian(eng.H0)  # it is 0: a linear program
         if A is not None:
             As = setup.scaled(_storage(new.A, kappa=True), eng.E, eng.D, 1.0, _array(eng.w.A))
             eng.w = eng.w._replace(A=As)
@@ -476,18 +480,22 @@ class Solver:
         [0.5, 2.0]
         """
         eng = self._eng
-        if not isinstance(eng.H, np.ndarray) or eng.is_lp:
+        if not isinstance(eng.H, np.ndarray) or not eng.has_hessian or eng.sparse_hessian:
             raise ValueError("update_hessian needs a dense H (least squares: use add_rows)")
+        old = np.zeros((self._n, self._n), self._dtype) if eng.is_lp else eng.H
         vectors = _checks.rows(V, "V", self._n)
         weights = _checks.vector(g, "g", len(vectors), finite=True)
         vectors, weights = vectors[weights != 0.0], weights[weights != 0.0]
         order = np.argsort(weights < 0.0, kind="stable")  # what is added comes first
         scaled = (vectors * eng.D)[order].astype(self._dtype)
         gs = weights[order] * eng.c
-        H = eng.H + ((scaled.T * gs) @ scaled).astype(self._dtype)
+        H = old + ((scaled.T * gs) @ scaled).astype(self._dtype)
         H = 0.5 * (H + H.T)
-        definite = eng.weights.first == 0.0 and bool(np.all(gs > 0.0))
+        zero = eng.is_lp  # the factor is that of an LP then
+        definite = not zero and eng.weights.first == 0.0 and bool(np.all(gs > 0.0))
         kept = eng.replace_hessian(H, definite=definite)
+        if zero:
+            face.invalidate(eng.w)
         self._optimal = False
         eng.plan()  # the terms may fill in a sparse pattern
         if kept and eng.w.cnt[workspace.NF] > 0:

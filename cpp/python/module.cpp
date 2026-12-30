@@ -72,7 +72,11 @@ struct Read {
     const auto cols = static_cast<Index>(a.shape(1));
     out = {const_cast<T*>(a.data()), rows, cols, cols};
   }
-  static void get(nb::handle v, Index& out) { out = nb::cast<Index>(v); }
+  // Index and std::int64_t, which are different types on macOS
+  template <class I, class = std::enable_if_t<std::is_integral_v<I>>>
+  static void get(nb::handle v, I& out) {
+    out = nb::cast<I>(v);
+  }
   static void get(nb::handle v, double& out) { out = nb::cast<double>(v); }
   static void get(nb::handle v, bool& out) {  // also a bool of NumPy
     out = static_cast<bool>(nb::bool_(v));

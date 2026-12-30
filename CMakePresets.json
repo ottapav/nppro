@@ -13,6 +13,29 @@
     {"name": "clang", "inherits": "base", "cacheVariables": {"CMAKE_CXX_COMPILER": "clang++", "CMAKE_C_COMPILER": "clang"}},
     {"name": "cpp20", "inherits": "gcc", "cacheVariables": {"CMAKE_CXX_STANDARD": "20"}},
     {
+      "name": "small",
+      "inherits": "gcc",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "MinSizeRel",
+        "NPPRO_SINGLE": "OFF", "NPPRO_SPARSE": "OFF", "NPPRO_LEAST_SQUARES": "OFF"
+      }
+    },
+    {"name": "small_f32", "inherits": "small", "cacheVariables": {"NPPRO_DOUBLE": "OFF", "NPPRO_SINGLE": "ON"}},
+    {
+      "name": "cortex-m7",
+      "inherits": "base",
+      "toolchainFile": "cpp/embedded/cortex-m.cmake",
+      "cacheVariables": {
+        "CPU": "cortex-m7", "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG",
+        "NPPRO_SINGLE": "OFF", "NPPRO_SPARSE": "OFF", "NPPRO_LEAST_SQUARES": "OFF"
+      }
+    },
+    {
+      "name": "cortex-m4",
+      "inherits": "cortex-m7",
+      "cacheVariables": {"CPU": "cortex-m4", "NPPRO_DOUBLE": "OFF", "NPPRO_SINGLE": "ON"}
+    },
+    {
       "name": "sanitize",
       "inherits": "gcc",
       "cacheVariables": {
@@ -26,12 +49,26 @@
     {"name": "gcc", "configurePreset": "gcc"},
     {"name": "clang", "configurePreset": "clang"},
     {"name": "cpp20", "configurePreset": "cpp20"},
+    {"name": "small", "configurePreset": "small"},
+    {"name": "small_f32", "configurePreset": "small_f32"},
+    {"name": "cortex-m7", "configurePreset": "cortex-m7"},
+    {"name": "cortex-m4", "configurePreset": "cortex-m4"},
     {"name": "sanitize", "configurePreset": "sanitize"}
   ],
   "testPresets": [
-    {"name": "gcc", "configurePreset": "gcc", "output": {"outputOnFailure": true}},
-    {"name": "clang", "configurePreset": "clang", "output": {"outputOnFailure": true}},
-    {"name": "cpp20", "configurePreset": "cpp20", "output": {"outputOnFailure": true}},
-    {"name": "sanitize", "configurePreset": "sanitize", "output": {"outputOnFailure": true}}
+    {
+      "name": "base",
+      "hidden": true,
+      "output": {"outputOnFailure": true},
+      "execution": {"noTestsAction": "error"}
+    },
+    {"name": "gcc", "inherits": "base", "configurePreset": "gcc"},
+    {"name": "clang", "inherits": "base", "configurePreset": "clang"},
+    {"name": "cpp20", "inherits": "base", "configurePreset": "cpp20"},
+    {"name": "small", "inherits": "base", "configurePreset": "small"},
+    {"name": "small_f32", "inherits": "base", "configurePreset": "small_f32"},
+    {"name": "cortex-m7", "inherits": "base", "configurePreset": "cortex-m7"},
+    {"name": "cortex-m4", "inherits": "base", "configurePreset": "cortex-m4"},
+    {"name": "sanitize", "inherits": "base", "configurePreset": "sanitize"}
   ]
 }

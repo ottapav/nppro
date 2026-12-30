@@ -102,12 +102,12 @@ struct Params {
   double tol_primal;
   double tol_dual, tol_rel;
   double gamma_x, gamma_y;
-  Index refactor_every;
-  double deadline;  // the value of clock at which the solve stops
+  std::int64_t refactor_every;  // or NO_LIMIT, which is no Index of 32 bits
+  double deadline;              // the value of clock at which the solve stops
   bool interruptible;
   bool predict;
   double prox_floor;
-  Index max_solves;
+  std::int64_t max_solves;
   double (*clock)(
       void* context);  // seconds; asked now and then with a deadline or if interruptible
   void* context;       // of the caller

@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 #include "arrays.hpp"
@@ -27,6 +28,20 @@ struct Csr {
   T* row;  // scratch of load_row, zero between uses
   Index rows, cols;
 };
+
+// A symmetric matrix whose entries value(i, k) are computed when they are read: a new H is judged
+// this way before the old one is given up. (Only in C++: the reference makes a copy.)
+template <class T, class F>
+struct Computed {
+  using Entry = T;
+  F value;
+  T* row;  // (n,) scratch
+  Index rows, cols;
+};
+template <class T, class F>
+Computed<T, F> computed(Index n, T* row, F value) {
+  return {value, row, n, n};
+}
 
 namespace data {
 
@@ -288,6 +303,36 @@ void mul_t_add(const Csr<T>& A, const T* y, Index ncols, T* out) {
     const Index end = row_end(A, j, ncols);
     for (Index p = A.indptr[j]; p < end; ++p) out[A.indices[p]] += A.values[p] * yj;
   }
+}
+
+// ------------------------------------------------- the accessors, computed: what a check of H
+// needs
+
+template <class T, class F>
+Index row_begin(const Computed<T, F>&, Index) {
+  return 0;
+}
+template <class T, class F>
+Index row_end(const Computed<T, F>&, Index, Index ncols) {
+  return ncols;
+}
+template <class T, class F>
+T row_val(const Computed<T, F>& H, Index i, Index p) {
+  return H.value(i, p);
+}
+template <class T, class F>
+void load_row(const Computed<T, F>& H, Index i) {
+  for (Index k = 0; k < H.cols; ++k) H.row[k] = H.value(i, k);
+}
+template <class T, class F>
+T loaded(const Computed<T, F>& H, Index, Index k) {
+  return H.row[k];
+}
+template <class T, class F>
+void unload_row(const Computed<T, F>&, Index) {}
+template <class T, class F>
+T entry(const Computed<T, F>& H, Index i, Index k) {
+  return H.value(i, k);
 }
 
 // ------------------------------------------------------------------- the kernels, any storage

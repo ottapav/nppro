@@ -816,6 +816,14 @@ none). `nppro.certificate_residuals(problem, result)` recomputes the check in
 float64 for users and tests. The checker accepts an `INFEASIBLE` result only with a valid Farkas vector
 (or with inverted bounds, which are their own proof); an empty or zero certificate is not a proof.
 
+A ray proves `UNBOUNDED` only together with a feasible point. The prediction of an infeasible LP can
+run along the ray to `|x| ≈ 1e9`, where the rounding error of `Ax` that `rules.row_violation` deducts
+hides a violation of 1e-5: 1378 of 1500 random LPs (40 variables, 5 rows, infeasible by 1e-5) ended
+`UNBOUNDED` in 2.0.0. So the driver asks for a point that is feasible whatever rounding hides
+(`rules.surely_feasible`), and if it knows none, Phase I looks for one from the origin while the ray is
+kept (`driver._feasible_ray`). Measurements and what was rejected:
+[M14](docs/decisions/M14-block-changes.md).
+
 **Scope.** This is facial reduction from by-products only. Full facial
 reduction (auxiliary LPs repeated until the minimal face) is not planned; M8
 checks on Maros–Mészáros whether any remaining failure is caused by an

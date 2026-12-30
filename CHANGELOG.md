@@ -12,6 +12,36 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   in QPs too. This matters without the prediction (`predict=False`) and where it fails: random LPs
   need 0.22 to 0.62 of the iterations; LPs with bounds and few rows can take twice the time.
 
+## [2.1.0] - 2026-12-30
+
+The C library can do what the Python solver does between two solves: new matrices, changes of low rank,
+checkpoints and derivatives. It fits on a microcontroller, and works there: with 32-bit addresses 2.0.0 did not.
+For Python it fixes two wrong answers: infeasible problems that were called unbounded, and `Solver.update(H=0)`.
+
+### Added
+- C library: build options that leave out a precision, sparse matrices or least squares. A library for dense
+  problems in one precision has about 120 to 260 kB of code instead of 2 MB. A problem that needs a part left out is
+  refused with the new error `NPPRO_NOT_BUILT`.
+- C library: `nppro_update` takes new matrices `H`, `A` and `C` and new weights `wx` and `wA`, in the memory of the
+  setup and with a warm start.
+- C library: `nppro_update_hessian` for changes of `H` of low rank, `nppro_add_rows` and `nppro_remove_rows` for
+  recursive least squares and moving windows. A copy of the solver's memory is a checkpoint.
+- C library: derivatives of the solution, `nppro_derivative` and `nppro_gradient`, in memory of the caller.
+- The C library is built and tested for bare Cortex-M4 and Cortex-M7 processors, on emulated boards.
+
+### Changed
+- C library: a solver needs about 0.7 kB more memory than in 2.0.0. `nppro_size` gives the new number; a program
+  with a fixed buffer may have to enlarge it.
+
+### Fixed
+- A problem without a feasible point could be called `UNBOUNDED`, if its cost falls along a ray and its rows
+  contradict each other by little (about 1e-5; more in single precision, or after an earlier unbounded solve). It is
+  `INFEASIBLE` now.
+- C library: on processors with 32-bit addresses every solve ended at once with `NPPRO_MAX_ITER`.
+- `Solver.update(H=...)` with a zero `H` was ignored, and the solver went on with the old `H`; with a sparse `H`
+  it raised a wrong error. The problem is a linear program then, and can take another `H` later.
+- The tests of the C++ core that need no Python run again: since the C library was added, `ctest` found none.
+
 ## [2.0.0] - 2026-12-29
 
 The solver is C++ now. Nothing is compiled at the first solve any more, which took a minute or two, and the

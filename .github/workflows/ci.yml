@@ -138,6 +138,26 @@ jobs:
             -Dnanobind_DIR="$(.venv/bin/python -m nanobind --cmake_dir)"
           .venv/bin/clang-tidy -p build/python --quiet cpp/python/*.cpp
 
+  cortex-m:
+    # The C library on bare processors with 32 bits, emulated by qemu.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi \
+            libstdc++-arm-none-eabi-newlib qemu-system-arm
+      - name: Build and test
+        run: |
+          for preset in cortex-m7 cortex-m4; do
+            cmake --preset $preset
+            cmake --build --preset $preset
+            ctest --preset $preset
+            arm-none-eabi-size build/$preset/cpp/libnppro.a
+            ctest --preset $preset -R measure -V
+          done
+
   cpp:
     # The C++ core (docs/cpp-port.md): the recorded calls, then random calls and whole solves against
     # its reference. Most of the time numba compiles the reference: once for all builds, and without the
@@ -148,7 +168,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and test against the recorded calls
         run: |
-          for preset in gcc clang cpp20 sanitize; do
+          for preset in gcc clang cpp20 small small_f32 sanitize; do
             cmake --preset $preset
             cmake --build --preset $preset
             ctest --preset $preset

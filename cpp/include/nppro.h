@@ -42,7 +42,9 @@ typedef enum nppro_error {
   NPPRO_OK = 0,
   NPPRO_BAD_ARGUMENT = 1, /* a NaN, an infinite entry, a wrong size, data that do not go together */
   NPPRO_BAD_MEMORY = 2,   /* too few bytes, or not aligned to 8 */
-  NPPRO_NOT_CONVEX = 3    /* H has a negative eigenvalue */
+  NPPRO_NOT_CONVEX = 3,   /* H has a negative eigenvalue */
+  NPPRO_NOT_BUILT = 4,    /* the library was built without sparse matrices or least squares */
+  NPPRO_NO_DERIVATIVE = 5 /* there is no optimal solution of the present data, or not only one */
 } nppro_error;
 
 /* The settings. 0 is the default everywhere. */
@@ -125,12 +127,15 @@ typedef struct nppro_result {
   int64_t newton_solves;
 } nppro_result;
 
-/* A solver. It lies in the memory given to nppro_setup, which must not be moved. */
+/* A solver. It lies in the memory given to nppro_setup, which must not be moved. All that it knows
+   is there: a copy of the nppro_size() bytes is a checkpoint. Copied back to the same place, it
+   makes the solver go on from that moment, with the same bits. */
 typedef struct nppro_solver nppro_solver;
 
 /* The bytes that a solver for this problem needs, all it will ever use. It depends on the sizes, on
    the storage and on which data are given, not on their values, except that weights and forces that
-   are all INFINITY count as absent. 0 if an argument is bad. */
+   are all INFINITY count as absent. 0 if an argument is bad, or if the library was built without
+   what the problem needs. */
 size_t nppro_size(const nppro_problem* problem, const nppro_options* options);
 
 /* Make a solver in memory, which is aligned to 8 bytes and holds nppro_size() bytes. The data are
@@ -138,14 +143,75 @@ size_t nppro_size(const nppro_problem* problem, const nppro_options* options);
 nppro_error nppro_setup(void* memory, size_t bytes, const nppro_problem* problem,
                         const nppro_options* options, nppro_solver** solver);
 
-/* Change data: those that are not NULL in changes, all but matrices, wx and wA. The sizes stay and
-   are not read. Data that were absent can be given, but d, lbC, ubC and wC only to a problem that
-   has the same kind of rows. After an error nothing has changed. */
+/* Change data: those that are not NULL in changes. The sizes stay and are not read. Vectors that
+   were absent can be given; H, C, d, lbC, ubC, wC and the weights wx and wA only to a problem that
+   had them, or the same kind of rows, at setup.
+
+   A matrix stays dense or sparse. A sparse one can have other entries, but not more than at setup
+   (else NPPRO_BAD_MEMORY). The next solve starts from the last solution, and the scaling stays that
+   of the setup. The factor is built again for a new H, C or A.
+
+   After an error the problem has not changed. */
 nppro_error nppro_update(nppro_solver* solver, const nppro_problem* changes);
+
+/* Add to a dense H the terms g[k] v v', where v is row k of V (count x n) and g[k] of either sign
+   (g NULL: all 1): a quasi-Newton step, a new measurement. If H is positive definite and no g[k] is
+   negative, the factor is updated with O(n^2) operations a term; else it is built again.
+   NPPRO_NOT_CONVEX, and no change of the problem, if the new H is not convex. */
+nppro_error nppro_update_hessian(nppro_solver* solver, int64_t count, const double* V,
+                                 const double* g);
+
+/* Add rows to a least-squares problem, C (count x n) with the targets d: recursive least squares.
+   The cost of the old rows is first multiplied by forget (at most 1, more than 0). Or remove rows,
+   given as they were added: a moving window. O(n^2) a row, and rows are not stored: afterwards a
+   new d needs a new C.
+
+   Only for a fit with d, without ranges and limits, that had more rows than variables at setup
+   (rows of zeros count). NPPRO_NOT_CONVEX, and no change, if the rows left would not determine x.
+ */
+nppro_error nppro_add_rows(nppro_solver* solver, int64_t count, const double* C, const double* d,
+                           double forget);
+nppro_error nppro_remove_rows(nppro_solver* solver, int64_t count, const double* C,
+                              const double* d);
 
 /* Solve, from the last solution and working set if there is one (x0 replaces the point). No memory
    is allocated. One solver is for one thread at a time; different ones are independent. */
 nppro_status nppro_solve(nppro_solver* solver, nppro_result* result);
+
+/* Derivatives of the solution of the last nppro_solve, which was optimal, with respect to the data.
+   They are those of the final working set. Where an active constraint has a zero multiplier (or a
+   soft row is exactly at the end of its range) that is one of the one-sided derivatives.
+
+   They need memory for one call, nppro_derivative_size() bytes aligned to 8. The results are in it.
+   Not after nppro_add_rows or nppro_remove_rows: NPPRO_NO_DERIVATIVE, until C is new. */
+size_t nppro_derivative_size(const nppro_solver* solver);
+
+/* The change of the solution to first order, for changes of the data: of H, f, A, the bounds, d,
+   lbC, ubC and wC (NULL: none; all finite). H and A may be dense or sparse. */
+typedef struct nppro_derivative_result {
+  const double *x, *lam_x, *lam_A;
+} nppro_derivative_result;
+
+nppro_error nppro_derivative(nppro_solver* solver, void* memory, size_t bytes,
+                             const nppro_problem* changes, nppro_derivative_result* result);
+
+/* The gradient of a scalar L(x) with respect to all data at once, from v = dL/dx (n). Where a pair
+   of bounds is equal, each gets half. NULL is what the problem does not have.
+
+   Those of the matrices have rank two, with x and lam_A of the solution:
+
+       dL/dH = (f x' + x f') / 2
+       dL/dA = lam_A f' - (lbA + ubA) x'
+       dL/dC = force f' - d x' */
+typedef struct nppro_gradient_result {
+  const double *f, *lb, *ub, *lbA, *ubA;
+  const double* d;              /* least squares; with ranges lbC + ubC */
+  const double *lbC, *ubC, *wC; /* with ranges or limits */
+  const double* force;          /* of the rows of C at the solution, for dL/dC: C x - d */
+} nppro_gradient_result;
+
+nppro_error nppro_gradient(nppro_solver* solver, void* memory, size_t bytes, const double* v,
+                           nppro_gradient_result* result);
 
 /* ----------------------------------------------------------------- single precision: the same */
 
@@ -192,7 +258,36 @@ nppro_error nppro_setup_f32(void* memory, size_t bytes, const nppro_problem_f32*
 
 nppro_error nppro_update_f32(nppro_solver_f32* solver, const nppro_problem_f32* changes);
 
+nppro_error nppro_update_hessian_f32(nppro_solver_f32* solver, int64_t count, const float* V,
+                                     const float* g);
+
+nppro_error nppro_add_rows_f32(nppro_solver_f32* solver, int64_t count, const float* C,
+                               const float* d, double forget);
+
+nppro_error nppro_remove_rows_f32(nppro_solver_f32* solver, int64_t count, const float* C,
+                                  const float* d);
+
 nppro_status nppro_solve_f32(nppro_solver_f32* solver, nppro_result_f32* result);
+
+size_t nppro_derivative_size_f32(const nppro_solver_f32* solver);
+
+typedef struct nppro_derivative_result_f32 {
+  const float *x, *lam_x, *lam_A;
+} nppro_derivative_result_f32;
+
+nppro_error nppro_derivative_f32(nppro_solver_f32* solver, void* memory, size_t bytes,
+                                 const nppro_problem_f32* changes,
+                                 nppro_derivative_result_f32* result);
+
+typedef struct nppro_gradient_result_f32 {
+  const float *f, *lb, *ub, *lbA, *ubA;
+  const float* d;
+  const float *lbC, *ubC, *wC;
+  const float* force;
+} nppro_gradient_result_f32;
+
+nppro_error nppro_gradient_f32(nppro_solver_f32* solver, void* memory, size_t bytes, const float* v,
+                               nppro_gradient_result_f32* result);
 
 #ifdef __cplusplus
 }
