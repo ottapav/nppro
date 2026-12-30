@@ -1167,6 +1167,49 @@ def _backward(W: FloatArray, d: FloatArray, t: FloatArray, nF: int, kk: int, hm:
 
 
 @jit
+def _solve_multipliers(w: Workspace, hm: bool) -> None:
+    """Multipliers of the rows in the factor for the gradient ``−w.w`` on the free variables.
+
+    Writes ``w.lam``, and ``w.d`` and ``w.dy`` (scratch of size ``m ≥ K``, rebuilt by the ratio
+    test), from which :func:`_backward` makes the direction.
+    """
+    W = w.W
+    nF = w.cnt[NF]
+    kk = w.cnt[K]
+    ww = w.w
+    d = w.d
+    lam = w.lam
+    t = w.dy
+    _forward(W, ww, lam, nF, kk, hm)
+    if kk > 0:
+        kernels.ldl_solve(w.RS, kk, lam)  # λ = (XᵀDX)⁻¹Xᵀy
+        _project(W, ww, lam, d, t, nF, kk, hm)
+        kernels.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
+        for q in range(kk):
+            lam[q] += t[q]
+    else:
+        for i in range(nF):
+            d[i] = ww[i]
+
+
+@jit
+def correct_multipliers(H: Metric, w: Workspace) -> None:
+    """Correct ``w.lam`` by the free part of ``g + Aᵀλ`` (``w.tmp``), one solve with the factor.
+
+    At the minimizer of the face, exact multipliers would leave none. The old multipliers are kept
+    in ``w.u``; ``w.d`` is overwritten.
+    """
+    kk = w.cnt[K]
+    for q in range(kk):
+        w.u[q] = w.lam[q]
+    for r in range(w.cnt[NF]):
+        w.w[r] = -w.tmp[w.perm[r]]
+    _solve_multipliers(w, metric.rows(H) > 0)
+    for q in range(kk):
+        w.lam[q] += w.u[q]
+
+
+@jit
 def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
     """Newton direction on the face from the gradient ``w.g`` (by variable).
 
@@ -1186,33 +1229,20 @@ def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
     alongside, and back substitution with the correction ``X t`` inside.
     """
     hm = metric.rows(H) > 0
-    W = w.W
     nF = w.cnt[NF]
     kk = w.cnt[K]
     g = w.g
-    ww = w.w
     d = w.d
-    lam = w.lam
-    t = w.dy  # scratch of size m ≥ kk, rebuilt by the ratio test
     for r in range(nF):
-        ww[r] = -g[w.perm[r]]
-    _forward(W, ww, lam, nF, kk, hm)
-    if kk > 0:
-        kernels.ldl_solve(w.RS, kk, lam)  # λ = (XᵀDX)⁻¹Xᵀy
-        _project(W, ww, lam, d, t, nF, kk, hm)
-        kernels.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
-        for q in range(kk):
-            lam[q] += t[q]
-    else:
-        for i in range(nF):
-            d[i] = ww[i]
-    _backward(W, d, t, nF, kk, hm)
+        w.w[r] = -g[w.perm[r]]
+    _solve_multipliers(w, hm)
+    _backward(w.W, d, w.dy, nF, kk, hm)
     hd = w.hd  # H̃d on F: −g_F − Āᵀλ (d itself in the identity metric)
     if hm:
         for r in range(nF):
             hd[r] = -g[w.perm[r]]
         for q in range(kk):
-            data.row_gather_axpy(A, np.int64(w.rows[q]), w.perm, -lam[q], hd, nF)
+            data.row_gather_axpy(A, np.int64(w.rows[q]), w.perm, -w.lam[q], hd, nF)
     else:
         for r in range(nF):
             hd[r] = d[r]

@@ -121,6 +121,28 @@ Status asked_to_stop(const Workspace<A_>& w, const Params& p) {
   return now > p.deadline ? TIME_LIMIT : CONTINUE;
 }
 
+// Refine the multipliers of a minimized face, whose free residual (w.tmp) is their error, while a
+// correction halves it and it is above thresh. Whether they changed.
+template <class H_, class A_>
+bool refine_multipliers(const H_& H, const Workspace<A_>& w, double thresh) {
+  if (w.cnt[K] == 0) return false;
+  bool changed = false;
+  double error = rules::free_residual_norm(w);
+  while (error > thresh) {
+    face::correct_multipliers(H, w);
+    rules::reduced_gradient(w);
+    const double now = rules::free_residual_norm(w);
+    if (!(now <= 0.5 * error)) {
+      std::copy(w.u, w.u + w.cnt[K], w.lam);
+      rules::reduced_gradient(w);
+      break;
+    }
+    error = now;
+    changed = true;
+  }
+  return changed;
+}
+
 // Minimize 1/2 x'Hx + fk'x (fk'x if H has no rows) from the feasible x and ws.
 //
 // fresh = false: w.g and w.y are exact. final = false: no finalize() after an optimal run.
@@ -247,6 +269,13 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
             if (s.blocked) last_refine = INF;  // another face
             continue;
           }
+        }
+      }
+      if (refine_multipliers(H, w, thresh)) {  // a small one may have had the wrong sign
+        const double beta = rules::chopped_residual(w, 0, n1 + m);
+        if (beta > thresh) {
+          at_min = true;
+          continue;
         }
       }
       status = OPTIMAL;

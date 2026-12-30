@@ -229,6 +229,33 @@ def _step(
 
 
 @jit
+def refine_multipliers(H: Metric, w: Workspace, thresh: float) -> bool:
+    """Refine the multipliers of a minimized face; return whether they changed.
+
+    The free residual ``g + Aᵀλ`` (``w.tmp``) is their error there: at a vertex, and after a full
+    Newton step, the engine takes it for 0, because no direction is left. But the Schur complement
+    squares the conditioning of the active rows, and with nearly dependent ones ``λ`` loses the
+    digits that ``x`` keeps. While the error is above ``thresh`` and a correction halves it.
+    """
+    if w.cnt[K] == 0:
+        return False
+    changed = False
+    error = rules.free_residual_norm(w)
+    while error > thresh:
+        face.correct_multipliers(H, w)
+        rules.reduced_gradient(w.A, w)
+        now = rules.free_residual_norm(w)
+        if not now <= 0.5 * error:
+            for q in range(w.cnt[K]):
+                w.lam[q] = w.u[q]
+            rules.reduced_gradient(w.A, w)
+            break
+        error = now
+        changed = True
+    return changed
+
+
+@jit
 def iterate(
     H: Metric,
     w: Workspace,
@@ -436,6 +463,11 @@ def iterate(
                         if blocked:
                             last_refine = INF  # another face
                         continue
+            if refine_multipliers(H, w, thresh):  # a small one may have had the wrong sign
+                beta = rules.chopped_residual(w, 0, n1 + m)
+                if beta > thresh:
+                    at_min = True
+                    continue
             if m > 0:
                 t0 = timer_start()
                 rules.row_activity(w)

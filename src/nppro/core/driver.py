@@ -16,6 +16,7 @@ from nppro.core.metric import Metric
 from nppro.core.profile import P_PREDICT, P_START, timer_start, timer_stop
 from nppro.core.prox import Weights
 from nppro.core.settings import (
+    ENGINE_ROW_VIOLATION,
     SETTLE_MOVES,
 )
 from nppro.core.workspace import (
@@ -57,7 +58,12 @@ def settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
 
 @jit_inline
 def _phase1(H0: FloatArray, w: Workspace, p: Params, max_iter: int) -> int:
-    """Make ``w.x`` feasible: ``OPTIMAL``, or ``INFEASIBLE`` with a Farkas vector, or a failure."""
+    """Make ``w.x`` feasible: ``OPTIMAL``, or ``INFEASIBLE`` with a Farkas vector, or a failure.
+
+    Nearly dependent rows can stop Phase I at a violation of 1e-8 with no proof that there is no
+    better point. Such an ``x`` is feasible enough if the engine would accept the violation of an
+    optimum (``ENGINE_ROW_VIOLATION``).
+    """
     start.phase1_setup(w, p.tol_primal)
     face.invalidate(w)
     status = engine.iterate(H0, w, 0.0, p, max_iter, TRUE, TRUE, FALSE)
@@ -67,11 +73,25 @@ def _phase1(H0: FloatArray, w: Workspace, p: Params, max_iter: int) -> int:
     if TRACE:
         print("phase I:", status, "feasible", feasible)
     if status == engine.OPTIMAL and not feasible:
+        m = w.A.shape[0]
+        n1 = n_vars(w)
+        for i in range(
+            n1
+        ):  # the certificate of the forcing rows is overwritten: keep it in scratch
+            w.safe[i] = w.cert[i]
+        for j in range(m):
+            w.dy[j] = w.cert[n1 + j]
         certificate.repair(w)  # signs on what the forcing rows fixed (still in w.cert)
         certificate.fill_multipliers(w, p.tol_primal)
-        status = (
-            engine.INFEASIBLE if certificate.farkas_ok(w, p.tol_primal) else engine.NUMERICAL_ERROR
-        )
+        if certificate.farkas_ok(w, p.tol_primal):
+            status = engine.INFEASIBLE
+        elif start.phase1_feasible(w, ENGINE_ROW_VIOLATION * p.tol_primal):
+            for i in range(n1):
+                w.cert[i] = w.safe[i]
+            for j in range(m):
+                w.cert[n1 + j] = w.dy[j]
+        else:
+            status = engine.NUMERICAL_ERROR
     start.phase1_restore(w)
     face.invalidate(w)  # it holds the identity metric: also if the solve ends here, or the
     return status  # next one would start from it

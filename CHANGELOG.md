@@ -12,6 +12,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   in QPs too. This matters without the prediction (`predict=False`) and where it fails: random LPs
   need 0.22 to 0.62 of the iterations; LPs with bounds and few rows can take twice the time.
 
+### Fixed
+- Problems with nearly dependent rows (copies of a row that differ by 1e-10 to 1e-5, for example) end
+  `NUMERICAL_ERROR` or `SUBOPTIMAL` less often. The search for a feasible point accepts the small violation
+  that the solver accepts at the solution, unless the problem is proved infeasible, and the multipliers are refined.
+
 ## [2.1.0] - 2026-12-30
 
 The C library can do what the Python solver does between two solves: new matrices, changes of low rank,

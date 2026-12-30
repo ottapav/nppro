@@ -51,9 +51,19 @@ Status phase1(const Workspace<A_>& w, const Params& p, Index max_iter) {
   w.cnt[workspace::PHASE1_ITER] = w.cnt[workspace::ITER];
   w.cnt[workspace::ITER] = 0;  // those of the main run, which may not follow
   if (status == engine::OPTIMAL && !start::phase1_feasible(w, p.tol_primal)) {
+    // the certificate of the forcing rows is overwritten: keep it in scratch
+    std::copy(w.cert, w.cert + w.n1, w.safe);
+    std::copy(w.cert + w.n1, w.cert + w.n1 + w.m, w.dy);
     certificate::repair(w);  // signs on what the forcing rows fixed (still in w.cert)
     certificate::fill_multipliers(w, p.tol_primal);
     status = infeasible(w, p.tol_primal);
+    if (status == engine::NUMERICAL_ERROR &&
+        start::phase1_feasible(w, settings::ENGINE_ROW_VIOLATION * p.tol_primal)) {
+      // no proof, and x violates the rows by no more than the engine accepts of any optimum
+      std::copy(w.safe, w.safe + w.n1, w.cert);
+      std::copy(w.dy, w.dy + w.m, w.cert + w.n1);
+      status = engine::OPTIMAL;
+    }
   }
   start::phase1_restore(w);
   face::invalidate(w);  // it holds the identity metric

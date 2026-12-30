@@ -1112,10 +1112,11 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
 The milestones M0 to M14, with what was measured and tried at each, are in
 [docs/history.md](docs/history.md). What they left open, in order of importance:
 
-1. **Tight rows that are nearly dependent.** A row measured dependent has no multiplier and can
-   drift, and Phase I can end at `κ ≈ 1e-7` (test family `experiments/near_dependent`,
-   `tests/test_near_dependent.py`). The candidate is DAQP's exchange: a blocking row that depends
-   on the working set replaces one of the rows it depends on, chosen by sign (M13 item 1).
+1. **Tight rows that are nearly dependent.** A row that differs from the active ones by less than
+   about `√eps` on the face cannot join the factor, is ignored and drifts by up to 1e-7
+   (`tests/test_near_dependent.py`). DAQP's exchange was tried and does not help, because the row
+   often depends on an equality; it needs another factor or a presolve step
+   ([measurements](docs/decisions/M14-near-dependent-rows.md)).
 2. **Warm starts in the closed loop.** DAQP takes about a quarter of the time of a warm NPPro
    ([docs/benchmarks.md](docs/benchmarks.md#closed-loop)).
 3. **Degenerate LPs without prediction**: the length of the path depends on which of the
