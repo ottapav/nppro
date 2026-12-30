@@ -72,9 +72,8 @@ def _phase1(H0: FloatArray, w: Workspace, p: Params, max_iter: int) -> int:
     if status == engine.OPTIMAL and not feasible:
         m = w.A.shape[0]
         n1 = n_vars(w)
-        for i in range(
-            n1
-        ):  # the certificate of the forcing rows is overwritten: keep it in scratch
+        # the certificate of the forcing rows is overwritten: keep it in scratch
+        for i in range(n1):
             w.safe[i] = w.cert[i]
         for j in range(m):
             w.dy[j] = w.cert[n1 + j]
