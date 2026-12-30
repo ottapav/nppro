@@ -10,7 +10,7 @@ where an item here is the same issue.
 
 Three lists follow: what the paper has and the code does not (§1), where the code fixes an error
 or a gap of the paper (§2), and where it extends or deliberately changes the method (§3).
-State: version 2.0.0 (2026-12-29).
+State: version 2.1.0 (2026-12-30).
 
 ## 1. In the paper, missing here
 

@@ -3,7 +3,11 @@
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor version could change the API).
 
-## [Unreleased]
+## [2.1.0] - 2026-12-30
+
+The C library can do what the Python solver does between two solves: new matrices, changes of low rank,
+checkpoints and derivatives. It fits on a microcontroller, and works there: with 32-bit addresses 2.0.0 did not.
+For Python it fixes two wrong answers: infeasible problems that were called unbounded, and `Solver.update(H=0)`.
 
 ### Added
 - C library: build options that leave out a precision, sparse matrices or least squares. A library for dense
@@ -15,6 +19,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   recursive least squares and moving windows. A copy of the solver's memory is a checkpoint.
 - C library: derivatives of the solution, `nppro_derivative` and `nppro_gradient`, in memory of the caller.
 - The C library is built and tested for bare Cortex-M4 and Cortex-M7 processors, on emulated boards.
+
+### Changed
+- C library: a solver needs about 0.7 kB more memory than in 2.0.0. `nppro_size` gives the new number; a program
+  with a fixed buffer may have to enlarge it.
 
 ### Fixed
 - A problem without a feasible point could be called `UNBOUNDED`, if its cost falls along a ray and its rows
