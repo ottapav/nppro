@@ -940,10 +940,22 @@ class Solver:
             message=message,
         )
 
+    def _judge(self, code: int) -> int:
+        """Measure the point of a presolved problem on the original one; return its code."""
+        assert self._pm is not None
+        eng = self._eng
+        primal, violation = presolve_map.postsolve_primal(self._pm, eng.w, eng.scaling, *self._data)
+        eng.quality = eng.quality._replace(primal=primal, violation=violation)
+        if code == engine.OPTIMAL and violation > eng.wanted.primal:
+            return engine.SUBOPTIMAL
+        return code
+
     def _result(self, code: int, seconds: float) -> Result:
+        if self._pm is not None:
+            code = self._judge(code)
         status, message = _STATUS[code]
         if status is Status.SUBOPTIMAL:
-            message = self._eng.inaccuracy
+            message = self._eng.describe_miss()
         elif self._eng.w.cnt[workspace.STOPPED_INFEASIBLE]:  # stopped: limit, clock or Ctrl-C
             message += (
                 ", before a feasible point was found: x violates a constraint beyond the "

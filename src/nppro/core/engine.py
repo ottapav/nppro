@@ -65,13 +65,12 @@ from nppro.core.profile import (
 )
 from nppro.core.settings import (
     CYCLE_START,
-    ENGINE_MAX_REFINE,
     ENGINE_N_RESTORE,
     ENGINE_N_SAME_FACE,
     ENGINE_N_VIRTUAL,
-    ENGINE_ROW_VIOLATION,
     ENGINE_TIME_CHECK,
     INF,
+    REFINE_GAIN,
     ROUNDING,
 )
 from nppro.core.workspace import (
@@ -235,6 +234,35 @@ def _step(
 
 
 @jit
+def refine_multipliers(H: Metric, w: Workspace, thresh: float) -> bool:
+    """Refine the multipliers of a minimized face; return whether they changed.
+
+    The free residual ``g + Aᵀλ`` (``w.tmp``) is their error there: at a vertex, and after a full
+    Newton step, the engine takes it for 0, because no direction is left. But the Schur complement
+    squares the conditioning of the active rows, and with nearly dependent ones ``λ`` loses the
+    digits that ``x`` keeps. While the error is above ``thresh`` and a correction halves it.
+    """
+    if w.cnt[K] == 0:
+        return False
+    changed = False
+    error = rules.free_residual_norm(w)
+    while error > thresh:
+        face.correct_multipliers(H, w)
+        face.reduced_gradient(w.A, w)
+        now = rules.free_residual_norm(w)
+        if not now <= error / REFINE_GAIN:
+            for q in range(w.cnt[K]):
+                w.lam[q] = w.u[q]
+            face.reduced_gradient(w.A, w)
+            break
+        error = now
+        changed = True
+    if changed:
+        rules.multipliers(w)
+    return changed
+
+
+@jit
 def iterate(
     H: Metric,
     w: Workspace,
@@ -285,7 +313,6 @@ def iterate(
         timer_stop(w, P_ROWS, t0)
     fnorm = rules.linear_norm(H, w.fk, n1)
     g_exact = True
-    y_exact = True  # an LP has always an exact gradient, but y follows its steps
     at_min = False  # x is the minimizer on the current face: no solve needed
     last_zero = False  # the previous step was blocked at length zero
     restored = False  # the active rows were put back onto their bounds since the last step
@@ -297,7 +324,6 @@ def iterate(
     virtual = FALSE  # the tied constraints block by virtual slacks (rules.enter_virtual)
     floor_phi = INF  # φ of the last refinement below the rounding floor
     last_refine = INF  # the last refining Newton step on this face (metric.fit_norm)
-    refines = 0
     status = MAX_ITER
     for _ in range(max_iter):
         if w.cnt[EV_SOLVES] >= p.max_solves:  # the limit of the whole solve
@@ -339,7 +365,7 @@ def iterate(
             t0 = timer_start()
             refresh(H, w, rho)
             timer_stop(w, P_GRADIENT, t0)
-            g_exact = y_exact = True
+            g_exact = True
             at_min = False
         t0 = timer_start()
         refacts = w.cnt[REFACTS]
@@ -414,15 +440,10 @@ def iterate(
                 t0 = timer_start()
                 refresh(H, w, rho)  # verify with a fresh gradient before the exit
                 timer_stop(w, P_GRADIENT, t0)
-                g_exact = y_exact = True
+                g_exact = True
                 at_min = False
                 continue
-            if (
-                refine
-                and metric.refines_by_step(H)
-                and refines < ENGINE_MAX_REFINE
-                and w.cnt[NF] > w.cnt[K]
-            ):
+            if refine and metric.refines_by_step(H) and w.cnt[NF] > w.cnt[K]:
                 # least squares: the Newton step from the fresh Cᵀ(Cx − d) corrects what φ
                 # cannot see (metric.refines_by_step); take it while it at least halves
                 for i in range(n1):
@@ -431,31 +452,25 @@ def iterate(
                     w.tmp[w.perm[r]] = w.d[r]
                 size = metric.fit_norm(H, w.tmp)
                 least = eps_of(w) * np.sqrt(hnorm) * rules.norm_inf(w.x, n1)  # no digit left
-                if least < size <= 0.5 * last_refine:
+                if least < size <= last_refine / REFINE_GAIN:
                     last_refine = size
-                    refines += 1
                     # a step that changes the fit by more than rounding is a real one: it may
                     # activate constraints; a correction that would is not taken
                     correction = bool(size <= ROUNDING * least)
                     _, _, blocked, step = _step(H, w, rho, p, lp, FALSE, capacity, correction)
                     if step >= 0.0:
-                        g_exact = y_exact = False
+                        g_exact = False
                         restored = False
                         at_min = not blocked
                         if blocked:
                             last_refine = INF  # another face
                         continue
-            if m > 0:
-                t0 = timer_start()
-                if not y_exact:
-                    rules.row_activity(w)
-                violation = rules.row_violation(w, w.y)
-                timer_stop(w, P_ROWS, t0)
-                if violation > ENGINE_ROW_VIOLATION * tol_primal:
-                    if TRACE:
-                        print("  engine: row violation at exit", rules.row_violation(w, w.y))
-                    status = NUMERICAL_ERROR
-                    break
+            if refine_multipliers(H, w, thresh):  # a small one may have had the wrong sign
+                beta = rules.chopped_residual(w, VARS, n1 + m)
+                if beta > thresh:
+                    at_min = True
+                    continue
+            # for the face: whether the rows held is measured at the end of the solve
             status = OPTIMAL
             break
         t0 = timer_start()
@@ -500,7 +515,6 @@ def iterate(
                 last_zero = True
                 at_min = False
                 g_exact = lp
-                y_exact = False
                 restored = False
                 continue
         code, progress, blocked, step = _step(H, w, rho, p, lp, virtual, capacity, refining)
@@ -515,7 +529,6 @@ def iterate(
             status = code
             break
         g_exact = lp
-        y_exact = False
         restored = False
         w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
         if blocked:

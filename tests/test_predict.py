@@ -407,8 +407,8 @@ def test_the_penalties_never_fall_and_the_proximal_weight_never_grows(
     for (rho, sig, tol, _), (rho_next, sig_next, tol_next, _) in pairwise(seen):
         assert rho_next <= rho and tol_next <= tol
         assert np.all(sig_next >= sig)
-        assert rho_next >= rho / settings.STEP * (1.0 - 1e-15)
-        assert np.all(sig_next <= sig * settings.STEP * (1.0 + 1e-15))
+        assert rho_next >= rho * settings.PREDICT_SHRINK * (1.0 - 1e-15)
+        assert np.all(sig_next <= sig * settings.PREDICT_GROWTH * (1.0 + 1e-15))
 
 
 @python_only

@@ -41,8 +41,7 @@ from nppro.core.metric import Metric
 from nppro.core.settings import (
     INF,
     LDL_ENTRY_COST,
-    LDL_MAX_REFINE,
-    LDL_REFINE_GAIN,
+    REFINE_GAIN,
     ROUNDING,
 )
 
@@ -589,7 +588,7 @@ def _step(
         return False
     last = INF
     floor = ROUNDING * machine_eps(W)
-    for _ in range(LDL_MAX_REFINE):
+    while True:
         for t in range(N):
             e[t] = r[t]
         _solve(P, Lx, D, e)
@@ -598,7 +597,7 @@ def _step(
         error = _residual(P, Av, Hv, diag, b, x, r, y)
         if not error < INF:
             return False
-        if error <= floor or not error <= last / LDL_REFINE_GAIN:
+        if error <= floor or not error <= last / REFINE_GAIN:
             break
         last = error
     if not error <= last:  # the last correction made it worse: take it back

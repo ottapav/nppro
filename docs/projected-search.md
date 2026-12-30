@@ -123,9 +123,9 @@ And the price:
 
 Four rules for the passes:
 
-1. **One step for all.** After every pass the penalties `σ` are ten times larger, the proximal weight `ρ` (if
-   `H` is singular) and the tolerance ten times smaller, within bounds set by the arithmetic. So `σ` never
-   falls and `ρ` never grows: no pass moves away from a solution.
+1. **The same step after every pass.** The penalties `σ` grow ten times, and the proximal weight `ρ` (if `H` is
+   singular) falls a hundred times, within bounds set by the arithmetic. `σ` never falls and `ρ` never grows, so
+   [no pass moves away from a solution](convergence.md).
 2. **A pass is solved before `λ` and `σ` change.** The method of multipliers is defined that way.
 3. **A pass can end exactly.** `φ` is piecewise quadratic and convex. After a full Newton step
    that meets no breakpoint and leaves no bound to release, the point is its minimizer. Otherwise
@@ -133,9 +133,9 @@ Four rules for the passes:
 4. **Infeasible only with a proof.** When `x` stands still, the change of `λ` is tested as a
    Farkas certificate. Without a proof the passes go on.
 
-As a safety net, a pass that breaks down or is not solved after `n + m` Newton solves ends the prediction,
-and so does a limit on the number of passes. Phase I and the engine then go on from the last pass that
-was solved.
+As a safety net, a pass that is not solved after `n + m` Newton solves or that breaks down ends the
+prediction, and so does a limit on the number of passes. Phase I and the engine then go on from the
+last pass that was solved, or from the start if there is none.
 
 And one rule for the result:
 
@@ -207,6 +207,6 @@ What we have not seen in one method:
   large weights and returns a vertex-type solution with exact multipliers;
 * both stages on one dyadic factor, updated by the same rotations.
 
-This is our reading of the literature, not a systematic search. A convergence proof for the
-combination is not written down either. The end result does not depend on it, because the
-active-set method verifies every solution.
+This is our reading of the literature, not a systematic search. That the passes converge is proved in
+[convergence.md](convergence.md). The end result does not depend on it, because the active-set method
+verifies every solution.

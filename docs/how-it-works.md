@@ -205,10 +205,11 @@ Every problem goes through one engine and one set of kernels (which parts each p
 
 - **Exact scaling.** Ruiz equilibration of the KKT matrix uses powers of two, so scaling and
   unscaling introduce no rounding. Results and tolerances refer to the unscaled problem.
-- **Verified exit.** The gradient and the row activities are recomputed exactly before
-  `OPTIMAL`, the active rows are restored onto their bounds, and the constraint violation is
-  checked. A result whose residuals still miss the tolerance is refined from its own point
-  and working set. One that cannot reach the tolerance is reported as `SUBOPTIMAL`.
+- **Verified exit.** At the end the active rows are restored onto their bounds, and the violation of
+  the bounds, the stationarity and the duality gap are measured on the problem as it was given,
+  with sums of twice the precision. This measurement alone decides the status. A point that misses
+  a tolerance is solved on from, with its working set, as long as that at least halves the miss.
+  One that cannot reach the tolerance is reported as `SUBOPTIMAL`, with every term that misses.
 - **No exceptions on numerical trouble.** A breakdown restarts the solve from the last
   iterate with a larger proximal weight (at most twice), and from the origin if it had started from
   a prediction; the better of the two points is kept. If that fails, the solver returns

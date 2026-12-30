@@ -45,8 +45,6 @@ from nppro.core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_s
 from nppro.core.settings import (
     FACE_CANCEL,
     FACE_REORTH,
-    FACE_RESTORE,
-    PROVE_MARGIN,
     ROUNDING,
 )
 from nppro.core.workspace import (
@@ -179,7 +177,7 @@ def prove(H: Metric, A: Matrix, w: Workspace) -> int:
         kernels.ldl_solve(w.RS, kk, c)
         carried = own * sa  # what the measured error of d can move a dependent row by
         for q in range(kk):
-            carried += abs(c[q]) * (PROVE_MARGIN * abs(e[q]) + own * ea[q])
+            carried += abs(c[q]) * (abs(e[q]) + own * ea[q])
         if abs(s) > carried:
             w.dep[j] = DEP_PROVEN
             proven += 1
@@ -1191,6 +1189,49 @@ def _backward(W: FloatArray, d: FloatArray, t: FloatArray, nF: int, kk: int, hm:
 
 
 @jit
+def _solve_multipliers(w: Workspace, hm: bool) -> None:
+    """Multipliers of the rows in the factor for the gradient ``−w.w`` on the free variables.
+
+    Writes ``w.lam``, and ``w.d`` and ``w.dy`` (scratch of size ``m ≥ K``, rebuilt by the ratio
+    test), from which :func:`_backward` makes the direction.
+    """
+    W = w.W
+    nF = w.cnt[NF]
+    kk = w.cnt[K]
+    ww = w.w
+    d = w.d
+    lam = w.lam
+    t = w.dy
+    _forward(W, ww, lam, nF, kk, hm)
+    if kk > 0:
+        kernels.ldl_solve(w.RS, kk, lam)  # λ = (XᵀDX)⁻¹Xᵀy
+        _project(W, ww, lam, d, t, nF, kk, hm)
+        kernels.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
+        for q in range(kk):
+            lam[q] += t[q]
+    else:
+        for i in range(nF):
+            d[i] = ww[i]
+
+
+@jit
+def correct_multipliers(H: Metric, w: Workspace) -> None:
+    """Correct ``w.lam`` by the free part of ``g + Aᵀλ`` (``w.tmp``), one solve with the factor.
+
+    At the minimizer of the face, exact multipliers would leave none. The old multipliers are kept
+    in ``w.u``; ``w.d`` is overwritten.
+    """
+    kk = w.cnt[K]
+    for q in range(kk):
+        w.u[q] = w.lam[q]
+    for r in range(w.cnt[NF]):
+        w.w[r] = -w.tmp[w.perm[r]]
+    _solve_multipliers(w, metric.rows(H) > 0)
+    for q in range(kk):
+        w.lam[q] += w.u[q]
+
+
+@jit
 def reduced_gradient(A: Matrix, w: Workspace) -> None:
     """Write ``ĝ = g + Āᵀλ`` (by variable) into ``w.tmp``, with ``λ = w.lam`` of the active rows.
 
@@ -1229,27 +1270,14 @@ def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
     alongside, and back substitution with the correction ``X t`` inside.
     """
     hm = metric.rows(H) > 0
-    W = w.W
     nF = w.cnt[NF]
     kk = w.cnt[K]
     g = w.g
-    ww = w.w
     d = w.d
-    lam = w.lam
-    t = w.dy  # scratch of size m ≥ kk, rebuilt by the ratio test
     for r in range(nF):
-        ww[r] = -g[w.perm[r]]
-    _forward(W, ww, lam, nF, kk, hm)
-    if kk > 0:
-        kernels.ldl_solve(w.RS, kk, lam)  # λ = (XᵀDX)⁻¹Xᵀy
-        _project(W, ww, lam, d, t, nF, kk, hm)
-        kernels.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
-        for q in range(kk):
-            lam[q] += t[q]
-    else:
-        for i in range(nF):
-            d[i] = ww[i]
-    _backward(W, d, t, nF, kk, hm)
+        w.w[r] = -g[w.perm[r]]
+    _solve_multipliers(w, hm)
+    _backward(w.W, d, w.dy, nF, kk, hm)
     reduced_gradient(A, w)
     hd = w.hd  # H̃d on F: −g_F − Āᵀλ (d itself in the identity metric)
     for r in range(nF):
@@ -1266,7 +1294,10 @@ def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
     one solve with the factor. Free variables are clipped into their box
     afterwards (the correction is of the size of the tolerance). ``w.y`` is not
     updated: the caller recomputes it. Returns ``False``, and leaves ``x`` alone,
-    if every row is already on its bound to within the rounding of ``A_j x``.
+    if every row is on its bound to one ``eps`` of the size of its terms. That is less than other
+    tests allow for rounding (``settings.ROUNDING``): the correction costs one solve and moves
+    ``x`` by about the residual, so acting on rounding does no harm, while a residual that is
+    left can make the solution miss the tolerance.
     """
     nF = w.cnt[NF]
     kk = w.cnt[K]
@@ -1281,7 +1312,7 @@ def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
         b = w.ubA[j] if w.ws[n1 + j] == UPPER else w.lbA[j]
         s, size = data.row_dot_abs(A, np.int64(j), w.x, n1, abs(b))
         t[q] = b - s
-        if abs(t[q]) > FACE_RESTORE * eps * size:
+        if abs(t[q]) > eps * size:
             off = True
     if not off:
         return False

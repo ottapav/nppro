@@ -6,6 +6,9 @@
 #include <cmath>
 
 #include "arrays.hpp"
+#include "measure.hpp"
+#include "pairs.hpp"
+#include "scaling.hpp"
 #include "settings.hpp"
 #include "workspace.hpp"
 #include "wset.hpp"
@@ -174,6 +177,35 @@ void postsolve_dual(const PresolveMap<T>& pm, const MapState& ms, const T* vx, c
       out_y[j] = v / pm.scale[j];
     }
   }
+}
+
+// What w.x violates the bounds of the original problem by. A row may be a large multiple of the one
+// that stands for it: what is small there need not be small here.
+template <class A_, class T>
+measure::Violation postsolve_primal(const PresolveMap<T>& pm, const Workspace<A_>& w,
+                                    const Scaling<T>& scale, const Bounds<const T>& in) {
+  measure::Violation out;
+  const auto x = [&](Index k) { return wide(w.x[k]) * wide(scale.D[k]); };
+  const Index n = in.lb.size;
+  for (Index k = 0; k < n; ++k) {
+    out.add(wide(in.lb[k]) - x(k), wide(in.lb[k]));
+    out.add(x(k) - wide(in.ub[k]), wide(in.ub[k]));
+  }
+  for (Index j = 0; j < in.lbA.size; ++j) {
+    const Index t = pm.target[j];
+    double y = 0.0, e = 0.0;
+    if (pm.kind[j] == SINGLE) {
+      y = wide(pm.scale[j]) * x(t);
+    } else if (pm.kind[j] == KEPT) {
+      const auto sum = pairs::row_dot(w.A, t, static_cast<const T*>(w.x), n, w.sb[0], w.sb[1]);
+      const double unit = wide(pm.scale[j]) / wide(scale.E[t]);
+      y = unit * wide(sum.hi);
+      e = unit * wide(sum.lo);
+    }
+    out.add((wide(in.lbA[j]) - y) - e, wide(in.lbA[j]));
+    out.add((y - wide(in.ubA[j])) + e, wide(in.ubA[j]));
+  }
+  return out;
 }
 
 // A ray (d, A_red d) -> (d, A d)

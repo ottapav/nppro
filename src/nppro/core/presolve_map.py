@@ -11,7 +11,8 @@ solve, in compiled loops over fixed-size arrays (``O(n + m)``, no allocation):
 * :func:`postsolve_dual` maps a multiplier-type vector of the reduced problem
   (multipliers, Farkas vector, implicit-equality certificate) back to the
   original constraints through the sources, :func:`postsolve_ray` a ray, and
-  :func:`postsolve_ws` the working set.
+  :func:`postsolve_ws` the working set;
+* :func:`postsolve_primal` measures what the point violates the original bounds by.
 
 Row ``j`` of the original ``A`` is one of
 
@@ -28,10 +29,13 @@ from typing import NamedTuple
 
 import numpy as np
 
+from nppro.core import pairs
 from nppro.core.arrays import DType, FloatArray, Int8Array, Int32Array
 from nppro.core.jit import jit, jit_entry
+from nppro.core.measure import add_violation
+from nppro.core.scaling import Scaling
 from nppro.core.settings import INF
-from nppro.core.workspace import DEPENDENT, FIXED, FREE, LOWER, UPPER
+from nppro.core.workspace import DEPENDENT, FIXED, FREE, LOWER, UPPER, Workspace
 from nppro.core.wset import public_code
 
 EMPTY: int = 0
@@ -246,6 +250,37 @@ def postsolve_dual(
         v = vy[r]
         if (v > 0.0 and ms.src_hi_r[r] == j) or (v < 0.0 and ms.src_lo_r[r] == j):
             out_y[j] = v / pm.scale[j]
+
+
+@jit_entry
+def postsolve_primal(
+    pm: PresolveMap, w: Workspace, scale: Scaling, lb: FloatArray, ub: FloatArray,
+    lbA: FloatArray, ubA: FloatArray,
+) -> tuple[float, float]:  # fmt: skip
+    """Return what ``w.x`` violates the bounds of the original problem by, as :class:`Measures`.
+
+    That is its ``primal`` and its ``violation``. A row may be a large multiple of the one that
+    stands for it in the reduced problem: what is small there need not be small here.
+    """
+    n = lb.shape[0]
+    a, b = w.sb[0], w.sb[1]  # scratch
+    primal = violation = 0.0
+    for k in range(n):
+        x = np.float64(w.x[k]) * np.float64(scale.D[k])
+        primal, violation = add_violation(primal, violation, lb[k] - x, np.float64(lb[k]))
+        primal, violation = add_violation(primal, violation, x - ub[k], np.float64(ub[k]))
+    for j in range(lbA.shape[0]):
+        t = pm.target[j]
+        y = e = 0.0
+        if pm.kind[j] == SINGLE:
+            y = np.float64(pm.scale[j]) * (np.float64(w.x[t]) * np.float64(scale.D[t]))
+        elif pm.kind[j] == KEPT:
+            hi, lo = pairs.row_dot(w.A, np.int64(t), w.x, n, a, b)
+            unit = np.float64(pm.scale[j]) / np.float64(scale.E[t])
+            y, e = unit * np.float64(hi), unit * np.float64(lo)
+        primal, violation = add_violation(primal, violation, (lbA[j] - y) - e, np.float64(lbA[j]))
+        primal, violation = add_violation(primal, violation, (y - ubA[j]) + e, np.float64(ubA[j]))
+    return primal, violation
 
 
 @jit_entry

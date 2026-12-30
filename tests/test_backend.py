@@ -231,7 +231,7 @@ def test_an_exception_during_a_solve_stops_it_and_is_passed_on() -> None:
     module = _module("_cpp_base")
     e = Solver(random_lp(300, 400, seed=2)[0], Options(predict=False))._eng
     p = e.params._replace(interruptible=True)
-    args = (e.H, e.H0, e.w, e.weights, p, e.max_iter, e.scaling, e.raw, *e.tol_user)
+    args = (e.H, e.H0, e.w, e.weights, p, e.max_iter, e.scaling, e.raw, e.wanted)
     start = time.perf_counter()
     module.refinement.minimize_refined(*args)
     duration = time.perf_counter() - start

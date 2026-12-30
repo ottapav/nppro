@@ -215,35 +215,28 @@ both versions mostly need more than 15 s.
 
 ## One rule from pass to pass (2026-12-30)
 
-The rules between the passes had 18 constants. Each was varied alone, and then in groups, on 3862 problems
-with known answers, 928 runs of rescaled and shuffled real problems, and 137 larger ones. For comparison, `f`
-changed by 1e-13: 6 to 9 answers lost, 1 or 2 won, 1 % more Newton solves. Most constants did not do more.
+**Now:** after every pass `ρ` is a hundred times smaller and `σ` ten times larger, within the bounds of the
+arithmetic, and `σ` never falls. Before, `ρ` fell only after passes of at most 15 Newton solves, by 10, and by
+100 after at most 3 (`PREDICT_EASY`, `PREDICT_VERY_EASY`, both gone), and `σ` fell with its bound when `ρ` did. The
+[proof of convergence](../convergence.md) assumes the new rule; now the code keeps it by construction.
 
-**Now:** after every pass `σ` is `STEP = 10` times larger, `ρ` and the tolerance ten times smaller, within the
-bounds of the arithmetic. A pass that cannot be solved ends the prediction. The last point that was solved goes
-to the engine or to Phase I, however far from feasible it is. `σ` never falls and `ρ` never grows, which the
-convergence of the passes rests on; before, `σ` could fall with its bound, and a pass that broke down reversed
-both.
+Newton solves against `main` 1fc8902, C++ core, geometric mean over the problems (standard error). No status
+and no objective changes in 3624 runs.
 
-| Gone | It was |
-|---|---|
-| `EASY`, `VERY_EASY` | `ρ` fell only after passes of at most 15 Newton solves, twice after 3 |
-| `FAST_GROWTH`, `SLOW` | `σ` grew 100 times if a pass left 0.3 of the violation |
-| `MAX_FAILS`, `RAISE`, `LOWER` | three passes might break down and be repeated with other weights |
-| `NEAR` | a point farther than 0.03 from feasible was thrown away |
-| `GROWTH`, `SHRINK`, `PASS_TOL` | three names of the step of ten |
-| `NOISE` | 64, now `ROUNDING` like the other tests of rounding |
+| | runs | mean | total |
+|---|---|---|---|
+| 41 problems of the test sets, 16 orders of rows and columns, 1e-6 / 1e-9 | 1312 | 1.02 / 1.03 (0.02) | 1.15 |
+| the same as LPs | 1312 | 1.03 / 1.03 (0.02) | 1.10 |
+| random QPs and LPs, also semidefinite, infeasible and integer | 1000 | 1.00 (0.005) | 1.00 |
 
-| | right answers | Newton solves, geometric mean |
-|---|---|---|
-| 3862 problems of 39 kinds | 3784 → 3784 | 0.992 |
-| real problems, shuffled, rescaled, as LPs, in float32 | 908 → 908 of 928 | 0.996 |
-| 137 larger problems | 137 → 137 | 0.976, time 0.998 |
+Most of the difference in the totals is one problem, QSCAGR7 (about twice the solves). The total time does not
+change. That `σ` never falls changes nothing by itself; the rest is the price of not judging the passes.
 
-Two problems at 1e-9 go to `SUBOPTIMAL` (QGROW15, QPCSTAIR), two come back (QSTAIR, QPCBOEI1).
+A first version of this change divided `ρ` by 10. On up to 63 problems that took 2 to 7 % more solves than `main`, where
+100 took 0 to 1 %.
 
-Tried and not taken: `SETTLED` = 0, the passes go on to the dual tolerance (1.5 to 3 % more solves); at most 20
-passes (21 % more on the rescaled problems); no limit on the passes (54 % more).
+Tried and not taken: `PREDICT_SETTLED` = 0, the passes go on to the dual tolerance (1.5 to 3 % more solves); at most 20
+passes (21 % more on rescaled problems); no limit on the passes (54 % more).
 
 ## The prediction only proposes (2026-12-29)
 

@@ -109,6 +109,9 @@ struct Read {
   static void get(nb::handle v, nppro::prox::Weights& out) {
     fields(v, out.first, out.retry, out.last);
   }
+  static void get(nb::handle v, nppro::refinement::Tolerances& out) {
+    fields(v, out.primal, out.dual, out.rel);
+  }
   static void get(nb::handle v, nppro::Params& out) {
     fields(v, out.tau_dep, out.tol_primal, out.tol_dual, out.tol_rel, out.gamma_x, out.gamma_y,
            out.refactor_every, out.deadline, out.interruptible, out.predict, out.prox_floor,
@@ -189,8 +192,8 @@ nb::object give(const nppro::prox::Weights& w) {
 nb::object give(const nppro::refinement::Report& report) {
   const auto& [code, q, has_cert, n] = report;
   const auto refinement = nb::module_::import_("nppro.core.refinement");
-  const nb::object measures =
-      refinement.attr("Measures")(q.primal, q.dual, q.gap, q.dual_scale, q.gap_scale, q.objective);
+  const nb::object measures = refinement.attr("Measures")(q.primal, q.violation, q.dual, q.gap,
+                                                          q.dual_scale, q.gap_scale, q.objective);
   const nb::object counts =
       refinement.attr("Counts")(n.iterations, n.passes, n.phase1, n.discarded, n.restarts);
   return refinement.attr("Report")(static_cast<int>(code), measures, has_cert, counts);
@@ -206,6 +209,9 @@ nb::object give(const nppro::prox::Choice& v) {
 }
 nb::object give(const nppro::presolve_map::Mapped& v) {
   return nb::make_tuple(static_cast<int>(v.outcome), v.index);
+}
+nb::object give(const nppro::measure::Violation& v) {
+  return nb::make_tuple(v.absolute, v.relative);
 }
 nb::object give(nppro::face::Code v) { return nb::cast(static_cast<int>(v)); }
 
@@ -299,11 +305,11 @@ nb::object minimize_refined(const nb::args& a) {
     using W = Workspace<TYPE(s)>;
     using T = typename H::Entry;
     return run<H, Unused, W, Weights, Params, Index, nppro::Scaling<T>, nppro::measure::Output<T>,
-               double, double>(
+               Tolerances>(
         a, [](const H& H0, Unused, const W& w, const Weights& weights, const Params& p, Index limit,
-              const auto& scaling, const auto& out, double tol, double rel) {
+              const auto& scaling, const auto& out, const Tolerances& wanted) {
           return nppro::refinement::minimize_refined(H0, w, weights, with_clock(p, w), limit,
-                                                     scaling, out, Tolerances{tol, rel});
+                                                     scaling, out, wanted);
         });
   });
 }
@@ -315,12 +321,12 @@ nb::object minimize_penalized(const nb::args& a) {
     using T = typename H::Entry;
     using P = nppro::penalty::Penalties<T>;
     return run<H, Unused, W, P, Weights, Params, Index, nppro::Scaling<T>,
-               nppro::measure::Output<T>, double, double>(
+               nppro::measure::Output<T>, Tolerances>(
         a, [](const H& M, Unused, const W& w, const P& penalties, const Weights& weights,
-              const Params& p, Index limit, const auto& scaling, const auto& out, double tol,
-              double rel) {
+              const Params& p, Index limit, const auto& scaling, const auto& out,
+              const Tolerances& wanted) {
           return nppro::penalty::minimize(M, w, penalties, weights, with_clock(p, w), limit,
-                                          scaling, out, Tolerances{tol, rel});
+                                          scaling, out, wanted);
         });
   });
 }
@@ -333,11 +339,11 @@ nb::object minimize_soft(const nb::args& a) {
     using S = nppro::soft::SoftRows;
     using nppro::prox::Policy;
     return run<H, Unused, W, S, Policy, Params, nppro::Scaling<T>, nppro::measure::Output<T>,
-               double, double, bool>(
+               Tolerances, bool>(
         a, [](const H& M, Unused, const W& w, const S& rows, const Policy& policy, const Params& p,
-              const auto& scaling, const auto& out, double tol, double rel, bool warm) {
-          return nppro::soft::minimize(M, w, rows, policy, with_clock(p, w), scaling, out,
-                                       Tolerances{tol, rel}, warm);
+              const auto& scaling, const auto& out, const Tolerances& wanted, bool warm) {
+          return nppro::soft::minimize(M, w, rows, policy, with_clock(p, w), scaling, out, wanted,
+                                       warm);
         });
   });
 }
@@ -509,6 +515,18 @@ void define_presolve_map(nb::module_ m) {
       using V = Vector<T>;
       return run<map::PresolveMap<T>, MapState, const T*, const T*, V, V>(
           a, CALL(map::postsolve_dual));
+    });
+  });
+  m.def("postsolve_primal", [](const nb::args& a) {
+    return for_storage<Matrix>(a[1].attr("A"), [&](auto, auto s) {
+      using A = TYPE(s);
+      using W = Workspace<A>;
+      using T = typename A::Entry;
+      using In = Vector<const T>;
+      return run<map::PresolveMap<T>, W, nppro::Scaling<T>, In, In, In, In>(
+          a, [](const auto& pm, const W& w, const auto& scaling, In lb, In ub, In lbA, In ubA) {
+            return map::postsolve_primal(pm, w, scaling, {lb, ub, lbA, ubA});
+          });
     });
   });
   m.def("postsolve_ray", [](const nb::args& a) {

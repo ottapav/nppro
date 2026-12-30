@@ -1,8 +1,10 @@
 # NPPro ecosystem — master plan
 
-> **Status:** draft for discussion · **Revised:** 2026-12-26 (seventh revision: owner decisions, sparse done
+> **Status:** §0 is the plan in force, the rest is its record · **Revised:** 2026-12-30 (eighth revision: the goal
+> is a transparent and reliable solver through simplicity, [§0](#0-the-plan-in-force-2026-12-30);
+> seventh, 2026-12-26: owner decisions, sparse done
 > and C++ before `discrete`; sixth, 2026-12-25: state and gaps after
-> release 1.2.0, [§0](#0-state-and-gaps-2026-12-26); fifth revision, 2026-12-12: owner decisions on
+> release 1.2.0; fifth revision, 2026-12-12: owner decisions on
 > the core façade, C++ as the only production language and sparse in Python after the dense path;
 > fourth revision: strengths of the method
 > and how to exploit them, §2.4, centered on hot start; third revision: delivery strategy is
@@ -24,14 +26,14 @@
 >
 > **Read as a record.** Written before 1.0, at the baseline above: "today", "exists" and the
 > figures of §2 refer to that date. The current state is in `README.md`, `ROADMAP.md` and
-> `CHANGELOG.md`. **[§0](#0-state-and-gaps-2026-12-26) is newer than the rest and prevails
+> `CHANGELOG.md`. **[§0](#0-the-plan-in-force-2026-12-30) is newer than the rest and prevails
 > where they differ.**
 
 Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/no-go gate.
 
 ## Contents
 
-0. [State and gaps](#0-state-and-gaps-2026-12-26)
+0. [The plan in force](#0-the-plan-in-force-2026-12-30)
 1. [Vision, scope, segments and delivery strategy](#1-vision-scope-segments-and-delivery-strategy)
 2. [Starting point and competitive landscape](#2-starting-point-and-competitive-landscape)
 3. [Ecosystem architecture](#3-ecosystem-architecture)
@@ -47,83 +49,97 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 
 ---
 
-## 0. State and gaps (2026-12-26)
+## 0. The plan in force (2026-12-30)
 
-### 0.1 Where the plan stands
+### 0.1 Goal: transparent and reliable, through simplicity
+
+*Set by the owner on 2026-12-30, who accepted the rules and the order below the same day (Q21 to Q24).*
+
+NPPro is to be a solver whose **answers can be trusted** and whose **steps can be explained**. Both
+come from the same source: fewer rules, each with a reason. Speed follows; it is not the first goal.
+
+| Promise | What it means | Today |
+|---|---|---|
+| **A status says what is true** | `OPTIMAL`: every residual, in the user's units, is within the tolerance the user set. `INFEASIBLE`, `UNBOUNDED`: a certificate that was checked | yes. The residuals are measured once, at the end, and this alone decides: 12 988 `OPTIMAL` results checked independently, no tolerance missed. Up to 2.1.0 a row could miss by 100 tolerances |
+| **A solve can be followed** | the result tells which stages ran, what each one did and which rescue was needed | `Result.events` counts some of it. The iteration log exists only in the Python reference, not in the C++ core that users run |
+| **Every rule has a reason** | a proof or a measurement, written where the rule stands | the engine ends (`ROADMAP.md` §6.3), the prediction converges ([docs/convergence.md](docs/convergence.md), new). 54 settings, 77 on the morning of 2026-12-30 (below) |
+
+**The settings, measured** (2026-12-30). Three independent studies changed the settings
+one at a time, by a factor of four to ten and more in both directions, on up to 7 600 problems. They agree:
+about ten to twelve settings decide about right answers, most of the others about nothing that can
+be told from rounding. 21 went with step 1 and 2 with step 3, 54 are left
+([the record](docs/decisions/M14-status-and-settings.md)).
+
+### 0.2 Rules
+
+Fixed by the owner (2026-12-29): the method is primal; from a feasible start `x` stays feasible and the
+objective never rises; multipliers are variables, not parameters; a change of the method brings no
+new parameter.
+
+1. **Right, or honest.** A missed tolerance is never called `OPTIMAL`.
+2. **Remove before you add.** The number of settings only falls. A test holds it, as the coverage is held.
+3. **A mechanism earns its place.** Switched off, it must cost results, or more than 5 % more Newton
+   solves on a standing family. Otherwise it goes.
+4. **Simplicity may cost a little speed, but no answers.** At most 10 % more Newton solves on average over
+   the families, and in total no fewer problems solved.
+5. **One way to do a thing.** One solver in C++; Python hands over the data and shows the result.
+6. **Proof or measurement.** What a proof assumes, the code guarantees by construction where it can.
+
+### 0.3 Order
+
+One pull request per step, each of value on its own. Steps 1 to 6 come before new features.
+
+| # | Step | Why | Done when |
+|---|---|---|---|
+| 1 | **Honest `OPTIMAL`.** The final check uses the tolerance of the user, for the bounds too; what misses is `SUBOPTIMAL`, and the message says by how much | promise 1 | done: [the record](docs/decisions/M14-status-and-settings.md) |
+| 2 | **The proof of the prediction** | was the oldest gap in this plan | done: [docs/convergence.md](docs/convergence.md) |
+| 3 | **One rule for the weights of the passes.** After every pass `ρ` a hundred times smaller and `σ` ten times larger, both up to a fixed bound, so that `σ` never falls. No judging of "easy" passes. (The rules for slow passes and for breakdowns went with step 1) | what the proof assumes then holds by construction; two more settings go (`PREDICT_EASY`, `PREDICT_VERY_EASY`), 10 of 19 stay | done: [the record](docs/decisions/M14-block-changes.md) |
+| 4 | **Every setting on trial.** Half done: 21 are gone. The sweep becomes a script in `benchmarks/`; what has no effect there or on the large sets is removed or derived from `ε` and the size | rules 2 and 3 | each setting that stays has a test that fails without it; the count is locked |
+| 5 | **A solve you can follow.** One line per stage in `Result`: start, passes, Phase I, engine, check, and every rescue (restart, refinement, restoration), with solves and residuals. The same from C++, Python and C | promise 2 | one worked example in the user guide; no rescue without a line |
+| 6 | **One solver.** Python uses the complete solver of the C library (`cpp/src/solver.hpp`) through a thin binding. Its set-up code in Python goes | rule 5; it also takes a cold 5 × 5 solve from 155 to 9 µs | same bits as today; less Python code |
+| 7 | **Warm starts: rows that a release frees in vain return together** | halves the Newton solves after a large change, without a parameter | prototype measured (126 000 solves); both cores |
+
+*Step 3* costs 2 to 3 % more Newton solves on the test sets, no time and no result. Tried and dropped: to hand over when two passes agree on the working set (5 to 16 % more solves).
+
+**After that**, in this order: independent benchmark results and the closed-loop comparison; time on
+a real board (E6 T7); the decision on `discrete` (E1, checkpoint 1 of §7.3).
+
+**Parked**, to keep the solver small: a sparse face factor, eigenvalue problems, local solutions of
+nonconvex QPs, new problem classes. Each needs a decision of the owner.
+
+### 0.4 Where the parts stand
 
 | Plan item | State |
 |---|---|
 | E0 groundwork | done (§7.1) |
-| M13 finish `convex` | partly done. Items 1–2 and least squares are recorded as done in `ROADMAP.md`; items 3–6 are not recorded as closed |
-| Since M13 | up to 2.0.0: least-squares family (soft, robust and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14), nonlinear least squares |
+| M13 finish `convex` | mostly done; what is open is in `ROADMAP.md` §8 |
+| Since M13 | least-squares family (soft, robust and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14), nonlinear least squares |
 | E1 node-solve study | primal route measured; go/pivot decision open |
 | E3 sparse | done at its present scope (owner, 2026-12-26): sparse storage and data access, sparse Newton systems in the prediction (`core/ldl.py`). The face factor stays dense |
-| E6 C++ translation | T0–T5 done for all of `convex` (2.0.0, 2026-12): the package runs on the C++ core, numba compiles the reference in the tests; a C library ([docs/cpp-port.md](docs/cpp-port.md)). Open: the tree (T6), the time on a real board (T7) |
-| E2, E4, E5, E7 | not started |
+| E6 C++ translation | T0–T5 done for all of `convex` (2.0.0): the package runs on the C++ core, numba compiles the reference in the tests; a C library with footprints for Cortex-M ([docs/cpp-port.md](docs/cpp-port.md), [docs/c-interface.md](docs/c-interface.md)). Open: the tree (T6), the time on a real board (T7) |
+| E2, E4, E5, E7 | not started. The interface is at 2.x with semantic versioning, so "1.0" of E7 is overtaken |
 
-Two assumptions below are overtaken. The public API is at 1.x with semantic versioning, so 1.0
-did not wait for the C++ core (E7). And `convex` has grown in features that the translation
-(E6) now has to cover.
-
-### 0.2 What is missing
-
-**Adoption**
-
-| Gap | Evidence | Route |
-|---|---|---|
-| Fast first use | empty numba cache: first solve 117 s, 1.07 GB peak memory (measured 2026-12-24, 2-core VM) | closed by E6 (2.0.0) |
-| C interface, embedded use | `nppro.h`; footprint and instructions measured on emulated Cortex-M4 and M7 ([docs/c-interface.md](docs/c-interface.md)), time on a real board not | E6 T7 |
-| Modeling-layer interfaces | no CVXPY or cvxpylayers interface; the qpsolvers update is a pull request | can be built now |
-| Batch solving | none; `fork` with threads only | open |
-
-**Evidence**
+### 0.5 What else is missing
 
 | Gap | Note |
 |---|---|
 | Independent benchmark results | own runs only (§2.1) |
-| Warm-started closed-loop comparison, more than one problem family | the method's main claim |
+| Warm-started closed-loop comparison, more than one problem family | the main claim of the method |
 | Kernel benchmark against LAPACK (GEQRF, GEQP3, GELS; ill-conditioned matrices) | requested by the owner, not built |
-| Written convergence argument for the working-set prediction | needed for publication |
-
-**Solver**
-
-| Gap | Note |
-|---|---|
-| Degenerate near-LP problems | iteration counts depend on rounding-level choices (M13 item 3) |
-| Large sparse problems | the face factor is dense by decision: memory grows with `n²`, and it is the bottleneck above about 1000 variables (`docs/decisions/M11-sparse-factor.md`) |
+| Nearly dependent rows | mostly solved ([the record](docs/decisions/M14-near-dependent-rows.md)); two rows closer than about 1.5e-8 on the face still cannot be held together and end `SUBOPTIMAL` |
+| Options that never help | `gamma_x`, `gamma_y`, `refactor_every`, `prox_rho`: candidates to deprecate, and to remove in 3.0 (Q25) |
+| Large sparse problems | the dense face factor is the bottleneck above about 1000 variables, by decision (`docs/decisions/M11-sparse-factor.md`) |
 | Feature combinations | rows can be added to least squares only, not to soft fits; presolve rejects penalties; penalties and soft or robust rows exclude each other; derivatives are missing for presolved and row-updated problems; `update_hessian` needs a dense `H` |
 | Mixed-integer layer | reference tree only; 3.5–4.1 times the iterations per node of BnB-DAQP (E1) |
+| CVXPY interface, batch solving | parked behind steps 1 to 6 |
+| Ownership | `ROADMAP.md` D14 asks to confirm the ownership of the thesis algorithm with CTU. Releases are out and the repository records no confirmation (see also Q6) |
 
-**Engineering**
+### 0.6 For the owner to decide
 
-| Gap | Note |
-|---|---|
-| Setup in Python | sizes and layout of the workspace, scaling of `H` and the factor of a fit are Python around compiled loops, outside a solve. The solves are compiled: one call for a QP, an LP or a fit (`core/refinement.py`), one for penalties (`core/penalty.py`), one for soft rows (`core/soft.py`) |
-| Golden artifacts | kernels, whole solves (every storage, both precisions, each way to end, with penalties and soft rows) and problems with a fit, soft and robust rows and penalties are recorded ([docs/cpp-port.md](docs/cpp-port.md)); missing: sparse benchmark problems |
+Q25 in [§10](#10-open-decisions): the options that never help.
 
-**Ownership**
-
-`ROADMAP.md` D14 asks to confirm ownership of the thesis algorithm with CTU before the first
-release. Releases are out and the repository records no confirmation (see also Q6).
-
-### 0.3 Order (decided by the owner, 2026-12-26)
-
-1. Move the solve logic that is still Python into the compiled core: refinement, proximal
-   weights, the loops for penalties and for soft rows (done). Released with 1.3.0 and 1.3.1.
-2. Explicit types for accumulators; extend the golden artifacts (done).
-3. Warm-started closed-loop benchmark and a CVXPY interface, independent of 1–2.
-4. C++ translation of `convex` (E6, T1–T5), **before** `discrete` (E2, E4).
-5. Resume E1.
-
-Step 4 changes the order of §7.2, where translation waited for the discrete prototype (E5).
-Fast first use and embedded use come earlier; the cost is that later changes of the core for
-`discrete` are made twice (risk K13). Sparse is closed: a sparse face factor (§12.2 of the
-roadmap) is not planned, and `ldl.py` is translated with the rest.
-
-A trial on 2026-12-25 ported three kernels (`trsv_unit`, `gemv`, `ldl_update`) to C++: results
-bitwise equal to numba in float64 and float32 with FMA contraction off, after the float32
-accumulator was typed; kernel speed with clang about that of numba. C++ is therefore not
-expected to speed up the kernels.
+*History.* The order of 2026-12-26 (solve logic into the compiled core, C++ before `discrete`) is carried
+out up to its step 4; its step 5, E1, now follows the steps above.
 
 ---
 
@@ -872,7 +888,7 @@ trees stall; the translation-readiness rules R9 and the golden-artifact writers 
 
 ## 7. Roadmap, gates, pivots and the C++ translation
 
-*The order below is that of 2026-12-12. Since 2026-12-26 (§0.3) the translation of `convex` comes
+*The order below is that of 2026-12-12; the one in force is in §0.3. Since 2026-12-26 the translation of `convex` comes
 before `discrete`, so its E5 checklist covers `convex` only, and the sparse face is dropped (E3, T2).*
 
 Order and gates, not a calendar. Effort sizes are rough: S days, M weeks, L months.
@@ -1173,7 +1189,12 @@ allocation test (R4), and a benchmark job that fails when a solved instance is l
 | Q17 | Checkpoint pool: on by default, and its size | on by default in the Python tree with `D_max` capped by memory; 0 for embedded builds unless E1 S4 and T7 show it fits; settled by E1 S4 |
 | Q18 | Is path-following (homotopy) pursued | no (§2.4.4); revisit only if Phase I nodes dominate the node cost in E1 S0 |
 | Q19 | Nonconvex extension | **Nonlinear least squares is in (owner, 2026-12-27):** its step is a constrained fit, consecutive steps are related, and it touches nothing below `convex`. The rest is out of scope; keep §2.4.5 as the record and keep the data model open to single-row updates |
-| Q20 | Translate the convex solver to C++ before `discrete` (§0.3) | **Decided (owner, 2026-12-26): yes.** `convex` is released and stable; sparse is closed at its present scope |
+| Q20 | Translate the convex solver to C++ before `discrete` | **Decided (owner, 2026-12-26): yes.** `convex` is released and stable; sparse is closed at its present scope |
+| Q21 | May `OPTIMAL` come with a row that misses the tolerance? (step 1 of §0.3) | **Decided (owner, 2026-12-30): no.** `SUBOPTIMAL`, with the size of the miss |
+| Q22 | What may a simplification cost? (rule 4 of §0.2) | **Decided (owner, 2026-12-30):** at most 10 % more Newton solves on average over the families, and in total no fewer problems solved |
+| Q23 | Do new features, and the decision on `discrete`, wait for steps 1 to 6 of §0.3? | **Decided (owner, 2026-12-30): yes** |
+| Q24 | The name of the prediction | **Decided (owner, 2026-12-30): "multiplier phase"**: it computes multipliers, it does not guess. With step 3, which touches the same code |
+| Q25 | `gamma_x`, `gamma_y`, `refactor_every`, `prox_rho`: no value was better than the default on 3 800 solves | deprecate them in the next version, remove them in 3.0. They are public, so nothing was changed |
 
 ---
 
@@ -1292,6 +1313,15 @@ decide and to execute. **Competitive:** positioned against real alternatives, wi
 | F38 | consistency | the other language was still mentioned as a direction | retired: C++ is the only production language; the trial port stays as a method precedent only (§3.4, A13) |
 | F39 | completeness | the `core` rename was open (Q1) | decided: façade first, move after E1–E2 (§3.4, Q1) |
 | F40 | coherence | sparse was split between a Python contract check and a separate C++ implementation | decided: complete sparse path in Python after the dense path (E3, required for the E5 gate), translated with everything else (T2, T4); golden artifacts and acceptance extended to sparse (§7.1, §7.4, Q12, K18) |
+
+### Eighth revision (2026-12-30: one goal)
+
+| # | Criterion | Finding | Resolution |
+|---|---|---|---|
+| F41 | coherence | features and speed drove the order; no goal decided between them | the goal of the owner: transparent and reliable through simplicity (§0.1), with rules (§0.2) |
+| F42 | completeness | the number of settings had grown to 77, and nobody had measured which matter | swept: 12 of the 56 that a dense QP or LP reads change three results or more; 21 removed, steps 3 and 4 |
+| F43 | correctness | `OPTIMAL` promises residuals within the tolerance, the exit check allows a row 100 of them | step 1, Q21 |
+| F44 | completeness | no convergence argument for the prediction | [docs/convergence.md](docs/convergence.md) |
 
 Checks that passed unchanged: layering rules R1–R8 against the source layout; identifiers `E0…E7`,
 `L1…L9`, `K1…K18`, `Q1…Q19`, `H1…H9`, `X1…X11`, `F1…F40` unique and cross-referenced; the roadmap

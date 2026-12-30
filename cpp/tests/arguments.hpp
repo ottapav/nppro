@@ -112,7 +112,7 @@ class Reader {
     all(v.C, v.lo, v.hi, v.cap, v.R, v.active, v.target, v.fresh, v.on, v.aim, v.pick, v.f,
         v.tilted, v.x, v.y, v.x_new, v.y_new, v.p, v.v, v.r, v.grad, v.breaks, v.tree);
   }
-  void get(nppro::refinement::Tolerances& v) { all(v.tol, v.rel); }
+  void get(nppro::refinement::Tolerances& v) { all(v.primal, v.dual, v.rel); }
   template <class T>
   void get(nppro::presolve_map::PresolveMap<T>& v) {
     all(v.kind, v.target, v.scale);
@@ -151,10 +151,15 @@ inline void put(CoreArgs& a, const nppro::presolve_map::Mapped& v) {
   a.result[0] = static_cast<double>(v.outcome);
   a.result[1] = static_cast<double>(v.index);
 }
+inline void put(CoreArgs& a, const nppro::measure::Violation& v) {
+  a.result[0] = v.absolute;
+  a.result[1] = v.relative;
+}
 inline void put(CoreArgs& a, const nppro::refinement::Report& v) {
   const auto& [code, q, has_cert, n] = v;
   double* at = a.result;
-  for (const double x : {q.primal, q.dual, q.gap, q.dual_scale, q.gap_scale, q.objective}) {
+  for (const double x :
+       {q.primal, q.violation, q.dual, q.gap, q.dual_scale, q.gap_scale, q.objective}) {
     *++at = x;
   }
   a.result[0] = static_cast<double>(code);
@@ -165,13 +170,13 @@ inline void put(CoreArgs& a, const nppro::refinement::Report& v) {
 }
 inline void put(CoreArgs& a, const nppro::penalty::Solution& v) {
   put(a, v.report);
-  a.result[13] = v.shift;  // after the 13 numbers of the report
+  a.result[14] = v.shift;  // after the 14 numbers of the report
 }
 inline void put(CoreArgs& a, const nppro::soft::Solution& v) {
   put(a, v.report);
-  a.result[13] = v.weights.first;
-  a.result[14] = v.weights.retry;
-  a.result[15] = v.weights.last;
+  a.result[14] = v.weights.first;
+  a.result[15] = v.weights.retry;
+  a.result[16] = v.weights.last;
 }
 
 // Call f with arguments of the types A.

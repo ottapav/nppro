@@ -9,19 +9,19 @@ It makes the rows penalties, so that they cost what bounds cost. A pass minimize
 
 and then takes ``λ_j ← σ_j·(signed distance)``: the proximal method of multipliers (Rockafellar
 1976; with ``ρ = 0``, the augmented Lagrangian method). The centre ``x_k`` of the proximal term,
-part of ``fk``, moves with the passes. After every pass the penalties are ``STEP`` times larger,
-the proximal weight and the tolerance ``STEP`` times smaller: ``σ`` never falls and ``ρ`` never
-grows, so no pass moves away from a solution.
+part of ``fk``, moves with the passes.
 
 **The weights.** A strictly convex ``H`` needs no ``ρ``. For the others, LPs (``H = 0``) and
 semidefinite QPs, the method converges for any positive weights, so they are chosen for the
-arithmetic. ``ρ`` starts large (``PREDICT_WEIGHT``), which makes the first passes easy. Every
-pass is solved before the multipliers and weights change: an unfinished one says little about
-either. A pass that cannot be solved ends the prediction. The violation is no
-measure of progress, as it need not fall from pass to pass. The passes end when the proximal
-term no longer moves the solution (``ρ‖x − x_k‖`` small), not at the first feasible point, which
-can be far from optimal; or when ``x`` stands still and the change of
-the multipliers proves that the rows are inconsistent (:func:`_inconsistent`), which leaves the
+arithmetic. ``ρ`` starts large (``PREDICT_WEIGHT``), which makes the first passes easy. After every
+pass ``ρ`` falls and ``σ`` grows by a fixed factor, within bounds, and ``σ`` never falls: so no pass
+moves away from a solution (``docs/convergence.md``). Every pass is solved before the multipliers
+and weights change: one that is not finished, or breaks down, ends the prediction, and the engine
+starts from the pass before (tried again with a larger ``ρ``, it gained nothing on 7600 problems).
+The violation is no measure of progress, as it need not fall from pass to pass. The passes end
+when the proximal term no longer moves the solution (``ρ‖x − x_k‖`` small), not at the first
+feasible point, which can be far from optimal; or when ``x`` stands still and the change of the
+multipliers proves that the rows are inconsistent (:func:`_inconsistent`), which leaves the
 problem to Phase I. The penalties are bounded by ``ρ·ε^PREDICT_MAX_RATIO``: far beyond,
 ``H + ρI + Σσaaᵀ`` cannot be factored. And a pass ends at its rounding floor: ``σ_j`` multiplies
 the error of ``a_jᵀx``. The weights are those of the prediction; the engine keeps its own.
@@ -54,9 +54,10 @@ comes from a sparse factor instead (:mod:`nppro.core.ldl`), which is computed an
 
 The rows with a multiplier and the variables at a bound are the predicted working set. The
 face factor of it moves ``x`` onto the active rows (:func:`face.restore`); if that point is
-feasible, or ``x`` itself after a pass, the engine starts there, usually at the solution. If no
-pass leads to a feasible point, the last one goes to Phase I. The prediction cannot give a wrong
-answer: the engine decides and checks as from any other start.
+feasible, or ``x`` itself after a pass, the engine starts there, usually at the solution. The
+prediction cannot give a wrong answer: the engine decides and checks as from any other start,
+and if no pass leads to a feasible point, ``x`` is put back and the solve goes on as without
+prediction (Phase I if ``x`` is infeasible).
 """
 
 from __future__ import annotations
@@ -70,15 +71,17 @@ from nppro.core.jit import TRACE, clock, jit, jit_inline, plain_int
 from nppro.core.metric import Metric
 from nppro.core.settings import (
     INF,
+    PREDICT_GROWTH,
     PREDICT_MAX_PASSES,
     PREDICT_MAX_RATIO,
+    PREDICT_PASS_TOL,
     PREDICT_PIVOT,
     PREDICT_SETTLED,
     PREDICT_SHARE,
+    PREDICT_SHRINK,
     PREDICT_UPDATE_COST,
     PREDICT_WEIGHT,
     ROUNDING,
-    STEP,
 )
 from nppro.core.workspace import (
     EV_PREDICTION,
@@ -514,7 +517,7 @@ def _minimize_pass(
             ):
                 beta = max(beta, abs(g[i]))
         if solves == 0:
-            tol = max(tol_min, min(tol, max(phi, beta) / STEP))
+            tol = max(tol_min, min(tol, PREDICT_PASS_TOL * max(phi, beta)))
         if max(phi, beta) <= max(tol, ROUNDING * eps * noise) or (full and beta <= phi):
             return solves
         if p.deadline < INF or p.interruptible:
@@ -643,18 +646,20 @@ def has_multipliers(w: Workspace) -> bool:
 def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -> bool:
     """Predict the working set from ``w.x`` and the multipliers ``w.lam_A`` (0 at a cold start).
 
-    ``True``: ``w.x`` is the point of the last pass or of an earlier feasible one, or on the active
-    rows of the predicted working set ``w.ws``; it may violate rows. ``False``: no pass was solved,
-    ``w.x`` is as it was and the face factor empty. At most ``max_iter`` Newton solves. ``rho`` is
-    the engine's weight: 0 for a positive definite ``H`` and an LP.
+    ``True``: ``w.ws`` is the predicted working set and ``w.x`` feasible, or the point of the last
+    pass (the driver moves it onto its active rows). ``False``: ``w.x`` is as
+    it was, ``w.ws`` is undefined and the face factor empty. At most ``max_iter``
+    Newton solves. ``rho`` is the engine's weight: 0 for a positive definite ``H`` and an LP.
     """
     n1 = n_vars(w)
     m = w.A.shape[0]
     nh = metric.rows(H)
     lam, sig, shift, side, col = w.lam_A, w.r, w.mu[n1:], w.vside[n1:], w.vslack[n1:]
-    x_pass = path.views(w)[3]
+    _, _, x0, x_pass = path.views(w)
     eps = eps_of(w)
     warm = has_multipliers(w)
+    for i in range(n1):
+        x0[i] = w.x[i]
     proximal = rho > 0.0 or nh == 0
     fnorm = rules.linear_norm(H, w.f, n1)
     size = fnorm
@@ -674,10 +679,10 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         sig[j] = penalty / s if s > 0.0 else 0.0
         if sig[j] == 0.0:
             lam[j] = 0.0
-    tol = max(1.0, fnorm) / STEP
+    tol = PREDICT_PASS_TOL * max(1.0, fnorm)
     found = False
-    solved = False  # a pass was solved
     feasible = False  # x_pass holds a feasible point of an earlier pass
+    last = INF
     budget = max_iter
     if p.max_solves < NO_LIMIT:  # leave the engine a share of the limit
         budget = min(budget, int(PREDICT_SHARE * (p.max_solves - w.cnt[EV_SOLVES])))
@@ -690,26 +695,27 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
             w.fk[i] = w.f[i] - weight * w.xk[i]
         for j in range(m):
             shift[j] = lam[j] / sig[j] if sig[j] > 0.0 else 0.0
+        before = w.cnt[EV_PREDICTION]
         limit = min(budget, n1 - 1 + m)
         solves = _minimize_pass(H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, limit)
-        if solves < 0 or solves == limit:  # not solved: nothing is taken from it
+        budget -= int(w.cnt[EV_PREDICTION] - before)
+        if solves < 0 or solves == limit or budget <= 0:  # broken down or not finished
             for i in range(n1):
-                w.x[i] = w.xk[i]
+                w.x[i] = w.xk[i]  # the point and the working set of the pass before
             break
-        solved = True
-        budget -= solves
+        used = weight
+        if proximal:
+            weight = max(PREDICT_SHRINK * weight, least)
         for j in range(m):
             lam[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
+        tol = max(PREDICT_PASS_TOL * tol, p.tol_dual)
         violation = _violation(w)
         step = 0.0
         for i in range(n1):
             step = max(step, abs(w.x[i] - w.xk[i]))
-        settled = weight * step <= settled_below  # always, without a proximal term
-        used = weight
-        tol = max(tol / STEP, p.tol_dual)
-        change = STEP
+        settled = used * step <= settled_below  # always, without a proximal term
+        change = PREDICT_GROWTH
         if proximal:
-            weight = max(weight / STEP, least)
             change = max(1.0, min(change, eps**PREDICT_MAX_RATIO * weight / penalty))
         penalty *= change
         for j in range(m):
@@ -718,6 +724,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         if TRACE:
             print("predict: pass", number, "solves", solves, "free", free, "rows", rows,
                   "violation", violation, "weight", used, "step", step)  # fmt: skip
+        last = violation
         if solves == 0 and violation > p.tol_primal and _inconsistent(w, sig, p.tol_primal):
             break
         if violation <= p.tol_primal and (number > 0 or warm):  # feasible as it is
@@ -746,9 +753,10 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
     for i in range(n1):
         w.fk[i] = w.f[i]
     if not found:
-        found = solved  # the last point is a better start than the old one, feasible or not
-        if feasible:
+        found = last < INF  # a pass was solved: its point is a better start than the old one
+        if feasible or not found:
+            start = x_pass if feasible else x0
             for i in range(n1):
-                w.x[i] = x_pass[i]
+                w.x[i] = start[i]
         face.invalidate(w)
     return found

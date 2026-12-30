@@ -138,6 +138,8 @@ def _operations(draw: Draw, H: Metric, w: Workspace) -> Iterator[tuple[str, tupl
         yield "any_measured", (w.dep,)
         yield "prove", (H, w.A, w)
         yield "restore", (H, w.A, w)
+        w.tmp[:] = 0.5 * w.g
+        yield "correct_multipliers", (H, w)
         kind = draw.rng.random()
         if kind < 0.6:  # few changes: updates; many: a rebuild
             _change(draw, w, float(draw.rng.choice([0.03, 0.08, 0.5])), identity)

@@ -459,6 +459,7 @@ struct Search {
   // Follow the path with the projection, from the pending event on.
   void follow_explicit(Index event, double dd0) {
     const Index k0 = w.cnt[K];
+    const double vanished = settings::ROUNDING * eps;  // |d|^2 below this part of |d0|^2: noise
     materialize();
     for (Index q = 0; q < k0; ++q) v.prow[q] = w.rows[q];
     while (kk < k0 && border(v.prow[kk], kk)) ++kk;  // the rows of the face, before this event
@@ -473,7 +474,7 @@ struct Search {
         slope += wide(gs[r] * di);
         dd += wide(di * di);
       }
-      if (slope >= 0.0 || dd <= settings::PATH_VANISHED * dd0) return;
+      if (slope >= 0.0 || dd <= vanished * dd0) return;
       if (kk > 0) {
         for (; nz < kk; ++nz) columns(nz);
         follow();

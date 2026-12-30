@@ -27,7 +27,6 @@ from nppro.core.settings import (
     INF,
     ROUNDING,
     VIRTUAL_LEVEL,
-    VIRTUAL_NOISE,
 )
 from nppro.core.workspace import (
     DEP_BLOCKED,
@@ -218,7 +217,7 @@ def chopped_residual(w: Workspace, k0: int, k1: int) -> float:
     """Return ``‖β‖∞`` over the constraints ``k0 ≤ k < k1``: the largest wrong-sign multiplier.
 
     ``(0, n')`` gives ``β_x`` of the variables, ``(n', n'+m)`` ``β_A`` of the affine rows
-    (multipliers ``w.mu`` from :func:`reduced_gradient`).
+    (multipliers ``w.mu`` from :func:`multipliers`).
     """
     out = 0.0
     for k in range(k0, k1):
@@ -374,6 +373,18 @@ def row_violation(w: Workspace, y: FloatArray) -> float:
             if v > out:
                 out = v
     return out
+
+
+@jit
+def feasible(w: Workspace, tol: float) -> bool:
+    """Whether ``w.x`` satisfies every row to within ``tol`` (:func:`row_violation`).
+
+    ``y`` is computed anew from ``x``: the engine's own ``y`` keeps the rows of its working set
+    at their bounds and does not show drift. The box is kept exactly (``start.box_start``). The
+    tolerance is the solver's own, at most the default (``Options.tol_primal``).
+    """
+    row_activity(w)
+    return bool(row_violation(w, w.y) <= tol)
 
 
 @jit
@@ -815,7 +826,7 @@ def leave_virtual(w: Workspace) -> None:
 
 @jit
 def rate_floor(w: Workspace, virtual: bool) -> float:
-    """Under the virtual perturbation, ``VIRTUAL_NOISE·eps`` times the largest ``|dv|``, else -1.
+    """Under the virtual perturbation, ``ROUNDING·eps`` times the largest ``|dv|``, else -1.
 
     The rate of a tied constraint below it is rounding noise of the direction (a row dependent
     on the face, a variable the direction barely moves): it neither blocks nor ties
@@ -828,7 +839,7 @@ def rate_floor(w: Workspace, virtual: bool) -> float:
     rmax = 0.0
     for k in range(w.ws.shape[0]):
         rmax = max(rmax, abs(w.dv[k]))
-    return VIRTUAL_NOISE * eps_of(w) * rmax
+    return ROUNDING * eps_of(w) * rmax
 
 
 @jit
