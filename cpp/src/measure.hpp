@@ -93,7 +93,15 @@ Measures residuals(const H_& H, const Workspace<A_>& w, const Scaling<typename A
     fnorm = std::max(fnorm, std::abs(linear[i]) / unit);
     gnorm = std::max(gnorm, wide(std::abs(w.g[i])) / unit);
   }
+  data::mul(w.A, static_cast<const T*>(w.x), n, w.dy);
+  const double rounding =
+      2.0 * wide(n + 2) * rules::eps_of(w) * wide(n) * data::max_abs(w.A) * rules::norm_inf(w.x, n);
   for (Index j = 0; j < w.m; ++j) {
+    const double about = wide(w.dy[j]);
+    if (wide(w.lbA[j]) + rounding < about && about < wide(w.ubA[j]) - rounding &&
+        w.lam_A[j] == T(0)) {
+      continue;  // inside whatever rounding hides: it adds nothing
+    }
     const auto [y, e] = pairs::row_dot(w.A, j, static_cast<const T*>(w.x), n, a, b);
     const double size = wide(E[j]);
     violation.add(wide((w.lbA[j] - y) - e) / size, wide(w.lbA[j]) / size);

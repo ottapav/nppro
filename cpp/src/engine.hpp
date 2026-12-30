@@ -58,11 +58,10 @@ void refresh(const H_& H, const Workspace<A_>& w, double rho) {
   rules::row_activity(w);
 }
 
-// Exact gradient and the output multipliers.
-template <class H_, class A_>
-void finalize(const H_& H, const Workspace<A_>& w, double rho, bool optimal) {
+// The multipliers of the result, from the exact gradient w.g.
+template <class A_>
+void output_multipliers(const Workspace<A_>& w, bool optimal) {
   using T = typename A_::Entry;
-  recompute_gradient(H, w, rho);
   for (Index j = 0; j < w.m; ++j) w.lam_A[j] = T(0);
   if (optimal) {
     for (Index q = 0; q < w.cnt[K]; ++q) w.lam_A[w.rows[q]] = w.lam[q];
@@ -71,6 +70,12 @@ void finalize(const H_& H, const Workspace<A_>& w, double rho, bool optimal) {
   for (Index i = 0; i < n; ++i) w.lam_x[i] = w.g[i];
   data::mul_t_add(w.A, static_cast<const T*>(w.lam_A), n, w.lam_x);
   for (Index i = 0; i < n; ++i) w.lam_x[i] = w.ws[i] == workspace::FREE ? T(0) : -w.lam_x[i];
+}
+
+template <class H_, class A_>
+void finalize(const H_& H, const Workspace<A_>& w, double rho, bool optimal) {
+  recompute_gradient(H, w, rho);
+  output_multipliers(w, optimal);
 }
 
 // The threshold of a dual quantity of size scale.
@@ -130,16 +135,17 @@ bool refine_multipliers(const H_& H, const Workspace<A_>& w, double thresh) {
   double error = rules::free_residual_norm(w);
   while (error > thresh) {
     face::correct_multipliers(H, w);
-    rules::reduced_gradient(w);
+    face::reduced_gradient(w);
     const double now = rules::free_residual_norm(w);
     if (!(now <= error / settings::REFINE_GAIN)) {
       std::copy(w.u, w.u + w.cnt[K], w.lam);
-      rules::reduced_gradient(w);
+      face::reduced_gradient(w);
       break;
     }
     error = now;
     changed = true;
   }
+  if (changed) rules::multipliers(w);
   return changed;
 }
 
@@ -205,8 +211,12 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
     w.cnt[ITER] += 1;
     w.cnt[workspace::EV_SOLVES] += 1;
 
-    if (!at_min) face::newton_direction(H, w);
-    rules::reduced_gradient(w);
+    if (at_min) {  // the direction and the multipliers of the last solve still hold
+      face::reduced_gradient(w);
+    } else {
+      face::newton_direction(H, w);
+    }
+    rules::multipliers(w);
     // without a free direction, and at the minimizer of the face, the residual is rounding noise
     const double phi = at_min || w.cnt[NF] == w.cnt[K] ? 0.0 : rules::free_residual_norm(w);
     const double beta_x = rules::chopped_residual(w, 0, n1);
@@ -349,7 +359,11 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
     }
   }
   if (is_virtual) rules::leave_virtual(w);
-  if (final || status != OPTIMAL) finalize(H, w, rho, status == OPTIMAL);
+  if (status != OPTIMAL) {
+    finalize(H, w, rho, false);
+  } else if (final) {
+    output_multipliers(w, true);  // the exit was decided on an exact gradient
+  }
   w.cnt[workspace::TOTAL_UPDATES] += w.cnt[workspace::UPDATES];
   w.cnt[workspace::TOTAL_REFACTS] += w.cnt[workspace::REFACTS];
   return status;

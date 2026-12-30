@@ -129,13 +129,12 @@ def refresh(H: Metric, w: Workspace, rho: float) -> None:
 
 
 @jit
-def finalize(H: Metric, w: Workspace, rho: float, optimal: bool) -> None:
-    """Exact gradient and the output multipliers.
+def output_multipliers(w: Workspace, optimal: bool) -> None:
+    """Write the multipliers of the result, from the exact gradient ``w.g``.
 
     ``lam_A`` is the face multiplier of the active rows (only trusted when the
     solve is optimal) and ``lam_x = −(g + Aᵀlam_A)`` on fixed variables.
     """
-    recompute_gradient(H, w, rho)
     m = w.A.shape[0]
     for j in range(m):
         w.lam_A[j] = 0.0
@@ -148,6 +147,13 @@ def finalize(H: Metric, w: Workspace, rho: float, optimal: bool) -> None:
     data.mul_t_add(w.A, w.lam_A, n, w.lam_x)  # g + Aᵀλ, row-wise (contiguous)
     for i in range(n):
         w.lam_x[i] = 0.0 if w.ws[i] == FREE else -w.lam_x[i]
+
+
+@jit
+def finalize(H: Metric, w: Workspace, rho: float, optimal: bool) -> None:
+    """Exact gradient and the output multipliers (:func:`output_multipliers`)."""
+    recompute_gradient(H, w, rho)
+    output_multipliers(w, optimal)
 
 
 @jit
@@ -242,15 +248,17 @@ def refine_multipliers(H: Metric, w: Workspace, thresh: float) -> bool:
     error = rules.free_residual_norm(w)
     while error > thresh:
         face.correct_multipliers(H, w)
-        rules.reduced_gradient(w.A, w)
+        face.reduced_gradient(w.A, w)
         now = rules.free_residual_norm(w)
         if not now <= error / REFINE_GAIN:
             for q in range(w.cnt[K]):
                 w.lam[q] = w.u[q]
-            rules.reduced_gradient(w.A, w)
+            face.reduced_gradient(w.A, w)
             break
         error = now
         changed = True
+    if changed:
+        rules.multipliers(w)
     return changed
 
 
@@ -373,12 +381,14 @@ def iterate(
         if CHECK:
             invariants.check(w, tol_primal, w.cnt[ITER])
 
-        if not at_min:
-            t0 = timer_start()
-            face.newton_direction(H, w.A, w)
-            timer_stop(w, P_SOLVE, t0)
         t0 = timer_start()
-        rules.reduced_gradient(w.A, w)
+        if at_min:  # the direction and λ of the last solve still hold
+            face.reduced_gradient(w.A, w)
+        else:
+            face.newton_direction(H, w.A, w)
+        timer_stop(w, P_SOLVE, t0)
+        t0 = timer_start()
+        rules.multipliers(w)
         # No free direction (the free variables are pinned by the rows): the residual is
         # rounding noise, and a step along it, unbounded in an LP, would be garbage. At the face
         # minimizer (a full step) φ = 0 and λ of the last solve still holds.
@@ -460,9 +470,8 @@ def iterate(
                 if beta > thresh:
                     at_min = True
                     continue
-            status = (
-                OPTIMAL  # for the face: whether the rows held is measured at the end of a solve
-            )
+            # for the face: whether the rows held is measured at the end of the solve
+            status = OPTIMAL
             break
         t0 = timer_start()
         released = rules.release_constraints(
@@ -547,8 +556,10 @@ def iterate(
     t0 = timer_start()
     if virtual:
         rules.leave_virtual(w)
-    if final or status != OPTIMAL:
-        finalize(H, w, rho, status == OPTIMAL)
+    if status != OPTIMAL:
+        finalize(H, w, rho, FALSE)
+    elif final:
+        output_multipliers(w, TRUE)  # the exit was decided on an exact gradient
     timer_stop(w, P_FINALIZE, t0)
     w.cnt[TOTAL_UPDATES] += w.cnt[UPDATES]
     w.cnt[TOTAL_REFACTS] += w.cnt[REFACTS]

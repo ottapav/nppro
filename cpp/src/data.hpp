@@ -9,6 +9,7 @@
 // and everything else is written once, for any storage M with these accessors.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -184,6 +185,14 @@ void mul_t_add(const Matrix<E>& A, const T* y, Index ncols, T* out) {
   kernels::gemv_t_add(read_only(A), y, ncols, out);
 }
 
+// out += sum_q A[rows[q]] y[q] over the entries of y that are not zero.
+template <class E, class T>
+void add_scaled_rows(const Matrix<E>& A, const std::int32_t* rows, const T* y, Index count,
+                     Index ncols, T* out) {
+  kernels::add_scaled_rows(
+      read_only(A), [rows](Index q) { return Index{rows[q]}; }, y, count, ncols, out);
+}
+
 // -------------------------------------------------------------------------- the accessors, CSR
 
 template <class T>
@@ -302,6 +311,16 @@ void mul_t_add(const Csr<T>& A, const T* y, Index ncols, T* out) {
     if (yj == T(0)) continue;
     const Index end = row_end(A, j, ncols);
     for (Index p = A.indptr[j]; p < end; ++p) out[A.indices[p]] += A.values[p] * yj;
+  }
+}
+
+template <class T>
+void add_scaled_rows(const Csr<T>& A, const std::int32_t* rows, const T* y, Index count,
+                     Index ncols, T* out) {
+  for (Index q = 0; q < count; ++q) {
+    if (y[q] == T(0)) continue;
+    const Index end = row_end(A, rows[q], ncols);
+    for (Index p = A.indptr[rows[q]]; p < end; ++p) out[A.indices[p]] += A.values[p] * y[q];
   }
 }
 
@@ -438,15 +457,27 @@ double column_abs_dot(const M& A, Index i, const std::int32_t* rows, const typen
   return s;
 }
 
-template <class M>
-double max_abs(const M& A) {
-  typename M::Entry out = 0;
+template <class E>
+double max_abs(const Matrix<E>& A) {
+  if (A.ld == A.cols) return wide(kernels::max_abs(read_only(A).data, A.rows * A.cols));
+  double out = 0.0;
   for (Index j = 0; j < A.rows; ++j) {
-    const Index end = row_end(A, j, A.cols);
-    for (Index p = row_begin(A, j); p < end; ++p) {
-      const auto a = std::abs(row_val(A, j, p));
-      if (a > out) out = a;
-    }
+    out = std::max(out, wide(kernels::max_abs(read_only(A)[j], A.cols)));
+  }
+  return out;
+}
+
+template <class T>
+double max_abs(const Csr<T>& A) {
+  const auto entries = static_cast<Index>(A.indptr[A.rows]);
+  return wide(kernels::max_abs(static_cast<const T*>(A.values), entries));
+}
+
+template <class T, class F>
+double max_abs(const Computed<T, F>& H) {
+  T out = T(0);
+  for (Index i = 0; i < H.rows; ++i) {
+    for (Index k = 0; k < H.cols; ++k) out = std::max(out, std::abs(H.value(i, k)));
   }
   return wide(out);
 }

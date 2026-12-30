@@ -199,6 +199,22 @@ void block_s(Matrix<const T> W, Matrix<const T> RS, Matrix<const T> zb, Matrix<T
   us_solve_t(RS, tb, K0, b);
 }
 
+// block_y and block_s for a few rows, one after the other: the same bits, and faster, because the
+// loops run along a vector and not over the few columns of the block.
+template <class A_>
+void rows_alone(const Workspace<A_>& w, Index K0, Index b, Index nF, bool hm) {
+  auto *y = w.rb.data, *s = w.cb.data;  // free until block_residual
+  const auto W = read_only(w.W);
+  for (Index c = 0; c < b; ++c) {
+    data::row_gather(w.A, w.rows[K0 + c], w.perm, nF, y);
+    if (hm) kernels::trsv_unit_t(W, nF, y);
+    kernels::gemv_xt(W, nF, K0, static_cast<const typename A_::Entry*>(y), s);
+    kernels::trsv_unit_t(read_only(w.RS), K0, s);
+    for (Index r = 0; r < nF; ++r) w.zb[r][c] = y[r];
+    for (Index q = 0; q < K0; ++q) w.tb[q][c] = s[q];
+  }
+}
+
 // The Schur complement Y'D^-1 Y - S'D_S^-1 S of the block (upper triangle of sb), and |z|^2.
 template <class T>
 void block_schur(Matrix<const T> W, Matrix<const T> RS, Matrix<const T> zb, Matrix<const T> tb,
@@ -562,8 +578,12 @@ Index add_rows(const Workspace<A_>& w, double tau, bool hm, Rows kind, Index bud
       }
     }
     if (b == 0) continue;
-    block_y(w.A, W, w.zb, w.perm, w.rows, K0, b, nF, hm);
-    block_s(W, RS, zb, w.tb, K0, b, nF);
+    if (b <= ROW_BLOCK / 2) {
+      rows_alone(w, K0, b, nF, hm);
+    } else {
+      block_y(w.A, W, w.zb, w.perm, w.rows, K0, b, nF, hm);
+      block_s(W, RS, zb, w.tb, K0, b, nF);
+    }
     // the difference formula first: its pivots are accurate unless they cancel
     T *znorm2 = w.u, *res2 = w.t;
     block_schur(W, RS, zb, tb, w.sb, znorm2, K0, b, nF, hm);
@@ -824,11 +844,20 @@ Code transition(const H_& H, const Workspace<A_>& w, double rho, double tau) {
 template <class T>
 void forward(Matrix<const T> W, T* NPPRO_RESTRICT ww, T* NPPRO_RESTRICT lam, Index nF, Index kk,
              bool hm) {
+  const Index x0 = W.rows;
   for (Index q = 0; q < kk; ++q) lam[q] = T(0);
-  for (Index i = 0; i < nF; ++i) {
+  Index i = 0;
+  for (; i + 3 < nF; i += 4) {
+    if (hm) kernels::substitute_four(W, i, nF, ww);
+    kernels::add_four_rows(W[i] + x0, W[i + 1] + x0, W[i + 2] + x0, W[i + 3] + x0,
+                           static_cast<const T*>(ww + i), kk, lam);
+    if (!hm) continue;
+    for (Index r = i; r < i + 4; ++r) ww[r] = ww[r] / W[r][r];
+  }
+  for (; i < nF; ++i) {
     const T wi = ww[i];
     const T* NPPRO_RESTRICT row = W[i];
-    const T* NPPRO_RESTRICT x = row + W.rows;
+    const T* NPPRO_RESTRICT x = row + x0;
     if (hm) {
       for (Index j = i + 1; j < nF; ++j) ww[j] -= row[j] * wi;
     }
@@ -923,7 +952,16 @@ void correct_multipliers(const H_& H, const Workspace<A_>& w) {
   for (Index q = 0; q < kk; ++q) w.lam[q] += w.u[q];
 }
 
-// The Newton direction on the face from the gradient w.g: w.d, w.hd by position, and w.lam.
+// g + A'lam by variable, into w.tmp.
+template <class A_>
+void reduced_gradient(const Workspace<A_>& w) {
+  for (Index i = 0; i < w.n1; ++i) w.tmp[i] = w.g[i];
+  data::add_scaled_rows(w.A, w.rows, static_cast<const typename A_::Entry*>(w.lam), w.cnt[K], w.n1,
+                        w.tmp);
+}
+
+// The Newton direction on the face from the gradient w.g: w.d, w.hd by position, w.lam, and the
+// reduced gradient.
 template <class H_, class A_>
 void newton_direction(const H_& H, const Workspace<A_>& w) {
   using T = typename A_::Entry;
@@ -934,12 +972,8 @@ void newton_direction(const H_& H, const Workspace<A_>& w) {
   for (Index r = 0; r < nF; ++r) w.w[r] = -w.g[w.perm[r]];
   solve_multipliers(w, hm);
   backward(read_only(w.W), d, static_cast<const T*>(w.dy), nF, kk, hm);
-  if (hm) {
-    for (Index r = 0; r < nF; ++r) hd[r] = -w.g[w.perm[r]];
-    for (Index q = 0; q < kk; ++q) data::row_gather_axpy(w.A, w.rows[q], w.perm, -w.lam[q], hd, nF);
-  } else {
-    for (Index r = 0; r < nF; ++r) hd[r] = d[r];
-  }
+  reduced_gradient(w);
+  for (Index r = 0; r < nF; ++r) hd[r] = hm ? T(0) - w.tmp[w.perm[r]] : d[r];
 }
 
 // Move x back onto the bounds of the rows in the factor. False: they are all on them.

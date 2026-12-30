@@ -16,13 +16,13 @@ from typing import NamedTuple
 
 import numpy as np
 
-from nppro.core import certificate, metric, pairs, rules, scaling, wset
+from nppro.core import certificate, data, metric, pairs, rules, scaling, wset
 from nppro.core.arrays import FloatArray, Int8Array
 from nppro.core.jit import jit
 from nppro.core.metric import Metric
 from nppro.core.scaling import Scaling
 from nppro.core.settings import INF
-from nppro.core.workspace import Workspace
+from nppro.core.workspace import Workspace, eps_of
 
 
 class Output(NamedTuple):
@@ -113,7 +113,12 @@ def residuals(H: Metric, w: Workspace, scale: Scaling) -> Measures:
             gap -= w.lam_x[i] * (w.x[i] - _bound(w.lam_x[i], w.lb[i], w.ub[i]))
         fnorm = max(fnorm, abs(w.f[i] - (target[i] if i < target.shape[0] else 0.0)) / (c * D[i]))
         gnorm = max(gnorm, abs(w.g[i]) / (c * D[i]))
+    data.mul(w.A, w.x, n, w.dy)
+    rounding = 2.0 * (n + 2) * eps_of(w) * n * data.max_abs(w.A) * rules.norm_inf(w.x, n)
     for j in range(m):
+        inside = w.lbA[j] + rounding < w.dy[j] < w.ubA[j] - rounding  # whatever rounding hides
+        if inside and w.lam_A[j] == 0.0:
+            continue  # it adds nothing
         y, e = pairs.row_dot(w.A, j, w.x, n, a, b)
         unit = np.float64(E[j])
         primal, violation = add_violation(

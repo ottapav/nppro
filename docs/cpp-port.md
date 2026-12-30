@@ -141,6 +141,9 @@ not bitwise.
   (`tests/test_translation_lint.py`): numba ignores it for a `float32`.
 * Pure Python (`NUMBA_DISABLE_JIT=1`) gives the bits of the compiled code for `float64`. For `float32` it
   does not (NumPy keeps `float32` where numba widens), so the reference is the compiled code.
+* A sum may be computed in another way if the bits stay: C++ adds four rows of a matrix to a vector in one
+  pass (`kernels::add_four_rows`), and takes the error of a product from a fused multiply-add where the
+  processor has one (`pairs::two_product`).
 * Divisions are safe by the invariants of ROADMAP §11.3.
 * A dyadic weight that gets close to underflow moves into the entries of its row
   (`kernels._settle`); in `float` the thresholds are zero and it never happens.
@@ -175,9 +178,9 @@ Most vectors have a second life as scratch. Between two uses of the first meanin
 | `w` | – | the face solve, `path` (breakpoints, gradient on the path), `predict` |
 | `hd` | `(H + ρI)d` by position | `path`, `measure` |
 | `mu`, `vslack`, `vside` | multipliers, virtual perturbation | `predict`, `face.change_metric` (between solves) |
-| `dv`, `dy` | rates of the constraints | `path` (displacement), `face.restore`, `predict` |
+| `dv`, `dy` | rates of the constraints | `path` (displacement), `face.restore`, `predict`, `measure` (`dy`) |
 | `zb`, `sb` | block of rows that join the factor | `path` (`N`, Gram factor), `predict` (`zb`), `measure` (`sb`) |
-| `rb`, `cb` | residuals of that block | `predict` (`rb`) |
+| `rb`, `cb` | residuals of that block | `predict` (`rb`), a row that joins by itself |
 | `t`, `u`, `v` | – | the face updates |
 | `order` | rows of the factor before a rebuild | `face.remove_rows` |
 | `r`, `cap` | weights and caps of a prediction | – |

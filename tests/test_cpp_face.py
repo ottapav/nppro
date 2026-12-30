@@ -133,6 +133,7 @@ def _operations(draw: Draw, H: Metric, w: Workspace) -> Iterator[tuple[str, tupl
     yield "reset", (H, w.A, w, rho, tau)
     for _ in range(STEPS):
         w.g[:] = draw(n1)
+        yield "reduced_gradient", (w.A, w)  # a new gradient with the multipliers of the last solve
         yield "newton_direction", (H, w.A, w)
         yield "any_measured", (w.dep,)
         yield "prove", (H, w.A, w)
