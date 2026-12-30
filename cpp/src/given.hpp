@@ -32,6 +32,7 @@ bool has_pattern(const M& A, Index rows, Index cols) {
   for (Index i = 0; i < rows; ++i) {
     if (A.row_start[i + 1] < A.row_start[i]) return false;
   }
+  if (A.row_start[rows] > static_cast<std::int64_t>(rows) * cols) return false;
   const auto size = static_cast<Index>(A.row_start[rows]);
   if (size > 0 && (A.column == nullptr || A.values == nullptr)) return false;
   for (Index i = 0; i < rows; ++i) {

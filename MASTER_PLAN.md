@@ -58,7 +58,7 @@ Legend: ✅ exists today · 🔧 planned, low risk · 🔬 research, with a go/n
 | Since M13 | up to 2.0.0: least-squares family (soft, robust and recursive fits, SVM), block changes by prediction, derivatives, new matrices with a warm start, exact L1 penalties (M14), nonlinear least squares |
 | E1 node-solve study | primal route measured; go/pivot decision open |
 | E3 sparse | done at its present scope (owner, 2026-12-26): sparse storage and data access, sparse Newton systems in the prediction (`core/ldl.py`). The face factor stays dense |
-| E6 C++ translation | T0–T5 done for all of `convex` (2.0.0, 2026-12): the package runs on the C++ core, numba compiles the reference in the tests; a C library ([docs/cpp-port.md](docs/cpp-port.md)). Open: the tree (T6), the embedded measurements (T7) |
+| E6 C++ translation | T0–T5 done for all of `convex` (2.0.0, 2026-12): the package runs on the C++ core, numba compiles the reference in the tests; a C library ([docs/cpp-port.md](docs/cpp-port.md)). Open: the tree (T6), the time on a real board (T7) |
 | E2, E4, E5, E7 | not started |
 
 Two assumptions below are overtaken. The public API is at 1.x with semantic versioning, so 1.0
@@ -72,7 +72,7 @@ did not wait for the C++ core (E7). And `convex` has grown in features that the 
 | Gap | Evidence | Route |
 |---|---|---|
 | Fast first use | empty numba cache: first solve 117 s, 1.07 GB peak memory (measured 2026-12-24, 2-core VM) | closed by E6 (2.0.0) |
-| C interface, embedded use | `nppro.h` (2.0.0); footprint and worst-case time on a target not measured | E6 T7 |
+| C interface, embedded use | `nppro.h`; footprint and instructions measured on emulated Cortex-M4 and M7 ([docs/c-interface.md](docs/c-interface.md)), time on a real board not | E6 T7 |
 | Modeling-layer interfaces | no CVXPY or cvxpylayers interface; the qpsolvers update is a pull request | can be built now |
 | Batch solving | none; `fork` with threads only | open |
 

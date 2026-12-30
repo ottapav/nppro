@@ -22,6 +22,9 @@ target_include_directories(nppro_core INTERFACE cpp/src cpp/include)
 if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL GNU)  # g++, clang++
   target_compile_options(nppro_core INTERFACE
     -ffp-contract=off -fno-math-errno -Wall -Wextra -Wconversion -Wdouble-promotion -Wshadow)
+  if(CMAKE_SIZEOF_VOID_P EQUAL 4)  # counters of 64 bits hold numbers of variables and rows
+    target_compile_options(nppro_core INTERFACE -Wno-conversion)
+  endif()
 elseif(CMAKE_CXX_COMPILER_ID MATCHES Clang)  # clang-cl
   target_compile_options(nppro_core INTERFACE /clang:-ffp-contract=off /clang:-fno-math-errno /W3)
 else()

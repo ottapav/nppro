@@ -355,12 +355,23 @@ bool any_finite(const T* v, Index size) {
 
 constexpr std::int64_t LARGEST = 268435456;  // 2^28: a size that is not more cannot overflow
 
+// The memory of a solver, estimated from above, has an address: a question for 32 bits only, where
+// n + m can be about 5000.
+inline bool addressable(Index n, Index m, Index mc) {
+  const double n1 = static_cast<double>(n) + 1.0, N = n1 + static_cast<double>(m);
+  const double rows = static_cast<double>(mc);
+  const double numbers = 10.0 * N * N + 3.0 * rows * n1 + 200.0 * (N + rows) +
+                         (rows > 4.0 * n1 ? 30.0 * n1 * n1 : 0.0);
+  return 8.0 * numbers < static_cast<double>(std::numeric_limits<Index>::max());
+}
+
 // The shape of a problem; false if its sizes and what is given do not go together.
 template <class T>
 bool examine(const Problem<T>& p, const nppro_options& o, Shape& shape) {
   if (p.n < 1 || p.m < 0 || p.mc < 0 || std::max({p.n, p.m, p.mc}) > LARGEST) return false;
   const auto n = static_cast<Index>(p.n), m = static_cast<Index>(p.m);
   const auto mc = static_cast<Index>(p.mc);
+  if (!addressable(n, m, mc)) return false;
   const bool has_h = !is_absent(p.H), fit = p.C != nullptr;
   if ((m > 0 && is_absent(p.A)) || (fit && has_h) || (mc > 0 && !fit)) return false;
   if (!has_pattern(p.H, has_h ? n : 0, n) || !has_pattern(p.A, m, n)) return false;
@@ -728,9 +739,7 @@ void Solver<H_, A_>::set_options() {
   params_.tol_rel = tol_rel;
   params_.gamma_x = given(o.gamma_x, 1.0);
   params_.gamma_y = given(o.gamma_y, 1.0);
-  const auto limit = [](std::int64_t value) {
-    return static_cast<Index>(value > 0 ? value : workspace::NO_LIMIT);
-  };
+  const auto limit = [](std::int64_t value) { return value > 0 ? value : workspace::NO_LIMIT; };
   params_.refactor_every = limit(o.refactor_every);
   params_.max_solves = limit(o.max_iter);
   params_.deadline = INF;
@@ -749,7 +758,8 @@ void Solver<H_, A_>::set_options() {
   policy_.margin = settings::DIRECT_MARGIN<T>;
   policy_.given = own;
   const Index usual = settings::ITERATIONS_PER_SIZE * (n + m) + settings::ITERATIONS_BASE;
-  policy_.limit = o.max_iter > 0 ? static_cast<Index>(o.max_iter) : usual;
+  constexpr std::int64_t MOST = std::numeric_limits<Index>::max();
+  policy_.limit = o.max_iter > 0 ? static_cast<Index>(std::min(o.max_iter, MOST)) : usual;
   policy_.proximal_limit = o.max_iter > 0 ? policy_.limit : settings::ITERATIONS_PROXIMAL * usual;
 }
 
