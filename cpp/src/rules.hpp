@@ -44,21 +44,11 @@ double norm_inf(const T* v, Index n) {
 
 // ---------------------------------------------------------------------------- the residuals
 
-// g + A'lam into w.tmp, and the multiplier of every constraint into w.mu.
+// The multiplier of every constraint into w.mu, from the reduced gradient w.tmp.
 template <class A_>
-void reduced_gradient(const Workspace<A_>& w) {
+void multipliers(const Workspace<A_>& w) {
   using T = typename A_::Entry;
   const Index n1 = w.n1;
-  for (Index i = 0; i < n1; ++i) w.tmp[i] = w.g[i];
-  for (Index q = 0; q < w.cnt[K]; ++q) {
-    const T lq = w.lam[q];
-    if (lq == T(0)) continue;
-    const Index row = w.rows[q];
-    const Index end = data::row_end(w.A, row, n1);
-    for (Index p = data::row_begin(w.A, row); p < end; ++p) {
-      w.tmp[data::row_col(w.A, row, p)] += data::row_val(w.A, row, p) * lq;
-    }
-  }
   for (Index k = 0; k < n1 + w.m; ++k) w.mu[k] = T(0);
   for (Index i = 0; i < n1; ++i) {
     if (w.ws[i] != FREE) w.mu[i] = -w.tmp[i];

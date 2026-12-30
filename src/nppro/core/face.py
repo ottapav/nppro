@@ -1167,13 +1167,32 @@ def _backward(W: FloatArray, d: FloatArray, t: FloatArray, nF: int, kk: int, hm:
 
 
 @jit
+def reduced_gradient(A: Matrix, w: Workspace) -> None:
+    """Write ``ĝ = g + Āᵀλ`` (by variable) into ``w.tmp``, with ``λ = w.lam`` of the active rows.
+
+    On the free variables ``ĝ`` is the free residual ``φ``; on the fixed ones it is minus their
+    multiplier.
+    """
+    n1 = w.g.shape[0]
+    for i in range(n1):
+        w.tmp[i] = w.g[i]
+    for q in range(w.cnt[K]):
+        lq = w.lam[q]
+        if lq != 0.0:
+            row = w.rows[q]
+            for p in range(data.row_begin(A, row), data.row_end(A, row, n1)):
+                w.tmp[data.row_col(A, row, p)] += data.row_val(A, row, p) * lq
+
+
+@jit
 def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
     """Newton direction on the face from the gradient ``w.g`` (by variable).
 
     Writes, by factor position: ``w.d`` (direction with ``Ā d = 0`` minimizing
     the quadratic model), ``w.hd`` (``(H + ρI) d`` on ``F``, equal to
     ``−g_F − Āᵀλ``; ``d`` itself in the identity metric) and ``w.lam`` (the
-    multipliers of the active rows).
+    multipliers of the active rows). ``w.tmp`` is then the reduced gradient
+    (:func:`reduced_gradient`).
 
     With ``y = U⁻ᵀ(−g_F)``: ``λ = (XᵀDX)⁻¹Xᵀy``, ``d̃ = D⁻¹y − Xλ``, one more projection
     of ``d̃`` onto the ``D``-orthogonal complement of ``X`` (``t = (XᵀDX)⁻¹XᵀDd̃``; "twice
@@ -1207,15 +1226,10 @@ def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
         for i in range(nF):
             d[i] = ww[i]
     _backward(W, d, t, nF, kk, hm)
+    reduced_gradient(A, w)
     hd = w.hd  # H̃d on F: −g_F − Āᵀλ (d itself in the identity metric)
-    if hm:
-        for r in range(nF):
-            hd[r] = -g[w.perm[r]]
-        for q in range(kk):
-            data.row_gather_axpy(A, np.int64(w.rows[q]), w.perm, -lam[q], hd, nF)
-    else:
-        for r in range(nF):
-            hd[r] = d[r]
+    for r in range(nF):
+        hd[r] = 0.0 - w.tmp[w.perm[r]] if hm else d[r]
 
 
 @jit

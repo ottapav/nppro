@@ -75,24 +75,71 @@ struct End {
   bool infinite = false;
 };
 
-// Rows whose activity range misses their bounds, or touches them: these are fixed.
+// Whether the activity range of row j surely ends beyond the bound it has to reach (U > lbA, or
+// L < ubA if upper). w.y = A x; size bounds the sum of the magnitudes of the terms. Mostly the
+// activity or a few terms decide: every variable only adds to the distance of the end.
+template <class A_>
+bool reaches_beyond(const Workspace<A_>& w, Index j, bool upper, double tol, double size) {
+  using T = typename A_::Entry;
+  const Index n = w.n1 - 1;
+  const double bound = wide(upper ? w.ubA[j] : w.lbA[j]);
+  if (std::abs(bound) == INF) return true;
+  const double enough =
+      2.0 * (tol + wide(n) * rules::eps_of(w)) * std::max({1.0, std::abs(bound), size});
+  double slack = upper ? bound - wide(w.y[j]) : wide(w.y[j]) - bound;
+  if (slack > enough) return true;
+  const Index end = data::row_end(w.A, j, n);
+  for (Index p = data::row_begin(w.A, j); p < end; ++p) {
+    const T a = data::row_val(w.A, j, p);
+    if (a == T(0)) continue;
+    const Index i = data::row_col(w.A, j, p);
+    const T to = (a > T(0)) == upper ? w.lb[i] : w.ub[i];
+    slack += std::abs(wide(a) * (wide(to) - wide(w.x[i])));
+    if (slack > enough) return true;
+  }
+  return false;
+}
+
+// A bound on the sum of the magnitudes of the terms of any row, at x and at finite bounds.
+template <class A_>
+double largest_activity(const Workspace<A_>& w) {
+  const Index n = w.n1 - 1;
+  double out = 0.0;
+  for (const auto* v : {w.lb, w.ub, w.x}) {
+    for (Index i = 0; i < n; ++i) {
+      const double a = wide(std::abs(v[i]));
+      if (a > out && a < INF) out = a;
+    }
+  }
+  return 2.0 * wide(n) * data::max_abs(w.A) * out;
+}
+
+// Rows whose activity range misses their bounds, or touches them: these are fixed. Then y = A x.
+// A row whose range surely ends beyond its bounds is neither: few rows need their whole range.
 template <class A_>
 Rows forcing_rows(const Workspace<A_>& w, double tol) {
   using T = typename A_::Entry;
   const Index n = w.n1 - 1;
+  rules::row_activity(w);
+  const double size = largest_activity(w);
+  bool forced = false;  // a forced row moves x
   for (Index j = 0; j < w.m; ++j) {
+    if (!forced && reaches_beyond(w, j, false, tol, size) &&
+        reaches_beyond(w, j, true, tol, size)) {
+      continue;
+    }
     End low;
     End high;
-    double size = 0.0;
+    double sum = 0.0;  // of the magnitudes of the terms
     const Index begin = data::row_begin(w.A, j);
     const Index end = data::row_end(w.A, j, n);
-    const auto extend = [&size](End& range, T a, T bound) {  // by the term a * bound
+    const auto extend = [&sum](End& range, T a, T bound) {  // by the term a * bound
       if (std::abs(wide(bound)) == INF) {
         range.infinite = true;
         return;
       }
       range.value += wide(a * bound);
-      size += wide(std::abs(a * bound));
+      sum += wide(std::abs(a * bound));
     };
     for (Index p = begin; p < end; ++p) {
       const Index i = data::row_col(w.A, j, p);
@@ -103,7 +150,7 @@ Rows forcing_rows(const Workspace<A_>& w, double tol) {
     }
     // the end of the range against the bound it has to reach; false: it misses it
     const auto reaches = [&](double slack, T bound, bool upper) {
-      const double unit = tol * std::max({1.0, wide(std::abs(bound)), size});
+      const double unit = tol * std::max({1.0, wide(std::abs(bound)), sum});
       if (slack < -unit) {
         certificate::clear(w);
         w.cert[w.n1 + j] = upper ? T(1) : T(-1);
@@ -113,7 +160,10 @@ Rows forcing_rows(const Workspace<A_>& w, double tol) {
         }
         return false;
       }
-      if (slack <= unit) certificate::force_row(w, j, upper);
+      if (slack <= unit) {
+        certificate::force_row(w, j, upper);
+        forced = true;
+      }
       return true;
     };
     const T lbA = w.lbA[j];
@@ -125,6 +175,7 @@ Rows forcing_rows(const Workspace<A_>& w, double tol) {
       return ROWS_INFEASIBLE;
     }
   }
+  if (forced) rules::row_activity(w);
   return ROWS_OK;
 }
 
@@ -136,7 +187,7 @@ std::int8_t beyond(T y, T lo, T hi, double tol) {
   return FREE;
 }
 
-// The rows of the start: forcing rows, y = A x and the working set of the rows.
+// The rows of the start: y = A x, forcing rows and the working set of the rows.
 template <class A_>
 Rows row_start(const Workspace<A_>& w, double tol) {
   using T = typename A_::Entry;
@@ -148,7 +199,6 @@ Rows row_start(const Workspace<A_>& w, double tol) {
   if (!certificate::is_zero(w) && certificate::farkas_ok(w, tol)) {
     return ROWS_INFEASIBLE;  // forced variables contradict each other
   }
-  rules::row_activity(w);
   Rows out = ROWS_OK;
   for (Index j = 0; j < w.m; ++j) {
     if (w.ws[w.n1 + j] == FIXED) continue;  // forced above

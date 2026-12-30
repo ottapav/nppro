@@ -130,13 +130,12 @@ def refresh(H: Metric, w: Workspace, rho: float) -> None:
 
 
 @jit
-def finalize(H: Metric, w: Workspace, rho: float, optimal: bool) -> None:
-    """Exact gradient and the output multipliers.
+def output_multipliers(w: Workspace, optimal: bool) -> None:
+    """Write the multipliers of the result, from the exact gradient ``w.g``.
 
     ``lam_A`` is the face multiplier of the active rows (only trusted when the
     solve is optimal) and ``lam_x = −(g + Aᵀlam_A)`` on fixed variables.
     """
-    recompute_gradient(H, w, rho)
     m = w.A.shape[0]
     for j in range(m):
         w.lam_A[j] = 0.0
@@ -149,6 +148,13 @@ def finalize(H: Metric, w: Workspace, rho: float, optimal: bool) -> None:
     data.mul_t_add(w.A, w.lam_A, n, w.lam_x)  # g + Aᵀλ, row-wise (contiguous)
     for i in range(n):
         w.lam_x[i] = 0.0 if w.ws[i] == FREE else -w.lam_x[i]
+
+
+@jit
+def finalize(H: Metric, w: Workspace, rho: float, optimal: bool) -> None:
+    """Exact gradient and the output multipliers (:func:`output_multipliers`)."""
+    recompute_gradient(H, w, rho)
+    output_multipliers(w, optimal)
 
 
 @jit
@@ -279,6 +285,7 @@ def iterate(
         timer_stop(w, P_ROWS, t0)
     fnorm = rules.linear_norm(H, w.fk, n1)
     g_exact = True
+    y_exact = True  # an LP has always an exact gradient, but y follows its steps
     at_min = False  # x is the minimizer on the current face: no solve needed
     last_zero = False  # the previous step was blocked at length zero
     restored = False  # the active rows were put back onto their bounds since the last step
@@ -332,7 +339,7 @@ def iterate(
             t0 = timer_start()
             refresh(H, w, rho)
             timer_stop(w, P_GRADIENT, t0)
-            g_exact = True
+            g_exact = y_exact = True
             at_min = False
         t0 = timer_start()
         refacts = w.cnt[REFACTS]
@@ -348,12 +355,14 @@ def iterate(
         if CHECK:
             invariants.check(w, tol_primal, w.cnt[ITER])
 
-        if not at_min:
-            t0 = timer_start()
-            face.newton_direction(H, w.A, w)
-            timer_stop(w, P_SOLVE, t0)
         t0 = timer_start()
-        rules.reduced_gradient(w.A, w)
+        if at_min:  # the direction and λ of the last solve still hold
+            face.reduced_gradient(w.A, w)
+        else:
+            face.newton_direction(H, w.A, w)
+        timer_stop(w, P_SOLVE, t0)
+        t0 = timer_start()
+        rules.multipliers(w)
         # No free direction (the free variables are pinned by the rows): the residual is
         # rounding noise, and a step along it, unbounded in an LP, would be garbage. At the face
         # minimizer (a full step) φ = 0 and λ of the last solve still holds.
@@ -405,7 +414,7 @@ def iterate(
                 t0 = timer_start()
                 refresh(H, w, rho)  # verify with a fresh gradient before the exit
                 timer_stop(w, P_GRADIENT, t0)
-                g_exact = True
+                g_exact = y_exact = True
                 at_min = False
                 continue
             if (
@@ -430,7 +439,7 @@ def iterate(
                     correction = bool(size <= ROUNDING * least)
                     _, _, blocked, step = _step(H, w, rho, p, lp, FALSE, capacity, correction)
                     if step >= 0.0:
-                        g_exact = False
+                        g_exact = y_exact = False
                         restored = False
                         at_min = not blocked
                         if blocked:
@@ -438,7 +447,8 @@ def iterate(
                         continue
             if m > 0:
                 t0 = timer_start()
-                rules.row_activity(w)
+                if not y_exact:
+                    rules.row_activity(w)
                 violation = rules.row_violation(w, w.y)
                 timer_stop(w, P_ROWS, t0)
                 if violation > ENGINE_ROW_VIOLATION * tol_primal:
@@ -490,6 +500,7 @@ def iterate(
                 last_zero = True
                 at_min = False
                 g_exact = lp
+                y_exact = False
                 restored = False
                 continue
         code, progress, blocked, step = _step(H, w, rho, p, lp, virtual, capacity, refining)
@@ -504,6 +515,7 @@ def iterate(
             status = code
             break
         g_exact = lp
+        y_exact = False
         restored = False
         w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
         if blocked:
@@ -531,8 +543,10 @@ def iterate(
     t0 = timer_start()
     if virtual:
         rules.leave_virtual(w)
-    if final or status != OPTIMAL:
-        finalize(H, w, rho, status == OPTIMAL)
+    if status != OPTIMAL:
+        finalize(H, w, rho, FALSE)
+    elif final:
+        output_multipliers(w, TRUE)  # the exit was decided on an exact gradient
     timer_stop(w, P_FINALIZE, t0)
     w.cnt[TOTAL_UPDATES] += w.cnt[UPDATES]
     w.cnt[TOTAL_REFACTS] += w.cnt[REFACTS]
