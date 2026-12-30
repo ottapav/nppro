@@ -15,6 +15,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   that cannot be forced, residuals of rows that hold for certain. The results keep every bit. A warm solve after
   a small change takes 0.2 to 0.75 of the time from 20 variables on, least with many rows.
 
+### Fixed
+- Linear programs with penalized bounds (`wx`, `wA`) that are unbounded without them: when the start violated a
+  hard row, some were called infeasible or ended in a numerical error although they have a solution (92 of 30 000
+  random LPs, most with `predict=False`). The solve went on from a point far out on the ray (1e16 and more).
+
 ## [2.1.0] - 2026-12-30
 
 The C library can do what the Python solver does between two solves: new matrices, changes of low rank,

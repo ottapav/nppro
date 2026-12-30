@@ -267,7 +267,13 @@ Solution minimize(const H_& H, const Workspace<A_>& w, const Penalties<T>& P,
   bool feasible = true;
   if (rules::row_violation(w, w.y) > p.tol_primal) {  // Phase I: without the penalized ones
     code = run();
-    feasible = solved(code) || code == engine::UNBOUNDED;
+    if (code == engine::UNBOUNDED) {  // far out no digit is left: a point near the origin instead
+      std::fill(w.x, w.x + w.n1, T(0));
+      std::fill(w.f, w.f + w.n1, T(0));
+      clip(w);
+      code = run();
+    }
+    feasible = solved(code);
   }
   if (feasible) {
     choose(w, P, p.tol_primal);
