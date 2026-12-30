@@ -77,7 +77,8 @@ _STRUCTS: dict[str, Any] = {
     c.__name__: c
     for c in (
         data.Csr, metric.Factor, prox.Weights, scaling.Scaling, measure.Output, measure.Measures,
-        refinement.Counts, refinement.Report, ws.Params, Penalties, prox.Policy,
+        refinement.Counts, refinement.Report, refinement.Tolerances, ws.Params, Penalties,
+        prox.Policy,
     )
 }  # fmt: skip
 
@@ -327,7 +328,7 @@ def solve_calls() -> list[Call]:
     calls = []
     for name, (problem, options) in cases.items():
         e = Solver(problem, options)._eng
-        args = (e.H, e.H0, e.w, e.weights, e.params, e.max_iter, e.scaling, e.raw, *e.tol_user)
+        args = (e.H, e.H0, e.w, e.weights, e.params, e.max_iter, e.scaling, e.raw, e.wanted)
         calls.append(record(name, refinement, "minimize_refined", *args))
     return calls
 
@@ -366,7 +367,7 @@ def penalty_calls() -> list[Call]:
         s = Solver(problem, options)
         e = s._eng
         args = (e.H, e.H0, e.w, s._penalties, e.weights, e.params, e.max_iter, e.scaling, e.raw)
-        calls.append(record(name, penalty, "minimize", *args, *e.tol_user))
+        calls.append(record(name, penalty, "minimize", *args, e.wanted))
     return calls
 
 
@@ -410,7 +411,7 @@ def soft_calls() -> list[Call]:
         e = s._eng
         if warm:
             e.w.x[:] = 0.4
-        args = (e.H, e.H0, e.w, s._soft, e.policy, e.run_params, e.scaling, e.raw, *e.tol_user)
+        args = (e.H, e.H0, e.w, s._soft, e.policy, e.run_params, e.scaling, e.raw, e.wanted)
         calls.append(record(name, soft, "minimize", *args, warm))
     return calls
 

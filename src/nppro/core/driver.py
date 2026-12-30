@@ -15,10 +15,7 @@ from nppro.core.jit import FALSE, TRACE, TRUE, jit, jit_inline
 from nppro.core.metric import Metric
 from nppro.core.profile import P_PREDICT, P_START, timer_start, timer_stop
 from nppro.core.prox import Weights
-from nppro.core.settings import (
-    ENGINE_ROW_VIOLATION,
-    SETTLE_MOVES,
-)
+from nppro.core.settings import SETTLE_MOVES
 from nppro.core.workspace import (
     ATTEMPTS,
     EV_PREDICTION,
@@ -61,8 +58,8 @@ def _phase1(H0: FloatArray, w: Workspace, p: Params, max_iter: int) -> int:
     """Make ``w.x`` feasible: ``OPTIMAL``, or ``INFEASIBLE`` with a Farkas vector, or a failure.
 
     Nearly dependent rows can stop Phase I at a violation of 1e-8 with no proof that there is no
-    better point. Such an ``x`` is feasible enough if the engine would accept the violation of an
-    optimum (``ENGINE_ROW_VIOLATION``).
+    better point. The solve goes on from such an ``x``, too (``OPTIMAL``): what violation is left
+    at its end is measured there (:mod:`nppro.core.refinement`).
     """
     start.phase1_setup(w, p.tol_primal)
     face.invalidate(w)
@@ -85,13 +82,11 @@ def _phase1(H0: FloatArray, w: Workspace, p: Params, max_iter: int) -> int:
         certificate.fill_multipliers(w, p.tol_primal)
         if certificate.farkas_ok(w, p.tol_primal):
             status = engine.INFEASIBLE
-        elif start.phase1_feasible(w, ENGINE_ROW_VIOLATION * p.tol_primal):
+        else:
             for i in range(n1):
                 w.cert[i] = w.safe[i]
             for j in range(m):
                 w.cert[n1 + j] = w.dy[j]
-        else:
-            status = engine.NUMERICAL_ERROR
     start.phase1_restore(w)
     face.invalidate(w)  # it holds the identity metric: also if the solve ends here, or the
     return status  # next one would start from it
@@ -148,10 +143,10 @@ def _attempt(
         timer_stop(w, P_PREDICT, t0)
     if rows == start.ROWS_VIOLATED:
         status = _phase1(H0, w, p, max_iter)
-        if status == engine.OPTIMAL:
-            rows = start.ROWS_OK
-        elif not kept:
+        if status != engine.OPTIMAL and not kept:
             return status
+        if status == engine.OPTIMAL and (not kept or rules.feasible(w, p.tol_primal)):
+            rows = start.ROWS_OK  # a feasible start is worth more than a point that is not
     if kept and (rows != start.ROWS_OK or not rules.lowers(H, w, w.best)):
         for i in range(n_vars(w)):
             w.x[i] = w.best[i]
@@ -190,6 +185,8 @@ def _feasible_ray(
         w.cnt[ITER] = iters
     if status != engine.OPTIMAL:
         return status
+    if not rules.feasible(w, p.tol_primal):  # the point of the least violation
+        return engine.NUMERICAL_ERROR
     certificate.set_ray(w, w.best)
     return engine.UNBOUNDED
 
@@ -211,7 +208,7 @@ def minimize_with_restart(
     (``UNBOUNDED``) or the accumulated implicit-equality certificate
     (``OPTIMAL``, already applied to the multipliers).
 
-    A ``NUMERICAL_ERROR`` (a failed check at the end, a broken factor) gets
+    A ``NUMERICAL_ERROR`` (a broken factor, a cycle, no Farkas vector) gets
     a restart from the last iterate: the working set is rebuilt from that
     point on fresh numbers, which repairs the drift that long LP steps leave
     in rows the factor had judged dependent. The first attempt uses the weight
@@ -240,7 +237,7 @@ def minimize_with_restart(
         if attempt > 0:
             _discard(w)
         if attempt == 3:  # the restarts continued from a predicted point: another start
-            kept = _feasible(w, p.tol_primal)
+            kept = rules.feasible(w, p.tol_primal)
             for i in range(n_vars(w)):
                 w.best[i] = w.x[i]
                 w.x[i] = 0.0
@@ -256,7 +253,7 @@ def minimize_with_restart(
             break
     if (
         kept and status not in (engine.OPTIMAL, engine.UNBOUNDED)
-        and not (_feasible(w, p.tol_primal) and rules.lowers(H, w, w.best))
+        and not (rules.feasible(w, p.tol_primal) and rules.lowers(H, w, w.best))
     ):  # fmt: skip
         for i in range(n_vars(w)):
             w.x[i] = w.best[i]
@@ -267,20 +264,8 @@ def minimize_with_restart(
     if w.cnt[ATTEMPTS] > 1:
         face.invalidate(w)  # the factor holds the weight of a restart, not the next solve's
     stopped = status in (engine.MAX_ITER, engine.TIME_LIMIT, engine.INTERRUPTED)
-    w.cnt[STOPPED_INFEASIBLE] = 1 if stopped and not _feasible(w, p.tol_primal) else 0
+    w.cnt[STOPPED_INFEASIBLE] = 1 if stopped and not rules.feasible(w, p.tol_primal) else 0
     return status
-
-
-@jit
-def _feasible(w: Workspace, tol: float) -> bool:
-    """Whether ``w.x`` satisfies every row to within ``tol`` (:func:`rules.row_violation`).
-
-    ``y`` is computed anew from ``x``: the engine's own ``y`` keeps the rows of its working set
-    at their bounds and does not show drift. The box is kept exactly (``start.box_start``). The
-    tolerance is the solver's own, at most the default (``Options.tol_primal``).
-    """
-    rules.row_activity(w)
-    return bool(rules.row_violation(w, w.y) <= tol)
 
 
 @jit

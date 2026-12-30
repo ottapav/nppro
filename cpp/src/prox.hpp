@@ -105,6 +105,14 @@ void step_back(const Workspace<A_>& w) {
   for (Index k = 0; k < w.n1 + w.m; ++k) wset::set_code(w, k, w.wk[k]);
 }
 
+// The status of an engine run with a weight that can be raised again. One too small for a nearly
+// dependent face shows in the rows, which drift off their bounds: NUMERICAL_ERROR.
+template <class A_>
+Status with_rows(const Workspace<A_>& w, const Params& p, Status status) {
+  const bool drifted = status == engine::OPTIMAL && !rules::feasible(w, p.tol_primal);
+  return drifted ? engine::NUMERICAL_ERROR : status;
+}
+
 // Solve a least-squares problem to the accuracy of its factor, from a point near its solution.
 template <class H_, class A_>
 Status finish_fit(const H_& H, const Workspace<A_>& w, double hnorm, const Params& p,
@@ -121,6 +129,7 @@ Status finish_fit(const H_& H, const Workspace<A_>& w, double hnorm, const Param
     double last = INF;
     for (Index pass = 0; pass < settings::ENGINE_MAX_REFINE; ++pass) {
       status = engine::iterate(H, w, rho, p, max_iter - iters, true, false, true);
+      status = with_rows(w, p, status);
       iters += w.cnt[ITER];
       w.cnt[ITER] = iters;
       w.cnt[OUTER_ITER] = pass + 1;
@@ -227,6 +236,7 @@ Status minimize_proximal(const H_& H, const Workspace<A_>& w, double rho, const 
     status = engine::iterate(H, w, rho, p, max_iter - iters, fresh, false, false);
     passes += 1;
     iters += w.cnt[ITER];
+    if (rho < rho_first) status = with_rows(w, p, status);
     if (status == engine::NUMERICAL_ERROR && rho < rho_first) {  // shrunk too far
       rho = std::min(settings::PROX_RAISE * rho, rho_first);
       rho_floor = rho;

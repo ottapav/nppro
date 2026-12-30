@@ -30,6 +30,7 @@ struct Output {
 // The quality of a point in the units of the problem.
 struct Measures {
   double primal;      // largest violation of a bound
+  double violation;   // likewise, but relative to max(1, |bound|)
   double dual;        // max |H x + f + lam_x + A'lam_A|
   double gap;         // |x'Hx + f'x + sum of bound times multiplier|
   double dual_scale;  // max(|f|, |H x + f|): the relative tolerance multiplies it
@@ -44,6 +45,18 @@ T bound_of(T lam, T lo, T hi) {
   if (lam < T(0) && wide(lo) > -INF) return lo;
   return T(0);
 }
+
+// The largest violation of a bound, and relative to max(1, |bound|).
+struct Violation {
+  double absolute = 0.0, relative = 0.0;
+
+  // A value that is by v beyond the bound (not: v <= 0).
+  void add(double v, double bound) {
+    if (!(v > 0.0)) return;
+    absolute = std::max(absolute, v);
+    relative = std::max(relative, v / std::max(1.0, std::abs(bound)));
+  }
+};
 
 // The residuals, their scales and the objective of the unscaled problem. w.g = H x + f is exact.
 template <class H_, class A_>
@@ -62,14 +75,16 @@ Measures residuals(const H_& H, const Workspace<A_>& w, const Scaling<typename A
   metric::add_term(H, w.x, r, low, a, b);
   pairs::mul_t_add(w.A, static_cast<const T*>(w.lam_A), n, r, low);
   Measures out{};
+  Violation violation;
   double gap = 0.0;
   double fnorm = 0.0;
   double gnorm = 0.0;
   const rules::LinearTerm<H_> linear(H, w.f);
   for (Index i = 0; i < n; ++i) {
     const double unit = c * wide(D[i]);  // of a dual quantity
-    const double v = std::max(wide(std::max(w.lb[i] - w.x[i], w.x[i] - w.ub[i])), 0.0);
-    out.primal = std::max(out.primal, v * wide(D[i]));
+    const double size = wide(D[i]);
+    violation.add(wide(w.lb[i] - w.x[i]) * size, wide(w.lb[i]) * size);
+    violation.add(wide(w.x[i] - w.ub[i]) * size, wide(w.ub[i]) * size);
     const T s = r[i] + low[i];
     out.dual = std::max(out.dual, wide(std::abs(s)) / unit);
     gap += wide(w.x[i] * s);
@@ -80,10 +95,9 @@ Measures residuals(const H_& H, const Workspace<A_>& w, const Scaling<typename A
   }
   for (Index j = 0; j < w.m; ++j) {
     const auto [y, e] = pairs::row_dot(w.A, j, static_cast<const T*>(w.x), n, a, b);
-    const T below = (w.lbA[j] - y) - e;
-    const T above = (y - w.ubA[j]) + e;
-    const double v = std::max(wide(std::max(below, above)), 0.0);
-    out.primal = std::max(out.primal, v / wide(E[j]));
+    const double size = wide(E[j]);
+    violation.add(wide((w.lbA[j] - y) - e) / size, wide(w.lbA[j]) / size);
+    violation.add(wide((y - w.ubA[j]) + e) / size, wide(w.ubA[j]) / size);
     const T mu = w.lam_A[j];
     if (mu != T(0)) gap -= wide(mu * ((y - bound_of(mu, w.lbA[j], w.ubA[j])) + e));
   }
@@ -95,6 +109,8 @@ Measures residuals(const H_& H, const Workspace<A_>& w, const Scaling<typename A
     out.objective = 0.5 * quad + lin;
   }
   out.objective /= c;
+  out.primal = violation.absolute;
+  out.violation = violation.relative;
   out.gap = std::abs(gap) / c;
   out.dual_scale = std::max(fnorm, gnorm);
   out.gap_scale = std::max(std::abs(lin), std::abs(quad)) / c;

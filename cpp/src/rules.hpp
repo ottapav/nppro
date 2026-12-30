@@ -326,6 +326,13 @@ double row_violation(const Workspace<A_>& w, const typename A_::Entry* y) {
   return out;
 }
 
+// Whether x satisfies every row to within tol; y is computed anew.
+template <class A_>
+bool feasible(const Workspace<A_>& w, double tol) {
+  row_activity(w);
+  return row_violation(w, w.y) <= tol;
+}
+
 // Whether x satisfies all constraints to within tol, whatever rounding hides.
 template <class A_>
 bool surely_feasible(const Workspace<A_>& w, const typename A_::Entry* x, double tol) {

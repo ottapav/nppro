@@ -50,10 +50,9 @@ PARALLEL_ROWS = 64.0
 INTERRUPTIBLE_SIZE = 40
 
 # ---------------------------------------------------------------- the solve in the user's units
-#: Re-solves with tighter tolerances when the unscaled residuals miss (``refinement.py``): at
-#: most ``REFINE_TRIES``, each with the dual tolerances divided by ``REFINE_MARGIN`` times the
-#: miss but at least by ``REFINE_CUT``, and only while each divides the miss by ``REFINE_GAIN``.
-REFINE_TRIES = 2
+#: Re-solves when the unscaled residuals miss (``refinement.py``): with the dual tolerances divided
+#: by ``REFINE_MARGIN`` times the miss, at least by ``REFINE_CUT``, and only while each divides the
+#: miss by ``REFINE_GAIN``.
 REFINE_MARGIN = 4.0
 REFINE_CUT = 10.0
 REFINE_GAIN = 2.0
@@ -88,7 +87,6 @@ ENGINE_MAX_REFINE: int = 10  # refining Newton steps at the optimum (metric.fit_
 ENGINE_N_VIRTUAL: int = 1  # stalled steps before the virtual perturbation (rules.enter_virtual)
 ENGINE_N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up
 ENGINE_N_RESTORE: int = 2  # restorations of the active rows per run (each is then verified)
-ENGINE_ROW_VIOLATION: float = 100.0  # accepted row violation at exit, in units of tol_primal
 
 # ---------------------------------------------------------------- cycle detection (cycle.py)
 CYCLE_START: int = 32  # iterations of a run before the detector starts looking

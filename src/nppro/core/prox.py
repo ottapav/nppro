@@ -143,6 +143,18 @@ def choose_weights(
     return Weights(0.0, first, retry), unit, True
 
 
+@jit
+def _with_rows(w: Workspace, p: Params, status: int) -> int:
+    """Return the status of an engine run with a weight that can be raised again.
+
+    One too small for a nearly dependent face shows in the rows, which drift off their bounds:
+    ``NUMERICAL_ERROR``.
+    """
+    if status == engine.OPTIMAL and not rules.feasible(w, p.tol_primal):
+        return engine.NUMERICAL_ERROR
+    return status
+
+
 @jit_inline
 def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -> int:
     """Minimize ``½xᵀHx + fᵀx`` (``f`` in ``w.f``) from the feasible ``w.x`` and ``w.ws``.
@@ -187,6 +199,8 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
         status = engine.iterate(H, w, rho, p, max_iter - iters, fresh, FALSE, FALSE)
         passes += 1
         iters += w.cnt[ITER]
+        if rho < rho_first:
+            status = _with_rows(w, p, status)
         if status == engine.NUMERICAL_ERROR and rho < rho_first:  # shrunk too far
             rho = min(PROX_RAISE * rho, rho_first)
             rho_floor = rho
@@ -340,6 +354,7 @@ def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) 
         last = INF
         for i_pass in range(ENGINE_MAX_REFINE):
             status = engine.iterate(H, w, rho, p, max_iter - iters, TRUE, FALSE, TRUE)
+            status = _with_rows(w, p, status)
             iters += w.cnt[ITER]
             w.cnt[ITER] = iters
             w.cnt[OUTER_ITER] = i_pass + 1

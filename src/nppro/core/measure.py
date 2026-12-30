@@ -43,6 +43,7 @@ class Measures(NamedTuple):
     """The quality of a point in the units of the problem (:func:`residuals`)."""
 
     primal: float  # largest violation of lb ≤ x ≤ ub and lbA ≤ A x ≤ ubA
+    violation: float  # likewise, but relative to max(1, |bound|)
     dual: float  # ‖r‖∞, r = H x + f + lam_x + Aᵀ lam_A
     gap: float  # |xᵀHx + fᵀx + Σ bound·multiplier| over the finite bounds
     dual_scale: float  # max(‖f‖∞, ‖H x + f‖∞): the relative tolerance multiplies it
@@ -58,6 +59,17 @@ def _bound(lam: float, lo: float, hi: float) -> float:
     if lam < 0.0 and lo > -INF:
         return lo
     return lam - lam  # zero in the precision of the data
+
+
+@jit
+def add_violation(primal: float, violation: float, v: float, bound: float) -> tuple[float, float]:
+    """Return the largest violation, and relative to ``max(1, |bound|)``, with one more.
+
+    ``v`` is by how much a value is beyond the ``bound`` (not: ``v ≤ 0``).
+    """
+    if not v > 0.0:
+        return primal, violation
+    return max(primal, v), max(violation, v / max(1.0, abs(bound)))
 
 
 @jit
@@ -80,14 +92,20 @@ def residuals(H: Metric, w: Workspace, scale: Scaling) -> Measures:
     metric.add_term(H, w.x, r, low, a, b)
     pairs.mul_t_add(w.A, w.lam_A, n, r, low)
     primal = 0.0
+    violation = 0.0
     dual = 0.0
     gap = 0.0
     fnorm = 0.0
     gnorm = 0.0
     target = metric.fit_target(H)
     for i in range(n):
-        v = max(w.lb[i] - w.x[i], w.x[i] - w.ub[i], 0.0) * D[i]
-        primal = max(primal, v)
+        unit = np.float64(D[i])
+        primal, violation = add_violation(
+            primal, violation, (w.lb[i] - w.x[i]) * unit, w.lb[i] * unit
+        )
+        primal, violation = add_violation(
+            primal, violation, (w.x[i] - w.ub[i]) * unit, w.ub[i] * unit
+        )
         s = r[i] + low[i]
         dual = max(dual, abs(s) / (c * D[i]))
         gap += w.x[i] * s
@@ -97,8 +115,13 @@ def residuals(H: Metric, w: Workspace, scale: Scaling) -> Measures:
         gnorm = max(gnorm, abs(w.g[i]) / (c * D[i]))
     for j in range(m):
         y, e = pairs.row_dot(w.A, j, w.x, n, a, b)
-        v = max((w.lbA[j] - y) - e, (y - w.ubA[j]) + e, 0.0) / E[j]
-        primal = max(primal, v)
+        unit = np.float64(E[j])
+        primal, violation = add_violation(
+            primal, violation, ((w.lbA[j] - y) - e) / unit, w.lbA[j] / unit
+        )
+        primal, violation = add_violation(
+            primal, violation, ((y - w.ubA[j]) + e) / unit, w.ubA[j] / unit
+        )
         if w.lam_A[j] != 0.0:
             gap -= w.lam_A[j] * ((y - _bound(w.lam_A[j], w.lbA[j], w.ubA[j])) + e)
     lin, quad = rules.objective_terms(H, w, w.f, n)
@@ -109,7 +132,7 @@ def residuals(H: Metric, w: Workspace, scale: Scaling) -> Measures:
             objective += np.float64(w.f[i]) * np.float64(w.x[i])
     else:
         objective = 0.5 * quad + lin
-    return Measures(primal, dual, abs(gap) / c, max(fnorm, gnorm), size, objective / c)
+    return Measures(primal, violation, dual, abs(gap) / c, max(fnorm, gnorm), size, objective / c)
 
 
 @jit

@@ -388,6 +388,18 @@ def row_violation(w: Workspace, y: FloatArray) -> float:
 
 
 @jit
+def feasible(w: Workspace, tol: float) -> bool:
+    """Whether ``w.x`` satisfies every row to within ``tol`` (:func:`row_violation`).
+
+    ``y`` is computed anew from ``x``: the engine's own ``y`` keeps the rows of its working set
+    at their bounds and does not show drift. The box is kept exactly (``start.box_start``). The
+    tolerance is the solver's own, at most the default (``Options.tol_primal``).
+    """
+    row_activity(w)
+    return bool(row_violation(w, w.y) <= tol)
+
+
+@jit
 def surely_feasible(w: Workspace, x: FloatArray, tol: float) -> bool:
     """Whether ``x`` satisfies all constraints to within ``tol``, whatever rounding hides.
 

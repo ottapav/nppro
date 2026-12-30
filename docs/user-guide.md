@@ -46,7 +46,7 @@ Nothing is compiled when you solve. Up to version 1.5.0 the first solve compiled
 | `Status` | Meaning |
 |---|---|
 | `OPTIMAL` | A KKT point whose residuals, **measured on the problem as you gave it (unscaled)**, are within `Options.tol_primal` (bound violation, relative to `max(1, |bound|)`), `tol_dual` and `tol_rel` (stationarity and duality gap). `Result.ok` is true. |
-| `SUBOPTIMAL` | The solver stopped at a KKT point, but after a refinement the unscaled stationarity or duality gap still misses the tolerance: the tolerance is below what the rounding errors of *this* problem allow (an ill-scaled `H` of norm 1e14 will do it). `x`, `lam_*` and the residuals are delivered; `message` names the limiting term and the residuals say by how much. Not `ok`. |
+| `SUBOPTIMAL` | The solver stopped at a KKT point of its working set, but the violation of a bound, the stationarity or the duality gap misses its tolerance, and solving on from the point does not help any more. Usually the tolerance is below what the rounding errors of *this* problem allow: an ill-scaled `H` of norm 1e14, solutions of 1e6 and more against `1e-9`, rows that nearly depend on each other. `x`, `lam_*` and the residuals are delivered; `message` names the limiting term and says by how much. Not `ok`. |
 | `INFEASIBLE` | No point satisfies the constraints. `Result.certificate` is a Farkas vector that `certificate_residuals(problem, result).is_valid()` checks. Inconsistent bounds (`lb > ub`) are reported without a certificate. |
 | `UNBOUNDED` | The objective decreases without limit along a ray (`Result.certificate`). `Result.x` satisfies the rows, but for rounding. Never for a strictly convex QP. |
 | `MAX_ITER` | `Options.max_iter` was reached; `x` is the last feasible iterate, and no worse than a feasible start. If no feasible point was found before the limit, `x` violates constraints: `message` says so, `primal_residual` by how much. |
@@ -108,9 +108,9 @@ prediction finds most of the working set in a few solves, by treating the rows a
   the active-set method alone for a comparison, or if a problem is faster without it. The solution has
   the same objective; with several optimal points, `x` may differ.
 
-Residual tolerances are checked on the unscaled problem; if the scaled solve meets them there but
-the unscaled one does not, the solver tightens its internal tolerances and continues from the
-current point (at most twice) before it reports `SUBOPTIMAL`.
+All tolerances are checked at the end, on the unscaled problem. If one is missed, the solver continues
+from the current point, with tighter internal tolerances where stationarity or gap missed theirs, as
+long as each time at least halves the miss. Then it reports `SUBOPTIMAL`.
 
 ## Repeated solves, warm start, `update`
 

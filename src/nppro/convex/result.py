@@ -22,11 +22,11 @@ class Status(enum.Enum):
     """A KKT point was found, and its residuals, measured on the problem as given (unscaled),
     are within the tolerances of :class:`~nppro.Options`."""
     SUBOPTIMAL = "suboptimal"
-    """The solver stopped at a KKT point but, after the refinement, the unscaled stationarity
-    residual or duality gap still misses the tolerance: the tolerance is below what the
-    rounding errors of this problem allow. ``Result.x`` is the best point found and is usually
-    far more accurate than a failure; ``Result.message`` names the limiting term and the
-    residuals say by how much it misses."""
+    """The solver stopped at a KKT point of its working set, but the violation of a bound, the
+    stationarity residual or the duality gap misses its tolerance, and solving on from there does
+    not help any more: usually the tolerance is below what the rounding errors of this problem
+    allow. ``Result.x`` is usually far more accurate than a failure; ``Result.message`` names the
+    limiting term and says by how much it misses."""
     INFEASIBLE = "infeasible"
     """The constraints admit no point."""
     UNBOUNDED = "unbounded"

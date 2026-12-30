@@ -113,30 +113,35 @@ def _check_refined(lib: Any, problem: Problem, options: Options, seen: Counter[s
     eng = Solver(problem, options)._eng
     w = eng.w
 
-    def solve(tol: float, rel: float, limit: int = eng.max_iter, **changes: Any) -> None:
+    def solve(
+        dual: float = eng.wanted.dual, rel: float = eng.wanted.rel, limit: int = eng.max_iter,
+        *, primal: float = eng.wanted.primal, **changes: Any,
+    ) -> None:  # fmt: skip
         p = eng.run_params._replace(**changes)
-        out = eng.raw if tol < 1.0 else eng.raw._replace(ws=eng.raw.ws[:0])  # it is not copied
-        args = (eng.H, eng.H0, w, eng.weights, p, limit, eng.scaling, out, tol, rel)
+        out = eng.raw if dual < 1.0 else eng.raw._replace(ws=eng.raw.ws[:0])  # it is not copied
+        wanted = refinement.Tolerances(primal, dual, rel)
+        args = (eng.H, eng.H0, w, eng.weights, p, limit, eng.scaling, out, wanted)
         report = check(lib, refinement, "minimize_refined", args)
         seen[f"code {report.code}"] += 1
         seen["certificate"] += report.has_cert
 
     eps = float(np.finfo(w.x.dtype).eps)
-    solve(*eng.tol_user)
+    solve()
     solve(10.0, 0.0)
     for tol in (1e2 * eps, eps, 1e-3 * eps):  # met after a refinement, or never
         solve(tol, tol)
+        solve(primal=tol)
     solve(eps, 0.0, max_solves=20)  # the budget may end within a refinement
     refinement.minimize_refined(
         eng.H, eng.H0, w, eng.weights, eng.run_params, eng.max_iter, eng.scaling, eng.raw,
-        *eng.tol_user,
+        eng.wanted,
     )  # fmt: skip
     for limit in range(1, 5):  # enough to confirm the solution, not to refine it: that is undone
         solve(1e-3 * eps, 0.0, limit)
     w.f[:-1] *= 1.1
-    solve(*eng.tol_user)  # warm
+    solve()  # warm
     eng.scaling = eng.scaling._replace(c=np.nan)
-    solve(*eng.tol_user)  # residuals without a digit
+    solve()  # residuals without a digit
 
 
 def _check_penalties(
@@ -154,7 +159,7 @@ def _check_penalties(
 
     def solve(limit: int = eng.max_iter, **changes: Any) -> tuple[Any, ...]:
         p = eng.run_params._replace(**changes)
-        args = (eng.H, eng.H0, w, P, eng.weights, p, limit, eng.scaling, eng.raw, *eng.tol_user)
+        args = (eng.H, eng.H0, w, P, eng.weights, p, limit, eng.scaling, eng.raw, eng.wanted)
         report, shift = check(lib, penalty, "minimize", args)
         seen[f"code {report.code}"] += 1
         seen["crossed"] += shift != 0.0
@@ -213,7 +218,7 @@ def _check_soft(lib: Any, problem: Problem, seen: Counter[str]) -> None:
 
     def solve(policy: Policy = e.policy, *, warm: bool = False, **changes: Any) -> tuple[Any, ...]:
         p = e.run_params._replace(**changes)
-        args = (e.H, e.H0, w, S, policy, p, e.scaling, e.raw, *e.tol_user, warm)
+        args = (e.H, e.H0, w, S, policy, p, e.scaling, e.raw, e.wanted, warm)
         report, weights = check(lib, soft, "minimize", args)
         seen[f"code {report.code}"] += 1
         seen["weights"] += weights.first > 0.0

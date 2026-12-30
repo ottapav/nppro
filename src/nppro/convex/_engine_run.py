@@ -16,7 +16,6 @@ from nppro.convex.options import Options
 from nppro.convex.problem import Matrix, to_dense
 from nppro.core import (
     data,
-    engine,
     face,
     ldl,
     measure,
@@ -35,7 +34,7 @@ from nppro.core.rows import RowFactor
 from nppro.core.workspace import Params, Workspace
 
 #: The measures of a solver that has no result.
-NO_RESULT = measure.Measures(math.inf, math.inf, math.inf, 0.0, 0.0, math.inf)
+NO_RESULT = measure.Measures(math.inf, math.inf, math.inf, math.inf, 0.0, 0.0, math.inf)
 
 
 class EngineRun:
@@ -69,7 +68,9 @@ class EngineRun:
         # largest of these factors (the refinement checks the unscaled residuals)
         tol_d = opts._dual_tolerance(dt)
         to_scaled = min(1.0, float(self.c * np.min(self.D))) if n else 1.0
-        self.tol_user = (tol_d, opts._relative_tolerance(dt))
+        self.wanted = refinement.Tolerances(
+            opts._primal_tolerance(dt), tol_d, opts._relative_tolerance(dt)
+        )
         self.params = Params(
             tau_dep=self.tau,
             tol_primal=self.tol_p,
@@ -120,7 +121,6 @@ class EngineRun:
         self.quality = NO_RESULT
         self.obj = math.inf  # of the problem (self.quality.objective: without the penalties)
         self.has_cert = False
-        self.inaccuracy = ""  # message of Status.SUBOPTIMAL
         self.counts = refinement.Counts(0, 0, 0, 0, 0)
 
     def fork(self) -> EngineRun:
@@ -232,7 +232,7 @@ class EngineRun:
         """Solve from ``w.x`` in one compiled call and take its report; return the code."""
         report = refinement.minimize_refined(
             self.H, self.H0, self.w, self.weights, self.run_params, self.max_iter, self.scaling,
-            self.raw, *self.tol_user,
+            self.raw, self.wanted,
         )  # fmt: skip
         return self._take(report)
 
@@ -240,7 +240,7 @@ class EngineRun:
         """As :meth:`run`, with bounds that may be crossed at a price (:func:`penalty.minimize`)."""
         report, shift = penalty.minimize(
             self.H, self.H0, self.w, P, self.weights, self.run_params, self.max_iter,
-            self.scaling, self.raw, *self.tol_user,
+            self.scaling, self.raw, self.wanted,
         )  # fmt: skip
         return self._take(report, shift)
 
@@ -253,7 +253,7 @@ class EngineRun:
         self.metric_version += 1  # H is loaded anew
         report, self.weights = soft.minimize(
             self.H, self.H0, self.w, S, self.policy, self.run_params, self.scaling, self.raw,
-            *self.tol_user, warm,
+            self.wanted, warm,
         )  # fmt: skip
         return self._take(report)
 
@@ -261,19 +261,18 @@ class EngineRun:
         """Take the report of a solve; ``shift`` is what its objective lacks. Return the code."""
         code, self.quality, self.has_cert, self.counts = report
         self.obj = self.quality.objective + shift
-        self.inaccuracy = self._describe_miss() if code == engine.SUBOPTIMAL else ""
         return code
 
-    def _describe_miss(self) -> str:
+    def describe_miss(self) -> str:
         """Return the message of ``Status.SUBOPTIMAL``: which term limits, and by how much."""
-        q = self.quality
-        tol, rel = self.tol_user
-        dual_miss, gap_miss = refinement.misses(q, tol, rel)
-        if dual_miss >= gap_miss:
-            name, value, limit = "dual residual (stationarity)", q.dual, tol + rel * q.dual_scale
-        else:
-            name, value, limit = "duality gap", q.gap, tol + rel * q.gap_scale
-        return (
-            f"optimal for the working precision, but the {name} is {value:.2e} against the "
-            f"tolerance {limit:.2e}: the problem is too badly scaled for that tolerance"
+        q, t = self.quality, self.wanted
+        misses = refinement.misses(q, t)
+        texts = (
+            f"a bound is violated by {q.violation:.2e} (relative to max(1, |bound|)) against the "
+            f"tolerance {t.primal:.2e}",
+            f"the dual residual (stationarity) is {q.dual:.2e} against the "
+            f"tolerance {t.dual + t.rel * q.dual_scale:.2e}",
+            f"the duality gap is {q.gap:.2e} against the "
+            f"tolerance {t.dual + t.rel * q.gap_scale:.2e}",
         )
+        return f"no better point found in the working precision: {texts[misses.index(max(misses))]}"

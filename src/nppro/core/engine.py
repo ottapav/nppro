@@ -69,7 +69,6 @@ from nppro.core.settings import (
     ENGINE_N_RESTORE,
     ENGINE_N_SAME_FACE,
     ENGINE_N_VIRTUAL,
-    ENGINE_ROW_VIOLATION,
     ENGINE_TIME_CHECK,
     INF,
     ROUNDING,
@@ -468,17 +467,9 @@ def iterate(
                 if beta > thresh:
                     at_min = True
                     continue
-            if m > 0:
-                t0 = timer_start()
-                rules.row_activity(w)
-                violation = rules.row_violation(w, w.y)
-                timer_stop(w, P_ROWS, t0)
-                if violation > ENGINE_ROW_VIOLATION * tol_primal:
-                    if TRACE:
-                        print("  engine: row violation at exit", rules.row_violation(w, w.y))
-                    status = NUMERICAL_ERROR
-                    break
-            status = OPTIMAL
+            status = (
+                OPTIMAL  # for the face: whether the rows held is measured at the end of a solve
+            )
             break
         t0 = timer_start()
         released = rules.release_constraints(

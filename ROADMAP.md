@@ -594,10 +594,12 @@ smaller fixed limit (3 to 10) costs up to 16 % more iterations without the predi
   `NUMERICAL_ERROR` before the rule.
 - **Dependent rows in LP.** Long LP steps let rows that are in the span of the
   active ones (`DEPENDENT`) drift, because nothing in the ratio test sees them. Two
-  defences: a tighter `τ_dep` (§7.5), and an exit check that accepts a row violation
-  of at most `100·tol_primal` (`settings.ENGINE_ROW_VIOLATION`; the rounding error of `y` is
-  additive). A failed check restarts the solve from the current point (at most twice) with a
-  fresh factor (`driver.minimize_with_restart`) before `NUMERICAL_ERROR` is returned.
+  defences: a tighter `τ_dep` (§7.5), and the violation of the bounds is measured at the end of the
+  solve like the other residuals (`refinement.minimize_refined`): a miss continues the solve from
+  the point with a fresh factor, and what is left makes the result `SUBOPTIMAL`. (Until 2.1.0 the
+  engine accepted `100·tol_primal` by itself, and the result was `OPTIMAL`.) Within the proximal loop
+  the rows also tell that a weight is too small for the face: beyond `tol_primal` the weight goes up
+  again (`prox._with_rows`).
 - **`DEPENDENT` rows stay active (M7).** A row in the span of the factor rows on the face is
   kept active (`ws = DEPENDENT`): every direction of the face leaves it at its bound. When the
   face grows (a variable freed, a row removed), `face.transition` re-tests the `DEPENDENT` rows
@@ -1100,9 +1102,10 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger default weight or `pro
   Aᵀlam_A‖∞` and the duality gap `|xᵀHx + fᵀx + Σ bound·multiplier|`, computed from the
   workspace without allocating, reported by `Result.primal_residual`, `dual_residual`,
   `duality_gap`; the KKT oracle (`kkt_residuals`) also reports the gap.
-- **Refinement** (`refinement.minimize_refined`): an `OPTIMAL` result whose residuals miss the tolerances is
-  re-solved from its point and working set with the dual tolerances divided by four times the
-  miss (at least ten), at most twice, only while each attempt halves the miss, with the full
+- **Refinement** (`refinement.minimize_refined`): the measured violation of the bounds (relative to
+  `max(1, |bound|)`), stationarity and gap decide the status. If one misses its tolerance, the solve is
+  repeated from the point and its working set, for stationarity and gap with the dual tolerances
+  divided by four times the miss (at least ten), only while each attempt halves the miss, with the full
   iteration budget (a cycling one is stopped by the cycle detection); a refinement that does
   not end optimal is undone by one more solve with the original tolerances. The counters of
   `Result` add up all solves.

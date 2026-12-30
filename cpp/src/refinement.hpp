@@ -38,7 +38,9 @@ struct Report {
 
 // The tolerances of the caller, in the units of the problem.
 struct Tolerances {
-  double tol, rel;
+  double primal;  // of the violation of a bound, relative to max(1, |bound|)
+  double dual;    // of the stationarity and the gap, absolute
+  double rel;     // of the same, relative to their scales
 };
 
 // Add the counters of the last call of driver::minimize_with_restart().
@@ -61,15 +63,18 @@ inline void add(Counts& total, const Counts& of) {
 }
 
 // The report before there is a result.
-inline Report no_report() { return {engine::OPTIMAL, {INF, INF, INF, 0.0, 0.0, INF}, false, {}}; }
+inline Report no_report() {
+  return {engine::OPTIMAL, {INF, INF, INF, INF, 0.0, 0.0, INF}, false, {}};
+}
 
-// How far the dual residual and the gap miss tol + rel scale (<= 1: met).
+// How far the residuals miss the tolerances (<= 1: met).
 struct Misses {
-  double dual, gap;
+  double primal, dual, gap;
 };
 
 inline Misses misses(const measure::Measures& q, const Tolerances& t) {
-  return {q.dual / (t.tol + t.rel * q.dual_scale), q.gap / (t.tol + t.rel * q.gap_scale)};
+  return {q.violation / t.primal, q.dual / (t.dual + t.rel * q.dual_scale),
+          q.gap / (t.dual + t.rel * q.gap_scale)};
 }
 
 // Solve the problem held in w from the point w.x and write the result into out.
@@ -83,8 +88,7 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
                         const measure::Output<typename A_::Entry>& out, const Tolerances& wanted) {
   Report report{};
   Params now = p;     // the tolerances of this run
-  double last = INF;  // the miss before the last refinement
-  Index refinements = 0;
+  double last = INF;  // the miss before the last refinement, inf: there was none
   bool undone = false;
   while (true) {
     report.code = driver::minimize_with_restart(H, w, weights, now, max_iter);
@@ -92,7 +96,7 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
     const bool limit =
         report.code == engine::TIME_LIMIT || report.code == engine::INTERRUPTED ||
         (report.code == engine::MAX_ITER && w.cnt[workspace::EV_SOLVES] >= p.max_solves);
-    if (refinements > 0 && report.code != engine::OPTIMAL && !undone && !limit) {
+    if (last < INF && report.code != engine::OPTIMAL && !undone && !limit) {
       undone = true;  // solve with the original tolerances, then judge that result
       now = p;
       continue;
@@ -100,25 +104,26 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
     report.has_cert = measure::write_outputs(w, scaling, report.code == engine::UNBOUNDED, out);
     report.measures = measure::residuals(H, w, scaling);
     if (report.code != engine::OPTIMAL) return report;
-    const auto [dual, gap] = misses(report.measures, wanted);
-    if (!(dual < INF && gap < INF)) {  // NaN or an overflow: no digit of the point is left
+    const auto [primal, dual, gap] = misses(report.measures, wanted);
+    const double miss = std::max({primal, dual, gap});
+    if (!(primal < INF && dual < INF && gap < INF)) {  // NaN or an overflow: no digit is left
       report.code = engine::NUMERICAL_ERROR;
       face::invalidate(w);
       return report;
     }
-    const double miss = std::max(dual, gap);
     if (miss <= 1.0) return report;
-    if (undone || refinements == settings::REFINE_TRIES || miss > last / settings::REFINE_GAIN) {
+    if (undone || miss > last / settings::REFINE_GAIN) {
       report.code = engine::SUBOPTIMAL;  // the last one did not help: the rounding floor
       return report;
     }
-    // the scaled thresholds that would meet the unscaled ones, with a margin
-    const double factor =
-        std::min(1.0 / settings::REFINE_CUT, 1.0 / (settings::REFINE_MARGIN * miss));
-    now.tol_dual *= factor;
-    now.tol_rel *= factor;
+    const double missed = std::max(dual, gap);
+    if (missed > 1.0) {  // the scaled thresholds that would meet the unscaled ones, with a margin
+      const double factor =
+          std::min(1.0 / settings::REFINE_CUT, 1.0 / (settings::REFINE_MARGIN * missed));
+      now.tol_dual *= factor;
+      now.tol_rel *= factor;
+    }
     last = miss;
-    ++refinements;
   }
 }
 

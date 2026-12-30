@@ -24,9 +24,10 @@ class Options:
     tol_primal : float or None
         Tolerance on constraint violation and on "at a bound", relative to
         ``max(1, |bound|)``. ``None`` chooses ``1e-9`` (float64) or ``1e-4`` (float32).
-        The solver never uses more than that default, in its decisions (which
-        constraints sit at a bound, ties, the Harris ratio test) or its checks: a
-        looser value has no effect, a tighter one tightens both.
+        The point returned is ``OPTIMAL`` only if it violates no bound by more. In its
+        decisions (which constraints sit at a bound, ties, the Harris ratio test) the
+        solver never uses more than the default: a looser value makes only the check
+        at the end looser.
     tol_dual : float or None
         Absolute tolerance on the dual residuals: the free and chopped residuals of
         the paper (stationarity and the sign of the multipliers) and the duality gap.

@@ -24,7 +24,7 @@ from nppro.core.measure import Measures, Output
 from nppro.core.metric import Metric
 from nppro.core.prox import Weights
 from nppro.core.scaling import Scaling
-from nppro.core.settings import INF, REFINE_CUT, REFINE_GAIN, REFINE_MARGIN, REFINE_TRIES
+from nppro.core.settings import INF, REFINE_CUT, REFINE_GAIN, REFINE_MARGIN
 from nppro.core.workspace import (
     ATTEMPTS,
     EV_SOLVES,
@@ -35,6 +35,14 @@ from nppro.core.workspace import (
     Params,
     Workspace,
 )
+
+
+class Tolerances(NamedTuple):
+    """The tolerances of the caller, in the units of the problem."""
+
+    primal: float  # of the violation of a bound, relative to max(1, |bound|)
+    dual: float  # of the stationarity and the gap, absolute
+    rel: float  # of the same, relative to their scales
 
 
 class Counts(NamedTuple):
@@ -68,7 +76,7 @@ def tighten(p: Params, factor: float) -> Params:
 @jit
 def no_measures() -> Measures:
     """Return the measures of a solve that has no result."""
-    return Measures(INF, INF, INF, 0.0, 0.0, INF)
+    return Measures(INF, INF, INF, INF, 0.0, 0.0, INF)
 
 
 @jit
@@ -98,36 +106,37 @@ def add_counts(a: Counts, b: Counts) -> Counts:
 
 
 @jit
-def misses(q: Measures, tol: float, rel: float) -> tuple[float, float]:
-    """Return how far the dual residual and the gap miss ``tol + rel·scale`` (≤ 1: met)."""
-    return q.dual / (tol + rel * q.dual_scale), q.gap / (tol + rel * q.gap_scale)
+def misses(q: Measures, t: Tolerances) -> tuple[float, float, float]:
+    """Return how far violation, dual residual and gap miss their tolerances (≤ 1: met)."""
+    dual = q.dual / (t.dual + t.rel * q.dual_scale)
+    return q.violation / t.primal, dual, q.gap / (t.dual + t.rel * q.gap_scale)
 
 
 @jit_entry
 def minimize_refined(
     H: Metric, H0: FloatArray, w: Workspace, weights: Weights, p: Params, max_iter: int,
-    scaling: Scaling, out: Output, tol: float, rel: float,
+    scaling: Scaling, out: Output, wanted: Tolerances,
 ) -> Report:  # fmt: skip
     """Solve the problem held in ``w`` from the point ``w.x`` and write the result into ``out``.
 
     ``H`` is the scaled metric (no rows for an LP), ``H0`` an empty array of the same type, the
-    identity metric of Phase I. ``p`` holds the tolerances of the scaled problem, ``tol`` and
-    ``rel`` those of the caller. ``max_iter`` limits each engine run, ``p.max_solves`` the whole.
+    identity metric of Phase I. ``p`` holds the tolerances of the scaled problem, ``wanted``
+    those of the caller. ``max_iter`` limits each engine run, ``p.max_solves`` the whole.
 
-    If an optimal point misses the stationarity or the duality gap, the solve is repeated from it
-    and its working set with the dual tolerances divided by ``REFINE_MARGIN`` times the miss (at
-    least by ``REFINE_CUT``), at most ``REFINE_TRIES`` times, and only while each attempt divides
-    the miss by ``REFINE_GAIN`` (it cannot go below the rounding floor of the problem). A refinement
-    that does not end optimal is undone by one more solve with the original tolerances. The primal
-    residual is not part of this check: the engine enforces it on the unscaled bounds.
+    The engine is optimal when no step and no release is left for its working set. Whether the
+    point is one, is measured here and nowhere else: if the violation of a bound, the stationarity
+    or the gap misses its tolerance, the solve is repeated from the point and its working set, as
+    long as each time divides the largest miss by ``REFINE_GAIN`` (it cannot go below the rounding
+    floor of the problem). For stationarity and gap the dual tolerances are first divided by
+    ``REFINE_MARGIN`` times their miss, at least by ``REFINE_CUT``. A refinement that does not end
+    optimal is undone by one more solve with the original tolerances.
 
-    The code of the report is that of the engine, or ``engine.SUBOPTIMAL``: optimal for the working
-    precision, but the tolerance is below the rounding floor of this problem.
+    The code of the report is that of the engine, or ``engine.SUBOPTIMAL``: the best that the
+    working precision gave for this problem misses a tolerance.
     """
     counts = no_counts()
     now = p  # the tolerances of this run
-    last = INF  # the miss before the last refinement
-    refinements = 0
+    last = INF  # the miss before the last refinement, inf: there was none
     undone = False
     while True:
         # the full budget, also for a refinement: one that cycles is stopped by the exact cycle
@@ -137,7 +146,7 @@ def minimize_refined(
         stopped = code in (engine.INTERRUPTED, engine.TIME_LIMIT) or (
             code == engine.MAX_ITER and w.cnt[EV_SOLVES] >= p.max_solves
         )
-        if refinements > 0 and code != engine.OPTIMAL and not (undone or stopped):
+        if last < INF and code != engine.OPTIMAL and not (undone or stopped):
             undone = True  # solve with the original tolerances, then judge that result
             now = p
             continue
@@ -145,19 +154,19 @@ def minimize_refined(
         quality = measure.residuals(H, w, scaling)
         if code != engine.OPTIMAL:  # also the user's stop: no other solve may hide it
             break
-        dual, gap = misses(quality, tol, rel)
-        if not (dual < INF and gap < INF):  # NaN or an overflow: no digit of the point is left
+        primal, dual, gap = misses(quality, wanted)
+        miss = max(primal, dual, gap)
+        if not (primal < INF and dual < INF and gap < INF):  # NaN or an overflow: no digit is left
             code = engine.NUMERICAL_ERROR
             face.invalidate(w)
             break
-        miss = max(dual, gap)
         if miss <= 1.0:
             break
-        if undone or refinements == REFINE_TRIES or miss > last / REFINE_GAIN:
+        if undone or miss > last / REFINE_GAIN:
             code = engine.SUBOPTIMAL  # the last one did not help: the rounding floor
             break
-        # the scaled thresholds that would meet the unscaled ones, with a margin
-        now = tighten(now, min(1.0 / REFINE_CUT, 1.0 / (REFINE_MARGIN * miss)))
+        missed = max(dual, gap)
+        if missed > 1.0:  # the scaled thresholds that would meet the unscaled ones, with a margin
+            now = tighten(now, min(1.0 / REFINE_CUT, 1.0 / (REFINE_MARGIN * missed)))
         last = miss
-        refinements += 1
     return Report(code, quality, has_cert, counts)

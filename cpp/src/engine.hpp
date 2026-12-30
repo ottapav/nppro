@@ -278,13 +278,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
           continue;
         }
       }
-      status = OPTIMAL;
-      if (m > 0) {
-        rules::row_activity(w);
-        if (rules::row_violation(w, w.y) > settings::ENGINE_ROW_VIOLATION * p.tol_primal) {
-          status = NUMERICAL_ERROR;
-        }
-      }
+      status = OPTIMAL;  // for the face: whether the rows held is measured at the end of the solve
       break;
     }
     const bool released = rules::release_constraints(w, p, {thresh, phi, phi_ok, beta_x, beta_a},
