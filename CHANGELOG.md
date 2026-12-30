@@ -24,7 +24,6 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - A solve no longer repeats work: products with `A` and `H` that are known, the activity range of rows
   that cannot be forced, residuals of rows that hold for certain. The results keep every bit. A warm solve after
   a small change takes 0.2 to 0.75 of the time from 20 variables on, least with many rows.
-
 - 21 internal thresholds are gone. Each was varied by a factor of ten or more on 7600 problems, and they decided
   nothing; the rest follows one rule for rounding and one for refinement. Infeasible problems need about half of
   the Newton solves, because a prediction that breaks down is not tried again.

@@ -73,7 +73,7 @@ Newton solves; times on the test machine vary by 40 %.
 | `FACE_RESTORE = ROUNDING` | solutions of 1e9 at 1e-6: 107 of 200 instead of 129; with 1 it is 147 |
 | one proximal weight 1e-4 instead of 1e-6, then 1e-4 | 27 of 1440 real problems lost (QSHARE1B, QISRAEL) |
 | the proximal weight does not shrink | twice the iterations (QETAMACR) |
-| the weight of the prediction falls after every pass (`PREDICT_EASY`, `PREDICT_VERY_EASY`) | +63 % iterations on real problems |
+| the weight of the prediction falls after every pass (`PREDICT_EASY`, `PREDICT_VERY_EASY`) | +63 % iterations on real problems. (Not so in a second study, after the merge with #130: `MASTER_PLAN.md` §0.3, step 3) |
 | no second projection (`FACE_REORTH`) | QSTAIR lost at 1e-9 without prediction |
 
 **The options of the user**, on the first set:
