@@ -22,6 +22,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   in QPs too. This matters without the prediction (`predict=False`) and where it fails: random LPs
   need 0.22 to 0.62 of the iterations; LPs with bounds and few rows can take twice the time.
 
+- 21 internal thresholds are gone. Each was varied by a factor of ten or more on 7600 problems, and they decided
+  nothing; the rest follows one rule for rounding and one for refinement. Infeasible problems need about half of
+  the Newton solves, because a prediction that breaks down is not tried again.
+
 ### Fixed
 - Problems with nearly dependent rows (copies of a row that differ by 1e-10 to 1e-5, for example) end
   `NUMERICAL_ERROR` less often. The search for a feasible point goes on from the point of the least violation

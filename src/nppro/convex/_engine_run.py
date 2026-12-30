@@ -264,9 +264,8 @@ class EngineRun:
         return code
 
     def describe_miss(self) -> str:
-        """Return the message of ``Status.SUBOPTIMAL``: which term limits, and by how much."""
+        """Return the message of ``Status.SUBOPTIMAL``: every term that misses, and by how much."""
         q, t = self.quality, self.wanted
-        misses = refinement.misses(q, t)
         texts = (
             f"a bound is violated by {q.violation:.2e} (relative to max(1, |bound|)) against the "
             f"tolerance {t.primal:.2e}",
@@ -275,4 +274,7 @@ class EngineRun:
             f"the duality gap is {q.gap:.2e} against the "
             f"tolerance {t.dual + t.rel * q.gap_scale:.2e}",
         )
-        return f"no better point found in the working precision: {texts[misses.index(max(misses))]}"
+        missed = [
+            text for text, miss in zip(texts, refinement.misses(q, t), strict=True) if miss > 1.0
+        ]
+        return f"no better point found in the working precision: {'; '.join(missed)}"

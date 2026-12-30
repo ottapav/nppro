@@ -103,8 +103,7 @@ Index prove(const H_& H, const Workspace<A_>& w) {
     kernels::ldl_solve(read_only(w.RS), kk, c);
     double carried = own * moved.size;
     for (Index q = 0; q < kk; ++q) {
-      carried += wide(std::abs(c[q])) *
-                 (settings::PROVE_MARGIN * wide(std::abs(e[q])) + own * wide(ea[q]));
+      carried += wide(std::abs(c[q])) * (wide(std::abs(e[q])) + own * wide(ea[q]));
     }
     if (std::abs(moved.s) > carried) {
       w.dep[j] = DEP_PROVEN;
@@ -949,7 +948,7 @@ bool restore(const H_& H, const Workspace<A_>& w) {
   using T = typename A_::Entry;
   const Index nF = w.cnt[NF];
   const Index kk = w.cnt[K];
-  const double act = settings::FACE_RESTORE * kernels::machine_eps<T>();
+  const double eps = kernels::machine_eps<T>();
   T *t = w.t, *v = w.w;
   bool off = false;
   for (Index q = 0; q < kk; ++q) {
@@ -957,7 +956,7 @@ bool restore(const H_& H, const Workspace<A_>& w) {
     const T b = w.ws[w.n1 + j] == UPPER ? w.ubA[j] : w.lbA[j];
     const auto row = data::row_dot_abs(w.A, j, w.x, w.n1, std::abs(b));
     t[q] = static_cast<T>(wide(b) - row.s);
-    if (wide(std::abs(t[q])) > act * wide(row.size)) off = true;
+    if (wide(std::abs(t[q])) > eps * wide(row.size)) off = true;
   }
   if (!off) return false;
   kernels::ldl_solve(read_only(w.RS), kk, t);

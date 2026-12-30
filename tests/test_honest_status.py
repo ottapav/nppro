@@ -1,6 +1,6 @@
 """``OPTIMAL`` means that every tolerance is met on the problem as it was given.
 
-What misses one is ``SUBOPTIMAL``, and the message says which and by how much. Near the limit of the
+What misses one is ``SUBOPTIMAL``, and the message says what and by how much. Near the limit of the
 precision (rows that nearly depend on each other, solutions of 1e7 and more, bounds of 1e8) both
 happen. The violation is computed here again, with sums that have no rounding error of their own.
 """
@@ -85,13 +85,13 @@ def check(p: Problem, r: Result, tol: float, seen: Counter[str]) -> None:
         assert beyond <= tol * (1.0 + 1e-6)
         scale = max(np.abs(p.f).max(), np.abs(p.f if p.H is None else p.H @ r.x + p.f).max())
         assert q.stationarity <= (tol + tol * scale) * (1.0 + 1e-6)
-    elif "a bound is violated" in r.message:
-        assert beyond > tol * (1.0 - 1e-6)
-        said = re.search(r"violated by (\S+)", r.message)
-        assert said is not None
-        assert float(said[1]) == pytest.approx(beyond, rel=0.02)
-    else:
+        return
+    said = re.search(r"violated by (\S+)", r.message)  # every term that misses is named
+    assert (said is not None) == (beyond > tol)
+    if said is None:
         assert "dual residual" in r.message or "duality gap" in r.message
+    else:
+        assert float(said[1]) == pytest.approx(beyond, rel=0.02)
 
 
 @pytest.mark.parametrize("family", FAMILIES)

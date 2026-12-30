@@ -145,12 +145,11 @@ class Options:
     def _proximal_weights(self, dtype: DType) -> prox.Weights:
         """Return the proximal weights of the attempts for ``dtype``, relative to ``max|H|``.
 
-        A given ``prox_rho`` is the only one: no weight is left for a third attempt (0).
+        A given ``prox_rho`` is the only one. (No third weight here: that is for a direct solve.)
         """
         if self.prox_rho is not None:
             return prox.Weights(float(self.prox_rho), float(self.prox_rho), 0.0)
-        name = dtype.__name__
-        return prox.Weights(*settings.PROX_WEIGHTS[name], settings.PROX_LAST_WEIGHT[name])
+        return prox.Weights(*settings.PROX_WEIGHTS[dtype.__name__], 0.0)
 
     def _direct_margin(self, dtype: DType) -> float:
         """Return δ of the direct solve (a given ``prox_rho`` replaces it by ``ρ/100``)."""

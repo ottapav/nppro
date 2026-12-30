@@ -25,8 +25,8 @@ class Status(enum.Enum):
     """The solver stopped at a KKT point of its working set, but the violation of a bound, the
     stationarity residual or the duality gap misses its tolerance, and solving on from there does
     not help any more: usually the tolerance is below what the rounding errors of this problem
-    allow. ``Result.x`` is usually far more accurate than a failure; ``Result.message`` names the
-    limiting term and says by how much it misses."""
+    allow. ``Result.x`` is usually far more accurate than a failure; ``Result.message`` names
+    every term that misses, and says by how much."""
     INFEASIBLE = "infeasible"
     """The constraints admit no point."""
     UNBOUNDED = "unbounded"

@@ -989,7 +989,10 @@ oracle, and the tests discard those cases: either answer is acceptable there.
 
 ### 7.5 Engine details
 
-- **Numerical constants** (initial values, tuned in M8):
+- **Numerical constants** (initial values, tuned in M8). All of them are in `core/settings.py`. In
+  December 2026 each was varied by a factor of ten and more on 7600 problems, and 21 that decide
+  nothing were removed ([measurements](docs/decisions/M14-status-and-settings.md)). A new one needs
+  a measurement that the general rules (`ROUNDING`, `REFINE_GAIN`, the tolerances) do not do:
 
   | Constant | float64 | float32 | Use |
   |---|---|---|---|
@@ -998,7 +1001,6 @@ oracle, and the tests discard those cases: either answer is acceptable there.
   | `τ_tie` | `16·eps·max(1, ‖x‖∞)` | same | ties between blocking constraints |
   | `N_VIRTUAL` | 1 | 1 | steps without progress before the virtual perturbation (§6.4) |
   | `LEVEL` | 1e-6 | 1e-6 | slacks of a tie inside the virtual problem, relative to the smallest (§6.4) |
-  | `NOISE_RATE` | 1024 | 1024 | rates within `NOISE_RATE·eps·max|dv|` are noise under the virtual perturbation |
   | `refactor_every` | 100 | 100 | updates between refactorizations (§4.5) |
 
 - **Dependence test.** A row is dependent if `ρ² ≤ θ²·zᵀz` (`add_row`), or if

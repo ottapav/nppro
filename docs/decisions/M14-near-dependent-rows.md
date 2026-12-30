@@ -14,7 +14,8 @@ Families, 300 seeds each per size of the noise `δ`, default prediction and with
 Phase I accepted `κ` only below `tol_primal` (1e-9), while the engine accepts a row violation of
 `ENGINE_ROW_VIOLATION · tol_primal` (1e-7) at its own exit. In between there was often no Farkas
 vector either, and the solve ended `NUMERICAL_ERROR`. Now a certificate still decides first; without
-one, a violation that the engine would accept is accepted (`driver._phase1`).
+one, a violation that the engine would accept is accepted (`driver._phase1`). (Later the same day:
+any violation is, and the end of the solve judges it, [M14-status-and-settings](M14-status-and-settings.md).)
 
 Failures of 300, with the tolerance 1e-6 of the caller, before → after:
 
@@ -29,8 +30,8 @@ Failures of 300, with the tolerance 1e-6 of the caller, before → after:
 
 A problem that is infeasible by a margin keeps its verdict: with margins from 1e-10 to 1e-4 (800
 solves each) the number of `INFEASIBLE` results is the same as before.
-The price: without a proof, 66 of 800 problems that are infeasible by 3e-8 end `OPTIMAL` instead of
-`NUMERICAL_ERROR`, with that violation in `Result.primal_residual`.
+Without a proof, 66 of 800 problems that are infeasible by 3e-8 ended `OPTIMAL` instead of
+`NUMERICAL_ERROR`, with that violation in `Result.primal_residual`; now they are `SUBOPTIMAL`.
 
 ## 2. The multipliers lost the digits that `x` kept. Fixed
 

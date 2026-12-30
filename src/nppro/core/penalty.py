@@ -36,7 +36,7 @@ from nppro.core.metric import Metric
 from nppro.core.prox import Weights
 from nppro.core.refinement import Report, Tolerances
 from nppro.core.scaling import Scaling
-from nppro.core.settings import INF, PENALTY_PROGRESS, PENALTY_ROUNDING
+from nppro.core.settings import INF, ROUNDING
 from nppro.core.workspace import (
     DEPENDENT,
     FIXED,
@@ -198,7 +198,7 @@ def cross(w: Workspace, P: Penalties, tol: float, single: bool) -> int:
     ``single``: only the one that is farthest out (the first of equal ones).
     """
     n1 = n_vars(w)
-    floor = PENALTY_ROUNDING * eps_of(w)
+    floor = ROUNDING * eps_of(w)
     count = 0
     most = 0.0
     worst: int = np.int64(-1)  # type: ignore[assignment]  # not a literal (_new_side compiles once)
@@ -303,6 +303,7 @@ def minimize(
     """
     n = n_vars(w) - 1
     c = scaling.c
+    noise = ROUNDING * eps_of(w)
     counts = refinement.no_counts()
     enter(w, P)
     tried, found = _predict(H, w, P, weights.first, p, max_iter, p.tol_primal)
@@ -341,7 +342,7 @@ def minimize(
             if moved == 0:
                 break
             # no progress since the last run: a degenerate point
-            single = best < INF and not cost < best - PENALTY_PROGRESS * abs(best)
+            single = best < INF and not cost < best - noise * abs(best)
             best = min(best, cost)
             apply(w, P)
         if moved > 0:

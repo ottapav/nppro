@@ -63,12 +63,11 @@ from nppro.core.metric import Metric
 from nppro.core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
 from nppro.core.settings import (
     DIRECT_MARGIN_GIVEN,
-    ENGINE_MAX_REFINE,
     INF,
     PROX_FINISH,
-    PROX_RAISE,
     PROX_SHRINK,
     PROX_SLOW,
+    REFINE_GAIN,
 )
 from nppro.core.workspace import (
     EV_SOLVES,
@@ -111,7 +110,7 @@ def choose_weights(
 ) -> tuple[Weights, float, bool]:
     """Return the weights for ``H``, their unit ``max|H|``, and whether ``H`` is convex.
 
-    ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, ρ_3)``: those of ``policy``
+    ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, 0)``: those of ``policy``
     times ``max|H|``. Two Cholesky attempts (ROADMAP D12): ``H + ρ_2 I`` decides whether ``H`` is
     convex to within the tolerance, ``H − margin·max|H|·I`` whether it is positive definite enough
     to be solved without a proximal term (a numerical error falls back to the proximal loop).
@@ -135,7 +134,7 @@ def choose_weights(
         strict = DIRECT_MARGIN_GIVEN * retry if given else policy.margin * unit
         kind = metric.definiteness(H, perm, -strict, retry, W)
     if kind != 0:
-        return Weights(first, retry, relative.last * unit), unit, kind == 1
+        return Weights(first, retry, 0.0), unit, kind == 1
     if metric.refines_by_step(H):
         return Weights(0.0, retry, 0.0), unit, True  # a restart meets a dependent face
     if given:
@@ -202,7 +201,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
         if rho < rho_first:
             status = _with_rows(w, p, status)
         if status == engine.NUMERICAL_ERROR and rho < rho_first:  # shrunk too far
-            rho = min(PROX_RAISE * rho, rho_first)
+            rho = rho_first
             rho_floor = rho
             _reweight(w, rho)
             fresh = TRUE
@@ -352,12 +351,14 @@ def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) 
         _reweight(w, rho)
         iters = 0
         last = INF
-        for i_pass in range(ENGINE_MAX_REFINE):
+        i_pass = 0
+        while True:
+            i_pass += 1
             status = engine.iterate(H, w, rho, p, max_iter - iters, TRUE, FALSE, TRUE)
             status = _with_rows(w, p, status)
             iters += w.cnt[ITER]
             w.cnt[ITER] = iters
-            w.cnt[OUTER_ITER] = i_pass + 1
+            w.cnt[OUTER_ITER] = i_pass
             if status != engine.OPTIMAL:
                 break
             for i in range(n1):
@@ -371,7 +372,7 @@ def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) 
             if moved > 0.0 and _ray(H, w, moved, p):
                 _step_back(w)  # not from far out on the ray: the next solve starts at x
                 return engine.UNBOUNDED
-            if step <= least * rules.norm_inf(w.x, n1) or step > 0.5 * last:
+            if not least * rules.norm_inf(w.x, n1) < step <= last / REFINE_GAIN:  # (or NaN)
                 return status
             last = step
             for k in range(w.ws.shape[0]):

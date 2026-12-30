@@ -118,8 +118,7 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
     }
     const double missed = std::max(dual, gap);
     if (missed > 1.0) {  // the scaled thresholds that would meet the unscaled ones, with a margin
-      const double factor =
-          std::min(1.0 / settings::REFINE_CUT, 1.0 / (settings::REFINE_MARGIN * missed));
+      const double factor = 1.0 / (settings::REFINE_MARGIN * missed);
       now.tol_dual *= factor;
       now.tol_rel *= factor;
     }

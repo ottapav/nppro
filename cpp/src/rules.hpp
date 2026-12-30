@@ -651,7 +651,7 @@ void leave_virtual(const Workspace<A_>& w) {
 template <class A_>
 double rate_floor(const Workspace<A_>& w, bool is_virtual) {
   if (!is_virtual) return -1.0;
-  return settings::VIRTUAL_NOISE * eps_of(w) * norm_inf(w.dv, w.n1 + w.m);
+  return settings::ROUNDING * eps_of(w) * norm_inf(w.dv, w.n1 + w.m);
 }
 
 // The tied constraint that the direction reaches first in virtual slack; an equality row outside

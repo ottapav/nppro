@@ -24,7 +24,7 @@ from nppro.core.measure import Measures, Output
 from nppro.core.metric import Metric
 from nppro.core.prox import Weights
 from nppro.core.scaling import Scaling
-from nppro.core.settings import INF, REFINE_CUT, REFINE_GAIN, REFINE_MARGIN
+from nppro.core.settings import INF, REFINE_GAIN, REFINE_MARGIN
 from nppro.core.workspace import (
     ATTEMPTS,
     EV_SOLVES,
@@ -128,8 +128,8 @@ def minimize_refined(
     or the gap misses its tolerance, the solve is repeated from the point and its working set, as
     long as each time divides the largest miss by ``REFINE_GAIN`` (it cannot go below the rounding
     floor of the problem). For stationarity and gap the dual tolerances are first divided by
-    ``REFINE_MARGIN`` times their miss, at least by ``REFINE_CUT``. A refinement that does not end
-    optimal is undone by one more solve with the original tolerances.
+    ``REFINE_MARGIN`` times their miss. A refinement that does not end optimal is undone by one
+    more solve with the original tolerances.
 
     The code of the report is that of the engine, or ``engine.SUBOPTIMAL``: the best that the
     working precision gave for this problem misses a tolerance.
@@ -167,6 +167,6 @@ def minimize_refined(
             break
         missed = max(dual, gap)
         if missed > 1.0:  # the scaled thresholds that would meet the unscaled ones, with a margin
-            now = tighten(now, min(1.0 / REFINE_CUT, 1.0 / (REFINE_MARGIN * missed)))
+            now = tighten(now, 1.0 / (REFINE_MARGIN * missed))
         last = miss
     return Report(code, quality, has_cert, counts)

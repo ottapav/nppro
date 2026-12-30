@@ -752,8 +752,7 @@ void Solver<H_, A_>::set_options() {
   if (own) {
     policy_.relative = {o.prox_rho, o.prox_rho, 0.0};
   } else {
-    policy_.relative = {settings::PROX_WEIGHTS<T>[0], settings::PROX_WEIGHTS<T>[1],
-                        settings::PROX_LAST_WEIGHT<T>};
+    policy_.relative = {settings::PROX_WEIGHTS<T>[0], settings::PROX_WEIGHTS<T>[1], 0.0};
   }
   policy_.margin = settings::DIRECT_MARGIN<T>;
   policy_.given = own;

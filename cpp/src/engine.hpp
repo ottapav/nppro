@@ -132,7 +132,7 @@ bool refine_multipliers(const H_& H, const Workspace<A_>& w, double thresh) {
     face::correct_multipliers(H, w);
     rules::reduced_gradient(w);
     const double now = rules::free_residual_norm(w);
-    if (!(now <= 0.5 * error)) {
+    if (!(now <= error / settings::REFINE_GAIN)) {
       std::copy(w.u, w.u + w.cnt[K], w.lam);
       rules::reduced_gradient(w);
       break;
@@ -170,7 +170,6 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   Index early = 0;           // releases since the last minimized face: at most n' + m in a row
   double floor_phi = INF;    // phi of the last refinement below the rounding floor
   double last_refine = INF;  // the last refining Newton step on this face
-  Index refines = 0;
   Status status = MAX_ITER;
   for (Index pass = 0; pass < max_iter; ++pass) {
     if (w.cnt[workspace::EV_SOLVES] >= p.max_solves) break;
@@ -249,16 +248,14 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
         at_min = false;
         continue;
       }
-      if (refine && metric::refines_by_step(H) && refines < settings::ENGINE_MAX_REFINE &&
-          w.cnt[NF] > w.cnt[K]) {
+      if (refine && metric::refines_by_step(H) && w.cnt[NF] > w.cnt[K]) {
         // least squares: the Newton step corrects what phi cannot see; while it at least halves
         for (Index i = 0; i < n1; ++i) w.tmp[i] = 0;
         for (Index r = 0; r < w.cnt[NF]; ++r) w.tmp[w.perm[r]] = w.d[r];
         const double size = metric::fit_norm(H, w.tmp);
         const double least = eps * std::sqrt(hnorm) * rules::norm_inf(w.x, n1);
-        if (least < size && size <= 0.5 * last_refine) {
+        if (least < size && size <= last_refine / settings::REFINE_GAIN) {
           last_refine = size;
-          ++refines;
           // a step that changes the fit by more than rounding may activate constraints
           const bool correction = size <= settings::ROUNDING * least;
           const Step s = step(H, w, rho, p, false, correction);

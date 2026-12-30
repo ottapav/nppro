@@ -45,8 +45,6 @@ from nppro.core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_s
 from nppro.core.settings import (
     FACE_CANCEL,
     FACE_REORTH,
-    FACE_RESTORE,
-    PROVE_MARGIN,
     ROUNDING,
 )
 from nppro.core.workspace import (
@@ -179,7 +177,7 @@ def prove(H: Metric, A: Matrix, w: Workspace) -> int:
         kernels.ldl_solve(w.RS, kk, c)
         carried = own * sa  # what the measured error of d can move a dependent row by
         for q in range(kk):
-            carried += abs(c[q]) * (PROVE_MARGIN * abs(e[q]) + own * ea[q])
+            carried += abs(c[q]) * (abs(e[q]) + own * ea[q])
         if abs(s) > carried:
             w.dep[j] = DEP_PROVEN
             proven += 1
@@ -1258,7 +1256,10 @@ def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
     one solve with the factor. Free variables are clipped into their box
     afterwards (the correction is of the size of the tolerance). ``w.y`` is not
     updated: the caller recomputes it. Returns ``False``, and leaves ``x`` alone,
-    if every row is already on its bound to within the rounding of ``A_j x``.
+    if every row is on its bound to one ``eps`` of the size of its terms. That is less than other
+    tests allow for rounding (``settings.ROUNDING``): the correction costs one solve and moves
+    ``x`` by about the residual, so acting on rounding does no harm, while a residual that is
+    left can make the solution miss the tolerance.
     """
     nF = w.cnt[NF]
     kk = w.cnt[K]
@@ -1273,7 +1274,7 @@ def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
         b = w.ubA[j] if w.ws[n1 + j] == UPPER else w.lbA[j]
         s, size = data.row_dot_abs(A, np.int64(j), w.x, n1, abs(b))
         t[q] = b - s
-        if abs(t[q]) > FACE_RESTORE * eps * size:
+        if abs(t[q]) > eps * size:
             off = True
     if not off:
         return False

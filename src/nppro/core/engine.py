@@ -65,12 +65,12 @@ from nppro.core.profile import (
 )
 from nppro.core.settings import (
     CYCLE_START,
-    ENGINE_MAX_REFINE,
     ENGINE_N_RESTORE,
     ENGINE_N_SAME_FACE,
     ENGINE_N_VIRTUAL,
     ENGINE_TIME_CHECK,
     INF,
+    REFINE_GAIN,
     ROUNDING,
 )
 from nppro.core.workspace import (
@@ -244,7 +244,7 @@ def refine_multipliers(H: Metric, w: Workspace, thresh: float) -> bool:
         face.correct_multipliers(H, w)
         rules.reduced_gradient(w.A, w)
         now = rules.free_residual_norm(w)
-        if not now <= 0.5 * error:
+        if not now <= error / REFINE_GAIN:
             for q in range(w.cnt[K]):
                 w.lam[q] = w.u[q]
             rules.reduced_gradient(w.A, w)
@@ -316,7 +316,6 @@ def iterate(
     virtual = FALSE  # the tied constraints block by virtual slacks (rules.enter_virtual)
     floor_phi = INF  # φ of the last refinement below the rounding floor
     last_refine = INF  # the last refining Newton step on this face (metric.fit_norm)
-    refines = 0
     status = MAX_ITER
     for _ in range(max_iter):
         if w.cnt[EV_SOLVES] >= p.max_solves:  # the limit of the whole solve
@@ -434,12 +433,7 @@ def iterate(
                 g_exact = True
                 at_min = False
                 continue
-            if (
-                refine
-                and metric.refines_by_step(H)
-                and refines < ENGINE_MAX_REFINE
-                and w.cnt[NF] > w.cnt[K]
-            ):
+            if refine and metric.refines_by_step(H) and w.cnt[NF] > w.cnt[K]:
                 # least squares: the Newton step from the fresh Cᵀ(Cx − d) corrects what φ
                 # cannot see (metric.refines_by_step); take it while it at least halves
                 for i in range(n1):
@@ -448,9 +442,8 @@ def iterate(
                     w.tmp[w.perm[r]] = w.d[r]
                 size = metric.fit_norm(H, w.tmp)
                 least = eps_of(w) * np.sqrt(hnorm) * rules.norm_inf(w.x, n1)  # no digit left
-                if least < size <= 0.5 * last_refine:
+                if least < size <= last_refine / REFINE_GAIN:
                     last_refine = size
-                    refines += 1
                     # a step that changes the fit by more than rounding is a real one: it may
                     # activate constraints; a correction that would is not taken
                     correction = bool(size <= ROUNDING * least)

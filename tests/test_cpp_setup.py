@@ -114,10 +114,10 @@ def test_the_map_of_presolve(path: Path, dtype: DType) -> None:
         for thin in (False, True):
             rows = draw(mr, n + 1)
             w = Workspace.allocate(n, mr, dtype, dense_a=not thin)
-            if thin:
-                w = w._replace(A=sparse(rows, kappa=True))
-            else:
+            if isinstance(w.A, np.ndarray) and not thin:
                 w.A[:] = rows
+            else:
+                w = w._replace(A=sparse(rows, kappa=True))
             w.x[:] = draw(n + 1)
             scale = scaling.Scaling(D, E, 0.5)
             found = check(lib, presolve_map, "postsolve_primal", (pm, w, scale, *original))

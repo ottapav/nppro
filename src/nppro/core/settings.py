@@ -34,8 +34,6 @@ PREDICT_SHARE = 0.5
 #: retry never failed in the stress benchmark, the first one is the fastest that fails rarely
 #: (ROADMAP §6.6).
 PROX_WEIGHTS = {"float64": (1e-6, 1e-4), "float32": (1e-3, 1e-2)}
-#: The weight of a last restart, after the retry failed too.
-PROX_LAST_WEIGHT = {"float64": 1e-2, "float32": 1e-1}
 #: A pass that converges slowly shrinks the weight, down to this part of the first weight of the
 #: attempt (1: never, which solves more in float32).
 PROX_FLOOR = {"float64": 1e-4, "float32": 1.0}
@@ -50,11 +48,11 @@ PARALLEL_ROWS = 64.0
 INTERRUPTIBLE_SIZE = 40
 
 # ---------------------------------------------------------------- the solve in the user's units
-#: Re-solves when the unscaled residuals miss (``refinement.py``): with the dual tolerances divided
-#: by ``REFINE_MARGIN`` times the miss, at least by ``REFINE_CUT``, and only while each divides the
-#: miss by ``REFINE_GAIN``.
+#: A re-solve because the unscaled residuals miss (``refinement.py``) divides the dual tolerances by
+#: this times the miss.
 REFINE_MARGIN = 4.0
-REFINE_CUT = 10.0
+#: The one rule for every iterative refinement (of a solve, a Newton step, the multipliers, a sparse
+#: factor): go on while each step divides the error by this, the rule of LAPACK. So each one ends.
 REFINE_GAIN = 2.0
 
 # ---------------------------------------------------------------- rounding (kernels.py)
@@ -83,7 +81,6 @@ SCALE_LIMITS = (2.0**-40, 2.0**40)  # range of the entries of D and E
 
 # ---------------------------------------------------------------- active-set loop (engine.py)
 ENGINE_TIME_CHECK: int = 16  # iterations between two reads of the clock (with a deadline)
-ENGINE_MAX_REFINE: int = 10  # refining Newton steps at the optimum (metric.fit_norm)
 ENGINE_N_VIRTUAL: int = 1  # stalled steps before the virtual perturbation (rules.enter_virtual)
 ENGINE_N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up
 ENGINE_N_RESTORE: int = 2  # restorations of the active rows per run (each is then verified)
@@ -95,7 +92,6 @@ CYCLE_STALL_CAP: int = 64  # stall counts above this are one state
 
 # ---------------------------------------------------------------- degenerate points (rules.py)
 VIRTUAL_LEVEL: float = 1e-6  # a tie inside the virtual problem: slacks below the smallest one
-VIRTUAL_NOISE: float = 1024.0  # rates of tied constraints within this many eps of the largest
 
 # ---------------------------------------------------------------- face factor (face.py, metric.py)
 #: Rank-test thresholds τ_dep (ROADMAP §7.5).
@@ -110,14 +106,6 @@ FACE_CANCEL: float = 1e-4
 #: A column that keeps less than this part of its squared norm after the projection on a row of
 #: its own block is projected once more on every accepted row of the block ("twice is enough").
 FACE_REORTH: float = 1e-6
-#: ``face.restore`` acts on a row residual above this many eps times the size of its terms, below
-#: ``ROUNDING``: a correction costs one solve and moves x by about the residual, so acting on a
-#: residual of rounding size does no harm, while leaving a real one makes the residuals of the
-#: solution miss (``ROUNDING`` here loses QSHARE1B at 1e-9: SUBOPTIMAL instead of OPTIMAL).
-FACE_RESTORE: float = 4.0
-#: ``face.prove``: a row moves on its own beyond this many times what the measured error of the
-#: direction explains (the coefficients of that sum are computed on an ill-conditioned face).
-PROVE_MARGIN: float = 2.0
 #: A least-squares factor is solved directly from the start if every pivot
 #: ``d_i > this·ε·‖C[:, i]‖²``, about ``κ(C) < 7·10⁶``. Beyond, the direct solve is still accurate,
 #: but on a face far from the solution its long steps along the weak directions zigzag between the
@@ -132,15 +120,10 @@ FACTOR_RANK: float = 100.0
 #: cost model (ROADMAP §4.3) puts the break-even with the one-event-per-iteration route near
 #: ``K/n_F ≈ 0.15``; the rows met along the path count too.
 PATH_ROW_SHARE: int = 8
-#: A projected direction with ``‖d‖²`` below this part of ``‖d₀‖²`` ends the path: below it the
-#: corrected direction cannot be told from rounding (the same test as ``tests/pathref.py``),
-#: and a tiny direction still has a minimizer along it, so stopping costs one more iteration.
-PATH_VANISHED: float = 1e-12
 
 # ---------------------------------------------------------------- proximal loop (prox.py)
 PROX_SLOW: float = 0.1  # a pass that leaves more of the last residual ρ‖x − x_k‖ is slow
 PROX_SHRINK: float = 0.1  # of the weight after a slow pass
-PROX_RAISE: float = 100.0  # of a shrunk weight after a numerical error, up to the first one
 #: The weight that finishes a fit on a face with dependent columns, in units of ``ε·‖|C|ᵀ|C|‖∞``.
 #: Singular values above about ``√(this·ε)·‖C‖`` are resolved; rounding moves ``x`` along the
 #: dependent directions by up to ``1/this`` of the residual. ``1`` leaves ``κ = 10⁸`` unresolved,
@@ -152,17 +135,11 @@ SETTLE_MOVES: int = 4  # moves of a predicted point onto its active rows; each m
 
 # ---------------------------------------------------------------- prediction (predict.py)
 #: The first penalties make the penalty of a row as curved as H along it. They grow by
-#: ``PREDICT_GROWTH`` per pass, and by ``PREDICT_FAST_GROWTH`` when the pass left more than
-#: ``PREDICT_SLOW`` of the violation (a nearly linear objective, where the curvature of H says
-#: little about the multipliers). Larger first penalties need fewer passes with many more Newton
+#: ``PREDICT_GROWTH`` per pass. Larger first penalties need fewer passes with many more Newton
 #: solves each. All rows have the same ``σ_j‖a_j‖²``.
 PREDICT_GROWTH: float = 10.0
-PREDICT_FAST_GROWTH: float = 100.0
-PREDICT_SLOW: float = 0.3
-PREDICT_LOWER: float = 0.01  # of the penalties after a pass that broke down
 PREDICT_MAX_RATIO: float = -0.75  # σ_j‖a_j‖²/ρ ≤ ε to this power (5.5e11; float32 1.6e5)
 PREDICT_MAX_PASSES: int = 40
-PREDICT_MAX_FAILS: int = 3  # passes that broke down (a factor, an unbounded pass)
 PREDICT_PASS_TOL: float = 0.1  # each pass divides its first residual and the last tolerance by 10
 #: The proximal weight of a problem that is not strictly convex, in units of ``max|f|`` (scaled):
 #: the first one; the least one is √ε. ``EASY`` and ``VERY_EASY`` are Newton solves of a pass.
@@ -170,13 +147,7 @@ PREDICT_WEIGHT: float = 1e-3
 PREDICT_EASY: int = 15
 PREDICT_VERY_EASY: int = 3
 PREDICT_SHRINK: float = 0.1  # of the weight after an easy pass; twice after a very easy one
-PREDICT_RAISE: float = 10.0  # of the weight after a pass that broke down
 PREDICT_SETTLED: float = 1e-6  # ρ‖x − x_k‖ of the last pass, in units of max|f|
-PREDICT_NOISE: float = 64.0  # rounding floor of the gradient of a pass: ε·max σ_j|a_jᵀx|
-#: The face factor of a prediction costs several Newton solves if it has many rows: it is built
-#: when the rows are few or violated by less than this (scaled). A last pass this close to
-#: feasible is handed to the engine too.
-PREDICT_NEAR: float = 0.03
 PREDICT_UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
 PREDICT_PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; else rebuild
 
@@ -186,10 +157,6 @@ PREDICT_PIVOT: float = 1e4  # least relative pivot of an update, in units of eps
 #: anew, the rest the indirect addressing. Measured per Newton solve on 86 problems: from 64 on
 #: the sparse way is faster on average, and at most 1.7 times slower on any.
 LDL_ENTRY_COST: float = 64.0
-#: Refinement of a sparse solve: at most ``MAX_REFINE`` solves, as long as each divides the
-#: backward error by ``REFINE_GAIN`` (the rule of LAPACK).
-LDL_MAX_REFINE: int = 10
-LDL_REFINE_GAIN: float = 2.0
 
 # ---------------------------------------------------------------- least-squares fits (rows.py)
 #: Rows of a leaf of the tree reduction, in units of the columns. A merge costs about a twelfth of
@@ -203,12 +170,6 @@ FIT_BLOCK: int = 4
 #: ``κ(C)`` from 10 to 1e9: up to 20 the error of ``x`` is within 2.3 of its bound for a backward
 #: stable method, from 50 on it can be far beyond.
 TARGET_ERROR: float = 20.0
-
-# ---------------------------------------------------------------- penalized bounds (penalty.py)
-PENALTY_ROUNDING: float = 8.0  # a multiplier exceeds its weight if by more than this many eps
-#: The cost of a point must fall by this part of itself, or the point is degenerate: one side of a
-#: bound at a time.
-PENALTY_PROGRESS: float = 1e-12
 
 # ---------------------------------------------------------------- derivatives (sensitivity.py)
 SENSITIVITY_REFINEMENTS: int = 20  # refinement steps, at most

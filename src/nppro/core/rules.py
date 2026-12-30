@@ -27,7 +27,6 @@ from nppro.core.settings import (
     INF,
     ROUNDING,
     VIRTUAL_LEVEL,
-    VIRTUAL_NOISE,
 )
 from nppro.core.workspace import (
     DEP_BLOCKED,
@@ -838,7 +837,7 @@ def leave_virtual(w: Workspace) -> None:
 
 @jit
 def rate_floor(w: Workspace, virtual: bool) -> float:
-    """Under the virtual perturbation, ``VIRTUAL_NOISE·eps`` times the largest ``|dv|``, else -1.
+    """Under the virtual perturbation, ``ROUNDING·eps`` times the largest ``|dv|``, else -1.
 
     The rate of a tied constraint below it is rounding noise of the direction (a row dependent
     on the face, a variable the direction barely moves): it neither blocks nor ties
@@ -851,7 +850,7 @@ def rate_floor(w: Workspace, virtual: bool) -> float:
     rmax = 0.0
     for k in range(w.ws.shape[0]):
         rmax = max(rmax, abs(w.dv[k]))
-    return VIRTUAL_NOISE * eps_of(w) * rmax
+    return ROUNDING * eps_of(w) * rmax
 
 
 @jit
