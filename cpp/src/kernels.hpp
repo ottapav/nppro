@@ -61,6 +61,40 @@ double dependent_tol2(Matrix<const T> RS, Index K, double tau, double eps) {
   return dependent_tol2_from_kappa(kappa(RS, K), tau, eps);
 }
 
+// ----------------------------------------------------------------------- four rows at a time
+
+// out += r0 y[0] + r1 y[1] + r2 y[2] + r3 y[3], added in this order: the bits of four single rows,
+// in one pass over out.
+template <class T>
+void add_four_rows(const T* r0, const T* r1, const T* r2, const T* r3, const T* y, Index n,
+                   T* NPPRO_RESTRICT out) {
+  const T y0 = y[0], y1 = y[1], y2 = y[2], y3 = y[3];
+  for (Index i = 0; i < n; ++i) {
+    out[i] = (((out[i] + r0[i] * y0) + r1[i] * y1) + r2[i] * y2) + r3[i] * y3;
+  }
+}
+
+// out += sum_q M[row_of(q)] y[q] over the entries of y that are not zero.
+template <class T, class F>
+void add_scaled_rows(Matrix<const T> M, const F& row_of, const T* y, Index count, Index ncols,
+                     T* NPPRO_RESTRICT out) {
+  const T* rows[4];
+  T factor[4];
+  Index held = 0;
+  for (Index q = 0; q < count; ++q) {
+    if (y[q] == T(0)) continue;
+    rows[held] = M[row_of(q)];
+    factor[held] = y[q];
+    if (++held < 4) continue;
+    add_four_rows(rows[0], rows[1], rows[2], rows[3], factor, ncols, out);
+    held = 0;
+  }
+  for (Index c = 0; c < held; ++c) {
+    const T* NPPRO_RESTRICT row = rows[c];
+    for (Index i = 0; i < ncols; ++i) out[i] += row[i] * factor[c];
+  }
+}
+
 // ------------------------------------------------------------------------- triangular solves
 
 template <class T>
@@ -73,9 +107,23 @@ void trsv_unit(Matrix<const T> M, Index n, T* b) {
   }
 }
 
+// The rows i to i + 3 of trsv_unit_t.
+template <class T>
+void substitute_four(Matrix<const T> M, Index i, Index n, T* b) {
+  for (Index r = i + 1; r < i + 4; ++r) {  // the four among themselves
+    for (Index c = i; c < r; ++c) b[r] -= M[c][r] * b[c];
+  }
+  const T minus[4] = {-b[i], -b[i + 1], -b[i + 2], -b[i + 3]};
+  const Index below = i + 4;
+  add_four_rows(M[i] + below, M[i + 1] + below, M[i + 2] + below, M[i + 3] + below, minus,
+                n - below, b + below);
+}
+
 template <class T>
 void trsv_unit_t(Matrix<const T> M, Index n, T* NPPRO_RESTRICT b) {
-  for (Index i = 0; i < n; ++i) {
+  Index i = 0;
+  for (; i + 3 < n; i += 4) substitute_four(M, i, n, b);
+  for (; i < n; ++i) {
     const T* NPPRO_RESTRICT row = M[i];
     const T bi = b[i];
     for (Index j = i + 1; j < n; ++j) b[j] -= row[j] * bi;
@@ -122,20 +170,20 @@ void gemv(Matrix<const T> M, const T* NPPRO_RESTRICT x, Index ncols, T* NPPRO_RE
 
 template <class T>
 void gemv_t_add(Matrix<const T> M, const T* y, Index ncols, T* NPPRO_RESTRICT out) {
-  for (Index j = 0; j < M.rows; ++j) {
-    const T yj = y[j];
-    if (yj == T(0)) continue;
-    const T* NPPRO_RESTRICT row = M[j];
-    for (Index i = 0; i < ncols; ++i) out[i] += row[i] * yj;
-  }
+  add_scaled_rows(M, [](Index j) { return j; }, y, M.rows, ncols, out);
 }
 
 template <class T>
 void gemv_xt(Matrix<const T> W, Index nF, Index K, const T* w, T* NPPRO_RESTRICT out) {
+  const Index x = W.rows;  // X starts at column n'
   for (Index q = 0; q < K; ++q) out[q] = T(0);
-  for (Index r = 0; r < nF; ++r) {
+  Index r = 0;
+  for (; r + 3 < nF; r += 4) {
+    add_four_rows(W[r] + x, W[r + 1] + x, W[r + 2] + x, W[r + 3] + x, w + r, K, out);
+  }
+  for (; r < nF; ++r) {
     const T wr = w[r];
-    const T* NPPRO_RESTRICT row = W[r] + W.rows;  // X starts at column n'
+    const T* NPPRO_RESTRICT row = W[r] + x;
     for (Index q = 0; q < K; ++q) out[q] += row[q] * wr;
   }
 }
@@ -143,6 +191,20 @@ void gemv_xt(Matrix<const T> W, Index nF, Index K, const T* w, T* NPPRO_RESTRICT
 template <class T>
 void gemv_x(Matrix<const T> W, Index nF, Index K, const T* lam, T* out) {
   gemv(Matrix<const T>{W.data + W.rows, nF, K, W.ld}, lam, K, out);
+}
+
+template <class T>
+T max_abs(const T* a, Index count) {
+  constexpr Index LANES = 8;  // for the vector units: the largest is the same in any order
+  T out[LANES] = {};
+  const auto look = [&out](T v, Index t) { out[t] = v > out[t] ? v : out[t]; };
+  Index i = 0;
+  for (; i + LANES <= count; i += LANES) {
+    for (Index t = 0; t < LANES; ++t) look(std::abs(a[i + t]), t);
+  }
+  for (; i < count; ++i) look(std::abs(a[i]), 0);
+  for (Index t = 1; t < LANES; ++t) look(out[t], 0);
+  return out[0];
 }
 
 // ------------------------------------------------------------------------- dyadic rotations

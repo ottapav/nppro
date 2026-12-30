@@ -7,6 +7,8 @@ around it.
 
 from __future__ import annotations
 
+import numpy as np
+
 from nppro.core import certificate, data, rules, wset
 from nppro.core.jit import FALSE, TRUE, jit
 from nppro.core.settings import INF
@@ -16,6 +18,7 @@ from nppro.core.workspace import (
     LOWER,
     UPPER,
     Workspace,
+    eps_of,
     n_vars,
 )
 from nppro.core.wset import margin
@@ -67,6 +70,45 @@ ROWS_INFEASIBLE: int = 3  # a row's activity range misses its bounds (certificat
 
 
 @jit
+def _reaches_beyond(w: Workspace, j: int, n: int, upper: bool, tol: float, size: float) -> bool:
+    """Return True if the activity range of row ``j`` surely ends beyond the bound it has to reach.
+
+    ``upper = False``: ``U > lbA``, else ``L < ubA``, by more than the tolerance of
+    :func:`_forcing_rows` and all rounding. ``w.y`` is ``A x``, and ``size`` bounds the sum of the
+    magnitudes of the terms. From the activity at ``x`` to that end of the range every variable adds
+    ``|a_ji|·|end_i − x_i| ≥ 0``, so mostly the activity or a few terms decide.
+    """
+    bound = np.float64(w.ubA[j] if upper else w.lbA[j])
+    if abs(bound) == INF:
+        return True
+    enough = 2.0 * (tol + n * eps_of(w)) * max(1.0, abs(bound), size)
+    slack = bound - w.y[j] if upper else w.y[j] - bound
+    if slack > enough:
+        return True
+    for p in range(data.row_begin(w.A, j), data.row_end(w.A, j, n)):
+        a = data.row_val(w.A, j, p)
+        if a == 0.0:
+            continue
+        i = data.row_col(w.A, j, p)
+        end = w.lb[i] if (a > 0.0) == upper else w.ub[i]
+        slack += abs(np.float64(a) * (np.float64(end) - np.float64(w.x[i])))
+        if slack > enough:
+            return True
+    return False
+
+
+@jit
+def _largest_activity(w: Workspace, n: int) -> float:
+    """Return a bound on ``Σ|a_ji|·|v_i|`` for any row, with ``v_i`` ``x_i`` or a finite bound."""
+    out = 0.0
+    for i in range(n):
+        for v in (w.lb[i], w.ub[i], w.x[i]):
+            if out < abs(v) < INF:
+                out = np.float64(abs(v))
+    return 2.0 * n * np.float64(data.max_abs(w.A)) * out
+
+
+@jit
 def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
     """Find rows whose activity range ``[L, U]`` misses or touches their bounds.
 
@@ -74,10 +116,21 @@ def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
     certificate, returned as ``ROWS_INFEASIBLE``). ``U = lbA`` or ``L = ubA``
     within tolerance makes the row an implicit equality: it and its variables
     are fixed (:func:`certificate.force_row`) and the certificates add up in
-    ``w.cert``. Returns ``ROWS_OK`` or ``ROWS_INFEASIBLE``.
+    ``w.cert``. Returns ``ROWS_OK``, with ``w.y = A x``, or ``ROWS_INFEASIBLE``.
+
+    A row whose range surely ends beyond its bounds is neither: few rows need their whole range.
     """
     n1 = n + 1
+    rules.row_activity(w)
+    largest = _largest_activity(w, n)
+    forced = False
     for j in range(w.A.shape[0]):
+        if (
+            not forced  # (a forced row moves x)
+            and _reaches_beyond(w, j, n, FALSE, tol, largest)
+            and _reaches_beyond(w, j, n, TRUE, tol, largest)
+        ):
+            continue
         low = 0.0
         high = 0.0
         low_inf = False
@@ -114,6 +167,7 @@ def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
                 return ROWS_INFEASIBLE
             if slack <= tol * max(1.0, abs(lbA), size):
                 certificate.force_row(w, j, FALSE)
+                forced = True
         if not low_inf and ubA < INF:
             slack = ubA - low
             if slack < -tol * max(1.0, abs(ubA), size):
@@ -124,12 +178,15 @@ def _forcing_rows(w: Workspace, n: int, tol: float) -> int:
                 return ROWS_INFEASIBLE
             if slack <= tol * max(1.0, abs(ubA), size):
                 certificate.force_row(w, j, TRUE)
+                forced = True
+    if forced:
+        rules.row_activity(w)
     return ROWS_OK
 
 
 @jit
 def row_start(w: Workspace, tol: float) -> int:
-    """Row part of the start: forcing rows, ``y = A x`` and the row working set.
+    """Row part of the start: ``y = A x``, forcing rows and the row working set.
 
     Implicit equalities found from the activity ranges are fixed first and
     their certificates accumulate in ``w.cert`` (which the caller cleared).
@@ -150,7 +207,6 @@ def row_start(w: Workspace, tol: float) -> int:
         return ROWS_INFEASIBLE
     if not certificate.is_zero(w) and certificate.farkas_ok(w, tol):
         return ROWS_INFEASIBLE  # forced variables contradict each other
-    rules.row_activity(w)
     out = ROWS_OK
     for j in range(m):
         if w.ws[n1 + j] == FIXED:  # forced above

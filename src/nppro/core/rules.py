@@ -60,24 +60,13 @@ def norm_inf(v: FloatArray, n: int) -> float:
 
 
 @jit
-def reduced_gradient(A: Matrix, w: Workspace) -> None:
-    """Write ``ĝ = g + Āᵀλ`` (indexed by variable) into ``w.tmp`` and the multipliers into ``w.mu``.
+def multipliers(w: Workspace) -> None:
+    """Write the multiplier of every constraint into ``w.mu``, by the unified index.
 
-    ``λ`` is ``w.lam`` from the last :func:`face.newton_direction`. On the free variables
-    ``ĝ`` is the free residual ``φ``; on the fixed ones it is minus their multiplier. ``mu``
-    holds the multiplier of every constraint in the unified index: ``−ĝ_i`` of a fixed
-    variable, ``λ`` of a factor row, 0 for the others (free variables, inactive and
-    dependent rows).
+    It is ``−ĝ_i`` of a fixed variable (``ĝ`` in ``w.tmp``: :func:`face.reduced_gradient`), ``λ`` of
+    a factor row, and 0 for the others (free variables, inactive and dependent rows).
     """
     n1 = n_vars(w)
-    for i in range(n1):
-        w.tmp[i] = w.g[i]
-    for q in range(w.cnt[K]):
-        lq = w.lam[q]
-        if lq != 0.0:
-            row = w.rows[q]
-            for p in range(data.row_begin(A, row), data.row_end(A, row, n1)):
-                w.tmp[data.row_col(A, row, p)] += data.row_val(A, row, p) * lq
     for k in range(w.mu.shape[0]):
         w.mu[k] = 0.0
     for i in range(n1):

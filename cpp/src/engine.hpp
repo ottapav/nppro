@@ -58,11 +58,10 @@ void refresh(const H_& H, const Workspace<A_>& w, double rho) {
   rules::row_activity(w);
 }
 
-// Exact gradient and the output multipliers.
-template <class H_, class A_>
-void finalize(const H_& H, const Workspace<A_>& w, double rho, bool optimal) {
+// The multipliers of the result, from the exact gradient w.g.
+template <class A_>
+void output_multipliers(const Workspace<A_>& w, bool optimal) {
   using T = typename A_::Entry;
-  recompute_gradient(H, w, rho);
   for (Index j = 0; j < w.m; ++j) w.lam_A[j] = T(0);
   if (optimal) {
     for (Index q = 0; q < w.cnt[K]; ++q) w.lam_A[w.rows[q]] = w.lam[q];
@@ -71,6 +70,12 @@ void finalize(const H_& H, const Workspace<A_>& w, double rho, bool optimal) {
   for (Index i = 0; i < n; ++i) w.lam_x[i] = w.g[i];
   data::mul_t_add(w.A, static_cast<const T*>(w.lam_A), n, w.lam_x);
   for (Index i = 0; i < n; ++i) w.lam_x[i] = w.ws[i] == workspace::FREE ? T(0) : -w.lam_x[i];
+}
+
+template <class H_, class A_>
+void finalize(const H_& H, const Workspace<A_>& w, double rho, bool optimal) {
+  recompute_gradient(H, w, rho);
+  output_multipliers(w, optimal);
 }
 
 // The threshold of a dual quantity of size scale.
@@ -139,6 +144,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   const double anorm = data::max_abs(w.A);
   const double eps = rules::eps_of(w);
   bool g_exact = true;
+  bool y_exact = true;      // an LP has always an exact gradient, but y follows its steps
   bool at_min = false;      // x is the minimizer on the current face: no solve needed
   bool last_zero = false;   // the previous step was blocked at length zero
   bool restored = false;    // the active rows were put back onto their bounds since the last step
@@ -174,7 +180,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
         break;
       }
       refresh(H, w, rho);
-      g_exact = true;
+      g_exact = y_exact = true;
       at_min = false;
     }
     if (face::transition(H, w, rho, p.tau_dep) != face::OK) {
@@ -184,8 +190,12 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
     w.cnt[ITER] += 1;
     w.cnt[workspace::EV_SOLVES] += 1;
 
-    if (!at_min) face::newton_direction(H, w);
-    rules::reduced_gradient(w);
+    if (at_min) {  // the direction and the multipliers of the last solve still hold
+      face::reduced_gradient(w);
+    } else {
+      face::newton_direction(H, w);
+    }
+    rules::multipliers(w);
     // without a free direction, and at the minimizer of the face, the residual is rounding noise
     const double phi = at_min || w.cnt[NF] == w.cnt[K] ? 0.0 : rules::free_residual_norm(w);
     const double beta_x = rules::chopped_residual(w, 0, n1);
@@ -223,7 +233,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       }
       if (!g_exact) {  // verify with a fresh gradient before the exit
         refresh(H, w, rho);
-        g_exact = true;
+        g_exact = y_exact = true;
         at_min = false;
         continue;
       }
@@ -241,7 +251,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
           const bool correction = size <= settings::ROUNDING * least;
           const Step s = step(H, w, rho, p, false, correction);
           if (s.length >= 0.0) {
-            g_exact = false;
+            g_exact = y_exact = false;
             restored = false;
             at_min = !s.blocked;
             if (s.blocked) last_refine = INF;  // another face
@@ -251,7 +261,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       }
       status = OPTIMAL;
       if (m > 0) {
-        rules::row_activity(w);
+        if (!y_exact) rules::row_activity(w);
         if (rules::row_violation(w, w.y) > settings::ENGINE_ROW_VIOLATION * p.tol_primal) {
           status = NUMERICAL_ERROR;
         }
@@ -293,6 +303,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
         last_zero = true;
         at_min = false;
         g_exact = lp;
+        y_exact = false;
         restored = false;
         continue;
       }
@@ -312,6 +323,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       break;
     }
     g_exact = lp;
+    y_exact = false;
     restored = false;
     w.cnt[STALL] = s.progress ? 0 : w.cnt[STALL] + 1;
     at_min = !s.blocked;
@@ -329,7 +341,11 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
     }
   }
   if (is_virtual) rules::leave_virtual(w);
-  if (final || status != OPTIMAL) finalize(H, w, rho, status == OPTIMAL);
+  if (status != OPTIMAL) {
+    finalize(H, w, rho, false);
+  } else if (final) {
+    output_multipliers(w, true);  // the exit was decided on an exact gradient
+  }
   w.cnt[workspace::TOTAL_UPDATES] += w.cnt[workspace::UPDATES];
   w.cnt[workspace::TOTAL_REFACTS] += w.cnt[workspace::REFACTS];
   return status;

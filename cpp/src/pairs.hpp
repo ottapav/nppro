@@ -3,6 +3,8 @@
 // The errors of a sum and a product are exact only without contraction and without reassociation.
 #pragma once
 
+#include <cmath>
+
 #include "arrays.hpp"
 #include "data.hpp"
 
@@ -31,6 +33,9 @@ Pair<T> two_sum(T a, T b) {
 template <class T>
 Pair<T> two_product(T a, T b) {
   const T p = a * b;
+#ifdef __FMA__
+  return {p, std::fma(a, b, -p)};  // the same pair: the error of a product is a number
+#else
   T t = splitter<T>() * a;
   const T ah = t - (t - a);
   const T al = a - ah;
@@ -38,6 +43,7 @@ Pair<T> two_product(T a, T b) {
   const T bh = t - (t - b);
   const T bl = b - bh;
   return {p, ((ah * bh - p) + ah * bl + al * bh) + al * bl};
+#endif
 }
 
 // hi + lo += a b

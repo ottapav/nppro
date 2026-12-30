@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
 from nppro import Problem, Solver
-from nppro.core import rules, settings, start
+from nppro.core import face, rules, settings, start
+from nppro.core.jit import FALSE, TRUE
 from nppro.core.workspace import FIXED, FREE, LOWER, NF, UPPER, Workspace
 
 INF = np.inf
@@ -51,7 +54,8 @@ def test_reduced_gradient_collects_the_multipliers_of_all_constraints() -> None:
     set_free(w, [1])
     w.rows[0], w.rpos[1], w.cnt[1] = 1, 0, 1  # row 1 in the factor, row 0 outside it
     w.lam[0] = 0.5
-    rules.reduced_gradient(w.A, w)
+    face.reduced_gradient(w.A, w)
+    rules.multipliers(w)
     # ĝ = g + 0.5·A_1 = [2.5, 3]; variable 0 fixed: −2.5; row 1 in the factor: λ = 0.5
     assert w.mu.tolist() == [-2.5, 0.0, -0.0, 0.0, 0.5]
 
@@ -385,3 +389,43 @@ def test_an_equality_outside_the_factor_blocks_the_virtual_step() -> None:
     assert rules.virtual_ratio(w, 0.0) == (0, 1.0)
     w.ws[3], w.rpos[0], w.dv[3] = FIXED, -1, 1e-3
     assert rules.virtual_ratio(w, 0.0) == (3, 0.0)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_a_row_passed_over_can_neither_be_forced_nor_missed(seed: int) -> None:
+    """``start._reaches_beyond`` spares a row its activity range: the exact range must agree."""
+    rng = np.random.default_rng(seed)
+    n, m, tol = 6, 30, 1e-9
+    w = Workspace.allocate(n, m)
+    # far from the origin the ends of a range are differences of large terms
+    size = 10.0 ** rng.integers(-2, 9)
+    lo = np.where(rng.random(n) < 0.2, -np.inf, size * rng.integers(-2, 1, n))
+    hi = np.where(rng.random(n) < 0.2, np.inf, np.maximum(lo, 0.0) + size * rng.integers(0, 2, n))
+    w.lb[:n], w.ub[:n] = lo, hi
+    w.x[:n] = np.clip(size * rng.normal(size=n), lo, hi)  # often at the end of a range
+    A = np.round(rng.normal(size=(m, n)), 2) * (rng.random((m, n)) < 0.5)
+    w.A_dense[:, :n] = A
+    low = np.array([math.fsum(a * (lo if a > 0 else hi) for a, lo, hi in terms(row, w))
+                    for row in A])  # fmt: skip
+    high = np.array([math.fsum(a * (hi if a > 0 else lo) for a, lo, hi in terms(row, w))
+                     for row in A])  # fmt: skip
+    # bounds at, just beside and far from the ends of the ranges
+    beside = size * rng.choice([0.0, 1e-12, -1e-12, 1e-8, -1e-8, 1.0, -1.0], m)
+    w.lbA[:] = np.where(np.isfinite(high), high + beside, -np.inf)
+    w.ubA[:] = np.where(np.isfinite(low), low + beside, np.inf)
+    rules.row_activity(w)
+    largest = start._largest_activity(w, n)
+    passed = 0
+    for j in range(m):
+        if start._reaches_beyond(w, j, n, FALSE, tol, largest):
+            assert high[j] == np.inf or high[j] - w.lbA[j] > tol * max(1.0, abs(high[j]))
+            passed += 1
+        if start._reaches_beyond(w, j, n, TRUE, tol, largest):
+            assert low[j] == -np.inf or w.ubA[j] - low[j] > tol * max(1.0, abs(low[j]))
+            passed += 1
+    assert passed > 0
+
+
+def terms(row: np.ndarray, w: Workspace) -> list[tuple[np.float64, np.float64, np.float64]]:
+    """The entries of ``row`` that are not zero, each with the bounds of its variable."""
+    return [(a, w.lb[i], w.ub[i]) for i, a in enumerate(row) if a != 0.0]
