@@ -56,6 +56,28 @@ def settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
 
 
 @jit_inline
+def _phase1(H0: FloatArray, w: Workspace, p: Params, max_iter: int) -> int:
+    """Make ``w.x`` feasible: ``OPTIMAL``, or ``INFEASIBLE`` with a Farkas vector, or a failure."""
+    start.phase1_setup(w, p.tol_primal)
+    face.invalidate(w)
+    status = engine.iterate(H0, w, 0.0, p, max_iter, TRUE, TRUE, FALSE)
+    w.cnt[PHASE1_ITER] = w.cnt[ITER]
+    w.cnt[ITER] = 0  # those of the main run, which may not follow
+    feasible = status == engine.OPTIMAL and start.phase1_feasible(w, p.tol_primal)
+    if TRACE:
+        print("phase I:", status, "feasible", feasible)
+    if status == engine.OPTIMAL and not feasible:
+        certificate.repair(w)  # signs on what the forcing rows fixed (still in w.cert)
+        certificate.fill_multipliers(w, p.tol_primal)
+        status = (
+            engine.INFEASIBLE if certificate.farkas_ok(w, p.tol_primal) else engine.NUMERICAL_ERROR
+        )
+    start.phase1_restore(w)
+    face.invalidate(w)  # it holds the identity metric: also if the solve ends here, or the
+    return status  # next one would start from it
+
+
+@jit_inline
 def _attempt(
     H: Metric, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int, first: bool
 ) -> int:
@@ -105,25 +127,8 @@ def _attempt(
             rows = settle(H, w, rho, p, found)
         timer_stop(w, P_PREDICT, t0)
     if rows == start.ROWS_VIOLATED:
-        start.phase1_setup(w, tol_primal)
-        face.invalidate(w)
-        status = engine.iterate(H0, w, 0.0, p, max_iter, TRUE, TRUE, FALSE)
-        w.cnt[PHASE1_ITER] = w.cnt[ITER]
-        w.cnt[ITER] = 0  # those of the main run, which may not follow
-        feasible = status == engine.OPTIMAL and start.phase1_feasible(w, tol_primal)
-        if TRACE:
-            print("phase I:", status, "feasible", feasible)
-        if status == engine.OPTIMAL and not feasible:
-            certificate.repair(w)  # signs on what the forcing rows fixed (still in w.cert)
-            certificate.fill_multipliers(w, tol_primal)
-            status = (
-                engine.INFEASIBLE
-                if certificate.farkas_ok(w, tol_primal)
-                else engine.NUMERICAL_ERROR
-            )
-        start.phase1_restore(w)
-        face.invalidate(w)  # it holds the identity metric: also if the solve ends here, or the
-        if feasible:  # next one would start from it
+        status = _phase1(H0, w, p, max_iter)
+        if status == engine.OPTIMAL:
             rows = start.ROWS_OK
         elif not kept:
             return status
@@ -141,6 +146,38 @@ def _attempt(
     if status == engine.OPTIMAL and not certificate.is_zero(w):
         certificate.repair(w)
     return status
+
+
+@jit_inline
+def _feasible_ray(
+    H: Metric, H0: FloatArray, w: Workspace, rho: float, p: Params, max_iter: int
+) -> int:
+    """Return the verdict on an ``UNBOUNDED`` solve whose point violates a row.
+
+    A ray proves it only from a feasible point. Phase I looks for one from ``w.x``, and the ray,
+    which does not depend on the point, is kept. ``INFEASIBLE`` if there is none. The prediction
+    of an infeasible problem can run so far out along a ray (``|x|`` about 1e9) that a violation
+    of 1e-5 is below the rounding error of ``A x``.
+    """
+    n1 = n_vars(w)
+    iters = w.cnt[ITER]
+    before = w.cnt[PHASE1_ITER]
+    for i in range(n1):
+        w.best[i] = w.cert[i]
+        w.safe[i] = w.x[i]
+    status = engine.OPTIMAL
+    if settle(H, w, rho, p, TRUE) == start.ROWS_VIOLATED:
+        status = _phase1(H0, w, p, max_iter)
+        w.cnt[PHASE1_ITER] += before
+        w.cnt[ITER] = iters
+    stopped = status in (engine.MAX_ITER, engine.TIME_LIMIT, engine.INTERRUPTED)
+    if status == engine.INFEASIBLE or stopped:
+        return status
+    if status == engine.NUMERICAL_ERROR:  # no answer
+        for i in range(n1):
+            w.x[i] = w.safe[i]
+    certificate.set_ray(w, w.best)
+    return engine.UNBOUNDED
 
 
 @jit_inline
@@ -168,6 +205,7 @@ def minimize_with_restart(
     restart with ``weights.last`` follows if that is not 0. If the solve
     began with a prediction, the last restart leaves it behind: it starts from the origin. That is
     a candidate too: unless it ends ``OPTIMAL``, the better point of the two is returned.
+    An ``UNBOUNDED`` whose point violates a row is checked by Phase I (:func:`_feasible_ray`).
     A solve stopped by the iteration limit, the time limit or Ctrl-C keeps its status;
     ``STOPPED_INFEASIBLE`` says whether its point violates a row; after :func:`rules.pull_back`
     that is the case where no feasible point was found before the stop. The
@@ -208,6 +246,11 @@ def minimize_with_restart(
             w.x[i] = w.best[i]
         settle(H, w, weights.first, p, FALSE)
         engine.finalize(H, w, 0.0, FALSE)
+    if status == engine.UNBOUNDED:
+        # far out on the ray the rounding of A x can hide a violation: judge it without an allowance
+        rules.row_activity(w)
+        if rules.row_violation(w, w.y, 0.0) > p.tol_primal:
+            status = _feasible_ray(H, H0, w, weights.first, p, max_iter)
     if w.cnt[ATTEMPTS] > 1:
         face.invalidate(w)  # the factor holds the weight of a restart, not the next solve's
     stopped = status in (engine.MAX_ITER, engine.TIME_LIMIT, engine.INTERRUPTED)

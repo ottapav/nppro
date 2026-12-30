@@ -273,9 +273,11 @@ void row_activity(const Workspace<A_>& w) {
   data::mul(w.A, static_cast<const typename A_::Entry*>(w.x), w.n1, w.y);
 }
 
-// Largest violation of the rows by y = A x beyond rounding, relative to the bound.
+// Largest violation of the rows by y = A x beyond rounding, relative to the bound. rounding: the
+// allowance for the error of y, in eps times the size of its terms.
 template <class A_>
-double row_violation(const Workspace<A_>& w, const typename A_::Entry* y) {
+double row_violation(const Workspace<A_>& w, const typename A_::Entry* y,
+                     double rounding = settings::ROUNDING) {
   using T = typename A_::Entry;
   const double eps = eps_of(w);
   double out = 0.0;
@@ -293,7 +295,7 @@ double row_violation(const Workspace<A_>& w, const typename A_::Entry* y) {
     }
     if (!(v > 0.0)) continue;
     const double size = data::row_dot_abs0(w.A, j, w.x, w.n1).size;
-    out = std::max(out, std::max(0.0, v - settings::ROUNDING * eps * size) / scale);
+    out = std::max(out, std::max(0.0, v - rounding * eps * size) / scale);
   }
   return out;
 }

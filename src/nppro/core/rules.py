@@ -352,11 +352,11 @@ def row_activity(w: Workspace) -> None:
 
 
 @jit
-def row_violation(w: Workspace, y: FloatArray) -> float:
+def row_violation(w: Workspace, y: FloatArray, rounding: float = ROUNDING) -> float:
     """Largest violation of ``lbA ≤ A x ≤ ubA`` beyond rounding, relative to the bound.
 
     ``y`` holds ``A x``, computed exactly. From each violation the rounding error of evaluating
-    ``y_j``, ``ROUNDING·eps·Σ|A_ji x_i|``, is deducted, and the rest is divided by
+    ``y_j``, ``rounding·eps·Σ|A_ji x_i|``, is deducted, and the rest is divided by
     ``max(1, |bound|)``, so the result is comparable to a tolerance.
     """
     n1 = n_vars(w)
@@ -375,7 +375,7 @@ def row_violation(w: Workspace, y: FloatArray) -> float:
             scale = max(scale, abs(hi))
         if v > 0.0:
             _, size = data.row_dot_abs0(w.A, np.int64(j), w.x, n1)
-            v = max(0.0, v - ROUNDING * eps * size) / scale
+            v = max(0.0, v - rounding * eps * size) / scale
             if v > out:
                 out = v
     return out

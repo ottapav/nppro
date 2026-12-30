@@ -244,3 +244,36 @@ def test_random_infeasible_integer_problems_are_all_proved() -> None:
         assert certificate_residuals(problem, r).is_valid(1e-7)
         proved += 1
     assert proved > 130
+
+
+def _lp_with_a_ray(n: int, m: int, seed: int, gap: float) -> Problem:
+    """An LP with a ray of descent, whose rows miss each other by ``gap`` (< 0: feasible)."""
+    rng = np.random.default_rng(seed)
+    A = rng.normal(size=(m, n))
+    ub = np.where(rng.random(n) < 0.5, 2.0, np.inf)
+    ubA = A @ rng.uniform(size=n)
+    w = rng.uniform(size=m)
+    f = rng.normal(size=n)
+    lbA = np.r_[np.full(m, -np.inf), w @ ubA + gap]
+    return Problem(None, f, np.vstack([A, w @ A]), 0.0, ub, lbA, np.r_[ubA, np.inf])
+
+
+@pytest.mark.parametrize("predict", [True, False])
+@pytest.mark.parametrize("seed", range(12))
+def test_a_ray_from_an_infeasible_point_proves_nothing(seed: int, predict: bool) -> None:
+    """The prediction runs along the ray to 1e9, where rounding hides a violation of 1e-5."""
+    problem = _lp_with_a_ray(40, 5, seed, gap=1e-5)
+    r = Solver(problem, Options(predict=predict)).solve()
+    assert r.status is Status.INFEASIBLE, r.message
+    assert certificate_residuals(problem, r).is_valid(1e-8)
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_the_point_of_an_unbounded_lp_is_feasible(seed: int) -> None:
+    problem = _lp_with_a_ray(40, 5, seed, gap=-0.1)
+    assert problem.lbA is not None and problem.ubA is not None and problem.A is not None
+    r = Solver(problem).solve()
+    assert r.status is Status.UNBOUNDED, r.message
+    assert certificate_residuals(problem, r).is_valid(1e-6)
+    y = problem.A @ r.x
+    assert max(np.max(problem.lbA - y), np.max(y - problem.ubA)) <= 1e-6

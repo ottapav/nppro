@@ -116,6 +116,27 @@ bool feasible(const Workspace<A_>& w, double tol) {
   return rules::row_violation(w, w.y) <= tol;
 }
 
+// The verdict on an UNBOUNDED solve whose point violates a row: a ray proves it only from a
+// feasible point. Phase I looks for one, and the ray, which does not depend on the point, is kept.
+template <class H_, class A_>
+Status feasible_ray(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
+                    Index max_iter) {
+  const Index iters = w.cnt[workspace::ITER];
+  const Index before = w.cnt[workspace::PHASE1_ITER];
+  std::copy(w.cert, w.cert + w.n1, w.best);
+  std::copy(w.x, w.x + w.n1, w.safe);
+  Status status = engine::OPTIMAL;
+  if (settle(H, w, rho, p, true) == start::ROWS_VIOLATED) {
+    status = phase1(w, p, max_iter);
+    w.cnt[workspace::PHASE1_ITER] += before;
+    w.cnt[workspace::ITER] = iters;
+  }
+  if (status == engine::INFEASIBLE || engine::stopped(status)) return status;
+  if (status == engine::NUMERICAL_ERROR) std::copy(w.safe, w.safe + w.n1, w.x);  // no answer
+  certificate::set_ray(w, w.best);
+  return engine::UNBOUNDED;
+}
+
 // Count the work of an attempt that ended in a numerical error and forget its factor.
 template <class A_>
 void discard(const Workspace<A_>& w) {
@@ -152,6 +173,13 @@ Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::We
       std::copy(w.best, w.best + w.n1, w.x);
       settle(H, w, weights.first, p, false);
       engine::finalize(H, w, 0.0, false);
+    }
+  }
+  if (status == engine::UNBOUNDED) {
+    // far out on the ray the rounding of A x can hide a violation: judge it without an allowance
+    rules::row_activity(w);
+    if (rules::row_violation(w, w.y, 0.0) > p.tol_primal) {
+      status = feasible_ray(H, w, weights.first, p, max_iter);
     }
   }
   if (w.cnt[workspace::ATTEMPTS] > 1) face::invalidate(w);  // it holds the weight of a restart

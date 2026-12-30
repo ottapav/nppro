@@ -17,6 +17,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The C library is built and tested for bare Cortex-M4 and Cortex-M7 processors, on emulated boards.
 
 ### Fixed
+- An infeasible LP or semidefinite QP whose objective falls along a ray could end `UNBOUNDED`, if its rows miss
+  each other only slightly: the start of the solve ran so far along the ray that rounding hid the violation.
+  `UNBOUNDED` now needs a feasible point; the solver looks for one, or finds that there is none.
 - C library: on processors with 32-bit addresses every solve ended at once with `NPPRO_MAX_ITER`.
 - `Solver.update(H=...)` with a zero `H` was ignored, and the solver went on with the old `H`; with a sparse `H`
   it raised a wrong error. The problem is a linear program then, and can take another `H` later.
