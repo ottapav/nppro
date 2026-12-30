@@ -145,7 +145,8 @@ The [full description](docs/how-it-works.md) covers the method, the factorizatio
 
 - [User guide](docs/user-guide.md): statuses, options, warm start, soft constraints, derivatives,
   threads, and what the [stable interface](docs/user-guide.md#public-api) covers
-- [How it works](docs/how-it-works.md): the method and its implementation
+- [How it works](docs/how-it-works.md): the method and its implementation;
+  [why the prediction converges](docs/convergence.md)
 - [One core, many problems](docs/shared-core.md): what QPs, LPs, fits and support vector machines share, and
   what is within reach
 - [Benchmarks](docs/benchmarks.md): results and how they are measured
