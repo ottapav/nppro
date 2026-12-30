@@ -122,6 +122,7 @@ struct Search {
       const Index i = w.perm[r];
       const T di = w.d[r];
       v.st[r] = MOVING;
+      if (nh == 0) w.hd[r] = T(0);  // an LP: H d = 0, the objective is linear on every segment
       slope += wide(w.g[i] * di);
       curv += wide(di * w.hd[r]);
       dd0 += wide(di * di);
@@ -390,7 +391,7 @@ struct Search {
   // Follow the path while its projection holds no row. Returns the event that needs it, or -1 if
   // the path ended.
   Index follow_lazy() {
-    bool first = true;
+    bool first = nh > 0;  // the Newton step; a segment of an LP has no minimizer
     while (true) {
       Event e{INF, -1};
       for (Index r = 0; r < nF; ++r) {
@@ -413,7 +414,7 @@ struct Search {
       slope += e.t * curv;  // the slope at the breakpoint, then without d_i
       double su = 0.0;      // sum of d_k H[k, i] and of d_k (a_cur - a_k) H[k, i], k frozen
       double sg = 0.0;
-      for (Index t = 0; t < frozen; ++t) {
+      for (Index t = 0; t < (nh > 0 ? frozen : 0); ++t) {
         const Index k = v.log[t];
         const Index rk = w.pos[k];
         const auto hik = metric::entry(H, i, k);
@@ -424,7 +425,7 @@ struct Search {
       const double dw = wide(di);
       const double u0 = wide(w.hd[r]);
       slope -= dw * (wide(w.g[i]) + a_cur * u0 - sg);
-      curv += dw * (dw * (wide(metric::entry(H, i, i)) + rho) - 2.0 * (u0 - su));
+      if (nh > 0) curv += dw * (dw * (wide(metric::entry(H, i, i)) + rho) - 2.0 * (u0 - su));
       w.hd[r] = static_cast<T>(a_cur);  // its parameter, for the displacement
       v.log[frozen++] = static_cast<std::int32_t>(i);
       gs[r] = static_cast<T>(INF);

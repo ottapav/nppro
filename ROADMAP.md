@@ -54,12 +54,12 @@ frozen, so algorithm work (M8, M11, M12) stays in Python until then.
 | D1 | Python ≥ 3.12. Runtime dependency: **numpy** (and numba before 2.0.0, now for tests). scipy is for tests only | scipy's BLAS wrappers copy any strided view, measured at 720 KB per call for n_F = 300, which breaks static memory. Numba kernels work in place on views of the workspace: 0 bytes allocated, 0.36 ms vs 1.9 ms for scipy at n_F = 800 |
 | D2 | Dense first; sparse follows in Python once the dense path is done (M11, master plan E3). Iterative KKT solves (MINRES) are not pursued | The thesis targets n, m ≤ 1000, dense |
 | D3 | **One face factor `W = [U | X]` plus `R_S`** (dyadic) serves the Newton step, the projection, the multipliers and the LP mode (§4) | Synergy between the method and the updates: one storage, one kernel set, no factor ever out of date |
-| D4 | **Euclidean projected path while few rows are active, H-metric projection otherwise.** On a QP face whose projection holds at most `n_F/8` rows (32 at most) and whose active rows are all in the factor, the step follows the paper's projected path (Alg. 1): every bound and row it meets is activated, many per Newton solve (`core/path.py`, §4.3; box QPs since 2026-12-14, faces with rows since 2026-12-16). Otherwise, and for LP and Phase I, the step stops at the first breakpoint and the direction is re-solved on the new face with the updated factor | The Euclidean projection makes a bound O(1) and a row O(n_F² + m n_F); the cost model and the measurements put the break-even with the re-solve near `K/n_F ≈ 0.15`. The H-metric re-solve gives exactly the Newton direction of the new face, the multipliers and `Hd` with no extra mat-vec, and needs no second factor |
+| D4 | **Euclidean projected path while few rows are active, H-metric projection otherwise.** On a face whose projection holds at most `n_F/8` rows (32 at most) and whose active rows are all in the factor, the step follows the paper's projected path (Alg. 1): every bound and row it meets is activated, many per Newton solve (`core/path.py`, §4.3; box QPs since 2026-12-14, faces with rows since 2026-12-16). For an LP and Phase I the same since 2026-12-29, with `Hd = 0`. Otherwise the step stops at the first breakpoint and the direction is re-solved on the new face with the updated factor | The Euclidean projection makes a bound O(1) and a row O(n_F² + m n_F); the cost model and the measurements put the break-even with the re-solve near `K/n_F ≈ 0.15`. The H-metric re-solve gives exactly the Newton direction of the new face, the multipliers and `Hd` with no extra mat-vec, and needs no second factor |
 | D5 | Multiplier convention: `Hx + f + lam_x + Aᵀlam_A = 0`; `≥ 0` at an upper bound, `≤ 0` at a lower bound | Same as OSQP. Thesis µ maps as `lam = µ_upper − µ_lower` |
 | D6 | Unified constraint index and an `int8` working-set array: variables `0…n'−1`, affine row `j` at `n'+j` (§5.1) | Vectorized breakpoints and release logic |
 | D7 | Tolerance defaults depend on dtype (float64 `1e-9`, float32 `1e-4`) and are scaled by the data | 1e-9 can't be reached in float32 |
 | D8 | Correct first: a dense **reference factor** (numpy, refactorizes on every operation) offers the same operations as the face factor (§7.4) and serves as its test oracle | The update path can be checked operation by operation |
-| D9 | **One engine routine, no strategy classes, no mode switches.** `engine.iterate()` solves the user QP, the user LP and the Phase I LP. The only difference is the face metric (`H + ρI`, or identity when `H is None`). Both the step cap (`1` vs `∞`) and the release size (all vs one) are derived from it, not set by options | LP *is* the engine. Phase I is just one more call to it, so a phase layer or mode flag would duplicate it |
+| D9 | **One engine routine, no strategy classes, no mode switches.** `engine.iterate()` solves the user QP, the user LP and the Phase I LP. The only difference is the face metric (`H + ρI`, or identity when `H is None`). Only the step cap (`1` vs `∞`) is derived from it; constraints join and leave by the same rules (§6.4) | LP *is* the engine. Phase I is just one more call to it, so a phase layer or mode flag would duplicate it |
 | D10 | Public surface: `Problem`, `Options`, `Result`, `Status`, `solve_qp`, `solve_lp`, `solve_ls`, `Solver`, `CsrMatrix`, `SparseInputWarning`, `compile`, `presolve`, `PresolvedProblem`, `PresolveOptions`, `kkt_residuals`, `certificate_residuals`, `testing`. Everything else lives in `nppro.core` | Internals stay free to change |
 | D11 | **Presolve is a separate, explicit step.** `nppro.presolve()` returns a `PresolvedProblem` that the solver accepts in place of a `Problem`. The solver never presolves. At solve time only an O(n+m), allocation-free data map runs (new bounds in, multipliers out) | Presolve cost stays out of the solve call. It can run once at setup, or offline before deployment |
 | D12 | **Convexity checked once, semidefinite `H` through a proximal loop.** `Solver` setup tries a Cholesky of `H − δ·max|H|·I` in the workspace (δ = 1e-11, float32 1e-5): success means `H` is solved directly (`ρ = 0`, one pass). Otherwise a Cholesky of `H + ρI` decides: success means semidefinite (proximal loop, §6.6), failure raises `ValueError` (not convex). `ρ = prox_rho·max|H|`; a given `prox_rho` asks for `H − ρ/100·I` instead | `H + ρI ≻ 0` holds on every face, so `reset`/`free_var` never meet an indefinite block. The proximal loop reuses the warm-start path and changes only `f`, so a semidefinite `H` costs no new engine code and no new factor. Until 2026-12-23 the direct margin was `ρ/100`: badly scaled but positive definite problems then went through hundreds of proximal passes (§6.6). A direct solve that ends in a numerical error restarts in the proximal loop |
@@ -294,7 +294,7 @@ with a cap on the rows of the projection, and keeps no state between iterations:
 - **Deferred columns.** The new direction and its slope need only the Gram factor; the columns
   of `N` and `Z` (the `n_F²` and `m n_F` parts) are built only if the slope is negative and the
   path goes on. On the MPC sets most paths with rows stop after one event.
-- **Gate and cap** (`path.applies`, `path.row_cap`): a QP face, every active
+- **Gate and cap** (`path.applies`, `path.row_cap`): every active
   row in the factor, and `K ≤ max(1, n_F/8)` (32 at most, the row-block scratch `zb`, `sb`
   holds `N` and the Gram factor). A row met when the projection is full, a row dependent in the
   Euclidean metric, or a downdate breakdown ends the path at that constraint, which is
@@ -434,7 +434,7 @@ The engine does not know whether it is running Phase I, an LP or a QP.
 
 ```
 face.transition(ws);  g ← (H + ρI)x + f;  y ← A_ext x
-γ_max, max_release ← (1, ∞) if face.metric is H else (∞, 1)
+γ_max ← 1 if face.metric is H else ∞
 for it in 1 … max_iter:
     if the last step was a full step without blocking:       # at face minimizer
         d ← 0; reuse λ                                       # λ is constant on a face
@@ -445,7 +445,7 @@ for it in 1 … max_iter:
         if kkt_check(H, x, λ) passes:  return OPTIMAL          # one mat-vec, §4.5
         face.reset(ws); continue                             # drift: refactor
     if release.test(φ, β):                                   # (3.35), §6.4
-        face.transition(ws after release.select(β, max_release))
+        face.transition(ws after release.select(β))             # §6.4: all, or one
         continue
     dy ← A[:,F] d_F
     α, blocking ← breakpoints over FREE box and inactive affine (3.22)
@@ -511,7 +511,7 @@ factor operations. `Result.iterations` counts solves; `Result.updates` and
 `Result.refactorizations` count factor work.
 
 **Termination** (exact arithmetic; degenerate points: §6.4). A step without a blocker ends
-at the minimizer of the face; every other step adds to the working set, at most `n' + m`
+at the minimizer of the face (in an LP it is a ray and ends the run); every other step adds to the working set, at most `n' + m`
 times in a row. At most `n' + m` releases in a row are *early*, before the face is
 minimized (`early` in `engine.iterate`); then the face is minimized first. So the number of
 iterations between two minimized faces is bounded, by about `(n' + m)²`. The objective falls
@@ -532,12 +532,21 @@ smaller fixed limit (3 to 10) costs up to 16 % more iterations without the predi
   dual tolerance: `β > thresh and (φ ≤ thresh or (Γx·φ < β and may_be_early))`, where an
   early release is allowed unless the last step had length zero or `n' + m` early releases
   came since the last minimized face. Both guards correct the plain thesis rule (E13, E14).
-- **Selection (3.36):** take the constraints with `β ≠ 0`, ordered by
-  `|β|`, and release at most `max_release` of them. This is all of them in
-  the H metric (the thesis rule) and one in the identity metric, because
-  `φ = 0` at an LP vertex and releasing everything would break the
-  vertex-to-vertex progress. M4 checks the LP rule against HiGHS objective
-  values (stress runs, §8 M4); iteration counts against HiGHS are for M8.
+- **Selection (3.36):** all constraints with `β ≠ 0` (the thesis rule), in a QP, an LP and Phase I.
+  At a degenerate point only the one with the largest `|β|`, and only when the face is minimized.
+- **Degenerate** is every point where a constraint is tied (`rules.any_tied`, the ties of the
+  virtual perturbation below), not only one where a step has stalled. After a block release at such
+  a point the tied constraints come back one per solve, without a move: with proportioning
+  there, the LP of QCAPRI took 4315 iterations, 3205 of them of length zero, against 1149 with
+  single releases.
+- **Until 2026-12-29 an LP released one constraint at a time**, only at a face minimizer, and did not
+  take the projected path. Measured without the prediction, all results right, before → after,
+  iterations: 120 random LPs (50×30 to 200×600) 158 565 → 51 562, time 0.26 to 0.93 by size; Phase I of 20
+  random QPs 200×300 24 354 → 6740; 49 Maros–Mészáros LPs (`H` dropped) in 3 orders 43 942 → 43 762, the
+  QPs 47 350 → 46 072. Block releases without the early release of proportioning gain nothing. Slower:
+  LPs in a box with few rows (200×10, 300×100: 1.6 and 2.2 times the time, though a tenth
+  of the iterations or less, because each solve is on a larger face), QSHARE1B (twice the iterations). With the
+  prediction the engine has little left to do and nothing changes much.
 - **Anti-cycling: the virtual perturbation (2026-12-16; replaced bound perturbation and Bland's
   rule, see the end of this section).** At the first step that does not lower the objective
   (`N_VIRTUAL = 1`; a zero-length step, or one of rounding length: the stall counter counts
@@ -554,8 +563,8 @@ smaller fixed limit (3 to 10) costs up to 16 % more iterations without the predi
     by that virtual step and the blocker is activated (`rules.virtual_step`). A row activated
     there is `DEP_BLOCKED`, so a dependent one is tried under the evidenced floor and, if still
     dependent, becomes `DEP_MEASURED` instead of being tied again;
-  - constraints released at a face minimizer (one at a time, the largest violation; no
-    proportioning) and rows that became dependent are tied on the next level, with slacks
+  - constraints released at a face minimizer (one at a time, as wherever a constraint is tied)
+    and rows that became dependent are tied on the next level, with slacks
     `LEVEL = 1e-6` times the smallest current one (`rules.join_virtual`; Wolfe's recursion, the
     `ε²` of the lexicographic rule);
   - rates below `NOISE_RATE·eps` times the largest `|dv|` are rounding noise of the direction:
@@ -1155,13 +1164,13 @@ and what is extended.
 | E4 | (3.32), (3.35b) | `φ_y ≡ 0` | Both tests use `‖φ‖` (§6.2) |
 | E5 | Alg. 2 vs Alg. 3 | **R̄₀ denotes two different factors**, which clash between the inner and outer loop | A single face factor with H-metric projection (§4) |
 | E6 | (3.31) | The `Hd` update is valid only for box-only steps | `(Hd)_F = −g_F − Āᵀλ` comes out of `solve` |
-| E7 | Phase II with H = 0 | Not specified | Same `engine.iterate`; the identity metric implies step cap ∞ and single release; degeneracy is handled by the virtual perturbation (§6.4) |
+| E7 | Phase II with H = 0 | Not specified | Same `engine.iterate`; the identity metric implies step cap ∞; release rule and projected path as for a QP; degeneracy is handled by the virtual perturbation (§6.4) |
 | E8 | Phase II | Dependent active rows are not discussed | `DEPENDENT` state, detected in `add_row` and at downdate breakdown |
 | E9 | (3.36) | Releasing everything can cycle | Virtual perturbation and cycle detection (§6.4) |
 | E10 | Sec. 3.1 | Postsolve for implied bounds and fixed-variable elimination conflicts with static memory | Detection only; fixed variables stay in `ws` as `FIXED` |
 | E11 | Sec. 3.2 (row downdate) | Deleting a column of `R` shifts the entries of *all* rows, not only those below it | `dyadic_delete` (§7.3) |
 | E12 | Sec. 3.2 | No numerical test for dependent rows | Conditioning-aware threshold (§7.5) |
-| E13 | (3.35), Alg. 5 | The proportioning rule cycles at degenerate points: after a multi-release the Newton direction can push a just-released variable outward; it is blocked at α = 0, re-fixed, and the Γ-test releases it again (25 of 300 random cases hit `MAX_ITER`) | `last_zero` guard: no Γ-release directly after a zero-length blocked step; the stall counter then falls back to single release |
+| E13 | (3.35), Alg. 5 | The proportioning rule cycles at degenerate points: after a multi-release the Newton direction can push a just-released variable outward; it is blocked at α = 0, re-fixed, and the Γ-test releases it again (25 of 300 random cases hit `MAX_ITER`) | `last_zero` guard: no Γ-release directly after a zero-length blocked step; single releases wherever a constraint is tied (§6.4) |
 | E14 | (3.35), Alg. 5 | Nothing bounds the number of Γ-releases between two minimized faces: with a (nearly) singular `H` the loop can go round the same faces for ever while the objective falls | At most `n' + m` in a row, then the face is minimized (§6.3) |
 
 ## 11. Engineering review (2026-12-08)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -85,34 +87,33 @@ def test_the_limit_covers_penalties_and_soft_rows() -> None:
         assert r.events["newton_solves"] <= limit
 
 
-@pytest.mark.parametrize("limit", [140, None])
-def test_a_stopped_solve_says_when_its_point_is_infeasible(limit: int | None) -> None:
-    """On the unscaled cube a row taken for dependent drifted 21 % past its bound (ROADMAP §8).
-
-    Whatever the point, the message agrees with it.
-    """
-    p = klee_minty(18)
-    r = Solver(p, Options(scaling=False, tol_rel=0.0, max_iter=limit)).solve()
-    assert r.status is Status.MAX_ITER
-    # the violation of each row beyond the rounding of A_j x, against tol·max(1, |bound|)
-    A = np.asarray(p.A)
-    rounding = 16 * np.finfo(np.float64).eps * np.abs(A).sum(axis=1) * np.abs(r.x).max()
-    excess = np.maximum(A @ r.x - p.ubA - rounding, 0.0) / np.maximum(1.0, p.ubA)
-    assert (excess.max() > 1e-9) == ("before a feasible point was found" in r.message)
-    assert np.all(r.x >= 0.0)
-
-
-@pytest.mark.parametrize("limit", [200, 400])
-@pytest.mark.parametrize("n", [18, 20, 22, 24])
-def test_the_limit_returns_a_feasible_point_on_the_cube(n: int, limit: int) -> None:
+@pytest.mark.parametrize("predict", [True, False])
+@pytest.mark.parametrize("n", [18, 22, 24])
+def test_every_limit_returns_a_feasible_point_on_the_cube(n: int, predict: bool) -> None:
     # x reaches 5ⁿ next to a bound of 5: steps of 1e13 turn rounding into real violations
+    # (a row taken for dependent drifted 21 % past its bound once, ROADMAP §8)
     p = klee_minty(n)
-    r = Solver(p, Options(scaling=False, tol_rel=0.0, max_iter=limit)).solve()
-    assert r.status is Status.MAX_ITER
-    assert r.events["newton_solves"] <= limit
-    assert violation(p, r.x) <= 1e-9
-    assert r.objective <= 0.7 * -(5.0**n)  # and it keeps the progress
-    assert "feasible" not in r.message
+    options = Options(scaling=False, tol_rel=0.0, predict=predict)
+    free = Solver(p, options).solve()
+    assert free.status is Status.OPTIMAL
+    assert free.objective == pytest.approx(-(5.0**n), rel=1e-12)
+    stopped = 0
+    for limit in range(1, free.events["newton_solves"]):
+        r = Solver(p, replace(options, max_iter=limit)).solve()
+        stopped += r.status is Status.MAX_ITER
+        assert r.events["newton_solves"] <= limit
+        assert violation(p, r.x) <= 1e-9
+        assert "feasible" not in r.message
+    assert stopped > 0
+
+
+@pytest.mark.parametrize("n", range(4, 18))
+def test_proportioning_crosses_the_cube(n: int) -> None:
+    """Single releases visit all 2ⁿ vertices, in ``2ⁿ⁺¹ − 1`` iterations; block releases do not."""
+    r = Solver(klee_minty(n), Options(scaling=False, tol_rel=0.0, predict=False)).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.objective == pytest.approx(-(5.0**n), rel=1e-12)
+    assert r.iterations <= 3 * n
 
 
 @pytest.mark.parametrize("limit", [1, 3, 8, 20])

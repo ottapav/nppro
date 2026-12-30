@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from golden_calls import Call, decode, read
+from golden_calls import Call, arguments, read
 from inside import PARTS
 from nppro import Options, Problem, Result, Solver, Status, presolve
 from nppro.convex.problem import sparse_copy
@@ -122,10 +122,6 @@ def test_the_cpp_core_leaves_nothing_to_numba_or_python() -> None:
     assert out.stdout.split() == ["[]", "False"], out.stderr
 
 
-def _arguments(call: Call) -> dict[str, Any]:
-    return {k: decode(v) for k, v in call["args"].items()}
-
-
 def _call(module: Any, args: dict[str, Any]) -> Any:
     """Make the call in the C++ core."""
     if "S" in args:
@@ -139,7 +135,7 @@ def _call(module: Any, args: dict[str, Any]) -> Any:
 @pytest.mark.parametrize("name", MODULES)
 @pytest.mark.parametrize("call", RECORDED, ids=lambda c: f"{c['function']}-{c['name']}")
 def test_both_backends_give_the_same_bits(call: Call, name: str) -> None:
-    ours, theirs = _arguments(call), _arguments(call)
+    ours, theirs = arguments(call), arguments(call)
     reference = (
         soft.minimize if "S" in ours
         else penalty.minimize if "P" in ours
@@ -216,7 +212,7 @@ def test_everything_around_a_solve_gives_the_same_bits() -> None:
 def test_an_array_that_the_core_cannot_work_in_is_refused() -> None:
     # a silent copy would lose the result
     module, call = _module("_cpp_base"), SOLVES[0]
-    args = _arguments(call)
+    args = arguments(call)
     x = args["out"].x
     frozen = x.copy()
     frozen.flags.writeable = False

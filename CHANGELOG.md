@@ -3,6 +3,15 @@
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor version could change the API).
 
+## [Unreleased]
+
+### Changed
+- LPs and Phase I follow the same rules as QPs: several constraints are released at once
+  (proportioning), and the projected path adds several per step. Before, an LP released one at a
+  time. Where a constraint outside the working set sits at its bound, one is released at a time, now
+  in QPs too. This matters without the prediction (`predict=False`) and where it fails: random LPs
+  need 0.22 to 0.62 of the iterations; LPs with bounds and few rows can take twice the time.
+
 ## [2.1.0] - 2026-12-30
 
 The C library can do what the Python solver does between two solves: new matrices, changes of low rank,

@@ -34,6 +34,11 @@ the engine takes this route only while the rows of the projection are few: at mo
 that the Gram factor rejects as dependent. The constraint is then active, and the engine's face
 update decides about it, as after a step of the ratio test.
 
+**An LP** has ``H̃ = 0`` here (``w.hd`` is set to 0): no segment has a minimizer, so the path runs
+from event to event until the slope is no longer negative. An LP path that meets nothing at all
+does not move and reports no activation; one whose later segment meets nothing stops there, and the
+next iteration of the engine finds the ray.
+
 The search stops at an interior minimizer of a segment, at a non-negative slope after an event,
 when the direction vanishes or when nothing moves. Every segment is an exact line search on the
 quadratic ``φ + s·gᵀd + ½s²·dᵀH̃d``; the first one is the Newton step, whose minimizer is ``s = 1``
@@ -525,7 +530,8 @@ def _lazy(
     moving = nF
     events = 0
     decrease = 0.0
-    first = True
+    qp = metric.rows(H) > 0
+    first = qp  # the Newton step; a segment of an LP has no minimizer
     while True:
         t_next = INF
         ev = -1
@@ -556,7 +562,7 @@ def _lazy(
         slope += t_next * curv  # the slope at the breakpoint, then without d_i
         su = 0.0  # Σ d_k H[k, i] and Σ d_k (a_cur − a_k) H[k, i] over the frozen k
         sg = 0.0
-        for t in range(frozen):
+        for t in range(frozen if qp else 0):
             v = np.int64(log[t])  # (int32 like i: numba would inline metric.entry twice)
             rv = pos[v]
             h = metric.entry(H, i, v) * d[rv]
@@ -564,7 +570,8 @@ def _lazy(
             sg += h * (a_cur - hd[rv])
         u0 = hd[r]
         slope -= di * (g[i] + a_cur * u0 - sg)
-        curv += di * (di * (metric.entry(H, i, i) + rho) - 2.0 * (u0 - su))
+        if qp:
+            curv += di * (di * (metric.entry(H, i, i) + rho) - 2.0 * (u0 - su))
         hd[r] = a_cur  # (its parameter, for the displacement)
         log[frozen] = i
         frozen += 1
@@ -750,10 +757,13 @@ def search(
     slope = 0.0
     curv = 0.0
     dd0 = 0.0
+    lp = metric.rows(H) == 0
     for r in range(nF):
         i = perm[r]
         di = d[r]
         st[r] = MOVING
+        if lp:  # H d = 0: the objective is linear on every segment
+            hd[r] = 0.0
         slope += g[i] * di
         curv += di * hd[r]
         dd0 += di * di

@@ -226,18 +226,46 @@ struct Residuals {
   double beta_x, beta_a;  // the largest wrong-sign multipliers of the variables and of the rows
 };
 
-// Release constraints if the rule says so: proportioning by family for a QP, else one at a time at
-// a face minimizer. early: a release before the face is minimized is allowed.
+// Whether an active row's motion is the error of the direction: it never blocks.
+constexpr bool ignored(std::int8_t dep) { return dep == DEP_MEASURED || dep == DEP_UNRESOLVED; }
+
+// The side at which constraint k is tied at the current point (-1, +1; 0: not tied). kappa and
+// equalities are never tied.
 template <class A_>
-bool release_constraints(const Workspace<A_>& w, const Params& p, const Residuals& at, bool lp,
+int tied_side(const Workspace<A_>& w, Index k, double tol) {
+  const Index n1 = w.n1;
+  if (k == n1 - 1 || w.lo[k] == w.hi[k]) return 0;
+  std::int8_t code = w.ws[k];
+  if (code == FREE) {
+    code = wset::at_bound(w.val[k], w.lo[k], w.hi[k], tol);
+  } else if (k < n1 || w.rpos[k - n1] >= 0 || ignored(w.dep[k - n1])) {
+    return 0;  // it has a multiplier, or its rate is the error of the direction
+  }
+  return code == LOWER ? -1 : (code == UPPER ? 1 : 0);
+}
+
+template <class A_>
+bool any_tied(const Workspace<A_>& w, double tol) {
+  for (Index k = 0; k < w.n1 + w.m; ++k) {
+    if (tied_side(w, k, tol) != 0) return true;
+  }
+  return false;
+}
+
+// Release constraints if the rule says so: proportioning by family, or at a degenerate point (some
+// constraint is tied there) one at a time at a face minimizer. degenerate: known to be one. early:
+// a release before the face is minimized is allowed.
+template <class A_>
+bool release_constraints(const Workspace<A_>& w, const Params& p, const Residuals& at,
                          bool degenerate, bool early) {
-  const bool proportion = early && !lp && !degenerate;
+  const bool proportion = early && !degenerate;
   const bool x =
       at.beta_x > at.thresh && (at.phi_ok || (proportion && p.gamma_x * at.phi < at.beta_x));
   const bool a =
       at.beta_a > at.thresh && (at.phi_ok || (proportion && p.gamma_y * at.phi < at.beta_a));
   if (!x && !a) return false;
-  if (lp || degenerate) {
+  if (degenerate || any_tied(w, p.tol_primal)) {
+    if (!at.phi_ok) return false;
     release_one(w, at.thresh);
     return true;
   }
@@ -396,9 +424,6 @@ void directions(const Workspace<A_>& w) {
 }
 
 // ----------------------------------------------------------------------------- the ratio test
-
-// Whether an active row's motion is the error of the direction: it never blocks.
-constexpr bool ignored(std::int8_t dep) { return dep == DEP_MEASURED || dep == DEP_UNRESOLVED; }
 
 // Step at which a constraint moving at rate s reaches a bound relaxed by relax max(1, |bound|).
 template <class T>
@@ -567,19 +592,10 @@ inline double virtual_slack(Index k) {
   return 1.0 + std::fmod(static_cast<double>(k) * GOLDEN, 1.0);
 }
 
-// The side at which constraint k is tied at the current point (-1, +1; 0: not tied). It then leaves
-// the working set. kappa and equalities are never tied.
+// The side at which constraint k is tied (tied_side). It then leaves the working set.
 template <class A_>
 int tie(const Workspace<A_>& w, Index k, double tol) {
-  const Index n1 = w.n1;
-  if (k == n1 - 1 || w.lo[k] == w.hi[k]) return 0;
-  std::int8_t code = w.ws[k];
-  if (code == FREE) {
-    code = wset::at_bound(w.val[k], w.lo[k], w.hi[k], tol);
-  } else if (k < n1 || w.rpos[k - n1] >= 0 || ignored(w.dep[k - n1])) {
-    return 0;  // it has a multiplier, or its rate is the error of the direction
-  }
-  const int side = code == LOWER ? -1 : (code == UPPER ? 1 : 0);
+  const int side = tied_side(w, k, tol);
   if (side != 0 && w.ws[k] != FREE) wset::set_code(w, k, FREE);
   return side;
 }

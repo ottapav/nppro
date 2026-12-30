@@ -9,7 +9,7 @@ import pathref
 from nppro import Options, Problem, Solver, Status, kkt_residuals
 from nppro.core import engine, face, path
 from nppro.core.workspace import FIXED, FREE, LOWER, UPPER, Workspace, path_rows
-from nppro.testing import random_qp
+from nppro.testing import random_lp, random_qp
 
 CASES = [
     (20, 0.1, 0.0, 0.0),
@@ -204,3 +204,32 @@ def test_rows_in_single_precision() -> None:
     r = Solver(problem, PATH).solve()
     assert r.status in (Status.OPTIMAL, Status.SUBOPTIMAL), r.message
     np.testing.assert_allclose(r.x, planted.x, atol=2e-2 * (1.0 + np.max(np.abs(planted.x))))
+
+
+def test_a_box_lp_takes_one_path() -> None:
+    rng = np.random.default_rng(3)
+    f = -rng.random(200)
+    r = Solver(Problem(None, f, lb=np.zeros(200), ub=1.0 + rng.random(200)), PATH).solve()
+    assert r.status is Status.OPTIMAL, r.message
+    assert r.iterations <= 3
+    assert np.all(r.x > 0.99)
+
+
+@pytest.mark.parametrize("m", [0, 3])
+def test_an_unbounded_lp_ends_with_a_ray_after_the_path(m: int) -> None:
+    """The path meets the bounds of all variables but one; the ray along that one is left."""
+    ub = np.r_[np.arange(1.0, 20.0), np.inf]
+    A = np.c_[np.ones((m, 19)) * np.arange(1, m + 1)[:, None], np.zeros(m)] if m else None
+    problem = Problem(None, -np.ones(20), A, lb=0.0, ub=ub, ubA=np.full(m, 50.0) if m else None)
+    r = Solver(problem, PATH).solve()
+    assert r.status is Status.UNBOUNDED, r.message
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_an_lp_with_few_rows_takes_the_path_through_them(seed: int) -> None:
+    problem, planted = random_lp(120, 10, seed=seed)
+    r = Solver(problem, PATH).solve()
+    assert r.status is Status.OPTIMAL, r.message
+    assert kkt_residuals(problem, r.x, r.lam_x, r.lam_A).max < 1e-8
+    np.testing.assert_allclose(r.x, planted.x, atol=1e-6)
+    assert r.iterations + r.phase1_iterations < 80  # 137 to 217 with one release at a time

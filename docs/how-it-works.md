@@ -55,7 +55,7 @@ The same loop solves every problem class:
 - **LP:** the prediction treats it as a QP with `H = 0` and a small proximal term, so an LP
   changes as many constraints per Newton solve as a QP does. It mostly ends at the solution. The
   same loop then finishes without the term, in the identity metric: the direction is projected
-  steepest descent, there is no step cap, and one constraint is released at a time.
+  steepest descent and there is no step cap. Constraints join and leave as in a QP.
 - **Feasible start:** `x` stays feasible and the objective never rises. The prediction may break rows
   on its way, so it only proposes a point: that replaces `x` if it is feasible and better. A solve
   that is stopped returns the best feasible point it has.
@@ -154,7 +154,7 @@ the row joins the factor.
 
 A single compiled routine, `engine.iterate`, runs the QP, the LP, Phase I and every proximal
 pass. The only difference between them is the metric, `H + ρI` or the identity, and the
-step cap and release size follow from it. There are no mode flags or strategy classes.
+step cap follows from it. There are no mode flags or strategy classes.
 
 Variables and affine rows share one index `k` (`k < n'` is a variable, `k = n' + j` is row
 `j`). Each constraint has a value `[x | Ax]`, two bounds, a rate of change `[d | Ad]`, a
