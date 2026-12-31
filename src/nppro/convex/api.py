@@ -288,7 +288,6 @@ class Solver:
         otherwise keep their values. It replaces all rows, those of :meth:`add_rows` too. To add
         or remove some rows use :meth:`add_rows` and :meth:`remove_rows`.
         """
-        self._optimal = False
         w, n = self._eng.w, self._n
         # all checked before any change
         fit = None if C is None else self._new_fit(C, d, lbC, ubC, wC)
@@ -299,6 +298,7 @@ class Solver:
         self._check_penalized(dict(vectors), weights)
         if H is not None or A is not None:
             self._replace_matrices(H, A)  # the last step that can fail
+        self._optimal = False
         if weights is not None:
             self._set_penalties(*weights)
         if self._pm is None:
@@ -607,7 +607,6 @@ class Solver:
         re-applied). The solution and factor are kept, so the next :meth:`solve` is a warm
         start. A variable with ``lb > ub`` makes the next solve ``INFEASIBLE``.
         """
-        self._optimal = False
         n = self._n
         ix = np.atleast_1d(np.asarray(idx))
         if ix.size == 0:
@@ -626,6 +625,7 @@ class Solver:
         if self._penalties is not None:
             lo, hi = (h[ix] if v is None else v for h, v in zip(held, new, strict=True))
             _checks.penalized("wx", self._penalties.weights[ix], lo, hi)
+        self._optimal = False
         for values, h in zip(new, held, strict=True):
             if values is not None:
                 h[ix] = values
@@ -646,8 +646,8 @@ class Solver:
         not (``face.transition``). Use :meth:`checkpoint` and :meth:`rollback` to also restore
         the factor.
         """
-        self._optimal = False
         x = _checks.vector(state.x, "state.x", self._n, self._dtype, finite=True)
+        self._optimal = False
         np.divide(x, self._eng.D, out=self._eng.w.x[: self._n])
         self._started = True
         return self
@@ -693,10 +693,10 @@ class Solver:
         return self
 
     def checkpoint(self, slot: int) -> None:
-        """Copy the whole solver state (iterate, working set, factor, bounds) into ``slot``.
+        """Copy the state of the solver into ``slot``: iterate, working set, factor, ``f``, bounds.
 
         A copy of the workspace buffers, no update and no allocation; :meth:`rollback`
-        returns to exactly this state. See :meth:`reserve_checkpoints`.
+        returns to this state. See :meth:`reserve_checkpoints`.
         """
         buffers = self._checkpoint_slot(slot)
         for dst, src in zip(buffers, self._state_arrays(), strict=True):
@@ -706,15 +706,16 @@ class Solver:
     def rollback(self, slot: int) -> None:
         """Restore the state saved by :meth:`checkpoint` into ``slot`` (a copy, no rebuild).
 
-        The rows of a least-squares problem are not part of the state: after
-        :meth:`add_rows` or :meth:`remove_rows` the new rows stay and the factor is rebuilt.
-        The same holds for a new ``H``. A checkpoint made before ``A`` changed is lost
-        (``ValueError``).
+        ``f`` and the bounds are those of the checkpoint. All other data are not part of it, and
+        what was changed since stays: ``H``, the rows of a least-squares problem with their target,
+        ranges and limits (``C``, ``d``, ``lbC``, ``ubC``, ``wC``, :meth:`add_rows`), and the
+        weights ``wx`` and ``wA``. After a new ``H`` or new rows the factor is rebuilt. A
+        checkpoint made before ``A`` changed is lost (``ValueError``).
         """
-        self._optimal = False
         buffers = self._checkpoint_slot(slot)
         if self._checkpoint_metric[slot][1] != self._rows_version:
             raise ValueError("A changed after this checkpoint")
+        self._optimal = False
         for src, dst in zip(buffers, self._state_arrays(), strict=True):
             np.copyto(dst, src)
         if self._checkpoint_metric[slot][0] != self._eng.metric_version:

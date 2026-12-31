@@ -51,26 +51,90 @@ def test_a_solve_stopped_anywhere_is_feasible_and_no_worse(kind: str, seed: int)
             assert _objective(p, r.x) <= worst + 1e-9 * (1.0 + abs(worst))
 
 
-@pytest.mark.parametrize("seed", range(4))
-def test_penalized_rows_keep_the_promise_for_the_hard_ones(seed: int) -> None:
-    p = _problem("qp", seed)
-    assert p.A is not None
-    weights = np.where(np.arange(30) % 2 == 0, 0.5, np.inf)
-    soft = Problem(p.H, p.f, p.A, -2.0, 2.0, p.lbA, p.ubA, wA=weights)
+def test_a_repeated_solve_goes_on_from_its_point() -> None:
+    """The first run ends with a row that misses the tolerance by a hair, so the solve goes on.
+
+    A new prediction there left the feasible set, and a limit ended the solve far outside.
+    """
+    rng = np.random.default_rng(296)
+    n, m = int(rng.integers(5, 25)), int(rng.integers(5, 40))
+    root, x, A = rng.standard_normal((n, n)), rng.standard_normal(n), rng.standard_normal((m, n))
+    rng.random(4 * m)  # (the numbers of the random test that found it)
+    y = A @ x
+    p = Problem(root.T @ root + 0.1 * np.eye(n), 5.0 * rng.standard_normal(n), A,
+                lbA=y - rng.random(m), ubA=y + rng.random(m))  # fmt: skip
+    full = Solver(p).solve(x)
+    assert full.status is Status.OPTIMAL
+    for limit in range(1, full.events["newton_solves"] + 5):
+        r = Solver(p, Options(max_iter=limit)).solve(x)
+        assert r.primal_residual <= 1.1e-9
+        assert _objective(p, r.x) <= _objective(p, x) + 1e-9
+
+
+@pytest.mark.parametrize("size", [1.0, 1e6])
+@pytest.mark.parametrize("seed", range(6))
+def test_penalized_rows_keep_the_promise_for_the_hard_ones(seed: int, size: float) -> None:
+    """In other units of ``x`` too: whether a row holds is measured relative to its bound."""
+    rng = np.random.default_rng(seed)
+    n, m = 12, 24
+    root, start, A = rng.normal(size=(n, n)), size * rng.normal(size=n), rng.normal(size=(m, n))
+    width = np.where(rng.random(m) < 0.3, 0.0, rng.random(m) * size)  # 0: an equality
+    hard = rng.random(m) < 0.4
+    price = np.where(hard, np.inf, 3.0 * size * rng.random(m))
+    middle = A @ start
+    p = Problem(root.T @ root + 0.1 * np.eye(n), 5.0 * size * rng.normal(size=n), A,
+                lbA=middle - width, ubA=middle + width, wA=price)  # fmt: skip
+
+    def far(x: np.ndarray) -> np.ndarray:
+        return np.maximum(np.abs(A @ x - middle) - width, 0.0)
 
     def cost(x: np.ndarray) -> float:
-        over = np.maximum(np.abs(p.A @ x) - 1.0, 0.0)
-        return _objective(p, x) + 0.5 * float(over[::2].sum())
+        return _objective(p, x) + float(price[~hard] @ far(x)[~hard])
 
-    full = Solver(soft).solve()
+    full = Solver(p).solve(start)
     assert full.status is Status.OPTIMAL
-    for limit in range(1, full.events["newton_solves"] + 1, 3):
-        r = Solver(soft, Options(max_iter=limit)).solve(np.zeros(20))
-        assert np.abs(p.A @ r.x)[1::2].max() <= 1.0 + 1e-9
-        assert cost(r.x) <= 1e-9
+    for limit in range(1, full.events["newton_solves"] + 1):
+        r = Solver(p, Options(max_iter=limit)).solve(start)
+        assert far(r.x)[hard].max() <= 1e-8 * size
+        assert cost(r.x) <= cost(start) + 1e-9 * size**2
 
 
-@python_only  # replaces the prediction, which every compiled solve has inside
+@pytest.mark.parametrize("rows", [0, 6])
+@pytest.mark.parametrize("limits", [False, True])
+@pytest.mark.parametrize("bounded", [False, True])
+def test_a_fit_with_ranges_keeps_the_promise(rows: int, limits: bool, bounded: bool) -> None:
+    """Each run fits some of the rows: its solution can cost more than the start."""
+    for seed in range(12):
+        rng = np.random.default_rng(seed)
+        n, mc = 8, 24
+        start, C, A = rng.normal(size=n), rng.normal(size=(mc, n)), rng.normal(size=(rows, n))
+        middle = C @ start + 2.0 * rng.normal(size=mc)
+        width, force = rng.random(mc), np.where(rng.random(mc) < 0.7, rng.random(mc), np.inf)
+        side = 1.5 if bounded else np.inf
+        p = Problem(None, rng.normal(size=n), A if rows else None, start - side, start + side,
+                    A @ start - 0.2 if rows else None, A @ start + 0.2 if rows else None,
+                    C=C, lbC=middle - width, ubC=middle + width,
+                    wC=force if limits else None)  # fmt: skip
+
+        def cost(x: np.ndarray) -> float:
+            far = np.maximum(np.abs(C @ x - middle) - width, 0.0)  # noqa: B023
+            cap = force if limits else np.full(mc, np.inf)  # noqa: B023
+            beyond = far > cap
+            total = 0.5 * float(far[~beyond] @ far[~beyond])
+            total += float(cap[beyond] @ (far[beyond] - 0.5 * cap[beyond]))
+            return total + float(p.f @ x)  # noqa: B023
+
+        full = Solver(p).solve(start)
+        assert full.status is Status.OPTIMAL
+        for limit in range(1, full.events["newton_solves"] + 1):
+            r = Solver(p, Options(max_iter=limit)).solve(start)
+            assert r.primal_residual <= 1e-9
+            assert r.objective == pytest.approx(cost(r.x), abs=1e-9)
+            assert cost(r.x) <= cost(start) + 1e-9
+            assert "feasible" not in r.message
+
+
+@python_only
 @pytest.mark.parametrize("proposal", ["worse", "infeasible", "better"])
 def test_only_a_feasible_and_better_proposal_replaces_x(
     proposal: str, monkeypatch: pytest.MonkeyPatch

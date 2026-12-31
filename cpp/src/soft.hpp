@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "arrays.hpp"
+#include "driver.hpp"
 #include "engine.hpp"
 #include "face.hpp"
 #include "kernels.hpp"
@@ -25,8 +26,6 @@ namespace nppro::soft {
 
 using rows::Rows;
 using settings::INF;
-
-constexpr double RAY_NOISE = 0x1p-26;  // sqrt(eps)
 
 // What a row does: nothing inside its range; outside it is fitted, or pushes at its limit.
 constexpr std::int8_t INSIDE = 0, FITTED = 1, PUSHED = 2;
@@ -132,7 +131,7 @@ inline double line_search(const Line& line, double tmax, double* breaks) {
     }
   }
   if (curvature > 0.0) return left - sa / curvature;
-  return end < -RAY_NOISE * size ? INF : left;
+  return end < -kernels::half_digits(kernels::machine_eps<double>()) * size ? INF : left;
 }
 
 // The exact step along S.p from S.x; inf if the objective falls forever.
@@ -140,10 +139,11 @@ inline double search(const SoftRows& S, double tmax) {
   const Index n = S.n();
   kernels::gemv(S.C, S.p, n, S.v);
   if (tmax == INF) {  // a ray: what is zero up to rounding does not end it
+    const double noise = kernels::half_digits(kernels::machine_eps<double>());
     for (Index q = 0; q < S.mc(); ++q) {
       double size = 0.0;
       for (Index i = 0; i < n; ++i) size += std::abs(S.C[q][i] * S.p[i]);
-      if (std::abs(S.v[q]) <= RAY_NOISE * size) S.v[q] = 0.0;
+      if (std::abs(S.v[q]) <= noise * size) S.v[q] = 0.0;
     }
   }
   double a0 = 0.0;
@@ -309,7 +309,7 @@ bool stopped(const Workspace<A_>& w, const Params& p) {
 // Minimize without hard constraints from S.x, fitting the active rows first. The caller checks the
 // point: the fit of some rows may be singular, or the solve stopped.
 template <class A_>
-void newton(const Workspace<A_>& w, const SoftRows& S, const Params& p, Index max_iter) {
+void newton(const Workspace<A_>& w, const SoftRows& S, const Params& p, Index max_iter, bool warm) {
   for (Index number = 0; number < max_iter; ++number) {
     if (stopped(w, p) || !solve_active(S)) return;
     outside(S, S.y_new);
@@ -317,7 +317,7 @@ void newton(const Workspace<A_>& w, const SoftRows& S, const Params& p, Index ma
       take_new(S);
       return;
     }
-    if (number == 0) {  // taken whole: the first fit need not be of the rows outside at x
+    if (number == 0 && !warm) {  // taken whole: the first fit is not of the rows outside at x
       take_new(S);
     } else if (toward_new(S) == 0.0) {
       take_new(S);
@@ -429,6 +429,28 @@ void set_point(const Workspace<A_>& w, const SoftRows& S,
   for (Index i = 0; i < S.n(); ++i) w.x[i] = static_cast<T>(S.x[i] / wide(scaling.D[i]));
 }
 
+// Make S.x, a feasible point, the result of a solve that was stopped, and measure it there. The
+// rows outside at S.x are fitted, so the residuals are those of the soft problem.
+template <class A_, class T>
+void end_at_base(const Factor<T>& H, const Workspace<A_>& w, const SoftRows& S, const Params& p,
+                 const Scaling<T>& scaling, const measure::Output<T>& out,
+                 refinement::Report& report) {
+  std::copy(S.x, S.x + S.n(), S.x_new);
+  std::copy(S.y, S.y + S.mc(), S.y_new);
+  outside(S, S.y);
+  activate(S, false);
+  set_linear_term(w, S.tilted, S.n(), scaling);
+  metric::load_triangle(H, read_only(S.R.W));
+  face::invalidate(w);
+  set_point(w, S, scaling);
+  std::copy(w.f, w.f + w.n1, w.fk);
+  driver::settle(H, w, 0.0, p, false);
+  engine::finalize(H, w, 0.0, false);
+  report.has_cert = measure::write_outputs(w, scaling, false, out);
+  report.measures = measure::residuals(H, w, scaling);
+  w.cnt[workspace::STOPPED_INFEASIBLE] = 0;
+}
+
 // The report of the soft problem, and the proximal weights for the fit that H holds at the end.
 struct Solution {
   refinement::Report report;
@@ -442,12 +464,11 @@ Solution minimize(const Factor<T>& H, const Workspace<A_>& w, const SoftRows& S,
                   const prox::Policy& policy, const Params& p, const Scaling<T>& scaling,
                   const measure::Output<T>& out, const refinement::Tolerances& wanted, bool warm) {
   const Index n = S.n();
-  bool based = false;  // x is feasible: the base of the next line search
-  if (!start(w, S, scaling, warm)) {
-    newton(w, S, p, policy.proximal_limit);
-    set_point(w, S, scaling);
-    based = true;
-  }
+  // x is feasible: the base of the next line search, so the objective never rises
+  const bool hard = start(w, S, scaling, warm);
+  if (!hard) newton(w, S, p, policy.proximal_limit, warm);
+  set_point(w, S, scaling);
+  bool based = !hard || (warm && rules::feasible(w, p.tol_primal));
   refinement::Counts counts{};
   double unit = 1.0;
   engine::Status code = engine::MAX_ITER;
@@ -525,6 +546,13 @@ Solution minimize(const Factor<T>& H, const Workspace<A_>& w, const SoftRows& S,
     set_point(w, S, scaling);  // feasible: on the segment between feasible points
     outside(S, S.y);
     activate(S, false);
+  }
+  if (based && (engine::stopped(code) || code == engine::NUMERICAL_ERROR)) {
+    // x_new solves the fit of some rows: go toward it only as far as the objective falls
+    if (report.measures.violation <= p.tol_primal) toward_new(S);
+    end_at_base(H, w, S, p, scaling, out, report);
+    dual = report.measures.dual;
+    report.code = code;  // of the certificate, which is new
   }
   set_linear_term(w, S.f, n, scaling);
   report.measures.dual = dual;

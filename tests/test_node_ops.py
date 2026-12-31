@@ -3,6 +3,9 @@ snapshot/restore, fork, checkpoint/rollback."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -115,6 +118,49 @@ def test_checkpoint_rollback_restores_state_and_bounds(presolved: bool) -> None:
     assert r.status is Status.OPTIMAL
     assert r.iterations <= 1  # the factor and the iterate are those of the parent
     np.testing.assert_allclose(r.x, parent, atol=1e-9)
+
+
+@pytest.mark.parametrize("kind", ["target", "ranges", "weights"])
+def test_rollback_keeps_the_data_that_a_checkpoint_does_not_hold(kind: str) -> None:
+    rng = np.random.default_rng(3)
+    C, A, d = rng.normal(size=(12, 5)), rng.normal(size=(4, 5)), rng.normal(size=12)
+    data: dict[str, Any] = {"A": A, "lbA": np.full(4, 0.5)}
+    if kind == "weights":
+        data |= {"H": C.T @ C, "wA": np.full(4, 0.01)}
+        change: dict[str, Any] = {"wA": np.full(4, 9.0)}
+    elif kind == "ranges":
+        data |= {"H": None, "C": C, "lbC": d, "ubC": d + 1.0}
+        change = {"lbC": d + 2.0, "ubC": d + 4.0}
+    else:
+        data |= {"H": None, "C": C, "d": d}
+        change = {"d": d + 2.0}
+    solver = Solver(Problem(f=np.ones(5), **data)).reserve_checkpoints(1)
+    first = solver.solve().objective
+    solver.checkpoint(0)
+    solver.update(f=np.zeros(5), lbA=np.full(4, -1.0), **change).solve()
+    solver.rollback(0)
+    want = Solver(Problem(f=np.ones(5), **(data | change))).solve()
+    assert solver.solve().objective == pytest.approx(want.objective, abs=1e-8)
+    assert abs(want.objective - first) > 1e-3
+
+
+def test_a_refused_change_keeps_the_solution() -> None:
+    solver, _ = _solver()
+    solver.reserve_checkpoints(1)
+    v = np.ones(solver.solve().x.size)
+    want = solver.gradient(v).f.copy()
+    state = solver.snapshot()
+    refused: dict[str, Callable[[], object]] = {
+        "f must not": lambda: solver.update(f=v * np.nan),
+        "semidefinite": lambda: solver.update(f=0.0 * v, H=-np.eye(v.size)),
+        "out of range": lambda: solver.set_bounds([v.size], 0.0),
+        "state.x": lambda: solver.restore(NodeState(v[:-1], state.ws)),
+        "not reserved": lambda: solver.rollback(1),
+    }
+    for message, change in refused.items():
+        with pytest.raises(ValueError, match=message):
+            change()
+        np.testing.assert_array_equal(solver.gradient(v).f, want)
 
 
 def test_checkpoint_slots_must_be_reserved() -> None:

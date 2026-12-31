@@ -290,7 +290,8 @@ void row_activity(const Workspace<A_>& w) {
   data::mul(w.A, static_cast<const typename A_::Entry*>(w.x), w.n1, w.y);
 }
 
-// Largest violation of the rows by y = A x beyond rounding, relative to the bound.
+// Largest violation of the rows by y = A x beyond rounding, relative to the bound. A row with a
+// price (w.cap, while a penalized problem is predicted) may be violated.
 template <class A_>
 double row_violation(const Workspace<A_>& w, const typename A_::Entry* y) {
   using T = typename A_::Entry;
@@ -308,7 +309,7 @@ double row_violation(const Workspace<A_>& w, const typename A_::Entry* y) {
       v = wide(y[j] - hi);
       scale = std::max(scale, wide(std::abs(hi)));
     }
-    if (!(v > 0.0)) continue;
+    if (!(v > 0.0) || wide(w.cap[j]) < INF) continue;
     const double size = data::row_dot_abs0(w.A, j, w.x, w.n1).size;
     out = std::max(out, std::max(0.0, v - settings::ROUNDING * eps * size) / scale);
   }

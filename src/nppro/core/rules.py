@@ -348,12 +348,15 @@ def row_violation(w: Workspace, y: FloatArray) -> float:
 
     ``y`` holds ``A x``, computed exactly. From each violation the rounding error of evaluating
     ``y_j``, ``ROUNDING·eps·Σ|A_ji x_i|``, is deducted, and the rest is divided by
-    ``max(1, |bound|)``, so the result is comparable to a tolerance.
+    ``max(1, |bound|)``, so the result is comparable to a tolerance. A row with a price
+    (``w.cap``, while a penalized problem is predicted) may be violated.
     """
     n1 = n_vars(w)
     eps = eps_of(w)
     out = 0.0
     for j in range(w.A.shape[0]):
+        if w.cap[j] < INF:
+            continue
         v = 0.0
         scale = 1.0
         lo = w.lbA[j]

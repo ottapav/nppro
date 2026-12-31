@@ -157,7 +157,8 @@ def test_presolved_saved_and_sparse_problems(tmp_path: Any) -> None:
     for other in (q, loaded, sparse_copy(p)):
         assert Solver(other).solve().objective == pytest.approx(want.objective, rel=1e-9)
     with np.load(tmp_path / "p.npz") as data:  # a file of format 1 has no limits
-        old = {k: data[k] for k in data.files if k != "wC"} | {"format": np.array(1)}
+        old: dict[str, Any] = {k: data[k] for k in data.files if k != "wC"}
+        old["format"] = np.array(1)
     np.savez(tmp_path / "old.npz", **old)
     assert type(q).load(tmp_path / "old.npz").wC is None
 

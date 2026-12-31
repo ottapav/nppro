@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import nppro
+from nppro.core import settings
 
 SRC = Path(nppro.__file__).parent
 
@@ -119,6 +120,12 @@ NOT_SETTINGS = {"_GOLDEN", "BIG_INT", "MOVING", "_SYMMETRY_RTOL", "NO_RESULT"}
 
 def _has_float(node: ast.AST) -> bool:
     return any(isinstance(n, ast.Constant) and isinstance(n.value, float) for n in ast.walk(node))
+
+
+def test_the_number_of_settings_only_falls() -> None:
+    """MASTER_PLAN §0.2, rule 2. Fewer: lower the number here. More: remove one first."""
+    names = [name for name in vars(settings) if name.isupper()]
+    assert len(names) == 50, sorted(names)
 
 
 def test_thresholds_live_in_settings() -> None:
