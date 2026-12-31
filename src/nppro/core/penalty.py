@@ -318,7 +318,17 @@ def minimize(
         report = refinement.minimize_refined(H, H0, w, weights, p, max_iter, scaling, out, wanted)
         counts = refinement.add_counts(counts, report.counts)
         code = report.code
-        feasible = code in (engine.OPTIMAL, engine.SUBOPTIMAL, engine.UNBOUNDED)
+        if code == engine.UNBOUNDED:  # far out no digit is left: a point near the origin instead
+            for i in range(n + 1):
+                w.x[i] = 0.0
+                w.f[i] = 0.0
+            _clip(w)
+            report = refinement.minimize_refined(
+                H, H0, w, weights, p, max_iter, scaling, out, wanted
+            )
+            counts = refinement.add_counts(counts, report.counts)
+            code = report.code
+        feasible = code in (engine.OPTIMAL, engine.SUBOPTIMAL)
     if feasible:
         choose(w, P, p.tol_primal)
         if found:
