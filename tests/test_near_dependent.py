@@ -110,6 +110,27 @@ def test_the_multipliers_of_nearly_dependent_rows_are_refined(predict: bool) -> 
         assert r.status is Status.OPTIMAL, (seed, r.message)
 
 
+def _lp_with_noisy_copies(seed: int) -> Problem:
+    """An LP in a box around a feasible point, half of its rows ``±`` the others and noise."""
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(5, 30)), int(rng.integers(5, 40))
+    A, x = rng.normal(size=(m, n)), rng.normal(size=n)
+    noise = 10.0 ** rng.uniform(-10, -5, m)
+    for j in range(m // 2, m):
+        A[j] = A[j - m // 2] * rng.choice([1.0, -1.0]) + noise[j] * rng.normal(size=n)
+    lower, upper = rng.random(m), rng.random(m) * (rng.random(m) < 0.7)
+    lb, ub = x - rng.random(n), x + rng.random(n)
+    return Problem(None, rng.normal(size=n), A, lb, ub, A @ x - lower, A @ x + upper)
+
+
+@pytest.mark.parametrize("predict", [True, False])
+def test_the_last_correction_stays_in_the_feasible_set(predict: bool) -> None:
+    """Putting the active rows back onto their bounds moved ``x`` across others, by up to 0.6."""
+    for seed in (76, 428, 488, 542, 553, 675, 973, 975, 1088, 1164, 1180, 1190, 1247, 1305):
+        r = Solver(_lp_with_noisy_copies(seed), Options(predict=predict)).solve()
+        assert r.primal_residual < 1e-6, (seed, r.message)
+
+
 def test_a_small_contradiction_is_still_infeasible() -> None:
     for seed in range(40):
         r = Solver(_lp_with_copied_rows(seed, 1e-8, margin=1e-6)).solve()

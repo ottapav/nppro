@@ -149,6 +149,22 @@ bool refine_multipliers(const H_& H, const Workspace<A_>& w, double thresh) {
   return changed;
 }
 
+// Put the active rows back onto their bounds, unless other rows pay for it: between nearly
+// dependent rows a small residual moves x far, and the violation it had was the smaller one.
+template <class H_, class A_>
+bool restore(const H_& H, const Workspace<A_>& w, double tol) {
+  std::copy(w.x, w.x + w.n1, w.dv);
+  if (!face::restore(H, w)) return false;
+  rules::row_activity(w);
+  const double after = rules::row_violation(w, w.y);
+  if (after <= tol) return true;
+  std::swap_ranges(w.x, w.x + w.n1, w.dv);
+  rules::row_activity(w);
+  if (after > rules::row_violation(w, w.y)) return false;
+  std::copy(w.dv, w.dv + w.n1, w.x);
+  return true;
+}
+
 // Minimize 1/2 x'Hx + fk'x (fk'x if H has no rows) from the feasible x and ws.
 //
 // fresh = false: w.g and w.y are exact. final = false: no finalize() after an optimal run.
@@ -238,7 +254,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       }
       if (!restored && restores < settings::ENGINE_N_RESTORE) {
         restored = true;
-        if (face::restore(H, w)) {
+        if (restore(H, w, p.tol_primal)) {
           ++restores;
           g_exact = false;
         }

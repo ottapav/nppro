@@ -44,6 +44,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Linear programs with penalized bounds (`wx`, `wA`) that are unbounded without them: when the start violated a
   hard row, some were called infeasible or ended in a numerical error although they have a solution (92 of 30 000
   random LPs, most with `predict=False`). The solve went on from a point far out on the ray (1e16 and more).
+- With nearly dependent rows the result could violate a bound by up to 0.6 (it was reported as `SUBOPTIMAL`). The
+  last step, which puts the active rows exactly onto their bounds, moved `x` across other rows. It is not taken
+  then, and the violation stays below 1e-7.
 
 ## [2.1.0] - 2026-12-30
 
