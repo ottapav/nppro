@@ -28,9 +28,9 @@ What follows from it, without a new setting:
 - **The factor checks itself.** If the second projection does not halve the error of the first, the triangle
   is not that of the rows any more. It is built again, once, and the solve repeated.
 - **Rows known to depend on the others** are tested with one product each, against a direction that the factor does
-  not hinder (`face._still`), not with a projection of their own. What counts as rounding there is measured by the
-  length of the direction: near a vertex most of its entries are 0, and the first version, which compared with the
-  terms of the row, tested hundreds of rows for nothing (up to twice the time on LPs with 400 to 1200 variables).
+  not hinder (`face._still`), not with a projection of their own. The same direction answers the
+  question that a cancelled pivot leaves open, whether the row is dependent or only near to the others; residuals
+  are formed only for the second kind.
 
 This is the owner's variant. The textbook one keeps the orthogonal basis `Q`, updated with the factor: the
 same problems solved (1150 and 1476 of the 1500 semidefinite ones below), but it fills in where the rows are sparse,
@@ -61,11 +61,11 @@ weight and the correction of #138.
 
 | family, tolerance | 2.1.0 | before | now |
 |---|---|---|---|
-| 1500 semidefinite QPs, nearly dependent rows, 1e-9 | 1096 (441) | 1120 (870) | **1144** (196) |
-| the same, 1e-6 | 1304 (330) | 1450 (303) | **1480** (143) |
-| 750 strictly convex QPs and 750 LPs, nearly dependent rows, 1e-9 | 1115 (55) | 1164 (96) | **1186** (50) |
-| the same, 1e-6 | 1404 (58) | 1476 (45) | **1486** (40) |
-| 400 with copies of a third of the rows, 1e-9 | 332 (64) | **376** (108) | 375 (29) |
+| 1500 semidefinite QPs, nearly dependent rows, 1e-9 | 1096 (441) | 1120 (870) | **1139** (201) |
+| the same, 1e-6 | 1304 (330) | 1450 (303) | **1480** (145) |
+| 750 strictly convex QPs and 750 LPs, nearly dependent rows, 1e-9 | 1115 (55) | 1164 (96) | **1187** (50) |
+| the same, 1e-6 | 1404 (58) | 1476 (45) | **1487** (40) |
+| 400 with copies of a third of the rows, 1e-9 | 332 (64) | **376** (108) | 374 (29) |
 | the same, 1e-6 | 377 (47) | 393 (83) | **400** (28) |
 | 6000 infeasible LPs with copies, recognized | 5881 (1104) | 5960 (626) | **5991** (552) |
 
@@ -81,20 +81,28 @@ QPs with a planted row at the distance `δ` from two others (`tests/test_near_de
 
 | `δ`, tolerance | before | now | before, no prediction | now, no prediction |
 |---|---|---|---|---|
-| 1e-7, 1e-9 | 991 | 999 | 990 | 994 |
-| 1e-8, 1e-9 | 932 | 979 | 917 | 969 |
-| 1e-9, 1e-9 | 998 | 998 | 994 | 983 |
-| 1e-7, 1e-6 | 1000 | 1000 | 1000 | 993 |
-| 1e-8, 1e-6 | 1000 | 998 | 1000 | 994 |
-| 1e-9, 1e-6 | 1000 | 1000 | 1000 | 994 |
+| 1e-7, 1e-9 | 991 | 998 | 990 | 988 |
+| 1e-8, 1e-9 | 932 | 977 | 917 | 971 |
+| 1e-9, 1e-9 | 998 | 997 | 994 | 982 |
+| 1e-7, 1e-6 | 1000 | 1000 | 1000 | 995 |
+| 1e-8, 1e-6 | 1000 | 998 | 1000 | 993 |
+| 1e-9, 1e-6 | 1000 | 1000 | 1000 | 995 |
 
 **The weak spot** is the lower half: at a loose tolerance it is easier to ignore a row that nearly depends on others
 than to hold it. Without the prediction 0.6 % of these problems end `SUBOPTIMAL`, with bounds that hold and a
 gap between 1e-6 and 0.1. There the correction is blocked at length 0: the constraint in the way would have
 to take the place of one of the rows.
 
+**Speed of large sparse LPs.** The first version was up to twice as slow there; two runs of the benchmark showed it.
+(1) Near a vertex most entries of the test direction are 0. A row without the others moves by rounding only, but by as
+much as its own terms, and was projected in vain after every step. Rounding is measured by the length of the
+direction now. (2) One dependent row in a block of 32 sent all of them to the residuals, twice the work of a rebuild.
+LPs of 300 to 1000 variables, time against `main`: random sparse ones 0.93, facility location 0.50.
+
 ## Tried and dropped
 
+- Residuals only for the rows of a block that cancelled: the others keep a pivot whose rounding is as large as that of
+  a near row, and 20 of 4000 fewer are solved without the prediction.
 - An orthogonal basis kept with the factor (above).
 - A stricter limit when a variable is fixed, or a refinement of that step: a rebuild at `√eps` is cheaper and safer.
 - A correction that is blocked at length 0 activates the constraint as well: it can cycle (2 % `NUMERICAL_ERROR`).

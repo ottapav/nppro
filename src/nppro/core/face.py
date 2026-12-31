@@ -668,7 +668,7 @@ def _still(w: Workspace, hm: bool) -> float:
     for q in range(w.cnt[K]):
         s[q] = 0.0
     for r in range(nF):
-        w.d[r] = 2.0 * kernels.scattered(w.perm[r]) - 1.0
+        w.d[r] = 2.0 * kernels.scattered(np.int64(w.perm[r])) - 1.0  # type: ignore[arg-type]
     _clean(w, w.d, s, w.cnt[K], hm, 0.0)
     if hm:
         kernels.trsv_unit(w.W, nF, w.d)
@@ -691,6 +691,25 @@ def _moves(
 
 
 @jit
+def _rest_moves(
+    A: Matrix, w: Workspace, acc: Int32Array, cand: Int32Array, b: int, noise: float, hm: bool
+) -> bool:
+    """Whether a column that :func:`_block_ldl` left over is not that of a dependent row.
+
+    The accepted ones are in the factor. The columns left have cancelled: that is what a dependent
+    row does, and a row near to the others. Only the second kind needs the residuals.
+    """
+    nF = w.cnt[NF]
+    if w.cnt[K] >= nF:
+        return False
+    length = _still(w, hm)
+    for c in range(b):
+        if acc[c] < 0 and _moves(A, np.int64(cand[c]), w.perm, w.d, nF, noise, length):  # type: ignore[arg-type]
+            return True
+    return False
+
+
+@jit
 def _add_rows(A: Matrix, w: Workspace, hm: bool, kind: int, budget: int, count: int) -> int:
     """Insert one class of candidate rows into the factor, ``ROW_BLOCK`` at a time.
 
@@ -707,8 +726,9 @@ def _add_rows(A: Matrix, w: Workspace, hm: bool, kind: int, budget: int, count: 
     the new row of ``R_S`` (no square root). A block of rows is organized as level-3 work: one pass
     over ``U`` solves for all its ``y``, one pass over ``X`` forms all its ``s``, and the pivots
     are those of a pivoted ``LDLᵀ`` factorization of the block's Schur complement
-    ``YᵀD⁻¹Y − SᵀD_S⁻¹S`` (:func:`_block_ldl`). If one of them cancels, the block is decided on
-    residuals (:func:`_block_careful`). ``Y``, ``S`` and the Schur complement live in
+    ``YᵀD⁻¹Y − SᵀD_S⁻¹S`` (:func:`_block_ldl`). If one of them cancels, the rows left are dependent,
+    or some are only near to that (:func:`_rest_moves`); then the block is decided on residuals
+    (:func:`_block_careful`). ``Y``, ``S`` and the Schur complement live in
     the contiguous buffers ``zb``, ``tb``, ``sb`` (columns of ``W`` are a page apart: the
     block's rows would cost a TLB miss each); accepted columns are then written into the
     factor, rejected ones marked by a ``DEP_*`` state. At most ``budget`` rows join. Returns the
@@ -762,12 +782,15 @@ def _add_rows(A: Matrix, w: Workspace, hm: bool, kind: int, budget: int, count: 
             _block_s(w.W, w.RS, w.zb, w.tb, K0, nb, nF)
         _block_schur(w.W, w.RS, w.zb, w.tb, w.sb, w.u, K0, nb, nF, hm)
         left = int(budget - (K0 - before))
-        if _block_ldl(w.sb, w.u, w.t, acc, nb, left, kind != ROWS_KEPT):
-            for a in range(1, b + 1):
-                for c in range(b):
-                    if acc[c] == a:
-                        _write_column(w, acc, cand, K0, c, nb, hm, TRUE)
-        else:
+        done = _block_ldl(w.sb, w.u, w.t, acc, nb, left, kind != ROWS_KEPT)
+        for a in range(1, b + 1):
+            for c in range(b):
+                if acc[c] == a:
+                    _write_column(w, acc, cand, K0, c, nb, hm, TRUE)
+        if not done and _rest_moves(A, w, acc, cand, nb, noise, hm):  # again, on residuals
+            for q in range(K0, w.cnt[K]):
+                w.rpos[w.rows[q]] = -1
+            w.cnt[K] = K0
             _block_careful(A, w, acc, cand, K0, nb, left, kind != ROWS_KEPT, hm)
         for c in range(b):
             if acc[c] <= 0:

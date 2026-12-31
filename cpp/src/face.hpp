@@ -551,6 +551,19 @@ enum class Rows {
   dependent,  // found dependent: the same
 };
 
+// Whether a column that block_ldl left over (acc < 0) is not that of a dependent row, now that the
+// accepted ones are in the factor.
+template <class A_>
+bool rest_moves(const Workspace<A_>& w, const std::int32_t* acc, const std::int32_t* cand, Index b,
+                double noise, bool hm) {
+  if (w.cnt[K] >= w.cnt[NF]) return false;
+  const double length = still(w, hm);
+  for (Index c = 0; c < b; ++c) {
+    if (acc[c] < 0 && moves(w, cand[c], noise, length)) return true;
+  }
+  return false;
+}
+
 // Insert one class of candidate rows, ROW_BLOCK at a time. count: the entries of w.order that
 // Rows::kept looks at. Returns the number that joined, at most budget.
 template <class A_>
@@ -599,13 +612,15 @@ Index add_rows(const Workspace<A_>& w, bool hm, Rows kind, Index budget, Index c
     }
     block_schur(W, RS, zb, tb, w.sb, w.u, K0, b, nF, hm);
     const Index left = budget - (K0 - before);
-    if (block_ldl(w.sb, w.u, w.t, acc, b, left, pivot)) {
-      for (Index a = 1; a <= b; ++a) {
-        for (Index c = 0; c < b; ++c) {
-          if (acc[c] == a) write_column(w, acc, cand, K0, c, b, hm, true);
-        }
+    const bool done = block_ldl(w.sb, w.u, w.t, acc, b, left, pivot);
+    for (Index a = 1; a <= b; ++a) {
+      for (Index c = 0; c < b; ++c) {
+        if (acc[c] == a) write_column(w, acc, cand, K0, c, b, hm, true);
       }
-    } else {
+    }
+    if (!done && rest_moves(w, acc, cand, b, noise, hm)) {  // the block again, on residuals
+      for (Index q = K0; q < w.cnt[K]; ++q) w.rpos[w.rows[q]] = -1;
+      w.cnt[K] = K0;
       block_careful(w, acc, cand, K0, b, left, pivot, hm);
     }
     for (Index c = 0; c < b; ++c) {
