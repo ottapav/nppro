@@ -611,7 +611,6 @@ Index add_rows(const Workspace<A_>& w, double tau, bool hm, Rows kind, Index bud
 template <class A_>
 void count_updates(const Workspace<A_>& w, Index updates) {
   w.cnt[workspace::UPDATES] += updates;
-  w.cnt[workspace::SINCE_REFACT] += updates;
 }
 
 // ------------------------------------------------------------------------- the four operations
@@ -802,7 +801,6 @@ Code reset(const H_& H, const Workspace<A_>& w, double rho, double tau) {
     if (w.rpos[w.order[q]] < 0) left(w, w.order[q]);
   }
   w.cnt[workspace::REFACTS] += 1;
-  w.cnt[workspace::SINCE_REFACT] = 0;
   return OK;
 }
 
@@ -1016,7 +1014,6 @@ void invalidate(const Workspace<A_>& w) {
   for (Index j = 0; j < w.m; ++j) w.rpos[j] = -1;
   w.cnt[NF] = 0;
   w.cnt[K] = 0;
-  w.cnt[workspace::SINCE_REFACT] = 0;
 }
 
 }  // namespace nppro::face

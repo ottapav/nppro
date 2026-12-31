@@ -23,7 +23,6 @@ template <class T>
 inline constexpr double PROX_FLOOR = std::is_same_v<T, float> ? 1.0 : 0.0001;
 template <class T>
 inline constexpr double DIRECT_MARGIN = std::is_same_v<T, float> ? 1e-05 : 1e-11;
-inline constexpr double DIRECT_MARGIN_GIVEN = 0.01;
 inline constexpr double PARALLEL_ROWS = 64.0;
 inline constexpr Index INTERRUPTIBLE_SIZE = 40;
 inline constexpr double REFINE_MARGIN = 4.0;
@@ -36,6 +35,7 @@ inline constexpr Index RUIZ_ITERATIONS = 15;
 inline constexpr double RUIZ_TOL = 0.1;
 inline constexpr double COST_LIMITS[2] = {9.5367431640625e-07, 1048576.0};
 inline constexpr double SCALE_LIMITS[2] = {9.094947017729282e-13, 1099511627776.0};
+inline constexpr double GAMMA = 1.0;
 inline constexpr Index ENGINE_TIME_CHECK = 16;
 inline constexpr Index ENGINE_N_VIRTUAL = 1;
 inline constexpr Index ENGINE_N_SAME_FACE = 4;

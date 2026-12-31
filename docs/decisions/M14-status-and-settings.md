@@ -85,4 +85,10 @@ Newton solves; times on the test machine vary by 40 %.
 | `prox_rho` | 1e-4: the same. 1e-8: convex problems are refused, since it is also the tolerance of the convexity test |
 | `scaling=False` | 155 of 3800 lost, twice the work |
 
-The first four are candidates for removal in 3.0. They stay until the owner decides: they are public.
+**The first four are fixed now (owner, 2026-12-30)**, described at their constants in
+`core/settings.py`: `GAMMA` for both parameters, `PROX_WEIGHTS`, and no periodic rebuild at all. The code
+that only a given value reached is gone: the convexity margin of a given `prox_rho`, the rebuild after a
+number of updates and its counter. With the defaults no bit changes (21 630 solves, dense and sparse,
+float32, fits, penalties, cold and warm). The names stay until 3.0: `Options` accepts them with a
+`DeprecationWarning`, `nppro_options` keeps its layout. What can change for a user: an `H` that was
+accepted only because of a large `prox_rho` (an eigenvalue below `−1e-4·max|H|`) is refused.

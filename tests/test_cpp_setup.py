@@ -14,14 +14,14 @@ import numpy as np
 import pytest
 
 from cpp_core import EACH, Draw, check, library, require_build, sparse, symmetric
-from nppro import Options, Problem
+from nppro import Problem
 from nppro.convex.api import Solver
 from nppro.convex.problem import sparse_copy
 from nppro.core import metric, presolve_map, scaling, sensitivity
 from nppro.core.arrays import DType, FloatArray
 from nppro.core.presolve_map import EMPTY, KEPT, SINGLE, MapState, PresolveMap
 from nppro.core.workspace import Workspace
-from nppro.testing import random_lp, random_qp
+from nppro.testing import random_lp, random_psd_qp, random_qp
 
 require_build()
 
@@ -142,8 +142,12 @@ def _problem(draw: Draw, storage: str) -> Problem:
         d = draw(C.shape[0])
         return Problem(None, draw(n), draw(m, n), -1.0, 1.0, lbA=-1.0, ubA=1.0, C=C, d=d,
                        dtype=draw.dtype)  # fmt: skip
-    make: Any = random_lp if draw.rng.random() < 0.3 else random_qp
-    problem, _ = make(n, m, seed=seed, dtype=draw.dtype)
+    kind = draw.rng.random()
+    if kind < 0.4:  # a proximal loop
+        problem, _ = random_psd_qp(n, m, rank=n // 2, seed=seed, dtype=draw.dtype)
+    else:
+        make: Any = random_lp if kind < 0.6 else random_qp
+        problem, _ = make(n, m, seed=seed, dtype=draw.dtype)
     return sparse_copy(problem) if storage == "sparse" else problem
 
 
@@ -157,9 +161,7 @@ def test_the_derivatives(path: Path, dtype: DType, storage: str) -> None:
     draw = Draw(np.random.default_rng(13), dtype)
     ends: Counter[str] = Counter()
     for _ in range(60):
-        solver = Solver(
-            _problem(draw, storage), Options(prox_rho=1e-3 if draw.rng.random() < 0.5 else None)
-        )
+        solver = Solver(_problem(draw, storage))
         solver.solve()
         e = solver._eng
         w, n1, m = e.w, e.w.x.size, e.w.y.size

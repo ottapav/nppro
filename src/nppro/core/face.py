@@ -60,7 +60,6 @@ from nppro.core.workspace import (
     NF,
     REFACTS,
     ROW_BLOCK,
-    SINCE_REFACT,
     UPDATES,
     UPPER,
     K,
@@ -778,7 +777,6 @@ def _retest_dependent(H: Metric, A: Matrix, w: Workspace, tau: float, budget: in
 @jit
 def _count(w: Workspace) -> None:
     w.cnt[UPDATES] += 1
-    w.cnt[SINCE_REFACT] += 1
 
 
 # --------------------------------------------------------------------------- public operations
@@ -1022,7 +1020,6 @@ def reset(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> int:
         if w.rpos[w.order[q]] < 0:
             _left(w, w.order[q])
     w.cnt[REFACTS] += 1
-    w.cnt[SINCE_REFACT] = 0
     return OK
 
 
@@ -1344,4 +1341,3 @@ def invalidate(w: Workspace) -> None:
         w.rpos[j] = -1
     w.cnt[NF] = 0
     w.cnt[K] = 0
-    w.cnt[SINCE_REFACT] = 0

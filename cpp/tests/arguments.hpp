@@ -88,13 +88,11 @@ class Reader {
   }
 
   void get(nppro::Params& v) {
-    all(v.tau_dep, v.tol_primal, v.tol_dual, v.tol_rel, v.gamma_x, v.gamma_y, v.refactor_every,
-        v.deadline, v.interruptible, v.predict, v.prox_floor, v.max_solves);
+    all(v.tau_dep, v.tol_primal, v.tol_dual, v.tol_rel, v.deadline, v.interruptible, v.predict,
+        v.prox_floor, v.max_solves);
   }
   void get(nppro::prox::Weights& v) { all(v.first, v.retry, v.last); }
-  void get(nppro::prox::Policy& v) {
-    all(v.relative, v.margin, v.given, v.limit, v.proximal_limit);
-  }
+  void get(nppro::prox::Policy& v) { all(v.relative, v.margin, v.limit, v.proximal_limit); }
 
   template <class T>
   void get(nppro::Scaling<T>& v) {

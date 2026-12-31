@@ -76,18 +76,14 @@ class EngineRun:
             tol_primal=self.tol_p,
             tol_dual=tol_d * to_scaled,
             tol_rel=opts._relative_tolerance(dt),
-            gamma_x=float(opts.gamma_x),
-            gamma_y=float(opts.gamma_y),
-            refactor_every=2**62 if opts.refactor_every is None else int(opts.refactor_every),
             predict=bool(opts.predict),
-            prox_floor=opts._shrink_floor(dt),
+            prox_floor=settings.PROX_FLOOR[dt.__name__],
             max_solves=workspace.NO_LIMIT if opts.max_iter is None else opts.max_iter,
         )
         self.run_params = self.params
         self.policy = prox.Policy(
-            relative=opts._proximal_weights(dt),
-            margin=opts._direct_margin(dt),
-            given=opts.prox_rho is not None,
+            relative=prox.Weights(*settings.PROX_WEIGHTS[dt.__name__], 0.0),
+            margin=settings.DIRECT_MARGIN[dt.__name__],
             limit=opts._iteration_limit(n, w.lbA.size),
             proximal_limit=opts._iteration_limit(n, w.lbA.size, proximal=True),
         )
@@ -217,8 +213,8 @@ class EngineRun:
             if not convex:
                 raise ValueError(
                     "H is not positive semidefinite: it has an eigenvalue below "
-                    f"-{weights.retry:.3g} (prox_rho times the largest entry of H); only convex "
-                    "problems are supported"
+                    f"-{weights.retry:.3g} ({self.policy.relative.retry:.0e} times its largest "
+                    "entry, the tolerance of this test); only convex problems are supported"
                 )
             self.weights, self.unit = weights, unit
         else:

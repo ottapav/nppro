@@ -30,10 +30,20 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The prediction changes its weights by the same factors after every pass and no longer judges how easy the pass was,
   and its penalties never fall. This is what the proof of its convergence assumes. Two thresholds less.
 
+### Deprecated
+- The options `prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect any more. In 3 800 test problems no
+  other value was better than the defaults, which are fixed constants now; results with the defaults keep every
+  bit. `Options` accepts the names with a `DeprecationWarning`, the C library keeps the fields without
+  reading them, and both will be removed in 3.0.0. An `H` with an eigenvalue below `-1e-4` times its largest entry is
+  refused now, also where a larger `prox_rho` had allowed it.
+
 ### Fixed
 - Problems with nearly dependent rows (copies of a row that differ by 1e-10 to 1e-5, for example) end
   `NUMERICAL_ERROR` less often. The search for a feasible point goes on from the point of the least violation
   unless the problem is proved infeasible, and the multipliers are refined.
+- Linear programs with penalized bounds (`wx`, `wA`) that are unbounded without them: when the start violated a
+  hard row, some were called infeasible or ended in a numerical error although they have a solution (92 of 30 000
+  random LPs, most with `predict=False`). The solve went on from a point far out on the ray (1e16 and more).
 
 ## [2.1.0] - 2026-12-30
 

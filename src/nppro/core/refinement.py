@@ -68,8 +68,8 @@ class Report(NamedTuple):
 def tighten(p: Params, factor: float) -> Params:
     """``p`` with the dual tolerances multiplied by ``factor``."""
     return Params(
-        p.tau_dep, p.tol_primal, p.tol_dual * factor, p.tol_rel * factor, p.gamma_x, p.gamma_y,
-        p.refactor_every, p.deadline, p.interruptible, p.predict, p.prox_floor, p.max_solves,
+        p.tau_dep, p.tol_primal, p.tol_dual * factor, p.tol_rel * factor,
+        p.deadline, p.interruptible, p.predict, p.prox_floor, p.max_solves,
     )  # fmt: skip
 
 

@@ -227,3 +227,28 @@ def test_a_rejected_update_changes_nothing(bad: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match=r"must|not positive"):
         solver.update(**(good | bad))
     assert solver.solve().x.tolist() == [1.0, 1.0]
+
+
+def _unbounded_without_its_penalties(seed: int) -> Problem:
+    """An LP with some free variables and some penalized bounds, whose origin violates hard rows."""
+    rng = np.random.default_rng(seed)
+    n, m = int(rng.integers(2, 16)), int(rng.integers(1, 28))
+    a = rng.normal(size=(m, n)) * (rng.random((m, n)) < 0.8)
+    x = rng.normal(size=n)
+    y = a @ x
+    return Problem(
+        None, 3.0 * rng.normal(size=n), a,
+        np.where(rng.random(n) < 0.1, -np.inf, x - 2.0 * rng.random(n)), x + 2.0 * rng.random(n),
+        np.where(rng.random(m) < 0.4, -np.inf, y - rng.random(m)), y + rng.random(m),
+        wx=np.where(rng.random(n) < 0.3, rng.uniform(0.1, 20.0, n), np.inf),
+        wA=np.where(rng.random(m) < 0.5, rng.uniform(0.1, 20.0, m), np.inf),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("seed", [246, 273, 636, 981])
+@pytest.mark.parametrize("predict", [True, False])
+def test_the_start_is_not_far_out_on_a_ray(seed: int, predict: bool) -> None:
+    # without the penalized bounds the LP is unbounded: its last point (1e16 and more) has no digit
+    # left, and the solve from there was a numerical error or called the problem infeasible
+    p = _unbounded_without_its_penalties(seed)
+    _check(p, Solver(p, Options(predict=predict)).solve())

@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+import c_library
 from c_library import CError, CSolver, Outcome
 from cpp_core import EACH_NPPRO, require_build
 from nppro import CsrMatrix, Options, Problem, Result, Solver
@@ -617,9 +618,8 @@ def test_the_options(path: Path) -> None:
     changed = 0
     for seed, options in enumerate((
         Options(tol_dual=1e-5, tol_rel=0.0), Options(tol_rel=1e-6), Options(tol_primal=1e-11),
-        Options(tol_primal=1e-3), Options(prox_rho=1e-4), Options(prox_rho=0.3),
-        Options(max_iter=4), Options(refactor_every=3, predict=False),
-        Options(gamma_x=0.1, gamma_y=0.1, predict=False), Options(gamma_x=30.0, predict=False),
+        Options(tol_primal=1e-3), Options(max_iter=4), Options(predict=False),
+        Options(scaling=False), Options(scaling=False, predict=False),
     )):  # fmt: skip
         for problem, _ in (
             random_psd_qp(25, 15, rank=12, seed=seed),
@@ -629,6 +629,26 @@ def test_the_options(path: Path) -> None:
             a, b = Solver(problem).solve(), Solver(problem, options).solve()
             changed += a.x.tobytes() != b.x.tobytes()
     assert changed >= 8
+
+
+@EACH_NPPRO
+def test_settings_that_are_fixed_now_do_nothing(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    problem, _ = random_psd_qp(25, 15, rank=12, seed=1)
+    expected = CSolver(path, problem).solve()
+    make = c_library.options
+    for value in (3.0, float("nan"), -1.0):
+
+        def with_old_names(o: Options, clock: Any = None, value: float = value) -> Any:
+            out = make(o, clock)
+            out.prox_rho = out.gamma_x = out.gamma_y = value
+            out.refactor_every = -1
+            return out
+
+        monkeypatch.setattr(c_library, "options", with_old_names)
+        r = CSolver(path, problem).solve()
+        assert r.x.tobytes() == expected.x.tobytes() and r.iterations == expected.iterations
 
 
 @EACH_NPPRO
