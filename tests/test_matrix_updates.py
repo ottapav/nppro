@@ -232,7 +232,7 @@ def test_a_singular_change_is_refused_by_the_factor() -> None:
     solver = Solver(Problem(np.eye(3), [-1.0, 0.0, 0.0]), Options(scaling=False))
     solver.solve()
     v = np.array([1.0, 0.0, 0.0, 0.0])
-    assert face.change_metric(engine_run(solver).w, v, -1.0, 1e-6) == face.BREAKDOWN
+    assert face.change_metric(engine_run(solver).w, v, -1.0) == face.BREAKDOWN
 
 
 def test_a_column_major_matrix_is_held_row_major() -> None:

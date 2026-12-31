@@ -265,5 +265,4 @@ def test_the_weights_of_the_attempts(dtype: type[np.floating]) -> None:
     definite, semidefinite = np.diag([2.0, 1.0]), np.diag([2.0, 0.0])
     direct, small, safe = weights(definite)  # a direct solve, then two proximal restarts
     assert direct == 0.0 < small < safe
-    # the proximal loop from the start, and one more step of the same size
-    assert weights(semidefinite) == pytest.approx((small, safe, safe * safe / small), rel=1e-15)
+    assert weights(semidefinite) == (small, safe, 0.0)

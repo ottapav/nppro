@@ -664,8 +664,8 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
     if (!settled || first || rows > free) continue;
     std::copy(w.x, w.x + n1, w.xk);
     face::invalidate(w);
-    if (face::reset(H, w, rho, p.tau_dep) == face::OK) {
-      face::restore(H, w);
+    if (face::reset(H, w, rho) == face::OK) {
+      if (face::correction(H, w)) face::shift(w, 1.0);
       rules::row_activity(w);
       if (violation(w) <= p.tol_primal) {
         found = true;

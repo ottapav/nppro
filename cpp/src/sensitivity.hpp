@@ -49,10 +49,10 @@ void correct(const Workspace<A_>& w, bool hm, const T* b, const T* r) {
 // zero off the face. rb, rr and best (n1 + m) are scratch. Returns the residual relative to the
 // right side, or -1 if the factor cannot be built.
 template <class H_, class A_, class T = typename A_::Entry>
-double solve_face(const H_& H, const Workspace<A_>& w, double rho, const Params& p, const T* b,
-                  const T* r, T* z, T* mu, T* rb, T* rr, T* best) {
+double solve_face(const H_& H, const Workspace<A_>& w, double rho, const T* b, const T* r, T* z,
+                  T* mu, T* rb, T* rr, T* best) {
   const Index n1 = w.n1, m = w.m;
-  if (face::transition(H, w, rho, p.tau_dep) != face::OK) return -1.0;
+  if (face::transition(H, w, rho) != face::OK) return -1.0;
   const bool hm = metric::rows(H) > 0;
   const Index nF = w.cnt[NF];
   const Index kk = w.cnt[K];

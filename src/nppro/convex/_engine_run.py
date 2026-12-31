@@ -60,7 +60,6 @@ class EngineRun:
         self.ls: tuple[Matrix, FloatArray] | None = None
         self.rows: RowFactor | None = None
         self.tol_p = opts._internal_primal_tolerance(dt)
-        self.tau = settings.FACE_TAU_DEP[dt.__name__]
         self.weights = prox.Weights(0.0, 0.0, 0.0)
         self.unit = 1.0  # max|H|, the unit of the proximal weights (1: a fit of zero rows)
         # the engine tests scaled residuals; a stationarity residual r̃_i is r̃_i / (c·D_i)
@@ -72,7 +71,6 @@ class EngineRun:
             opts._primal_tolerance(dt), tol_d, opts._relative_tolerance(dt)
         )
         self.params = Params(
-            tau_dep=self.tau,
             tol_primal=self.tol_p,
             tol_dual=tol_d * to_scaled,
             tol_rel=opts._relative_tolerance(dt),

@@ -81,7 +81,7 @@ def _face_with_rows(
     w.ws[:] = FREE
     w.ws[n] = FIXED  # κ
     w.ws[n1 : n1 + k] = UPPER
-    assert face.reset(h, w.A, w, 0.0, 1e-6) == face.OK
+    assert face.reset(h, w.A, w, 0.0) == face.OK
     engine.refresh(h, w, 0.0)
     face.newton_direction(h, w.A, w)
     free = np.array([w.perm[r] for r in range(w.cnt[0])], dtype=np.int64)
@@ -101,7 +101,7 @@ def test_one_path_matches_the_reference(n: int, m: int, k: int, seed: int) -> No
     ref = pathref.dense_path(data)
     capacity = path_rows(n, m)
     assert k + len(ref.hit_rows) <= path.row_cap(len(data.free), capacity)  # room for all rows
-    progress, activated, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, capacity)
+    progress, activated, _ = path.search(h, w, 0.0, 1e-9, 1e-9, capacity)
     assert progress
     assert activated == len(ref.fixed) + len(ref.hit_rows)
     n1 = n + 1
@@ -121,7 +121,7 @@ def test_a_path_without_room_for_a_row_ends_there() -> None:
     capacity = path_rows(n, m)
     ref, room = pathref.dense_path(data), path.row_cap(len(data.free), capacity)
     assert k + len(ref.hit_rows) > room
-    progress, activated, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, capacity)
+    progress, activated, _ = path.search(h, w, 0.0, 1e-9, 1e-9, capacity)
     assert progress and 0 < activated < len(ref.fixed) + len(ref.hit_rows)
     assert np.count_nonzero(w.ws[n + 1 :] != FREE) == room + 1  # the row met last ends the path
     x, step = w.x[:n], w.x[:n] - data.x0
@@ -136,7 +136,7 @@ def test_a_row_met_together_with_its_copy_ends_the_path() -> None:
     w, h, data = _face_with_rows(n, m, 0, 0, twins=True)
     ref = pathref.dense_path(data)
     assert ref.hit_rows
-    progress, _, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, path_rows(n, m))
+    progress, _, _ = path.search(h, w, 0.0, 1e-9, 1e-9, path_rows(n, m))
     assert progress
     rows = w.ws[n + 1 :]
     assert np.count_nonzero(rows) == 2  # the row and its copy
@@ -170,10 +170,10 @@ def test_the_path_ends_when_as_many_rows_as_variables_are_left(
         w.lbA[:], w.ubA[:] = -1e9, 0.0
         w.ws[:] = FREE
         w.ws[n:] = FIXED, *(UPPER,) * k
-        assert face.reset(h, w.A, w, 0.0, 1e-6) == face.OK
+        assert face.reset(h, w.A, w, 0.0) == face.OK
         engine.refresh(h, w, 0.0)
         face.newton_direction(h, w.A, w)
-        progress, _, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, path_rows(n, k))
+        progress, _, _ = path.search(h, w, 0.0, 1e-9, 1e-9, path_rows(n, k))
         assert progress
         np.testing.assert_allclose(w.A_dense[:, :n] @ w.x[:n], 0.0, atol=1e-9)
         square += np.count_nonzero(w.ws[:n] == FREE) == k

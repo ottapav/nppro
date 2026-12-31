@@ -33,6 +33,9 @@ _EPS32 = float(np.finfo(np.float32).eps)
 FULL_ROWS = plain_int(0)  # ``first`` of dyadic_add_rows for rows without leading zeros
 
 
+_GOLDEN: float = 0.6180339887498949
+
+
 @jit
 def machine_eps(a: FloatArray) -> float:
     """Machine epsilon of the dtype of array ``a`` (float32 or float64)."""
@@ -88,44 +91,20 @@ def kappa(M: FloatArray, n: int) -> float:
 
 
 @jit
-def dependent_tol2_from_kappa(kappa: float, tau: float, eps: float) -> float:
-    """``max(tau², ROUNDING·eps·κ²)``: squared relative pivot below which a row counts as dependent.
+def dependent_tol2(RS: FloatArray, K: int, eps: float) -> float:
+    """``ROUNDING·eps·κ²``: squared relative pivot below which a row counts as dependent.
 
-    The pivot of a new row is ``ρ² = ‖z‖² − ‖t‖²``, its Schur complement on the face
-    (``d`` of the new row of ``R_S``); ``κ`` estimates ``cond(R_S)``. The rounding error of
-    ``ρ²/‖z‖²`` is ``O(eps·κ)``; the floor ``eps·κ²`` is deliberately larger, so the rows
-    kept in the factor stay well conditioned.
-    Measured (M8): ``ROUNDING·eps·κ`` solves QBRANDY and QGROW15, whose rows with a relative
-    residual near 1e-4 are otherwise declared dependent and leave their bounds, but loses
-    QPCBLEND and QADLITTL to stalling on the worse conditioned factor. Rows declared
-    dependent are checked against the direction instead (``face.prove``).
+    For a factor updated with the difference ``ρ² = ‖z‖² − ‖t‖²`` alone (``path.py``), ``κ`` of
+    :func:`kappa` for ``RS[:K,:K]``. The rounding error of ``ρ²/‖z‖²`` is ``O(eps·κ)``; the
+    floor ``eps·κ²`` is deliberately larger, so the rows kept in the factor stay well conditioned.
     """
-    t2 = tau * tau
-    floor = ROUNDING * eps * kappa * kappa
-    return floor if floor > t2 else t2
+    return ROUNDING * eps * diag_ratio(RS, K)
 
 
 @jit
-def evidenced_tol2(kappa: float, eps: float) -> float:
-    """``ROUNDING·eps·κ``: squared relative pivot for a ``DEPENDENT`` row that blocked a step.
-
-    Such a row travelled ``tol`` beyond its bound along a direction of the face
-    (``rules.activate``): either it is not in the span of the factor rows, or the
-    direction carries the error of the factor rows it is built from. Its pivot is measured
-    under the rounding floor alone (relative error ``O(eps·κ)``), without the conditioning
-    margin of :func:`dependent_tol2_from_kappa` (the square): a pivot above it is accepted. One
-    below it cannot be told from 0 (``DEP_MEASURED``, ``face._add_rows``); the direction then
-    decides (``face.prove``).
-    """
-    return ROUNDING * eps * kappa
-
-
-@jit
-def dependent_tol2(RS: FloatArray, K: int, tau: float, eps: float) -> float:
-    """:func:`dependent_tol2_from_kappa` with ``κ`` of :func:`kappa` for ``RS[:K,:K]``."""
-    if K == 0:
-        return tau * tau
-    return dependent_tol2_from_kappa(kappa(RS, K), tau, eps)
+def scattered(k: int) -> float:
+    """Distinct, deterministic number of the index ``k`` in [0, 1), without a pattern."""
+    return (k * _GOLDEN) % 1.0
 
 
 # --------------------------------------------------------------------------- triangular solves
@@ -154,18 +133,23 @@ def trsv_unit_t(M: FloatArray, n: int, b: FloatArray) -> None:
 
 
 @jit
-def div_diag(M: FloatArray, n: int, b: FloatArray) -> None:
-    """``b ← D⁻¹ b`` with ``D`` the diagonal of ``M[:n,:n]``."""
+def div_diag(M: FloatArray, n: int, b: FloatArray) -> float:
+    """``b ← D⁻¹ b`` with ``D`` the diagonal of ``M[:n,:n]``. Returns ``bᵀD⁻¹b``."""
+    total = 0.0
     for i in range(n):
+        old = np.float64(b[i])
         b[i] = b[i] / M[i, i]
+        total += old * np.float64(b[i])
+    return total
 
 
 @jit
-def ldl_solve(M: FloatArray, n: int, b: FloatArray) -> None:
-    """``b ← (UᵀDU)⁻¹ b`` for the dyadic factor in ``M[:n,:n]``."""
+def ldl_solve(M: FloatArray, n: int, b: FloatArray) -> float:
+    """``b ← (UᵀDU)⁻¹ b`` for the dyadic factor in ``M[:n,:n]``. Returns ``bᵀ(UᵀDU)⁻¹b``."""
     trsv_unit_t(M, n, b)
-    div_diag(M, n, b)
+    total = div_diag(M, n, b)
     trsv_unit(M, n, b)
+    return total
 
 
 # --------------------------------------------------------------------------- products with X

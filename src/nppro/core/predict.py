@@ -53,7 +53,7 @@ dependent rows, so nothing here can degenerate. If ``H`` and ``A`` are sparse en
 comes from a sparse factor instead (:mod:`nppro.core.ldl`), which is computed anew each time.
 
 The rows with a multiplier and the variables at a bound are the predicted working set. The
-face factor of it moves ``x`` onto the active rows (:func:`face.restore`); if that point is
+face factor of it moves ``x`` onto the active rows (:func:`face.correction`); if that point is
 feasible, or ``x`` itself after a pass, the engine starts there, usually at the solution. The
 prediction cannot give a wrong answer: the engine decides and checks as from any other start,
 and if no pass leads to a feasible point, ``x`` is put back and the solve goes on as without
@@ -739,8 +739,9 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         for i in range(n1):
             w.xk[i] = w.x[i]
         face.invalidate(w)
-        if face.reset(H, w.A, w, rho, p.tau_dep) == face.OK:
-            face.restore(H, w.A, w)
+        if face.reset(H, w.A, w, rho) == face.OK:
+            if face.correction(H, w.A, w):
+                face.shift(w, 1.0)
             rules.row_activity(w)
             if _violation(w) <= p.tol_primal:
                 found = True

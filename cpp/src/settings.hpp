@@ -44,9 +44,6 @@ inline constexpr Index CYCLE_START = 32;
 inline constexpr Index CYCLE_CONFIRM = 2;
 inline constexpr Index CYCLE_STALL_CAP = 64;
 inline constexpr double VIRTUAL_LEVEL = 1e-06;
-template <class T>
-inline constexpr double FACE_TAU_DEP = std::is_same_v<T, float> ? 0.003 : 1e-06;
-inline constexpr double FACE_CANCEL = 0.01;
 inline constexpr double FACTOR_DIRECT_MARGIN = 10.0;
 inline constexpr double FACTOR_RANK = 100.0;
 inline constexpr Index PATH_ROW_SHARE = 8;

@@ -21,11 +21,8 @@ bool call_kernels(const char* name, CoreArgs& a) {
   if (is("half_digits")) return run<double>(a, CALL(k::half_digits));
   if (is("diag_ratio")) return run<In, Index>(a, CALL(k::diag_ratio));
   if (is("kappa")) return run<In, Index>(a, CALL(k::kappa));
-  if (is("dependent_tol2_from_kappa")) {
-    return run<double, double, double>(a, CALL(k::dependent_tol2_from_kappa));
-  }
-  if (is("evidenced_tol2")) return run<double, double>(a, CALL(k::evidenced_tol2));
-  if (is("dependent_tol2")) return run<In, Index, double, double>(a, CALL(k::dependent_tol2));
+  if (is("dependent_tol2")) return run<In, Index, double>(a, CALL(k::dependent_tol2));
+  if (is("scattered")) return run<Index>(a, CALL(k::scattered));
   if (is("trsv_unit")) return run<In, Index, T*>(a, CALL(k::trsv_unit));
   if (is("trsv_unit_t")) return run<In, Index, T*>(a, CALL(k::trsv_unit_t));
   if (is("div_diag")) return run<In, Index, T*>(a, CALL(k::div_diag));
