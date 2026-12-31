@@ -1,13 +1,12 @@
-set -e
 S=$PWD; export OMP_NUM_THREADS=1
-one() {  # label, commit, instrument?
+one() {  # label, commit, patch
   git worktree add -q --detach /tmp/$1 $2; cd /tmp/$1
-  [ "$3" = 1 ] && python3 $S/scratch/instr.py /tmp/$1 > /dev/null
+  if [ -n "$3" ]; then sed -i "s/kernels::half_digits(kernels::machine_eps<T>())/$3/" cpp/src/predict.hpp; git diff --stat | cat; fi
   uv sync -q --python 3.14 --group test
-  echo "== $1"; uv run --no-sync python benchmarks/libraries.py miplib --timeout 60 --only roll3000 --out /tmp/$1.json 2>&1 | grep -E "^roll|PROF|Error"
+  echo "== $1"; for i in 1 2; do uv run --no-sync python benchmarks/libraries.py miplib --timeout 60 --only roll3000 --out /tmp/$1.json 2>&1 | grep -E "^roll|Error"; done
   cd $S
 }
-one plain_old a94ac67 0
-one plain_new origin/main 0
-one prof_old a94ac67 1
-one prof_new origin/main 1
+one before139 ae7fcea ""
+one with139 8f6e569 ""
+one now origin/main ""
+one now_1e4eps origin/main "(1e4 * kernels::machine_eps<T>())"
