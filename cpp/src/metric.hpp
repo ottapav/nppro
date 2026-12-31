@@ -661,10 +661,10 @@ int definiteness(const Factor<T>& H, std::int32_t* perm, double, double, Matrix<
     for (Index i = 0; i < n; ++i) perm[i] = static_cast<std::int32_t>(i);
     if (ldl_inplace(H, perm, n, 0.0, W) != 0) return 1;
   }
-  const double margin = settings::FACTOR_DIRECT_MARGIN * kernels::machine_eps<T>();
+  const double least = settings::FACTOR_DIRECT_MARGIN * std::sqrt(kernels::machine_eps<T>());
   for (Index i = 0; i < n; ++i) {
     const T pivot = H.tri ? H.g[i] : W[i][i];
-    if (!(wide(pivot) > margin * wide(H.cn[i]))) return 1;
+    if (!(wide(pivot) > least * least * wide(H.cn[i]))) return 1;
   }
   return 0;
 }

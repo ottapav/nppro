@@ -106,26 +106,38 @@ CYCLE_STALL_CAP: int = 64  # stall counts above this are one state
 # ---------------------------------------------------------------- degenerate points (rules.py)
 VIRTUAL_LEVEL: float = 1e-6  # a tie inside the virtual problem: slacks below the smallest one
 
-# ---------------------------------------------------------------- face factor (face.py, metric.py)
+# ---------------------------------------------------------------- pivots (face.py, metric.py)
+# The factors are ``UᵀDU``, so a pivot is a squared length: what is left of a row or a column after
+# its projection on the others, relative to its own ``‖·‖²``. Every limit here is the relative
+# *length*, about the reciprocal of a condition number, and is squared where it meets a pivot.
+#
+# Two limits on a pivot are no settings, for they follow from the rounding of the pivot itself:
+# ``ROUNDING·eps·κ`` and ``ROUNDING·eps·κ²`` (``kernels.evidenced_tol2`` and
+# ``dependent_tol2_from_kappa``), and the one rule for every value that is updated as a difference,
+# ``kernels.half_digits``.
+
 #: Rank-test thresholds τ_dep (ROADMAP §7.5).
 FACE_TAU_DEP = {"float64": 1e-6, "float32": 3e-3}
-#: A pivot of the difference formula below this part of ``‖z‖²`` has cancelled: its relative
-#: error, about ``2·eps·κ(R_S)/FACE_CANCEL``, may decide the rank test. A row it accepts on such
-#: a pivot may be dependent (QCAPRI: rows with residual 1e-46 had pivots 5e-12 > τ²), so the
-#: block is decided on residuals (``face._block_residual``) instead. A row it rejects stays
-#: rejected: a dependency verdict is checked against the direction (``face.prove``), and the
-#: dependent rows re-tested at every transition would otherwise all take the residual path.
-FACE_CANCEL: float = 1e-4
-#: A column that keeps less than this part of its squared norm after the projection on a row of
-#: its own block is projected once more on every accepted row of the block ("twice is enough").
-FACE_REORTH: float = 1e-6
-#: A least-squares factor is solved directly from the start if every pivot
-#: ``d_i > this·ε·‖C[:, i]‖²``, about ``κ(C) < 7·10⁶``. Beyond, the direct solve is still accurate,
+#: A row or column that keeps less than this part of its length in a projection has cancelled: two
+#: digits of it are gone, and four of its pivot. Two places act on it.
+#:
+#: The pivot of the difference formula has then a relative error of about
+#: ``2·eps·κ(R_S)/FACE_CANCEL²``, which may decide the rank test. A row it accepts may be dependent
+#: (QCAPRI: rows with residual 1e-46 had pivots 5e-12 > τ²), so the block is decided on residuals
+#: (``face._block_residual``) instead. A row it rejects stays rejected: a dependency verdict is
+#: checked against the direction (``face.prove``), and the dependent rows re-tested at every
+#: transition would otherwise all take the residual path.
+#:
+#: A column projected on a row of its own block is projected once more on every accepted row of the
+#: block ("twice is enough"). Without that QSTAIR is lost.
+FACE_CANCEL: float = 1e-2
+#: A least-squares factor is solved directly from the start if every column keeps more than this,
+#: in units of ``√ε``, about ``κ(C) < 7·10⁶``. Beyond, the direct solve is still accurate,
 #: but on a face far from the solution its long steps along the weak directions zigzag between the
 #: bounds (thousands of iterations): the proximal loop finds the face, ``prox.finish_fit`` ends.
-FACTOR_DIRECT_MARGIN: float = 100.0
-#: A column of a least-squares factor depends on the others if its pivot is
-#: ``d_i ≤ (this·ε)²·‖C[:, i]‖²``: the pivots are squares, and their roots are known to about ``ε``.
+FACTOR_DIRECT_MARGIN: float = 10.0
+#: A column of a least-squares factor depends on the others if it keeps less than this, in units of
+#: ``ε``, about ``κ(C) > 4·10¹³``: ``CᵀC`` is never formed, so that length is known to about ``ε``.
 FACTOR_RANK: float = 100.0
 
 # ---------------------------------------------------------------- projected path (path.py)
@@ -161,7 +173,6 @@ PREDICT_WEIGHT: float = 1e-3
 PREDICT_SHRINK: float = 0.01
 PREDICT_SETTLED: float = 1e-6  # ρ‖x − x_k‖ of the last pass, in units of max|f|
 PREDICT_UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
-PREDICT_PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; else rebuild
 
 # ---------------------------------------------------------------- sparse Newton systems (ldl.py)
 #: A sparse factor is used if its work, times this, is below the multiplications of a dense
