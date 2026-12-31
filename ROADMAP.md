@@ -599,7 +599,8 @@ smaller fixed limit (3 to 10) costs up to 16 % more iterations without the predi
   active ones (`DEPENDENT`) drift, because nothing in the ratio test sees them. Two
   defences: a tighter `τ_dep` (§7.5), and the violation of the bounds is measured at the end of the
   solve like the other residuals (`refinement.minimize_refined`): a miss continues the solve from
-  the point with a fresh factor, and what is left makes the result `SUBOPTIMAL`. (Until 2.1.0 the
+  the point with a fresh factor, then with a larger proximal weight (§7.9), and what is left makes the result
+  `SUBOPTIMAL`. (Until 2.1.0 the
   engine accepted `100·tol_primal` by itself, and the result was `OPTIMAL`.) Within the proximal loop
   the rows also tell that a weight is too small for the face: beyond `tol_primal` the weight goes up
   again (`prox._with_rows`).
@@ -725,8 +726,10 @@ multipliers ← those of the original problem (gradient H x + f)
   2. a pass that leaves more than a tenth of the last residual `ρ‖Δ‖` divides `ρ` by ten
      (`prox._reweight`, a factor rebuild), down to `1e-4` of the first weight; a numerical
      error at a shrunk weight takes it back up. Not in float32, where it solved fewer problems;
-  3. up to two restarts: a direct solve restarts at `1e-6`, then `1e-4`; a semidefinite one
-     at `1e-4`, then `1e-2` (float32: `1e-3`, `1e-2`, then `1e-1`).
+  3. up to two larger weights: a direct solve goes on at `1e-6`, then `1e-4`; a semidefinite one
+     at `1e-4`, then `1e-2` (float32: `1e-3`, `1e-2`, then `1e-1`). The third weight is not a setting,
+     it follows from the first two. What calls for the next weight is a numerical error (for a semidefinite `H`
+     once) or a result that misses its rows (*Refinement* in §7.9).
 
   On 143 test-set problems (n ≤ 700, `tol = 1e-6`), solved as given / rescaled by random
   `10^±3` diagonals: 142/123 before, 143/137 after, none lost; 3× fewer iterations on the
@@ -1112,8 +1115,9 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger weight times `max|H|`)
   repeated from the point and its working set, for stationarity and gap with the dual tolerances
   divided by four times the miss (at least ten), only while each attempt halves the miss, with the full
   iteration budget (a cycling one is stopped by the cycle detection); a refinement that does
-  not end optimal is undone by one more solve with the original tolerances. The counters of
-  `Result` add up all solves.
+  not end optimal is undone by one more solve with the original tolerances. If the rows still miss,
+  by more than rounding (`rules.feasible`), the same is done with the next larger proximal weight (§6.6);
+  if that ends worse, the solve returns to the better point. The counters of `Result` add up all solves.
 
 ## 8. Open work
 

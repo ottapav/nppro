@@ -1,4 +1,4 @@
-# What `OPTIMAL` promises, and 21 settings less (2026-12-30)
+# What `OPTIMAL` promises, and 21 settings less (2026-12-30, 2026-12-31)
 
 Two decisions of the owner: a result that misses a tolerance is `SUBOPTIMAL`, not `OPTIMAL`; and the
 method should be robust instead of having parameters.
@@ -36,7 +36,7 @@ What follows from it:
   about 150 are `OPTIMAL` now. Work: −4 % and −17 %.
 - 22 of 5400 that were solved at 1e-6 are not any more (nearly parallel rows, where the restart from a
   feasible point happened to work). Starting the repetition from a feasible point, or with a larger
-  weight, or both: no better in sum.
+  weight, or both: no better in sum. (Not so for a semidefinite `H`: section 3.)
 - `UNBOUNDED` still needs a point that is feasible to `tol_primal`. 15 of 1500 LPs with nearly dependent
   rows, where the best point violates them by about 1e-8, are `NUMERICAL_ERROR` instead.
 - Verdicts of infeasibility are the same (margins 1e-10 to 1e-4, 800 solves each).
@@ -63,7 +63,7 @@ Newton solves; times on the test machine vary by 40 %.
 | `PREDICT_MAX_FAILS`, `PREDICT_RAISE`, `PREDICT_LOWER` | 3, 10, 0.01 | a pass that breaks down ends the prediction. Infeasible problems need 0.4 to 0.6 of the solves |
 | `PREDICT_FAST_GROWTH`, `PREDICT_SLOW` | 100, 0.3 | one growth of the penalties. Of 1440 real problems 2 lost, 9 won, work +1.4 % |
 | `PREDICT_NEAR` | 0.03 | the point of the last pass always goes to the engine: −1.5 % solves |
-| `PROX_LAST_WEIGHT`, `PROX_RAISE` | 1e-2, 100 | no third weight; a weight that shrank too far goes back to the first |
+| `PROX_LAST_WEIGHT`, `PROX_RAISE` | 1e-2, 100 | a weight that shrank too far goes back to the first; the third weight follows from the first two (section 3) |
 
 **Tried and kept**
 
@@ -92,3 +92,39 @@ number of updates and its counter. With the defaults no bit changes (21 630 solv
 float32, fits, penalties, cold and warm). The names stay until 3.0: `Options` accepts them with a
 `DeprecationWarning`, `nppro_options` keeps its layout. What can change for a user: an `H` that was
 accepted only because of a large `prox_rho` (an eigenvalue below `−1e-4·max|H|`) is refused.
+
+## 3. A missed row calls for a larger proximal weight (2026-12-31)
+
+`QPLIB_4270` (n = 1600, `H` semidefinite) was `OPTIMAL` before section 1 and `SUBOPTIMAL` after it: a row
+missed by 2e-8. The old limit of the engine had a third job that section 1 overlooked. A point that missed
+its rows was a numerical error, and that brought the next proximal weight. Since then the point was
+accepted and the solve repeated with the same weight, which leads to the same point.
+
+Why the weight matters: the face factor has the condition `‖H‖/ρ`, and two rows that nearly depend on each other
+are told apart only as well as that allows. The passes converge to the same solution with any `ρ`; a
+larger one takes more passes and holds the rows better.
+
+**The rule.** If a repetition does not help and the rows still miss by more than rounding, the solve goes on
+with the next larger weight. If that ends worse, it returns to the better point. There are three weights:
+`ρ₁`, `ρ₂` (`PROX_WEIGHTS`) and `ρ₃ = ρ₂·(ρ₂/ρ₁)`, so there is no new setting.
+
+Problems solved, checked independently (in brackets thousands of Newton solves):
+
+| family, tolerance | 2.1.0 | after section 1 | `ρ₁`, `ρ₂` | `ρ₁`, `ρ₂`, `ρ₃` |
+|---|---|---|---|---|
+| 1500 semidefinite QPs, nearly dependent rows, 1e-9 | 1096 (441) | 923 (469) | 1027 (742) | **1106** (1113) |
+| the same, 1e-6 | 1304 (330) | 1280 (306) | 1374 (452) | **1433** (602) |
+| 750 strictly convex QPs and 750 LPs, nearly dependent rows, 1e-9 | 1115 (55) | 1159 (64) | 1168 (94) | **1168** (94) |
+| the same, 1e-6 | 1404 (58) | 1479 (44) | 1484 (45) | **1484** (45) |
+| 400 with copies of a third of the rows, 1e-9 | 332 (64) | 165 (90) | 328 (132) | **378** (140) |
+| the same, 1e-6 | 377 (47) | 173 (79) | 346 (130) | **395** (125) |
+
+- **No problem is lost** against section 1 (9 700 comparisons, with and without prediction).
+- **Nothing changes where the rows hold**: about 8 000 ordinary, sparse, least-squares, float32 and real
+  problems keep every bit; the test sets and MIPLIB relaxations keep every status.
+- **The price** is paid by problems that cannot be solved: they try all weights before they say `SUBOPTIMAL`,
+  in the median 3 times the work, and up to 100 times where a run with a large weight wanders to its iteration limit.
+
+Tried and dropped: the larger weight at once, without a repetition first (some lost); a fourth weight (three
+times the work for 2 more solved); the larger weight also where the miss is only rounding (up to 2.8 times the
+work for solutions of 1e6 to 1e8, nothing solved); no return to the better point (a few end worse).
