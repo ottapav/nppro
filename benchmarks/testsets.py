@@ -209,7 +209,7 @@ def main() -> None:
     ap.add_argument("--cache", type=Path, default=Path("/tmp/nppro_testsets"))
     ap.add_argument("--qpsolvers", action="store_true", help="solve through qpsolvers")
     ap.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE",
-                    help="further nppro options, e.g. --set refactor_every=100")  # fmt: skip
+                    help="further nppro options, e.g. --set tol_rel=0")  # fmt: skip
     ap.add_argument("--min-solved", type=int, default=None,
                     help="exit with an error if fewer problems are solved at 1e-6")  # fmt: skip
     args = ap.parse_args()

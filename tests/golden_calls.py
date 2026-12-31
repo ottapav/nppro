@@ -291,6 +291,17 @@ def solve_calls() -> list[Call]:
     def fit(C: FloatArray, d: FloatArray) -> Problem:
         return Problem(None, f, A, lb=-0.3, ub=0.4, lbA=-0.5, ubA=0.5, C=C, d=d)
 
+    def near_copies(n: int, m: int, k: int, rank: int, seed: int) -> Problem:
+        """A semidefinite QP with ``k`` of its rows twice, 1e-6 apart."""
+        rng = np.random.default_rng(seed)
+        A = rng.standard_normal((m, n))
+        A = np.vstack([A, A[:k] + 1e-6 * rng.standard_normal((k, n))])
+        x = rng.standard_normal(n)
+        y = A @ x
+        G = rng.standard_normal((rank, n))
+        slack = rng.random(m + k) * (rng.random(m + k) < 0.5)
+        return Problem(G.T @ G, rng.standard_normal(n), A, x - 3, x + 3, y - slack, y + slack)
+
     # the engine reaches the limit of releases in a row before a face is minimized
     one_row = Problem(
         None, [-2, 1, 3, 0, -3], C=[[7, 8, 6, 7, 3]], d=[3],
@@ -314,6 +325,8 @@ def solve_calls() -> list[Call]:
         "qp_float32": (random_qp(12, 6, seed=1, dtype=np.float32)[0], engine_only),
         "psd": (psd, None),
         "psd_no_prediction": (psd, engine_only),
+        "psd_larger_weights": (near_copies(6, 3, 2, 2, seed=197), None),  # both, then optimal
+        "psd_weight_undone": (near_copies(8, 5, 2, 3, seed=303), None),  # the larger one ends worse
         "lp": (lp, None),
         "lp_no_prediction": (lp, engine_only),
         "lp_sparse": (_sparse(lp), engine_only),

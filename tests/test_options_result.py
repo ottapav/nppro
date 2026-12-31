@@ -1,10 +1,13 @@
 """Options validation and Result behaviour."""
 
+import warnings
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from nppro import Options, Problem, Result, Solver, Status
-from nppro.testing import random_lp
+from nppro.testing import random_lp, random_psd_qp
 
 
 @pytest.mark.parametrize(
@@ -14,14 +17,26 @@ from nppro.testing import random_lp
         {"max_iter": 2.5},
         {"max_iter": True},
         {"tol_dual": 0.0},
-        {"gamma_x": -1.0},
         {"tol_primal": float("inf")},
-        {"refactor_every": 0},
     ],
 )
 def test_options_reject_invalid(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValueError, match="must be"):
         Options(**kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["prox_rho", "gamma_x", "gamma_y", "refactor_every"])
+def test_options_that_are_fixed_now_warn_and_do_nothing(name: str) -> None:
+    with pytest.warns(DeprecationWarning, match=f"{name}.* has no effect") as caught:
+        options = Options(**{name: 3})  # type: ignore[arg-type]
+    assert caught[0].filename == __file__  # it points to the call
+    assert options == Options()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert Options(**{name: None}) == replace(options) == Options()  # type: ignore[arg-type]
+    problem, _ = random_psd_qp(20, 10, rank=7, seed=3)
+    a, b = Solver(problem, options).solve(), Solver(problem).solve()
+    assert a.x.tobytes() == b.x.tobytes() and a.events == b.events
 
 
 def test_options_are_immutable() -> None:

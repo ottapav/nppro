@@ -25,18 +25,18 @@ using workspace::K;
 using workspace::NF;
 using workspace::OUTER_ITER;
 
-// Proximal weights of the attempts of a solve.
+// Proximal weights of a solve, from small to large. The next one is for a numerical error
+// (driver::minimize_with_restart) and for a point that misses its rows (minimize_refined).
 struct Weights {
   double first;  // 0: H is solved directly
-  double retry;  // after a numerical error
-  double last;   // after the retry failed too (0: no such attempt)
+  double retry;
+  double last;  // 0: there is none
 };
 
 // How a new H is to be solved: what the options say, whatever H is.
 struct Policy {
   Weights relative;  // in units of max|H|
   double margin;     // H is solved directly if H - margin max|H| I factors
-  bool given;        // the user set the weight
   Index limit;       // iterations of an engine run without a proximal weight
   Index proximal_limit;
 };
@@ -58,13 +58,12 @@ Choice choose_weights(const H_& H, const Policy& policy, double unit, bool defin
   const double retry = std::max(first, relative.retry * unit);
   int kind = 0;
   if (!definite) {
-    const double strict =
-        policy.given ? settings::DIRECT_MARGIN_GIVEN * retry : policy.margin * unit;
-    kind = metric::definiteness(H, perm, -strict, retry, W);
+    kind = metric::definiteness(H, perm, -policy.margin * unit, retry, W);
   }
-  if (kind != 0) return {{first, retry, 0.0}, unit, kind == 1};
+  if (kind != 0) {
+    return {{first, retry, retry * (relative.retry / relative.first)}, unit, kind == 1};
+  }
   if (metric::refines_by_step(H)) return {{0.0, retry, 0.0}, unit, true};
-  if (policy.given) return {{0.0, 0.0, 0.0}, unit, true};
   return {{0.0, first, retry}, unit, true};
 }
 

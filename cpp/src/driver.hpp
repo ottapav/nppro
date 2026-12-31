@@ -169,7 +169,7 @@ Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::We
     discard(w);
     restart(weights.retry);
   }
-  if (status == engine::NUMERICAL_ERROR && weights.last > 0.0) {
+  if (status == engine::NUMERICAL_ERROR && weights.first == 0.0 && weights.last > 0.0) {
     discard(w);
     restart(weights.last);
   }

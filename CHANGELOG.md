@@ -12,8 +12,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   the default `1e-9` this concerns solutions or bounds of about 1e6 and more and rows that nearly depend on each
   other. If that accuracy is enough, set `tol_primal`: it is the measure of this check now, also when it is
   larger than the default.
-- Where the solver gave up with `NUMERICAL_ERROR` because its point violated the bounds, it goes on from there
-  and returns the result with its residuals, `OPTIMAL` if it meets the tolerances and `SUBOPTIMAL` if not.
+- Where the solver gave up with `NUMERICAL_ERROR` because its point violated the bounds, it goes on from there,
+  for a QP with up to two larger proximal weights, and returns the best result with its residuals, `OPTIMAL` if it
+  meets the tolerances and `SUBOPTIMAL` if not. Of 1500 semidefinite QPs with nearly dependent rows it solves 1433
+  at `1e-6`, 2.1.0 solves 1304. One that cannot be solved may take several times longer to say so.
 - Presolved problems: `primal_residual` and the status refer to the original rows. A row that is a large multiple
   of another could miss the tolerance unnoticed.
 - LPs and Phase I follow the same rules as QPs: several constraints are released at once
@@ -32,6 +34,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The engine and the prediction share one exact line search (`core/line.py`). Problems with many rows and few variables
   are solved faster (50 variables, 2000 rows: a third less time).
 
+### Deprecated
+- The options `prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect any more. In 3 800 test problems no
+  other value was better than the defaults, which are fixed constants now; results with the defaults keep every
+  bit. `Options` accepts the names with a `DeprecationWarning`, the C library keeps the fields without
+  reading them, and both will be removed in 3.0.0. An `H` with an eigenvalue below `-1e-4` times its largest entry is
+  refused now, also where a larger `prox_rho` had allowed it.
+
 ### Fixed
 - Problems with nearly dependent rows (copies of a row that differ by 1e-10 to 1e-5, for example) end
   `NUMERICAL_ERROR` less often. The search for a feasible point goes on from the point of the least violation
@@ -39,6 +48,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - Linear programs with penalized bounds (`wx`, `wA`) that are unbounded without them: when the start violated a
   hard row, some were called infeasible or ended in a numerical error although they have a solution (92 of 30 000
   random LPs, most with `predict=False`). The solve went on from a point far out on the ray (1e16 and more).
+- With nearly dependent rows the result could violate a bound by up to 0.6 (it was reported as `SUBOPTIMAL`). The
+  last step, which puts the active rows exactly onto their bounds, moved `x` across other rows. It ends at such
+  a row now. Semidefinite QPs with such rows need about half the Newton solves.
 
 ## [2.1.0] - 2026-12-30
 

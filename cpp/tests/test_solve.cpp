@@ -204,19 +204,25 @@ void flatten(const Json& v, std::vector<double>& out) {
 const char* replay(const Json& call) {
   Arguments args(call);
   if (core_call(call.at("function").text.c_str(), &args.c) != 0) return "call: it is not ported";
+  const Json& returns = call.at("returns");
+  const Json& first = returns.kind == Json::Kind::array ? returns.items.at(0) : returns;
   std::vector<double> report;
-  flatten(call.at("returns"), report);
+  flatten(first, report);
+  // the status, the measures with the objective last, the counts; then what is not in the report
+  const std::size_t objective = first.at("fields").at("measures").at("fields").fields.size();
+  const std::size_t rest = report.size();
+  report.clear();
+  flatten(returns, report);
   const double* got = args.c.result;
   if (got[0] != report[0]) return "status";
-  constexpr std::size_t OBJECTIVE = 7, REST = 13;  // before, between: the measures, counts
-  for (std::size_t k = OBJECTIVE + 1; k < REST; ++k) {
+  for (std::size_t k = objective + 1; k < rest; ++k) {
     if (got[k] != report[k]) return "counts";
   }
   const double digits = args.c.bits == 32 ? 1e-3 : 1e-9;
-  double size = std::max(1.0, std::abs(report[OBJECTIVE]));
-  for (std::size_t k = REST; k < report.size(); ++k) size = std::max(size, std::abs(report[k]));
-  if (!(std::abs(got[OBJECTIVE] - report[OBJECTIVE]) <= digits * size)) return "objective";
-  for (std::size_t k = REST; k < report.size(); ++k) {
+  double size = std::max(1.0, std::abs(report[objective]));
+  for (std::size_t k = rest; k < report.size(); ++k) size = std::max(size, std::abs(report[k]));
+  if (!(std::abs(got[objective] - report[objective]) <= digits * size)) return "objective";
+  for (std::size_t k = rest; k < report.size(); ++k) {
     if (!(std::abs(got[k] - report[k]) <= digits * size)) return "shift or weight";
   }
   const Json& after = call.at("after");

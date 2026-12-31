@@ -149,6 +149,24 @@ bool refine_multipliers(const H_& H, const Workspace<A_>& w, double thresh) {
   return changed;
 }
 
+// Put the active rows back onto their bounds, as far as the other rows allow it: between nearly
+// dependent rows a small residual moves x far, so the correction is a step that other rows can end.
+template <class H_, class A_>
+bool restore(const H_& H, const Workspace<A_>& w, double tol) {
+  using T = typename A_::Entry;
+  const T* x0 = w.dv;
+  std::copy(w.x, w.x + w.n1, w.dv);
+  if (!face::restore(H, w)) return false;
+  rules::row_activity(w);
+  const double after = rules::row_violation(w, w.y);
+  if (after > tol) {
+    data::mul(w.A, x0, w.n1, w.dy);
+    const double before = std::max(tol, rules::row_violation(w, w.dy));
+    if (after > before) rules::shorten(w, x0, before);
+  }
+  return true;
+}
+
 // Minimize 1/2 x'Hx + fk'x (fk'x if H has no rows) from the feasible x and ws.
 //
 // fresh = false: w.g and w.y are exact. final = false: no finalize() after an optimal run.
@@ -195,15 +213,6 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       status = NUMERICAL_ERROR;
       break;
     }
-    if (w.cnt[workspace::SINCE_REFACT] >= p.refactor_every) {
-      if (face::reset(H, w, rho, p.tau_dep) != face::OK) {
-        status = NUMERICAL_ERROR;
-        break;
-      }
-      refresh(H, w, rho);
-      g_exact = true;
-      at_min = false;
-    }
     if (face::transition(H, w, rho, p.tau_dep) != face::OK) {
       status = NUMERICAL_ERROR;
       break;
@@ -247,7 +256,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       }
       if (!restored && restores < settings::ENGINE_N_RESTORE) {
         restored = true;
-        if (face::restore(H, w)) {
+        if (restore(H, w, p.tol_primal)) {
           ++restores;
           g_exact = false;
         }

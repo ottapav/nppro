@@ -24,6 +24,7 @@ from nppro.core.jit import TRACE, jit, jit_inline, plain_int
 from nppro.core.kernels import rounding_gamma
 from nppro.core.metric import Metric
 from nppro.core.settings import (
+    GAMMA,
     INF,
     ROUNDING,
     VIRTUAL_LEVEL,
@@ -280,8 +281,8 @@ def release_constraints(
 
     The proportioning test, one per constraint family: release the wrongly signed
     constraints of the family when the face is minimized, or when the free residual is small
-    against the chopped one (``γ·φ < β``), an early release. The engine allows none right after a
-    zero-length step, which it would only undo, and at most ``n' + m`` between two minimized
+    against the chopped one (``GAMMA·φ < β``), an early release. The engine allows none right after
+    a zero-length step, which it would only undo, and at most ``n' + m`` between two minimized
     faces: with more it could go round the same faces for ever (ROADMAP §6.3).
 
     At a degenerate point only at a face minimizer, one constraint at a time, the largest
@@ -291,8 +292,8 @@ def release_constraints(
     3200 of 4300 iterations) or in a cycle (QBRANDY: period 686 iterations).
     """
     proportion = early and not degenerate
-    release_x = beta_x > thresh and (phi_ok or (proportion and p.gamma_x * phi < beta_x))
-    release_a = beta_a > thresh and (phi_ok or (proportion and p.gamma_y * phi < beta_a))
+    release_x = beta_x > thresh and (phi_ok or (proportion and GAMMA * phi < beta_x))
+    release_a = beta_a > thresh and (phi_ok or (proportion and GAMMA * phi < beta_a))
     if not (release_x or release_a):
         return False
     single = degenerate or any_tied(w, p.tol_primal)
@@ -424,12 +425,37 @@ def keep_feasible(w: Workspace, tol: float) -> None:
 
 
 @jit
+def shorten(w: Workspace, x0: FloatArray, room: float) -> None:
+    """Shorten the step from ``x0`` to ``x`` until no row misses its bounds by more than ``room``.
+
+    ``room`` is relative, as in :func:`row_violation`, and holds at ``x0``. The rows are linear
+    along the step, so its end is one ratio test away. Needs ``y = A x`` and keeps it.
+    """
+    n1 = n_vars(w)
+    data.mul(w.A, x0, n1, w.dy)
+    t = 1.0
+    for j in range(w.A.shape[0]):
+        move = w.y[j] - w.dy[j]
+        up = move > 0.0
+        bound = w.ubA[j] if up else w.lbA[j]
+        over = w.y[j] - bound if up else bound - w.y[j]
+        if not over > 0.0:
+            continue
+        slack = room * max(1.0, abs(np.float64(bound)))
+        if over > slack:
+            left = bound - w.dy[j] if up else w.dy[j] - bound
+            t = min(t, max(0.0, (left + slack) / abs(np.float64(move))))
+    for i in range(n1):
+        w.x[i] = x0[i] + t * (w.x[i] - x0[i])
+    row_activity(w)
+
+
+@jit
 def pull_back(w: Workspace, tol: float) -> bool:
     """Make ``x`` feasible if it left the rows: back on the segment to the feasible ``w.safe``.
 
-    The feasible set is convex, so the farthest feasible point of the segment is one ratio test
-    away: two products with ``A``, no Newton solve. ``f`` is convex too: the point is no worse than
-    ``w.safe`` if ``x`` was not. Returns whether ``x`` changed; ``y`` is then exact.
+    ``f`` is convex: the point is no worse than ``w.safe`` if ``x`` was not. Returns whether ``x``
+    changed; ``y`` is then exact.
     """
     n1 = n_vars(w)
     for i in range(n1):
@@ -441,17 +467,7 @@ def pull_back(w: Workspace, tol: float) -> bool:
     row_activity(w)
     if row_violation(w, w.y) <= tol:
         return False
-    ys = w.dy
-    data.mul(w.A, w.safe, n1, ys)
-    t = 1.0
-    for j in range(w.A.shape[0]):
-        move = w.y[j] - ys[j]
-        bound = w.ubA[j] if move > 0.0 else w.lbA[j]
-        if (move > 0.0 and w.y[j] > bound) or (move < 0.0 and w.y[j] < bound):
-            t = min(t, max(0.0, (bound - ys[j]) / move))
-    for i in range(n1):
-        w.x[i] = w.safe[i] + t * (w.x[i] - w.safe[i])
-    row_activity(w)
+    shorten(w, w.safe, 0.0)
     return True
 
 

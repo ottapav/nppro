@@ -250,9 +250,9 @@ bool release_constraints(const Workspace<A_>& w, const Params& p, const Residual
                          bool degenerate, bool early) {
   const bool proportion = early && !degenerate;
   const bool x =
-      at.beta_x > at.thresh && (at.phi_ok || (proportion && p.gamma_x * at.phi < at.beta_x));
+      at.beta_x > at.thresh && (at.phi_ok || (proportion && settings::GAMMA * at.phi < at.beta_x));
   const bool a =
-      at.beta_a > at.thresh && (at.phi_ok || (proportion && p.gamma_y * at.phi < at.beta_a));
+      at.beta_a > at.thresh && (at.phi_ok || (proportion && settings::GAMMA * at.phi < at.beta_a));
   if (!x && !a) return false;
   if (degenerate || any_tied(w, p.tol_primal)) {
     if (!at.phi_ok) return false;
@@ -351,6 +351,31 @@ void keep_feasible(const Workspace<A_>& w, double tol) {
   for (Index i = 0; i < w.n1; ++i) w.safe[i] = w.x[i];
 }
 
+// Shorten the step from x0 to x until no row misses its bounds by more than room (relative, as in
+// row_violation; it holds at x0). Needs y = A x and keeps it.
+template <class A_>
+void shorten(const Workspace<A_>& w, const typename A_::Entry* x0, double room) {
+  using T = typename A_::Entry;
+  data::mul(w.A, x0, w.n1, w.dy);
+  double t = 1.0;
+  for (Index j = 0; j < w.m; ++j) {
+    const T move = w.y[j] - w.dy[j];
+    const bool up = move > T(0);
+    const T bound = up ? w.ubA[j] : w.lbA[j];
+    const T over = up ? w.y[j] - bound : bound - w.y[j];
+    if (!(over > T(0))) continue;
+    const double slack = room * std::max(1.0, std::abs(wide(bound)));
+    if (wide(over) > slack) {
+      const T left = up ? bound - w.dy[j] : w.dy[j] - bound;
+      t = std::min(t, std::max(0.0, (wide(left) + slack) / std::abs(wide(move))));
+    }
+  }
+  for (Index i = 0; i < w.n1; ++i) {
+    w.x[i] = static_cast<T>(wide(x0[i]) + t * wide(w.x[i] - x0[i]));
+  }
+  row_activity(w);
+}
+
 // Make x feasible if it left the rows: back on the segment to the feasible w.safe.
 template <class A_>
 bool pull_back(const Workspace<A_>& w, double tol) {
@@ -363,20 +388,7 @@ bool pull_back(const Workspace<A_>& w, double tol) {
   }
   row_activity(w);
   if (row_violation(w, w.y) <= tol) return false;
-  T* ys = w.dy;
-  data::mul(w.A, static_cast<const T*>(w.safe), w.n1, ys);
-  double t = 1.0;
-  for (Index j = 0; j < w.m; ++j) {
-    const T move = w.y[j] - ys[j];
-    const T bound = move > T(0) ? w.ubA[j] : w.lbA[j];
-    if ((move > T(0) && w.y[j] > bound) || (move < T(0) && w.y[j] < bound)) {
-      t = std::min(t, std::max(0.0, wide((bound - ys[j]) / move)));
-    }
-  }
-  for (Index i = 0; i < w.n1; ++i) {
-    w.x[i] = static_cast<T>(wide(w.safe[i]) + t * wide(w.x[i] - w.safe[i]));
-  }
-  row_activity(w);
+  shorten(w, static_cast<const T*>(w.safe), 0.0);
   return true;
 }
 
