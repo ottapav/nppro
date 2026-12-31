@@ -84,7 +84,6 @@ from nppro.core.workspace import (
     ITER,
     NF,
     REFACTS,
-    SINCE_REFACT,
     STALL,
     TOTAL_REFACTS,
     TOTAL_UPDATES,
@@ -294,7 +293,6 @@ def iterate(
     """
     tau_dep = p.tau_dep
     tol_primal = p.tol_primal
-    refactor_every = p.refactor_every
     n1 = n_vars(w)
     m = w.A.shape[0]
     lp = metric.rows(H) == 0
@@ -353,20 +351,6 @@ def iterate(
                 print("  engine: the working set and the iterate repeat: cycling")
             status = NUMERICAL_ERROR
             break
-        if w.cnt[SINCE_REFACT] >= refactor_every:
-            t0 = timer_start()
-            code = face.reset(H, w.A, w, rho, tau_dep)
-            timer_stop(w, P_REBUILD, t0)
-            if code != face.OK:
-                if TRACE:
-                    print("  engine: reset failed")
-                status = NUMERICAL_ERROR
-                break
-            t0 = timer_start()
-            refresh(H, w, rho)
-            timer_stop(w, P_GRADIENT, t0)
-            g_exact = True
-            at_min = False
         t0 = timer_start()
         refacts = w.cnt[REFACTS]
         code = face.transition(H, w.A, w, rho, tau_dep)

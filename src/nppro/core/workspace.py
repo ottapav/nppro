@@ -71,35 +71,34 @@ K: int = 1  # number of independent active affine rows (columns of X)
 ITER: int = 2  # engine iterations (solves)
 UPDATES: int = 3  # factor updates of the current engine run
 REFACTS: int = 4  # factor rebuilds (reset) of the current engine run
-SINCE_REFACT: int = 5  # updates since the last rebuild
-STALL: int = 6  # consecutive zero-length steps
-PHASE1_ITER: int = 7  # engine iterations spent in the Phase I run of the last solve
-OUTER_ITER: int = 8  # proximal passes of the main run (1 without a proximal term)
-CYC_POWER: int = 9  # cycle detection (Brent): length of the current window, 0 = no snapshot yet
-CYC_LEN: int = 10  # iterations since the snapshot
-CYC_HITS: int = 11  # times the state equalled the snapshot
-CYC_KEY: int = 12  # discrete state of the snapshot (see cycle.state_key)
-CYCLED: int = 13  # the run ended because the state repeated (cycle.observe)
-INTERRUPT: int = 14  # set by the SIGINT handler of Solver.solve; read by the engine
-RESTART_ITER: int = 15  # engine iterations (Phase I included) of attempts that were discarded
-ATTEMPTS: int = 16  # attempts of the last run: 1, and one more per restart
-TOTAL_UPDATES: int = 17  # factor updates of every engine run of the solve (engine.iterate adds)
-TOTAL_REFACTS: int = 18  # factor rebuilds of every engine run of the solve (same)
+STALL: int = 5  # consecutive zero-length steps
+PHASE1_ITER: int = 6  # engine iterations spent in the Phase I run of the last solve
+OUTER_ITER: int = 7  # proximal passes of the main run (1 without a proximal term)
+CYC_POWER: int = 8  # cycle detection (Brent): length of the current window, 0 = no snapshot yet
+CYC_LEN: int = 9  # iterations since the snapshot
+CYC_HITS: int = 10  # times the state equalled the snapshot
+CYC_KEY: int = 11  # discrete state of the snapshot (see cycle.state_key)
+CYCLED: int = 12  # the run ended because the state repeated (cycle.observe)
+INTERRUPT: int = 13  # set by the SIGINT handler of Solver.solve; read by the engine
+RESTART_ITER: int = 14  # engine iterations (Phase I included) of attempts that were discarded
+ATTEMPTS: int = 15  # attempts of the last run: 1, and one more per restart
+TOTAL_UPDATES: int = 16  # factor updates of every engine run of the solve (engine.iterate adds)
+TOTAL_REFACTS: int = 17  # factor rebuilds of every engine run of the solve (same)
 # Event counters of the whole solve (every engine run; zeroed by Solver.solve), the numbers behind
 # Result.stats (docs/history.md M12). They only count; the one decision that reads them is the
 # limit Params.max_solves (EV_SOLVES).
-EV_RELEASES: int = 19  # iterations that released constraints
-EV_ZERO_STEPS: int = 20  # steps of length zero (blocked at once)
-EV_DEGENERATE: int = 21  # degenerate points: virtual perturbations entered (rules.enter_virtual)
-EV_VIRTUAL_STEPS: int = 22  # steps blocked by a virtual slack (real length 0)
-EV_PREDICTION: int = 23  # Newton solves of the prediction of the working set (predict.py)
-EV_SOLVES: int = 24  # all Newton solves: prediction, Phase I, every run, pass and restart
+EV_RELEASES: int = 18  # iterations that released constraints
+EV_ZERO_STEPS: int = 19  # steps of length zero (blocked at once)
+EV_DEGENERATE: int = 20  # degenerate points: virtual perturbations entered (rules.enter_virtual)
+EV_VIRTUAL_STEPS: int = 21  # steps blocked by a virtual slack (real length 0)
+EV_PREDICTION: int = 22  # Newton solves of the prediction of the working set (predict.py)
+EV_SOLVES: int = 23  # all Newton solves: prediction, Phase I, every run, pass and restart
 N_EVENTS: int = 6
 # 1 if the solve stopped (iteration limit, time limit, Ctrl-C) at a point that violates a row
 # beyond the tolerance: before Phase I found a feasible point, or after rounding drift
 # (driver.minimize_with_restart)
-STOPPED_INFEASIBLE: int = 25
-N_COUNTERS: int = 26
+STOPPED_INFEASIBLE: int = 24
+N_COUNTERS: int = 25
 
 NO_LIMIT: int = 2**62  # an integer limit that is never reached
 
@@ -163,9 +162,6 @@ class Params(NamedTuple):
     tol_primal: float  # "at a bound" and row-violation tolerance, relative to max(1, |bound|)
     tol_dual: float  # absolute part of the dual thresholds
     tol_rel: float  # relative part of the dual thresholds
-    gamma_x: float  # proportioning parameters of the paper
-    gamma_y: float
-    refactor_every: int  # updates between rebuilds of the factor
     deadline: float = INF  # time.perf_counter() value at which the solve stops
     interruptible: bool = False  # poll Workspace.cnt[INTERRUPT] (Solver.solve on the main thread)
     predict: bool = True  # predict the working set before a run (predict.py)

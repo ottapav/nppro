@@ -285,7 +285,7 @@ def _predict(
 @jit
 def _without_prediction(p: Params) -> Params:
     return Params(
-        p.tau_dep, p.tol_primal, p.tol_dual, p.tol_rel, p.gamma_x, p.gamma_y, p.refactor_every,
+        p.tau_dep, p.tol_primal, p.tol_dual, p.tol_rel,
         p.deadline, p.interruptible, False, p.prox_floor, p.max_solves,
     )  # fmt: skip
 

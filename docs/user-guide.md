@@ -89,9 +89,12 @@ reads none of them but that one, for the limit.
 `tol_rel` defaults to `tol_dual`), `max_iter` (limit on the Newton solves of the whole solve,
 `Result.events["newton_solves"]` is the number used), `time_limit`, `scaling` (Ruiz scaling by powers of
 two, exact; default on), `predict` (find the working set of a problem with rows by a few Newton
-solves before the first iteration; default on, see [below](#the-prediction-predict)), `prox_rho` (proximal weight for a semidefinite `H`), `refactor_every`,
-`gamma_x`, `gamma_y` (proportioning parameters of the paper), `verbose`. All are validated in
-`Options`.
+solves before the first iteration; default on, see [below](#the-prediction-predict)), `verbose`. All are validated in `Options`.
+
+`prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect since 2.2.0: no other value was better
+than the defaults ([measurements](decisions/M14-status-and-settings.md)), which are fixed constants now. They are
+accepted with a `DeprecationWarning` until 3.0.0. An `H` with an eigenvalue below `-1e-4` times its largest entry
+(float32: `-1e-2`) is refused, whatever `prox_rho` says.
 
 ### The prediction (`predict`)
 

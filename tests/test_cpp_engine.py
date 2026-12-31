@@ -258,7 +258,6 @@ def _check_solves(lib: Any, problem: Problem, options: Options, seen: Counter[st
     solve(max_solves=1)
     solve(max_solves=5)
     solve(deadline=-1.0)  # it is over
-    solve(refactor_every=3)
     w.cnt[workspace.INTERRUPT] = 1
     solve(interruptible=True)
     w.cnt[workspace.INTERRUPT] = 0
@@ -347,8 +346,8 @@ def test_the_weights_of_a_metric(path: Path, dtype: DType) -> None:
     for _ in range(20):
         for M, n in metrics(draw):
             for H in (M, -M) if isinstance(M, np.ndarray) else (M,):  # -M is not convex
-                given, definite = bool(draw.size(0, 2)), draw.size(0, 4) == 0
-                policy = Policy(Weights(1e-6, 1e-4, 1e-2), 1e-11, given, 10, 40)
+                definite = draw.size(0, 4) == 0
+                policy = Policy(Weights(1e-6, 1e-4, 1e-2), 1e-11, 10, 40)
                 scratch = np.zeros((n, n), dtype=dtype)
                 args = (H, policy, 2.0, definite, np.zeros(n, dtype=np.int32), scratch)
                 weights, unit, convex = prox.choose_weights(*_copies(args))

@@ -9,7 +9,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import nppro
-from nppro import Options, Status, kkt_residuals, solve_qp
+from nppro import Status, kkt_residuals, solve_qp
 from nppro.testing import random_qp
 
 
@@ -104,12 +104,3 @@ def test_equality_variable_is_pinned() -> None:
     assert r.x[0] == 0.5
     assert r.working_set is not None
     assert r.working_set[0] == 2
-
-
-def test_forced_refactorization_still_converges() -> None:
-    problem, planted = random_qp(80, 0, seed=8, active_fraction=0.7)
-    r = solve_qp(
-        hessian(problem), problem.f, lb=problem.lb, ub=problem.ub, options=Options(refactor_every=1)
-    )
-    check_optimal(problem, r, planted)
-    assert r.refactorizations >= 3

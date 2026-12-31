@@ -90,8 +90,7 @@ class Outcome(NamedTuple):
 def options(o: Options, clock: Any = None) -> COptions:
     """Return the options of the solver in Python as those of the library."""
     out = COptions(no_prediction=not o.predict, no_scaling=not o.scaling)
-    for name in ("max_iter", "tol_primal", "tol_dual", "prox_rho", "gamma_x", "gamma_y",
-                 "time_limit", "refactor_every"):  # fmt: skip
+    for name in ("max_iter", "tol_primal", "tol_dual", "time_limit"):
         value = getattr(o, name)
         if value is not None:
             setattr(out, name, value)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import pytest
 
@@ -16,7 +18,19 @@ from nppro import (
     solve_lp,
     solve_qp,
 )
+from nppro.core import settings
 from nppro.testing import random_psd_qp, random_qp, random_unbounded_psd_qp
+
+
+@pytest.fixture
+def one_weight(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Set a proximal weight that a solver made afterwards keeps: no first try, no shrinking."""
+
+    def set_weight(rho: float) -> None:
+        monkeypatch.setitem(settings.PROX_WEIGHTS, "float64", (rho, rho))
+        monkeypatch.setitem(settings.PROX_FLOOR, "float64", 1.0)
+
+    return set_weight
 
 
 def kkt_ok(problem: Problem, r: object, tol: float = 1e-6) -> bool:
@@ -34,11 +48,14 @@ def test_a_box_qp_with_a_free_linear_direction() -> None:
     np.testing.assert_allclose(r.lam_x, [0.0, -0.5], atol=1e-7)  # lower bound of x₁
 
 
-def test_passes_along_a_flat_direction_are_extrapolated() -> None:
+def test_passes_along_a_flat_direction_are_extrapolated(
+    one_weight: Callable[[float], None],
+) -> None:
     # min ½x₀² − x₁ with x₁ ∈ [0, 1000]: with ρ = 1 every pass moves x₁ by 1, so without
     # the extrapolation the loop needs a thousand passes to reach x₁ = 1000
     problem = Problem(np.diag([1.0, 0.0]), [0.0, -1.0], lb=[-5.0, 0.0], ub=[5.0, 1000.0])
-    r = Solver(problem, Options(prox_rho=1.0, scaling=False)).solve()
+    one_weight(1.0)
+    r = Solver(problem, Options(scaling=False)).solve()
     assert r.status is Status.OPTIMAL
     np.testing.assert_allclose(r.x, [0.0, 1000.0], atol=1e-9)
     assert r.outer_iterations <= 8
@@ -116,21 +133,24 @@ def test_a_ray_that_misses_the_curvature_is_not_certified() -> None:
     np.testing.assert_allclose(r.x, [1.0, 1e3], rtol=1e-6)
 
 
-def test_the_convexity_band_is_set_by_prox_rho() -> None:
+def test_the_convexity_band_is_the_weight_of_the_retry() -> None:
     # the band is set on the matrix the engine sees: unscaled here (scaling equilibrates the
     # diagonal and would turn −1e-5 into −1)
     h = np.diag([1.0, -1e-5])  # an eigenvalue below zero but above −ρ = −1e-4
     solver = Solver(Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0), Options(scaling=False))
     assert solver.solve().status is Status.OPTIMAL
-    with pytest.raises(ValueError, match="not positive semidefinite"):
-        Solver(Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0), Options(prox_rho=1e-8, scaling=False))
+    with pytest.raises(ValueError, match=r"not positive semidefinite: .* below -0\.0001 \(1e-04"):
+        Solver(Problem(np.diag([1.0, -2e-4]), [0.0, 0.0]), Options(scaling=False))
 
 
-def test_a_larger_proximal_weight_gives_the_same_answer() -> None:
+def test_a_larger_proximal_weight_gives_the_same_answer(
+    one_weight: Callable[[float], None],
+) -> None:
     problem, planted = random_psd_qp(20, 10, rank=7, seed=3)
     objs = []
     for rho in (1e-5, 1e-4, 1e-3):
-        r = Solver(problem, Options(prox_rho=rho)).solve()
+        one_weight(rho)
+        r = Solver(problem).solve()
         assert r.status is Status.OPTIMAL
         objs.append(r.objective)
     np.testing.assert_allclose(objs, planted.objective, rtol=1e-6, atol=1e-6)
@@ -169,27 +189,17 @@ def test_float32_semidefinite_qps(seed: int) -> None:
     assert abs(r.objective - planted.objective) <= 1e-2 * (1.0 + abs(planted.objective))
 
 
-def test_prox_rho_must_be_positive() -> None:
-    for bad in (0.0, -1e-4, float("inf")):
-        with pytest.raises(ValueError, match="prox_rho"):
-            Options(prox_rho=bad)
-
-
 # --------------------------------------------------------------- the two-stage weight
-def test_default_weights_start_small_and_retry_with_the_safe_one() -> None:
-    assert Options()._proximal_weights(np.float64) == (1e-6, 1e-4, 0.0)
-    first32, retry32, _ = Options()._proximal_weights(np.float32)
-    assert first32 < retry32
-    assert Options(prox_rho=3e-5)._proximal_weights(np.float64) == (3e-5, 3e-5, 0.0)
-
-
-def test_passes_along_a_weakly_curved_direction_are_extrapolated() -> None:
+def test_passes_along_a_weakly_curved_direction_are_extrapolated(
+    one_weight: Callable[[float], None],
+) -> None:
     # curvature 1e-7 along x2, so the proximal iteration alone contracts by ρ/(λ+ρ) per pass
     # (thousands of passes at ρ = 1e-4); the extrapolation goes to the minimum along the
     # direction of the pass instead. Unscaled: scaling would equilibrate the curvature to 1
     problem = Problem(np.diag([1.0, 1e-7]), [-1.0, -5e-7], lb=-10.0, ub=10.0)
     small = Solver(problem, Options(scaling=False)).solve().copy()
-    large = Solver(problem, Options(prox_rho=1e-4, max_iter=100000, scaling=False)).solve()
+    one_weight(1e-4)
+    large = Solver(problem, Options(max_iter=100000, scaling=False)).solve()
     assert small.status is Status.OPTIMAL and large.status is Status.OPTIMAL
     assert small.outer_iterations < 50 and large.outer_iterations < 50
     # x2 is resolved only to the tolerance divided by its curvature 1e-7
@@ -220,18 +230,20 @@ def weakly_curved_qp(seed: int) -> Problem:
 
 
 @pytest.mark.parametrize("seed", range(4))
-def test_slow_passes_shrink_the_proximal_weight(seed: int) -> None:
+def test_slow_passes_shrink_the_proximal_weight(
+    seed: int, one_weight: Callable[[float], None]
+) -> None:
     problem = weakly_curved_qp(seed)  # unscaled: scaling would change the curvatures
     solver = Solver(problem, Options(scaling=False))
     shrunk = solver.solve().copy()
-    # a given weight is never changed
-    fixed = Solver(problem, Options(scaling=False, prox_rho=1e-6, max_iter=100000)).solve()
+    # the next solve starts from the first weight again (the factor is rebuilt)
+    again = solver.solve().copy()
+    one_weight(1e-6)
+    fixed = Solver(problem, Options(scaling=False, max_iter=100000)).solve()
     assert shrunk.status is Status.OPTIMAL and fixed.status is Status.OPTIMAL
     assert 2 * shrunk.outer_iterations < fixed.outer_iterations
     assert shrunk.objective == pytest.approx(fixed.objective, abs=1e-8)
     assert kkt_ok(problem, shrunk)
-    # the next solve starts from the first weight again (the factor is rebuilt)
-    again = solver.solve()
     assert again.status is Status.OPTIMAL
     assert again.objective == pytest.approx(shrunk.objective, abs=1e-8)
 
@@ -246,14 +258,11 @@ def test_a_badly_conditioned_definite_hessian_is_solved_directly() -> None:
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
 def test_the_weights_of_the_attempts(dtype: type[np.floating]) -> None:
-    def weights(h: np.ndarray, **options: float) -> tuple[float, float, float]:
+    def weights(h: np.ndarray) -> tuple[float, float, float]:
         problem = Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0, dtype=dtype)
-        solver = Solver(problem, Options(scaling=False, **options))  # type: ignore[arg-type]
-        return engine_run(solver).weights
+        return engine_run(Solver(problem, Options(scaling=False))).weights
 
     definite, semidefinite = np.diag([2.0, 1.0]), np.diag([2.0, 0.0])
     direct, small, safe = weights(definite)  # a direct solve, then two proximal restarts
     assert direct == 0.0 < small < safe
     assert weights(semidefinite) == (small, safe, 0.0)
-    assert weights(definite, prox_rho=1e-4) == (0.0, 0.0, 0.0)
-    assert weights(semidefinite, prox_rho=1e-4) == (2e-4, 2e-4, 0.0)

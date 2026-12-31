@@ -401,11 +401,10 @@ bool vectors_ok(const Problem<T>& p, const Shape& s) {
 }
 
 inline bool options_ok(const nppro_options& o) {
-  for (const double v :
-       {o.tol_primal, o.tol_dual, o.prox_rho, o.gamma_x, o.gamma_y, o.time_limit}) {
+  for (const double v : {o.tol_primal, o.tol_dual, o.time_limit}) {
     if (!(v >= 0.0 && v < INF)) return false;
   }
-  return o.tol_rel < INF && !std::isnan(o.tol_rel) && o.max_iter >= 0 && o.refactor_every >= 0 &&
+  return o.tol_rel < INF && !std::isnan(o.tol_rel) && o.max_iter >= 0 &&
          !(o.time_limit > 0.0 && o.clock == nullptr);
 }
 
@@ -737,25 +736,15 @@ void Solver<H_, A_>::set_options() {
   params_.tol_primal = std::min(tol_primal, settings::TOLERANCE<T>);
   params_.tol_dual = tol_dual * std::min(1.0, scaling_.c * smallest);
   params_.tol_rel = tol_rel;
-  params_.gamma_x = given(o.gamma_x, 1.0);
-  params_.gamma_y = given(o.gamma_y, 1.0);
-  const auto limit = [](std::int64_t value) { return value > 0 ? value : workspace::NO_LIMIT; };
-  params_.refactor_every = limit(o.refactor_every);
-  params_.max_solves = limit(o.max_iter);
+  params_.max_solves = o.max_iter > 0 ? o.max_iter : workspace::NO_LIMIT;
   params_.deadline = INF;
   params_.interruptible = false;
   params_.predict = shape_.predict;
   params_.clock = o.clock;
   params_.context = o.context;
-  const bool own = o.prox_rho > 0.0;
-  params_.prox_floor = own ? 1.0 : settings::PROX_FLOOR<T>;
-  if (own) {
-    policy_.relative = {o.prox_rho, o.prox_rho, 0.0};
-  } else {
-    policy_.relative = {settings::PROX_WEIGHTS<T>[0], settings::PROX_WEIGHTS<T>[1], 0.0};
-  }
+  params_.prox_floor = settings::PROX_FLOOR<T>;
+  policy_.relative = {settings::PROX_WEIGHTS<T>[0], settings::PROX_WEIGHTS<T>[1], 0.0};
   policy_.margin = settings::DIRECT_MARGIN<T>;
-  policy_.given = own;
   const Index usual = settings::ITERATIONS_PER_SIZE * (n + m) + settings::ITERATIONS_BASE;
   constexpr std::int64_t MOST = std::numeric_limits<Index>::max();
   policy_.limit = o.max_iter > 0 ? static_cast<Index>(std::min(o.max_iter, MOST)) : usual;

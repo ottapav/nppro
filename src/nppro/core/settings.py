@@ -30,17 +30,18 @@ ITERATIONS_BASE = 100
 ITERATIONS_PROXIMAL = 4
 #: ``max_iter`` given: the prediction may use this part of it, so the engine always gets a share.
 PREDICT_SHARE = 0.5
-#: Proximal weights in units of ``max|H|``: first attempt, retry after a numerical error. The
-#: retry never failed in the stress benchmark, the first one is the fastest that fails rarely
-#: (ROADMAP §6.6).
+#: Weights ``ρ`` of the proximal term for a semidefinite ``H``, in units of ``max|H|``: first
+#: attempt, retry after a numerical error. The retry never failed in the stress benchmark, the first
+#: one is the fastest that fails rarely (ROADMAP §6.6). One weight of 1e-4 for both loses 27 of 1440
+#: real problems. The retry is also the tolerance of the convexity test: ``H`` is refused if it has
+#: an eigenvalue below ``−ρ``. (Until 2.1.0 ``Options.prox_rho``.)
 PROX_WEIGHTS = {"float64": (1e-6, 1e-4), "float32": (1e-3, 1e-2)}
 #: A pass that converges slowly shrinks the weight, down to this part of the first weight of the
 #: attempt (1: never, which solves more in float32).
 PROX_FLOOR = {"float64": 1e-4, "float32": 1.0}
-#: ``H`` is solved directly if ``H − δ·max|H|·I`` factors; with a given ``prox_rho`` if
-#: ``H ⪰ DIRECT_MARGIN_GIVEN·ρ·I`` (ROADMAP §6.6). Least squares: ``FACTOR_DIRECT_MARGIN``.
+#: ``H`` is solved directly if ``H − δ·max|H|·I`` factors (ROADMAP §6.6). Least squares:
+#: ``FACTOR_DIRECT_MARGIN``.
 DIRECT_MARGIN = {"float64": 1e-11, "float32": 1e-5}
-DIRECT_MARGIN_GIVEN = 0.01
 
 #: ``PresolveOptions.parallel_tol`` in units of eps.
 PARALLEL_ROWS = 64.0
@@ -80,6 +81,18 @@ COST_LIMITS = (2.0**-20, 2.0**20)  # range of the cost scaling c (powers of two:
 SCALE_LIMITS = (2.0**-40, 2.0**40)  # range of the entries of D and E
 
 # ---------------------------------------------------------------- active-set loop (engine.py)
+#: The proportioning parameters ``Γx = Γy`` of the paper (``rules.release_constraints``): before a
+#: face is minimized, wrongly signed constraints are released as soon as ``GAMMA·‖φ‖ < ‖β‖``, that
+#: is when their residual outweighs that of the free variables. Smaller values release earlier.
+#: From 0.01 to 100 nothing more was solved, with 3 to 7 % more Newton solves. (Until 2.1.0
+#: ``Options.gamma_x`` and ``Options.gamma_y``.)
+GAMMA: float = 1.0
+
+# There is no periodic rebuild of the face factor: updates do not drift (2.3 million of them in a
+# row, relative error 1e-12), and a rebuild every 50 updates solved nothing more. It is rebuilt when
+# an update breaks down, when many rows change at once (``face.transition``) and for a restart.
+# (Until 2.1.0 ``Options.refactor_every``.)
+
 ENGINE_TIME_CHECK: int = 16  # iterations between two reads of the clock (with a deadline)
 ENGINE_N_VIRTUAL: int = 1  # stalled steps before the virtual perturbation (rules.enter_virtual)
 ENGINE_N_SAME_FACE: int = 4  # full Newton steps on one face before the engine gives up

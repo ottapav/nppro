@@ -35,29 +35,28 @@ constexpr Index K = 1;   // independent active rows
 constexpr Index ITER = 2;
 constexpr Index UPDATES = 3;
 constexpr Index REFACTS = 4;
-constexpr Index SINCE_REFACT = 5;
-constexpr Index STALL = 6;
-constexpr Index PHASE1_ITER = 7;
-constexpr Index OUTER_ITER = 8;
-constexpr Index CYC_POWER = 9;
-constexpr Index CYC_LEN = 10;
-constexpr Index CYC_HITS = 11;
-constexpr Index CYC_KEY = 12;
-constexpr Index CYCLED = 13;
-constexpr Index INTERRUPT = 14;
-constexpr Index RESTART_ITER = 15;
-constexpr Index ATTEMPTS = 16;
-constexpr Index TOTAL_UPDATES = 17;
-constexpr Index TOTAL_REFACTS = 18;
-constexpr Index EV_RELEASES = 19;
-constexpr Index EV_ZERO_STEPS = 20;
-constexpr Index EV_DEGENERATE = 21;
-constexpr Index EV_VIRTUAL_STEPS = 22;
-constexpr Index EV_PREDICTION = 23;
-constexpr Index EV_SOLVES = 24;
+constexpr Index STALL = 5;
+constexpr Index PHASE1_ITER = 6;
+constexpr Index OUTER_ITER = 7;
+constexpr Index CYC_POWER = 8;
+constexpr Index CYC_LEN = 9;
+constexpr Index CYC_HITS = 10;
+constexpr Index CYC_KEY = 11;
+constexpr Index CYCLED = 12;
+constexpr Index INTERRUPT = 13;
+constexpr Index RESTART_ITER = 14;
+constexpr Index ATTEMPTS = 15;
+constexpr Index TOTAL_UPDATES = 16;
+constexpr Index TOTAL_REFACTS = 17;
+constexpr Index EV_RELEASES = 18;
+constexpr Index EV_ZERO_STEPS = 19;
+constexpr Index EV_DEGENERATE = 20;
+constexpr Index EV_VIRTUAL_STEPS = 21;
+constexpr Index EV_PREDICTION = 22;
+constexpr Index EV_SOLVES = 23;
 constexpr Index N_EVENTS = 6;
-constexpr Index STOPPED_INFEASIBLE = 25;
-constexpr Index N_COUNTERS = 26;
+constexpr Index STOPPED_INFEASIBLE = 24;
+constexpr Index N_COUNTERS = 25;
 
 constexpr std::int64_t NO_LIMIT = 4611686018427387904;  // 2^62: never reached
 
@@ -101,9 +100,7 @@ struct Params {
   double tau_dep;
   double tol_primal;
   double tol_dual, tol_rel;
-  double gamma_x, gamma_y;
-  std::int64_t refactor_every;  // or NO_LIMIT, which is no Index of 32 bits
-  double deadline;              // the value of clock at which the solve stops
+  double deadline;  // the value of clock at which the solve stops
   bool interruptible;
   bool predict;
   double prox_floor;
