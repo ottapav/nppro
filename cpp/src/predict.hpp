@@ -118,7 +118,7 @@ Index update(const H_& H, const Workspace<A_>& w, double rho, const typename A_:
     if ((free[i] != T(0)) != (pos[i] >= 0)) ++changes;
   }
   if (settings::PREDICT_UPDATE_COST * changes > nF / 3 + count) return NO_FACTOR;
-  const double least = settings::PREDICT_PIVOT * kernels::machine_eps<T>();
+  const double least = kernels::half_digits(kernels::machine_eps<T>());
   const Index nh = metric::rows(H);
   T *v = work, *z = work + n1;
   for (Index j = 0; j < m; ++j) {

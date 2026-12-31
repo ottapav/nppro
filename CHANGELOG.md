@@ -31,6 +31,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   the Newton solves, because a prediction that breaks down is not tried again.
 - The prediction changes its weights by the same factors after every pass and no longer judges how easy the pass was,
   and its penalties never fall. This is what the proof of its convergence assumes. Two thresholds less.
+- The limits on the pivots of a factor follow one convention, and the same question has the same limit
+  everywhere. The projected path ends by counting when the active rows leave no direction, where it compared
+  the rounding of the direction with a threshold. Two thresholds less; in 105 000 solves the results are as good as before.
 
 ### Deprecated
 - The options `prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect any more. In 3 800 test problems no

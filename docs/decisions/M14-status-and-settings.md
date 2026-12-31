@@ -1,4 +1,4 @@
-# What `OPTIMAL` promises, and 21 settings less (2026-12-30, 2026-12-31)
+# What `OPTIMAL` promises, and 25 settings less (2026-12-30, 2026-12-31)
 
 Two decisions of the owner: a result that misses a tolerance is `SUBOPTIMAL`, not `OPTIMAL`; and the
 method should be robust instead of having parameters.
@@ -69,12 +69,12 @@ Newton solves; times on the test machine vary by 40 %.
 
 | | |
 |---|---|
-| `PATH_VANISHED = (16·eps)²` | the path then follows rounding: an unbounded LP failed. `‖d‖²` is a difference of terms of the size of `‖d₀‖²`, so its error is `eps·‖d₀‖²` |
+| `PATH_VANISHED = (16·eps)²` | the path then follows rounding: an unbounded LP failed. Section 4 has the reason |
 | `FACE_RESTORE = ROUNDING` | solutions of 1e9 at 1e-6: 107 of 200 instead of 129; with 1 it is 147 |
 | one proximal weight 1e-4 instead of 1e-6, then 1e-4 | 27 of 1440 real problems lost (QSHARE1B, QISRAEL) |
 | the proximal weight does not shrink | twice the iterations (QETAMACR) |
 | the weight of the prediction falls after every pass (`PREDICT_EASY`, `PREDICT_VERY_EASY`) | +63 % iterations on real problems. (Not so in a second study, after the merge with #130: `MASTER_PLAN.md` §0.3, step 3) |
-| no second projection (`FACE_REORTH`) | QSTAIR lost at 1e-9 without prediction |
+| no second projection (`FACE_REORTH`, part of `FACE_CANCEL` since section 4) | QSTAIR lost at 1e-9 without prediction |
 
 **The options of the user**, on the first set:
 
@@ -128,3 +128,40 @@ Problems solved, checked independently (in brackets thousands of Newton solves):
 Tried and dropped: the larger weight at once, without a repetition first (some lost); a fourth weight (three
 times the work for 2 more solved); the larger weight also where the miss is only rounding (up to 2.8 times the
 work for solutions of 1e6 to 1e8, nothing solved); no return to the better point (a few end worse).
+
+## 4. One convention for the limits on pivots (2026-12-31)
+
+Question of the owner: is a factor squared anywhere? That could be non-systematic. It was. The factors are
+`UᵀDU`, so a pivot is a squared length. Two limits were squared before the comparison (`FACE_TAU_DEP`,
+`FACTOR_RANK`), four were not (`FACTOR_DIRECT_MARGIN`, `FACE_CANCEL`, `FACE_REORTH`, `PREDICT_PIVOT`). Two
+settings of 100 next to each other, on the same pivot, meant `κ(C) = 4·10¹³` and `7·10⁶`.
+
+**The convention.** A limit is a relative *length*, about the reciprocal of a condition number, and is squared
+where it meets a pivot. `FACTOR_DIRECT_MARGIN` is 10 in units of `√eps` (was 100 in units of `eps`: the same
+number). Not a setting, since it follows from the rounding of the pivot itself: `ROUNDING·eps·κ` and
+`ROUNDING·eps·κ²` of the rank test.
+
+**The same question, the same limit**
+
+| question | was | now |
+|---|---|---|
+| Has an updated value lost its digits? | a row leaves: `√eps` in fits and for a changed metric, `1e4·eps` in the prediction, where a variable joins too; the path: `‖d‖² ≤ 16·eps·‖d₀‖²` | `√eps` of its terms, so half of the digits are left (`kernels.half_digits`) |
+| Has a projection cancelled? | `1e-4` and `1e-6` of the squared length | `1e-2` of the length (`FACE_CANCEL`) |
+
+**The end of the path is counted, not measured.** In 45 of 45 cases in which its direction nearly vanished there
+were as many rows as moving variables: `Ā` is square, the direction is 0, and the projection leaves only
+its rounding. That can be of any size below `eps·κ²`, so no limit is right: `(16·eps)²` would have
+followed it in 10 of the 45, `16·eps` did in one. Now the path ends when no direction is left. The limit
+stays for a gradient that lies in the span of fewer rows.
+
+Before and after, every `OPTIMAL` of the first two rows checked independently:
+
+| set | solves | lost | won | Newton solves |
+|---|---|---|---|---|
+| nearly dependent rows, copies, ill-conditioned and low-rank `H`, 1e-9 and 1e-6 | 57 600 | 15 | 16 | +0.2 % |
+| the same families in float32, 1e-4 and 1e-3 | 36 000 | 0 | 0 | 0.0 % |
+| all kinds of problems, cold and warm | 7 639 | 1 | 0 | −0.1 % per problem |
+| Maros–Mészáros and their LPs, eight orders | 1 440 | 0 | 1 | +0.04 % per problem |
+| unbounded LPs and semidefinite QPs | 2 880 | 0 | 0 | +0.05 % |
+
+No verdict changed from one certain answer to another. Two settings less (`FACE_REORTH`, `PREDICT_PIVOT`): 52.

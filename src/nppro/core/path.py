@@ -39,10 +39,12 @@ from event to event until the slope is no longer negative. An LP path that meets
 does not move and reports no activation; one whose later segment meets nothing stops there, and the
 next iteration of the engine finds the ray.
 
-The search stops at an interior minimizer of a segment, at a non-negative slope after an event,
-when the direction vanishes or when nothing moves. Every segment is an exact line search on the
-quadratic ``φ + s·gᵀd + ½s²·dᵀH̃d``; the first one is the Newton step, whose minimizer is ``s = 1``
-exactly. The objective falls strictly whenever ``d₀`` was a descent direction.
+The search stops at an interior minimizer of a segment, at a non-negative slope after an event, and
+when the rows leave no direction: as many rows as moving variables, or a direction so much shorter
+than the first one that it is mostly rounding (:func:`kernels.half_digits`). Every segment is an
+exact line search on the quadratic ``φ + s·gᵀd + ½s²·dᵀH̃d``; the first one is the Newton step,
+whose minimizer is ``s = 1`` exactly. The objective falls strictly whenever ``d₀`` was a descent
+direction.
 
 After every event in the explicit state the correction ``Δμ`` comes from the **exact** residual
 ``Ā d`` of the direction, not from the model, so rounding does not accumulate in ``Ā d = 0``
@@ -629,7 +631,7 @@ def _explicit(
         if not _border(A, tau, np.int64(prow[q]), np.int64(q), nF, perm, st, pa, pv[1], G, prow):
             break
         kk += 1
-    vanished = ROUNDING * eps_of(w)  # ‖d‖² below this part of ‖d₀‖² is rounding
+    least = kernels.half_digits(eps_of(w))  # of ‖d₀‖, the shortest direction to follow
     while True:
         # The constraint of the event is activated in every case below. If the projection
         # cannot take it (the face rows dependent on S in the Euclidean metric, the projection
@@ -663,7 +665,7 @@ def _explicit(
                 j = _next_tied(dy, thr, y, lbA, ubA, np.int64(0), tol_primal)
             if not ok:
                 break
-        if moving == 0:
+        if moving <= kk:  # Ā is square: the direction is 0, and _project would leave its rounding
             break
         # The new direction and its slope need only the Gram factor; the path ends here if it
         # does not descend. Otherwise H̃d and the rates follow, which needs N and Z.
@@ -676,7 +678,7 @@ def _explicit(
             if di != 0.0:  # (0 on the frozen positions, whose gs may still hold a breakpoint)
                 slope += gs[r] * di
                 dd += di * di
-        if slope >= 0.0 or dd <= vanished * dd0:
+        if slope >= 0.0 or dd <= least * least * dd0:
             break
         if kk > 0:
             while nz < kk:

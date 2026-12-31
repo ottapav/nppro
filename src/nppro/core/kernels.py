@@ -42,6 +42,18 @@ def machine_eps(a: FloatArray) -> float:
 
 
 @jit
+def half_digits(eps: float) -> float:
+    """``√eps``: a difference that keeps less than this part of its terms is not used.
+
+    The rounding of the terms, ``eps``, is then more than ``√eps`` of the difference: over half of
+    its digits are gone. The one rule for what is updated and not computed anew: the pivot a row
+    leaves behind (:func:`dyadic_remove_row`), the pivot of a variable that joins the matrix of
+    the prediction, and the direction of the projected path.
+    """
+    return math.sqrt(eps)
+
+
+@jit
 def rounding_gamma(k: int, eps: float) -> float:
     """``γ_k = k·eps / (1 − k·eps)``: bound on the relative rounding error of ``k`` terms."""
     return k * eps / (1.0 - k * eps)

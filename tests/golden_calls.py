@@ -236,6 +236,7 @@ def kernel_calls(dtype: DType) -> list[Call]:
     calls: list[tuple[Any, ...]] = [
         ("machine_eps", W),
         ("rounding_gamma", 40, eps),
+        ("half_digits", eps),
         ("diag_ratio", RS, p),
         ("kappa", RS, p),
         ("dependent_tol2_from_kappa", 1e3, 1e-4, eps),
