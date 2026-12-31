@@ -1,9 +1,16 @@
 name: CI
 
+# Two levels. A draft pull request gets the answer within minutes: the reference as plain Python, the
+# package on Linux and Windows, the C++ builds with their recorded calls, the linters. Marking it ready
+# for review adds the jobs that take an hour, because numba compiles the reference in them: `bits`,
+# `reference` and `compile-check`. They also run on main and when the workflow is started by hand.
+# A change that the tests cannot see (documents, benchmarks) skips them.
+
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -18,6 +25,33 @@ env:
   UV_LOCKED: "1"  # uv.lock is the dependency set: fail if it is out of date, never re-resolve
 
 jobs:
+  changes:
+    # Whether the hour-long jobs run.
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.level.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # of a pull request: the merge commit and the base it is merged into
+      - name: Choose the level
+        id: level
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          full=true
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            if [ "$DRAFT" = true ]; then
+              full=false
+            elif ! grep -qE '^(src/|cpp/|tests/|CMake|pyproject\.toml$|uv\.lock$|\.github/workflows/ci\.yml$)' \
+                <<< "$changed"; then
+              full=false
+            fi
+          fi
+          echo "full=$full" | tee -a "$GITHUB_OUTPUT"
+
   fast:
     # The answer within minutes: the whole suite on the reference as plain Python, in parallel. It
     # measures the coverage; the jobs that compile the reference start only when it passes.
@@ -72,7 +106,8 @@ jobs:
   reference:
     # The same tests on the reference in Python, compiled by numba, and the bits of both cores.
     # Nearly all of the time goes into compiling.
-    needs: fast
+    needs: [changes, fast]
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     env:
       NPPRO_BACKEND: numba
@@ -89,7 +124,8 @@ jobs:
   compile-check:
     # One specialization of the reference per dtype and storage, and the right result from each:
     # compiles all of it in an empty cache.
-    needs: fast
+    needs: [changes, fast]
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     env:
       NPPRO_BACKEND: numba
@@ -159,10 +195,8 @@ jobs:
           done
 
   cpp:
-    # The C++ core (docs/cpp-port.md): the recorded calls, then random calls and whole solves against
-    # its reference. Most of the time numba compiles the reference: once for all builds, and without the
-    # sanitizers, which make that about three times slower. The tests with them run from its cache.
-    name: cpp
+    # The C++ core (docs/cpp-port.md) in every build against the recorded calls, and the C library
+    # against the package. No reference is compiled here: that is the job `bits`.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -178,12 +212,10 @@ jobs:
           python-version: "3.13"
       - name: Install
         run: uv sync --python 3.13 --group dev
-      - name: Test the C library against the package, and the core against its reference
+      - name: Test the C library against the package
         env:
           NPPRO_CPP_BUILD: "build/gcc:build/clang:build/cpp20"
-        run: |
-          .venv/bin/pytest tests/test_cpp_library.py
-          NPPRO_BACKEND=numba .venv/bin/pytest tests/test_cpp_*.py --ignore=tests/test_cpp_library.py
+        run: .venv/bin/pytest tests/test_cpp_library.py
       - name: The same with the sanitizers
         env:
           NPPRO_CPP_BUILD: build/sanitize
@@ -192,4 +224,37 @@ jobs:
           # Python loads a library with sanitizers if they come first
           export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
           .venv/bin/pytest tests/test_cpp_library.py
-          NPPRO_BACKEND=numba .venv/bin/pytest tests/test_cpp_*.py --ignore=tests/test_cpp_library.py
+
+  bits:
+    # Random calls and whole solves of the C++ core against its reference, to the last bit. Most of
+    # the time numba compiles the reference: once for all builds, and without the sanitizers, which
+    # make that about three times slower. The tests with them run from its cache.
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          for preset in gcc clang cpp20 sanitize; do
+            cmake --preset $preset
+            cmake --build --preset $preset
+          done
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: uv sync --python 3.13 --group dev
+      - name: Test the core against its reference
+        env:
+          NPPRO_CPP_BUILD: "build/gcc:build/clang:build/cpp20"
+          NPPRO_BACKEND: numba
+        run: .venv/bin/pytest tests/test_cpp_*.py --ignore=tests/test_cpp_library.py
+      - name: The same with the sanitizers
+        env:
+          NPPRO_CPP_BUILD: build/sanitize
+          NPPRO_BACKEND: numba
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
+          .venv/bin/pytest tests/test_cpp_*.py --ignore=tests/test_cpp_library.py

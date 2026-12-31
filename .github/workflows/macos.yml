@@ -1,22 +1,17 @@
 name: macOS
 
-# The tests on macOS, apart from CI: arm64 runners are scarce, and a job that GitHub cannot
-# place within 15 minutes ("not acquired by Runner of type hosted") is cancelled, which turns its
-# whole run red, whatever continue-on-error says. A cancelled run here has tested nothing.
+# The tests on macOS, apart from CI and only on main: arm64 runners are scarce, and a job that GitHub
+# cannot place within 15 minutes ("not acquired by Runner of type hosted") is cancelled, which turns
+# its whole run red, whatever continue-on-error says. A cancelled run here has tested nothing. To test
+# a branch on macOS, start the workflow by hand on it.
 
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-# a newer push to a pull request replaces its older run: fewer jobs queue for the runners
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_LOCKED: "1"
