@@ -149,19 +149,21 @@ bool refine_multipliers(const H_& H, const Workspace<A_>& w, double thresh) {
   return changed;
 }
 
-// Put the active rows back onto their bounds, unless other rows pay for it: between nearly
-// dependent rows a small residual moves x far, and the violation it had was the smaller one.
+// Put the active rows back onto their bounds, as far as the other rows allow it: between nearly
+// dependent rows a small residual moves x far, so the correction is a step that other rows can end.
 template <class H_, class A_>
 bool restore(const H_& H, const Workspace<A_>& w, double tol) {
+  using T = typename A_::Entry;
+  const T* x0 = w.dv;
   std::copy(w.x, w.x + w.n1, w.dv);
   if (!face::restore(H, w)) return false;
   rules::row_activity(w);
   const double after = rules::row_violation(w, w.y);
-  if (after <= tol) return true;
-  std::swap_ranges(w.x, w.x + w.n1, w.dv);
-  rules::row_activity(w);
-  if (after > rules::row_violation(w, w.y)) return false;
-  std::copy(w.dv, w.dv + w.n1, w.x);
+  if (after > tol) {
+    data::mul(w.A, x0, w.n1, w.dy);
+    const double before = std::max(tol, rules::row_violation(w, w.dy));
+    if (after > before) rules::shorten(w, x0, before);
+  }
   return true;
 }
 

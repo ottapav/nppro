@@ -205,8 +205,8 @@ Every problem goes through one engine and one set of kernels (which parts each p
 
 - **Exact scaling.** Ruiz equilibration of the KKT matrix uses powers of two, so scaling and
   unscaling introduce no rounding. Results and tolerances refer to the unscaled problem.
-- **Verified exit.** At the end the active rows are restored onto their bounds, unless that moves `x`
-  out of other rows, as it can between nearly dependent ones. Then the violation of
+- **Verified exit.** At the end the active rows are restored onto their bounds, as far as no other
+  row is violated more by it (between nearly dependent rows that step can be long). Then the violation of
   the bounds, the stationarity and the duality gap are measured on the problem as it was given,
   with sums of twice the precision. This measurement alone decides the status. A point that misses
   a tolerance is solved on from, with its working set, as long as that at least halves the miss.

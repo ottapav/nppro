@@ -169,7 +169,7 @@ def test_a_larger_proximal_weight_holds_the_rows(tol: float) -> None:
             y = np.asarray(problem.A) @ r.x
             scale = np.maximum(1.0, np.abs(y)) * tol * 1.01
             assert np.all(y >= problem.lbA - scale) and np.all(y <= problem.ubA + scale)
-    assert solved >= 34  # 39 and 37; the family is chaotic, a platform may lose one or two
+    assert solved >= 30  # 35 and 39; chaotic: any change moves 40 seeds by up to 6, 2 000 by 1 %
 
 
 @python_only

@@ -263,12 +263,12 @@ def refine_multipliers(H: Metric, w: Workspace, thresh: float) -> bool:
 
 @jit
 def restore(H: Metric, w: Workspace, tol: float) -> bool:
-    """Put the active rows back onto their bounds, unless other rows pay for it.
+    """Put the active rows back onto their bounds, as far as the other rows allow it.
 
     The correction (:func:`face.restore`) is of the size of the residual, divided by how independent
-    the active rows are: between two rows that differ by 1e-8, a residual of 1e-8 moves ``x`` by 1,
-    across any row that is not active. Then ``x`` stays, because its violation was the smaller one.
-    Returns whether ``x`` moved; the caller recomputes ``w.y`` then.
+    the active rows are: between two rows that differ by 1e-8, a residual of 1e-8 moves ``x`` by 1.
+    So it is a step like any other: it ends where a row would be violated by more than ``x``
+    was. Returns whether there was a correction; the caller recomputes ``w.y`` then.
     """
     n1 = n_vars(w)
     for i in range(n1):
@@ -277,17 +277,11 @@ def restore(H: Metric, w: Workspace, tol: float) -> bool:
         return False
     rules.row_activity(w)
     after = rules.row_violation(w, w.y)
-    if after <= tol:
-        return True
-    for i in range(n1):  # dv and x change places
-        xi = w.x[i]
-        w.x[i] = w.dv[i]
-        w.dv[i] = xi
-    rules.row_activity(w)
-    if after > rules.row_violation(w, w.y):
-        return False
-    for i in range(n1):
-        w.x[i] = w.dv[i]
+    if after > tol:
+        data.mul(w.A, w.dv, n1, w.dy)
+        before = max(tol, rules.row_violation(w, w.dy))
+        if after > before:
+            rules.shorten(w, w.dv, before)
     return True
 
 
