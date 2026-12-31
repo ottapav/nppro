@@ -1009,8 +1009,8 @@ oracle, and the tests discard those cases: either answer is acceptable there.
   `X` and the triangle of `XᵀDX`, no orthogonal basis. A projection on the rows is repeated until the next one would
   take away only rounding; each takes away the error of the one before, so rows far from dependent need two. A row is
   dependent if what is left of it is rounding, `‖z_⊥‖ ≤ 16·eps·κ(U)·‖z‖`, or if it is nearer to the others than
-  `√eps` of its length. The fast difference `zᵀz − tᵀt` decides only while it keeps its digits (`FACE_CANCEL`), and a
-  variable is fixed by an update only if half of the digits survive (`√eps`), else the factor is rebuilt. If the
+  `√eps` of its length. The fast difference `zᵀz − tᵀt` decides only while it keeps half of its digits (`√eps`), and a
+  variable is fixed by an update only if it does, else the factor is rebuilt. If the
   second projection of a solve does not halve the error of the first, the factor does not fit its rows any more: it
   is rebuilt once. (Until 2026-12-31 thresholds on the difference, `max(τ_dep², 16·eps·κ²)`, with exceptions for rows
   that moved with the direction.)

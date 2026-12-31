@@ -145,5 +145,5 @@ Before and after, every `OPTIMAL` of the first two rows checked independently:
 | Maros–Mészáros and their LPs, eight orders | 1 440 | 0 | 1 | +0.04 % per problem |
 | unbounded LPs and semidefinite QPs | 2 880 | 0 | 0 | +0.05 % |
 
-No verdict changed from one certain answer to another. Two settings less (`FACE_REORTH`, `PREDICT_PIVOT`): 52. (`FACE_TAU_DEP` followed the same day: 51,
+No verdict changed from one certain answer to another. Two settings less (`FACE_REORTH`, `PREDICT_PIVOT`): 52. (`FACE_TAU_DEP` and `FACE_CANCEL` followed the same day: 50,
 [M14-projections-on-demand](M14-projections-on-demand.md).)

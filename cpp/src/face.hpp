@@ -254,8 +254,6 @@ void block_schur(Matrix<const T> W, Matrix<const T> RS, Matrix<const T> zb, Matr
 }
 
 constexpr std::int32_t LEFT = -1;  // acc of a column that is still a candidate
-// A pivot below this part of the squared length it came from has cancelled.
-constexpr double CANCELLED = settings::FACE_CANCEL * settings::FACE_CANCEL;
 
 // The column left with the largest relative pivot, or the first one left; b if there is none.
 template <class T>
@@ -274,10 +272,11 @@ Index next_pivot(const T* res2, const T* znorm2, const std::int32_t* acc, Index 
 }
 
 // Pivoted LDL' of the block's Schur complement sb, at most budget columns. acc[c]: the order of
-// acceptance from 1. False: a pivot cancelled, and a difference cannot decide.
+// acceptance from 1. False: a pivot lost half of its digits, and a difference cannot decide.
 template <class T>
 bool block_ldl(Matrix<T> sb, const T* znorm2, T* res2, std::int32_t* acc, Index b, Index budget,
                bool pivot) {
+  const double half = kernels::half_digits(kernels::machine_eps<T>());
   const auto at = [&](Index i, Index j) -> T& { return sb[std::min(i, j)][std::max(i, j)]; };
   for (Index c = 0; c < b; ++c) acc[c] = LEFT;
   for (Index accepted = 0; accepted < budget;) {
@@ -285,7 +284,7 @@ bool block_ldl(Matrix<T> sb, const T* znorm2, T* res2, std::int32_t* acc, Index 
     const Index c = next_pivot(res2, znorm2, acc, b, pivot);
     if (c == b) break;
     const T piv = res2[c];
-    if (!(wide(piv) >= CANCELLED * wide(znorm2[c]))) return false;
+    if (!(wide(piv) >= half * wide(znorm2[c]))) return false;
     acc[c] = static_cast<std::int32_t>(++accepted);
     const double inv = 1.0 / wide(piv);
     for (Index x = 0; x < b; ++x) {  // S_xy -= S_cx S_cy / d
@@ -486,6 +485,7 @@ void block_careful(const Workspace<A_>& w, std::int32_t* acc, const std::int32_t
   T* cleaned = lx + b;  // the pivot after its last projection on every row
   T *least = cleaned + b, *x = w.w;
   const double noise = noise_of(W, nF, hm);
+  const double half = kernels::half_digits(kernels::machine_eps<T>());
   double dmax = hm ? 0.0 : 1.0;
   if (hm) {
     for (Index r = 0; r < nF; ++r) dmax = std::max(dmax, wide(W[r][r]));
@@ -502,7 +502,7 @@ void block_careful(const Workspace<A_>& w, std::int32_t* acc, const std::int32_t
     const Index c = next_pivot(res2, znorm2, acc, b, pivot);
     if (c == b) break;
     const Index kk = K0 + accepted;
-    if (res2[c] > least[c] && wide(res2[c]) < CANCELLED * wide(cleaned[c])) {
+    if (res2[c] > least[c] && wide(res2[c]) < half * wide(cleaned[c])) {
       for (Index r = 0; r < nF; ++r) x[r] = w.rb[r][c];
       for (Index q = 0; q < kk; ++q) s[q] = T(0);
       res2[c] = static_cast<T>(clean(w, x, s, kk, hm, wide(least[c])));

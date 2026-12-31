@@ -116,11 +116,6 @@ VIRTUAL_LEVEL: float = 1e-6  # a tie inside the virtual problem: slacks below th
 # if it is rounding, or nearer to the others than ``√ε`` of its length (``face._block_careful``); a
 # row of the projected path, whose factor knows differences only, below ``kernels.dependent_tol2``.
 
-#: A row or column that keeps less than this part of its length in a projection has cancelled: two
-#: digits of it are gone, and four of its pivot, so the difference formula cannot tell how near it
-#: is to the others. The block it is in is decided on residuals (``face._block_careful``), and
-#: there it is projected again on every row of the factor.
-FACE_CANCEL: float = 1e-2
 #: A least-squares factor is solved directly from the start if every column keeps more than this,
 #: in units of ``√ε``, about ``κ(C) < 7·10⁶``. Beyond, the direct solve is still accurate,
 #: but on a face far from the solution its long steps along the weak directions zigzag between the

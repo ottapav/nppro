@@ -45,7 +45,6 @@ from nppro.core.jit import FALSE, TRUE, jit, jit_entry, plain_int
 from nppro.core.metric import Metric
 from nppro.core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro.core.settings import (
-    FACE_CANCEL,
     INF,
     REFINE_GAIN,
     ROUNDING,
@@ -372,10 +371,10 @@ def _block_ldl(
     row becomes the row of ``U_S`` (``l_cx = S_cx / d``).
 
     Writes ``acc[c]``: the order of acceptance from 1, at most ``budget`` columns. Returns
-    ``False`` if a pivot kept less than ``FACE_CANCEL`` of its length: a difference cannot tell how
+    ``False`` if a pivot lost more than half of its digits: a difference cannot tell how
     near that row is to the others (:func:`_block_careful`). ``res2`` is scratch (the pivots).
     """
-    cancelled = FACE_CANCEL * FACE_CANCEL
+    half = kernels.half_digits(kernels.machine_eps(sb))
     for c in range(b):
         acc[c] = LEFT
     accepted = 0
@@ -386,7 +385,7 @@ def _block_ldl(
         if c == b:
             break
         piv = res2[c]
-        if not piv >= cancelled * znorm2[c]:
+        if not piv >= half * znorm2[c]:
             return False
         accepted += 1
         acc[c] = accepted
@@ -584,8 +583,8 @@ def _block_careful(
     """Pivoted Gram–Schmidt of the block's residuals: insert the rows that differ from the others.
 
     Each step takes, among the columns left, the one with the largest relative pivot
-    ``res2[c]/‖x_c‖²`` (the first one left if not ``pivot``). A column that lost all but
-    ``FACE_CANCEL`` of its length is projected again on every row in the factor
+    ``res2[c]/‖x_c‖²`` (the first one left if not ``pivot``). A column whose pivot lost half
+    of its digits since the last projection is projected again on every row in the factor
     (:func:`_clean`), then tested. An accepted column is written, and projected out of the columns
     left: ``sb[c, x]`` is its coefficient in column ``x``, the entry of ``U_S``.
 
@@ -611,6 +610,7 @@ def _block_careful(
     x = w.w
     noise = _noise(w.W, nF, hm)
     eps = eps_of(w)
+    half = kernels.half_digits(eps)
     dmax = 0.0 if hm else 1.0
     if hm:
         for r in range(nF):
@@ -628,7 +628,7 @@ def _block_careful(
         if c == b:
             break
         kk = K0 + accepted
-        if least[c] < res2[c] < FACE_CANCEL * FACE_CANCEL * cleaned[c]:
+        if least[c] < res2[c] < half * cleaned[c]:
             for r in range(nF):
                 x[r] = w.rb[r, c]
             for q in range(kk):
@@ -696,8 +696,8 @@ def _rest_moves(
 ) -> bool:
     """Whether a column that :func:`_block_ldl` left over is not that of a dependent row.
 
-    The accepted ones are in the factor. The columns left have cancelled: that is what a dependent
-    row does, and a row near to the others. Only the second kind needs the residuals.
+    The accepted ones are in the factor. The columns left have cancelled, as those of dependent
+    rows do, and those of rows near to the others. Only the second kind needs the residuals.
     """
     nF = w.cnt[NF]
     if w.cnt[K] >= nF:

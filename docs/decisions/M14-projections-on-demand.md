@@ -24,7 +24,8 @@ What follows from it, without a new setting:
 - **The direction** is exact on all rows of the factor (`face._solve_multipliers`).
 - **Which rows are independent** is decided on what is left of a row after the same projection
   (`face._block_careful`). Dependent is what is rounding, or nearer to the others than `√eps` of its length. The
-  fast formula, a difference, decides only while it keeps its digits (`FACE_CANCEL`).
+  fast formula, a difference, decides only while it keeps half of its digits, the same limit as for every other
+  value that is updated as a difference.
 - **The factor checks itself.** If the second projection does not halve the error of the first, the triangle
   is not that of the rows any more. It is built again, once, and the solve repeated.
 - **Rows known to depend on the others** are tested with one product each, against a direction that the factor does
@@ -51,8 +52,8 @@ follows the rules for steps:
 ## What is gone
 
 The third weight and the return from it (section 3 of the record above), `face.prove`, the states
-`DEP_PROVEN` and `DEP_UNRESOLVED`, the second floor `kernels.evidenced_tol2`, and the setting `FACE_TAU_DEP`. The
-projected path, whose factor knows differences only, keeps `16·eps·κ²`. Settings: 52 → 51.
+`DEP_PROVEN` and `DEP_UNRESOLVED`, the second floor `kernels.evidenced_tol2`, and the settings `FACE_TAU_DEP` and
+`FACE_CANCEL`. The projected path, whose factor knows differences only, keeps `16·eps·κ²`. Settings: 52 → 50.
 
 ## Measured
 
@@ -61,17 +62,19 @@ weight and the correction of #138.
 
 | family, tolerance | 2.1.0 | before | now |
 |---|---|---|---|
-| 1500 semidefinite QPs, nearly dependent rows, 1e-9 | 1096 (441) | 1120 (870) | **1139** (201) |
-| the same, 1e-6 | 1304 (330) | 1450 (303) | **1480** (145) |
-| 750 strictly convex QPs and 750 LPs, nearly dependent rows, 1e-9 | 1115 (55) | 1164 (96) | **1187** (50) |
+| 1500 semidefinite QPs, nearly dependent rows, 1e-9 | 1096 (441) | 1120 (870) | **1156** (232) |
+| the same, 1e-6 | 1304 (330) | 1450 (303) | **1478** (156) |
+| 750 strictly convex QPs and 750 LPs, nearly dependent rows, 1e-9 | 1115 (55) | 1164 (96) | **1184** (50) |
 | the same, 1e-6 | 1404 (58) | 1476 (45) | **1487** (40) |
-| 400 with copies of a third of the rows, 1e-9 | 332 (64) | **376** (108) | 374 (29) |
+| 400 with copies of a third of the rows, 1e-9 | 332 (64) | **376** (108) | 369 (29) |
 | the same, 1e-6 | 377 (47) | 393 (83) | **400** (28) |
 | 6000 infeasible LPs with copies, recognized | 5881 (1104) | 5960 (626) | **5991** (552) |
 
 - **Ordinary problems do not change**: 5830 random ones, cold and warm, with and without the prediction, have the
-  same status and objective, the same number of Newton solves (0.0 %) and the same time. Maros–Mészáros, 63 QPs
-  and their LPs in three orders and at two tolerances: none lost, 2 % fewer Newton solves for the QPs, 5 % less time.
+  same status and objective, the same number of Newton solves (0.0 %) and no more time. Maros–Mészáros, 63 QPs
+  and their LPs in three orders and at two tolerances: none lost, 2 % fewer Newton solves for the QPs, 9 % less time.
+- **Real LPs** (53 of up to 3000 variables from the test set of HiGHS): the same status, 0.86 of the time on
+  average, 0.71 from 400 variables on, 13.2 s instead of 21.4 s in total.
 - **The hardest problems are cheaper**: they need no second and third solve with another weight.
 - **Fits with soft or limited rows** (`wA`, `wC`): 5600 random ones, float64 and float32, have the same results with
   half the Newton solves. On 1400 of them, three quarters of those of 2.1.0.
@@ -81,23 +84,28 @@ QPs with a planted row at the distance `δ` from two others (`tests/test_near_de
 
 | `δ`, tolerance | before | now | before, no prediction | now, no prediction |
 |---|---|---|---|---|
-| 1e-7, 1e-9 | 991 | 998 | 990 | 988 |
-| 1e-8, 1e-9 | 932 | 977 | 917 | 971 |
-| 1e-9, 1e-9 | 998 | 997 | 994 | 982 |
-| 1e-7, 1e-6 | 1000 | 1000 | 1000 | 995 |
-| 1e-8, 1e-6 | 1000 | 998 | 1000 | 993 |
-| 1e-9, 1e-6 | 1000 | 1000 | 1000 | 995 |
+| 1e-7, 1e-9 | 991 | 998 | 990 | 991 |
+| 1e-8, 1e-9 | 932 | 979 | 917 | 973 |
+| 1e-9, 1e-9 | 998 | 998 | 994 | 983 |
+| 1e-7, 1e-6 | 1000 | 1000 | 1000 | 996 |
+| 1e-8, 1e-6 | 1000 | 999 | 1000 | 996 |
+| 1e-9, 1e-6 | 1000 | 1000 | 1000 | 992 |
 
 **The weak spot** is the lower half: at a loose tolerance it is easier to ignore a row that nearly depends on others
-than to hold it. Without the prediction 0.6 % of these problems end `SUBOPTIMAL`, with bounds that hold and a
+than to hold it. Without the prediction 0.5 % of these problems end `SUBOPTIMAL`, with bounds that hold and a
 gap between 1e-6 and 0.1. There the correction is blocked at length 0: the constraint in the way would have
 to take the place of one of the rows.
 
-**Speed of large sparse LPs.** The first version was up to twice as slow there; two runs of the benchmark showed it.
-(1) Near a vertex most entries of the test direction are 0. A row without the others moves by rounding only, but by as
-much as its own terms, and was projected in vain after every step. Rounding is measured by the length of the
-direction now. (2) One dependent row in a block of 32 sent all of them to the residuals, twice the work of a rebuild.
-LPs of 300 to 1000 variables, time against `main`: random sparse ones 0.93, facility location 0.50.
+**What the benchmark found.** The first version was up to twice as slow on large sparse LPs. Three causes, each a
+question asked with the wrong measure:
+
+1. Near a vertex most entries of the test direction are 0. A row without the others moves by rounding only, but by as
+   much as its own terms, and was projected in vain after every step. Rounding is measured by the length of the
+   direction now.
+2. One dependent row in a block of 32 sent all of them to the residuals. The test direction tells first whether the
+   rows that cancelled are dependent, which most are, or only near to the others.
+3. A difference was given up when a row kept less than 1 % of its length (`FACE_CANCEL`), with 12 of its 16 digits
+   left. Half of the digits do.
 
 ## Tried and dropped
 
