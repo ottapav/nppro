@@ -68,7 +68,7 @@ import numpy as np
 from nppro.core import certificate, data, face, kernels, ldl, line, metric, path, rules, wset
 from nppro.core.arrays import FloatArray
 from nppro.core.data import Matrix
-from nppro.core.jit import TRACE, clock, jit, jit_inline, plain_int
+from nppro.core.jit import FALSE, TRACE, clock, jit, jit_inline, plain_int
 from nppro.core.metric import Metric
 from nppro.core.settings import (
     INF,
@@ -329,7 +329,7 @@ def _search(
     events = 0
     if slope < 0.0 and moving > 0:  # (without motion the slope is rounding)
         ev, a_cur, _, _, events, _ = line.follow(
-            H, w, rho, q, walk, nF, moving, False, slope, curv, None, springs
+            H, w, rho, q, walk, nF, moving, FALSE, slope, curv, None, springs
         )
         if ev == -2:
             return UNBOUNDED

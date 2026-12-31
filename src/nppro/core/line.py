@@ -304,7 +304,7 @@ def follow(
                         ev = n1 + j
         if springs is not None and t_next == INF and not newton and not curv > 0.0:
             return -2, a_cur, stopped, moving, events, decrease
-        t_next, ev, change = segment(t_next, ev, newton, slope, curv)
+        t_next, ev, change = segment(t_next, int(ev), newton, slope, curv)  # (not the constant -1)
         decrease -= change
         a_cur += t_next
         if m > 0:

@@ -36,6 +36,8 @@ ALLOWED = {
     # soft fit are the read-only C of the problem, which numba types apart from a writeable array.
     "kernels.gemv": 3,
     "kernels.gemv_t_add": 2,
+    # one walk for held rows and one for springs: numba leaves out the kind that is not there
+    "line.follow": 2,
 }
 
 SCRIPT = textwrap.dedent(
