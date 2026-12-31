@@ -175,7 +175,7 @@ def test_the_derivatives(path: Path, dtype: DType, storage: str) -> None:
         if draw.rng.random() < 0.1:
             b[:], r[:] = 0.0, 0.0
         scratch = (draw(n1), draw(m), draw(n1), draw(m), draw(n1 + m))
-        args = (e.H, w, float(e.weights.first), e.params, b, r, *scratch)
+        args = (e.H, w, float(e.weights.first), b, r, *scratch)
         residual = check(lib, sensitivity, "solve_face", args)
         ends["none" if residual < 0 else "zero" if residual == 0 else "solved"] += 1
         ends["refined"] += metric.rows(e.H) > 0

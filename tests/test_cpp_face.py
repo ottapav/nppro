@@ -64,7 +64,7 @@ def test_the_working_set(path: Path, dtype: DType) -> None:
             check(lib, wset, "set_code", (w, k, code))
             check(lib, wset, "relabel", (w, k, code))
     for code in (FREE, LOWER, UPPER, FIXED):
-        for dep in range(6):
+        for dep in range(4):
             check(lib, wset, "public_code", (code, dep))
     for _ in range(200):
         lo, hi = sorted(draw(2))
@@ -120,7 +120,7 @@ def _change(draw: Draw, w: Workspace, share: float, kappa: bool) -> None:
         wset.set_code(w, int(k), FREE if free else int(draw.rng.choice([LOWER, UPPER])))
     for j in range(m):
         if w.ws[n1 + j] != FREE and w.rpos[j] < 0 and draw.rng.random() < 0.3:
-            w.dep[j] = draw.rng.integers(0, 6)
+            w.dep[j] = draw.rng.integers(0, 4)
 
 
 def _operations(draw: Draw, H: Metric, w: Workspace) -> Iterator[tuple[str, tuple[Any, ...]]]:
@@ -128,22 +128,24 @@ def _operations(draw: Draw, H: Metric, w: Workspace) -> Iterator[tuple[str, tupl
     identity = metric.rows(H) == 0
     n1 = w.x.size
     rho = float(draw.rng.choice([0.0, 1e-6, 0.3]))
-    tau = float(draw.rng.choice([1e-6, 1e-4, 3e-3]))
     _change(draw, w, 0.5, identity)
-    yield "reset", (H, w.A, w, rho, tau)
+    yield "reset", (H, w.A, w, rho)
     for _ in range(STEPS):
         w.g[:] = draw(n1)
         yield "reduced_gradient", (w.A, w)  # a new gradient with the multipliers of the last solve
         yield "newton_direction", (H, w.A, w)
-        yield "any_measured", (w.dep,)
-        yield "prove", (H, w.A, w)
-        yield "restore", (H, w.A, w)
+        yield "correction", (H, w.A, w)
+        yield "shift", (w, float(draw.rng.choice([1.0, 0.3, 1e-3])))
         w.tmp[:] = 0.5 * w.g
         yield "correct_multipliers", (H, w)
+        if w.cnt[workspace.K] > 0 and draw.rng.random() < 0.1:
+            w.RS[0, 0] *= 0.01  # the factor does not fit its rows any more
+            yield "newton_direction", (H, w.A, w)
+            yield "reset", (H, w.A, w, rho)
         kind = draw.rng.random()
         if kind < 0.6:  # few changes: updates; many: a rebuild
             _change(draw, w, float(draw.rng.choice([0.03, 0.08, 0.5])), identity)
-            yield "transition", (H, w.A, w, rho, tau)
+            yield "transition", (H, w.A, w, rho)
         elif kind < 0.7:
             w.ws[n1:][draw.rng.random(w.y.size) < 0.3] = FREE
             yield "remove_rows", (w,)
@@ -151,7 +153,7 @@ def _operations(draw: Draw, H: Metric, w: Workspace) -> Iterator[tuple[str, tupl
             i = draw.size(-1, n1 + 1)
             if 0 <= i < n1:
                 w.ws[i] = LOWER
-            yield "fix_var", (H, w, i, tau)
+            yield "fix_var", (H, w, i)
         elif kind < 0.9:
             i = draw.size(-1, n1 + 1)
             if 0 <= i < n1 - 1:
@@ -159,12 +161,12 @@ def _operations(draw: Draw, H: Metric, w: Workspace) -> Iterator[tuple[str, tupl
             yield "free_var", (H, w.A, w, i, rho)
         elif not identity:
             weight = float(draw.rng.choice([0.5, -1e-3, -0.5]))
-            yield "change_metric", (w, draw(n1), weight, tau)
+            yield "change_metric", (w, draw(n1), weight)
             yield "invalidate", (w,)
         yield "forget_measured", (w,)
     if not identity:  # κ is not in H
         w.ws[n1 - 1] = FREE
-        yield "reset", (H, w.A, w, rho, tau)
+        yield "reset", (H, w.A, w, rho)
 
 
 @EACH
@@ -194,8 +196,8 @@ def test_the_face_factor(path: Path, dtype: DType) -> None:
     assert seen["reset"] == {face.OK, face.BREAKDOWN, face.INVALID}
     assert seen["fix_var"] | seen["free_var"] == {face.OK, face.BREAKDOWN, face.INVALID}
     assert seen["change_metric"] == {face.OK, face.BREAKDOWN}
-    assert seen["restore"] == {False, True}
-    assert max(seen["prove"]) > 0
+    assert seen["correction"] == {False, True}
+    assert seen["newton_direction"] == {False, True}  # some factors do not fit their rows any more
 
 
 # --------------------------------------------------------------------------- the sparse factor

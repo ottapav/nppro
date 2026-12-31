@@ -21,7 +21,7 @@ from nppro.core import data, metric
 from nppro.core.arrays import FloatArray
 from nppro.core.data import Matrix
 from nppro.core.jit import TRACE, jit, jit_inline, plain_int
-from nppro.core.kernels import rounding_gamma
+from nppro.core.kernels import rounding_gamma, scattered
 from nppro.core.metric import Metric
 from nppro.core.settings import (
     GAMMA,
@@ -33,7 +33,6 @@ from nppro.core.workspace import (
     DEP_BLOCKED,
     DEP_MEASURED,
     DEP_NONE,
-    DEP_UNRESOLVED,
     FIXED,
     FREE,
     LOWER,
@@ -312,16 +311,13 @@ def release_constraints(
     return True
 
 
-_GOLDEN: float = 0.6180339887498949
-
-
 @jit
 def move_to(H: Metric, w: Workspace, rho: float, k: int, value: float) -> None:
     """Set the value of constraint ``k``: ``x_k`` (``g`` and ``y`` follow) or ``y_j``.
 
     Moving a variable is exact; ``y`` of the rows outside the factor follows it (those in the
     factor stay at their bound, ``face._left``). A row's ``y`` is only snapped: the rounding
-    gap to ``A_j x`` is closed by :func:`face.restore` and the refresh of ``y`` at the exit.
+    gap to ``A_j x`` is closed by :func:`engine.restore` and the refresh of ``y`` at the exit.
     """
     n1 = n_vars(w)
     delta = value - w.val[k]
@@ -509,7 +505,7 @@ def directions(w: Workspace) -> None:
     terms). ``x`` moves along the computed ``d``, so the row moves by ``A_j d`` however inaccurate
     ``d`` is: a rate taken for 0 would let it cross its bound unseen. Whether the motion of an
     active row is its own or the error of ``d`` is decided once it blocks (``DEP_BLOCKED``, then
-    :func:`face.prove`). A constraint moves with the step exactly when its ``dv`` is not 0.
+    ``DEP_MEASURED``). A constraint moves with the step exactly when its ``dv`` is not 0.
     """
     n1 = n_vars(w)
     nF = w.cnt[NF]
@@ -528,12 +524,11 @@ def directions(w: Workspace) -> None:
 
 @jit
 def ignored(dep: int | np.integer) -> bool:
-    """Whether an active row's motion is the error of the direction: it never blocks.
+    """Whether an active row never blocks: it did, and was measured dependent (``DEP_MEASURED``).
 
-    ``DEP_MEASURED`` (blocked, then measured dependent) and ``DEP_UNRESOLVED`` (proven to
-    move, but beyond what the factor can hold).
+    Its motion is the error of the direction, or that of a row the factor takes for the same.
     """
-    return dep in (DEP_MEASURED, DEP_UNRESOLVED)
+    return dep == DEP_MEASURED
 
 
 @jit
@@ -695,7 +690,7 @@ def activate(H: Metric, w: Workspace, rho: float, arg: int, tol: float, floor: f
     rate (``floor``, :func:`rate_floor`). Each is snapped to its bound (:func:`move_to`). If ``arg``
     is a dependent active row, it travelled ``tol`` beyond its bound along a direction of
     the face: that is evidence that it is not in the span of the factor rows, and it
-    becomes ``DEP_BLOCKED`` (``face.transition`` tries it under the evidenced floor).
+    becomes ``DEP_BLOCKED`` (``face.transition`` tries it once more).
     Returns the number of constraints activated or marked.
     """
     n1 = n_vars(w)
@@ -743,7 +738,7 @@ def _snap_active(H: Metric, w: Workspace, rho: float, k: int, code: int) -> None
 @jit
 def _virtual_slack(k: int) -> float:
     """Distinct, deterministic virtual slack of constraint ``k`` in [1, 2)."""
-    return 1.0 + (k * _GOLDEN) % 1.0
+    return 1.0 + scattered(k)
 
 
 @jit
@@ -926,5 +921,5 @@ def virtual_step(H: Metric, w: Workspace, rho: float, arg: int, tau: float) -> N
     w.vslack[arg] = 0.0
     _snap_active(H, w, rho, arg, TO_LOWER if side < 0.0 else TO_UPPER)
     n1 = n_vars(w)
-    if arg >= n1:  # it blocked a step: if dependent, it is tried under the evidenced floor
+    if arg >= n1:  # it blocked a step: if dependent, it is tried once more
         w.dep[arg - n1] = DEP_BLOCKED

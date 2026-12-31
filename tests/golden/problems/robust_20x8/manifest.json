@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "robust_20x8",
-  "nppro": "1.4.0",
+  "nppro": "2.1.0",
   "n": 8,
   "m": 4,
   "dtype": "float64",
@@ -23,16 +23,16 @@
   },
   "status": "OPTIMAL",
   "objective": 17.129215602935886,
-  "iterations": 65,
+  "iterations": 39,
   "phase1_iterations": 0,
-  "updates": 24,
-  "refactorizations": 10,
+  "updates": 33,
+  "refactorizations": 19,
   "stats": {
-    "releases": 5,
-    "zero_steps": 14,
-    "degenerate_points": 10,
-    "virtual_steps": 10,
+    "releases": 11,
+    "zero_steps": 22,
+    "degenerate_points": 15,
+    "virtual_steps": 12,
     "prediction_solves": 0,
-    "newton_solves": 93
+    "newton_solves": 102
   }
 }

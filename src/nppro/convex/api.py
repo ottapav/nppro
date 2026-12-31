@@ -502,7 +502,7 @@ class Solver:
             row = np.zeros(self._n + 1, dtype=self._dtype)
             for v, weight in zip(scaled, gs, strict=True):
                 row[:-1] = v
-                if face.change_metric(eng.w, row, float(weight), eng.tau) != face.OK:
+                if face.change_metric(eng.w, row, float(weight)) != face.OK:
                     face.invalidate(eng.w)
                     break
         return self

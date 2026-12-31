@@ -50,18 +50,16 @@ double kappa(Matrix<const T> M, Index n) {
   return std::sqrt(diag_ratio(M, n));
 }
 
-inline double dependent_tol2_from_kappa(double kappa, double tau, double eps) {
-  const double t2 = tau * tau;
-  const double floor = settings::ROUNDING * eps * kappa * kappa;
-  return floor > t2 ? floor : t2;
+// The squared relative pivot below which a row of a factor updated with differences is dependent.
+template <class T>
+double dependent_tol2(Matrix<const T> RS, Index K, double eps) {
+  return settings::ROUNDING * eps * diag_ratio(RS, K);
 }
 
-inline double evidenced_tol2(double kappa, double eps) { return settings::ROUNDING * eps * kappa; }
-
-template <class T>
-double dependent_tol2(Matrix<const T> RS, Index K, double tau, double eps) {
-  if (K == 0) return tau * tau;
-  return dependent_tol2_from_kappa(kappa(RS, K), tau, eps);
+// A distinct number of the index k in [0, 1), without a pattern.
+inline double scattered(Index k) {
+  constexpr double GOLDEN = 0.6180339887498949;
+  return std::fmod(static_cast<double>(k) * GOLDEN, 1.0);
 }
 
 // ----------------------------------------------------------------------- four rows at a time
@@ -133,16 +131,25 @@ void trsv_unit_t(Matrix<const T> M, Index n, T* NPPRO_RESTRICT b) {
   }
 }
 
+// b = D^-1 b. Returns b'D^-1 b.
 template <class T>
-void div_diag(Matrix<const T> M, Index n, T* b) {
-  for (Index i = 0; i < n; ++i) b[i] = b[i] / M[i][i];
+double div_diag(Matrix<const T> M, Index n, T* b) {
+  double total = 0.0;
+  for (Index i = 0; i < n; ++i) {
+    const double old = wide(b[i]);
+    b[i] = b[i] / M[i][i];
+    total += old * wide(b[i]);
+  }
+  return total;
 }
 
+// b = (U'DU)^-1 b. Returns b'(U'DU)^-1 b.
 template <class T>
-void ldl_solve(Matrix<const T> M, Index n, T* b) {
+double ldl_solve(Matrix<const T> M, Index n, T* b) {
   trsv_unit_t(M, n, b);
-  div_diag(M, n, b);
+  const double total = div_diag(M, n, b);
   trsv_unit(M, n, b);
+  return total;
 }
 
 // -------------------------------------------------------------- products with X and the data

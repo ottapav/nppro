@@ -225,7 +225,7 @@ def _materialize(
 
 @jit
 def _border(
-    A: Matrix, tau: float, j: int | np.integer, q: int | np.integer, nF: int,
+    A: Matrix, j: int | np.integer, q: int | np.integer, nF: int,
     perm: Int32Array, st: Int32Array, pa: FloatArray, z: FloatArray, G: FloatArray,
     prow: Int32Array,
 ) -> bool:  # fmt: skip
@@ -252,7 +252,7 @@ def _border(
     delta = gamma
     for qq in range(q):
         delta -= z[qq] * z[qq] / G[qq, qq]
-    if not (delta > kernels.dependent_tol2(G, q, tau, kernels.machine_eps(G)) * gamma):
+    if not (delta > kernels.dependent_tol2(G, q, kernels.machine_eps(G)) * gamma):
         return False
     for qq in range(q):
         G[qq, q] = z[qq] / G[qq, qq]
@@ -293,7 +293,7 @@ def _columns(
 
 @jit
 def _freeze(
-    H: Metric, A: Matrix, tau: float, r: int | np.integer, kk: int | np.integer,
+    H: Metric, A: Matrix, r: int | np.integer, kk: int | np.integer,
     nz: int | np.integer, nF: int, perm: Int32Array, st: Int32Array, d: FloatArray,
     hd: FloatArray, dy: FloatArray, thr: FloatArray, col: FloatArray, pv: FloatArray,
     G: FloatArray, N: FloatArray, Z: FloatArray, prow: Int32Array,
@@ -315,7 +315,7 @@ def _freeze(
     if kk > 0:
         for q in range(kk):
             abar[q] = col[prow[q]]
-        tau2 = kernels.dependent_tol2(G, kk, tau, kernels.machine_eps(G))
+        tau2 = kernels.dependent_tol2(G, kk, kernels.machine_eps(G))
         if kernels.dyadic_remove_row(G, kk, abar[:kk], 1.0, pv[2], pv[3], tau2) == 0.0:
             return False
     for t in range(nF):
@@ -448,7 +448,7 @@ def _var_breakpoint(
 # --------------------------------------------------------------------------- the search
 @jit
 def _explicit(
-    H: Metric, w: Workspace, rho: float, tol_primal: float, tau: float, capacity: int,
+    H: Metric, w: Workspace, rho: float, tol_primal: float, capacity: int,
     thr: FloatArray, col: FloatArray, pa: FloatArray, pb: FloatArray, st: Int32Array, ev: int,
     a_cur: float,
     frozen: int, moving: int, events: int, decrease: float, length: float, dd0: float,
@@ -488,7 +488,7 @@ def _explicit(
     kk = 0  # rows of the projection (columns of the Gram factor)
     nz = 0  # of them, those with their columns of N and Z (built once the path goes on)
     for q in range(k0):  # the rows of the face, on S before this event
-        if not _border(A, tau, np.int64(prow[q]), np.int64(q), nF, perm, st, pa, pv[1], G, prow):
+        if not _border(A, np.int64(prow[q]), np.int64(q), nF, perm, st, pa, pv[1], G, prow):
             break
         kk += 1
     least = kernels.half_digits(eps_of(w))  # of ‖d₀‖, the shortest direction to follow
@@ -503,7 +503,7 @@ def _explicit(
             st[r] = UPPER if d[r] > 0.0 else LOWER
             moving -= 1
             frozen_ok = ok and _freeze(
-                H, A, tau, np.int64(r), np.int64(kk), np.int64(nz), nF, perm, st, d, hd, dy, thr,
+                H, A, np.int64(r), np.int64(kk), np.int64(nz), nF, perm, st, d, hd, dy, thr,
                 col, pv, G, N, Z, prow,
             )  # fmt: skip
             if not frozen_ok:
@@ -517,7 +517,7 @@ def _explicit(
                 if (
                     ok
                     and kk < cap
-                    and _border(A, tau, j, np.int64(kk), nF, perm, st, pa, pv[1], G, prow)
+                    and _border(A, j, np.int64(kk), nF, perm, st, pa, pv[1], G, prow)
                 ):
                     kk += 1
                 else:
@@ -571,7 +571,6 @@ def search(
     rho: float,
     tol_primal: float,
     tol_dual: float,
-    tau: float,
     capacity: int,
 ) -> tuple[bool, int, float]:
     """Move ``x`` along the projected path of the Newton direction ``w.d``; activate what it meets.
@@ -580,8 +579,7 @@ def search(
     a face where :func:`applies` holds. The variables and rows that reach a bound (and ties
     within ``tol_primal·max(1, |bound|)``) join the working set at it; the factor follows in
     :func:`face.transition`. An inactive row does not move if its rate is below the rounding of
-    the product ``A_j d``, as in :func:`rules.directions`. ``tau`` is the rank threshold of the
-    face factor.
+    the product ``A_j d``, as in :func:`rules.directions`.
 
     The path starts in the lazy state (:func:`line.follow`); the first event that needs the
     projection makes the state explicit (:func:`_materialize`), and the loop below carries it.
@@ -636,7 +634,7 @@ def search(
         return _finish(H, w, thr, st, rho, tol_primal, tol_dual, obj, decrease, events,
                        np.bool_(True), a_cur, a_cur)  # fmt: skip
     events, decrease, length = _explicit(
-        H, w, rho, tol_primal, tau, capacity, thr, col, pa, pb, st, int(ev), a_cur, int(frozen),
+        H, w, rho, tol_primal, capacity, thr, col, pa, pb, st, int(ev), a_cur, int(frozen),
         int(moving), int(events), decrease, a_cur, dd0,
     )  # fmt: skip
     return _finish(H, w, thr, st, rho, tol_primal, tol_dual, obj, decrease, events,

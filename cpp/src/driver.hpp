@@ -18,8 +18,9 @@
 namespace nppro::driver {
 
 using engine::Status;
+using settings::INF;
 
-// Derive the working set from x; with move, put x exactly on its active rows.
+// Derive the working set from x; with move, put x exactly on its active rows if it stays feasible.
 template <class H_, class A_>
 start::Rows settle(const H_& H, const Workspace<A_>& w, double rho, const Params& p, bool move) {
   start::Rows rows = start::ROWS_OK;
@@ -27,8 +28,8 @@ start::Rows settle(const H_& H, const Workspace<A_>& w, double rho, const Params
     certificate::clear(w);
     start::box_start(w, p.tol_primal);
     rows = start::row_start(w, p.tol_primal);
-    if (!move || rows != start::ROWS_OK || face::transition(H, w, rho, p.tau_dep) != face::OK ||
-        !face::restore(H, w)) {
+    if (!move || rows != start::ROWS_OK || face::transition(H, w, rho) != face::OK ||
+        engine::correct(H, w, p.tol_primal) != engine::Correction::MOVED) {
       break;
     }
   }
@@ -89,8 +90,11 @@ Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
     std::copy(w.x, w.x + w.n1, w.best);
     const bool found = predict::working_set(H, w, rho, p, max_iter);
     certificate::clear(w);
-    if (found && face::transition(H, w, rho, p.tau_dep) == face::OK) face::restore(H, w);
     rules::row_activity(w);
+    if (found && face::transition(H, w, rho) == face::OK) {  // x onto the predicted rows
+      const bool feasible = rules::row_violation(w, w.y) <= tol;
+      engine::correct(H, w, feasible ? tol : INF);
+    }
     if (found && rules::row_violation(w, w.y) == 0.0) {
       rows = start::ROWS_OK;  // on the bounds of the predicted working set
     } else {
@@ -169,7 +173,7 @@ Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::We
     discard(w);
     restart(weights.retry);
   }
-  if (status == engine::NUMERICAL_ERROR && weights.first == 0.0 && weights.last > 0.0) {
+  if (status == engine::NUMERICAL_ERROR && weights.last > 0.0) {
     discard(w);
     restart(weights.last);
   }

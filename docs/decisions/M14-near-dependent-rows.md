@@ -42,7 +42,7 @@ Newton step, the engine takes the free residual for 0, so nothing saw the error 
 only if it is above the tolerance. Copies, LP, tolerance 1e-9: 32 → 1 failures of 300 at `δ = 1e-5`,
 12 → 3 at 1e-6.
 
-## 3. Two rows that the factor cannot hold together. Open
+## 3. Two rows that the factor cannot hold together. Solved the next day
 
 A row that differs from the active ones by less than about `√eps` on the face cannot join the factor.
 It is ignored (`DEP_UNRESOLVED`) and drifts by up to 1e-7 over long steps. At the end `face.restore`
@@ -60,7 +60,8 @@ needed, the row depends on an *equality*, which cannot leave. Both have to be he
 ends `SUBOPTIMAL` where the restart often finds the solution: QPs 5 → 17 failures. Rejected.
 
 What is left needs a factor that keeps an orthogonal basis of the active rows instead of `XᵀDX`, or
-a presolve that subtracts equalities from nearly parallel rows. With copies at `δ = 1e-7` the
+a presolve that subtracts equalities from nearly parallel rows. (2026-12-31: neither. Projections that are
+repeated until they are exact do what the basis would do, [M14-projections-on-demand](M14-projections-on-demand.md).) With copies at `δ = 1e-7` the
 multipliers are 1e8 to 1e9, and HiGHS misses 1e-9 as well (dual residuals 1e-8 to 1e-6).
 
 ## Elsewhere

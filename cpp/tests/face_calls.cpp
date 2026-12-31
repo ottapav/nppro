@@ -78,20 +78,19 @@ bool call_face_of(const char* name, CoreArgs& a) {
     return run<Index, Index>(a,
                              [](Index c, Index d) { return face::wants_factor(code(c), code(d)); });
   }
-  if (is("any_measured")) return run<Vector<const std::int8_t>>(a, CALL(face::any_measured));
   if (is("forget_measured")) return run<W>(a, CALL(face::forget_measured));
   if (is("remove_rows")) return run<W>(a, CALL(face::remove_rows));
   if (is("invalidate")) return run<W>(a, CALL(face::invalidate));
-  if (is("change_metric")) return run<W, V, double, double>(a, CALL(face::change_metric));
-  if (is("prove")) return run<H, W>(a, CALL(face::prove));
+  if (is("change_metric")) return run<W, V, double>(a, CALL(face::change_metric));
   if (is("correct_multipliers")) return run<H, W>(a, CALL(face::correct_multipliers));
-  if (is("fix_var")) return run<H, W, Index, double>(a, CALL(face::fix_var));
+  if (is("fix_var")) return run<H, W, Index>(a, CALL(face::fix_var));
   if (is("free_var")) return run<H, W, Index, double>(a, CALL(face::free_var));
-  if (is("reset")) return run<H, W, double, double>(a, CALL(face::reset));
-  if (is("transition")) return run<H, W, double, double>(a, CALL(face::transition));
+  if (is("reset")) return run<H, W, double>(a, CALL(face::reset));
+  if (is("transition")) return run<H, W, double>(a, CALL(face::transition));
   if (is("newton_direction")) return run<H, W>(a, CALL(face::newton_direction));
   if (is("reduced_gradient")) return run<W>(a, CALL(face::reduced_gradient));
-  if (is("restore")) return run<H, W>(a, CALL(face::restore));
+  if (is("correction")) return run<H, W>(a, CALL(face::correction));
+  if (is("shift")) return run<W, double>(a, CALL(face::shift));
   return false;
 }
 

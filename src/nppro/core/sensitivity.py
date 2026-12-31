@@ -30,7 +30,6 @@ from nppro.core.workspace import (
     NF,
     UPPER,
     K,
-    Params,
     Workspace,
     eps_of,
     n_vars,
@@ -74,7 +73,7 @@ def _correct(w: Workspace, hm: bool, b: FloatArray, r: FloatArray) -> None:
 
 @jit_entry
 def solve_face(
-    H: Metric, w: Workspace, rho: float, p: Params, b: FloatArray, r: FloatArray, z: FloatArray,
+    H: Metric, w: Workspace, rho: float, b: FloatArray, r: FloatArray, z: FloatArray,
     mu: FloatArray, rb: FloatArray, rr: FloatArray, best: FloatArray,
 ) -> float:  # fmt: skip
     """Solve the system above for ``b`` (by variable) and ``r`` (by row); zero off the face.
@@ -87,7 +86,7 @@ def solve_face(
     """
     n1 = n_vars(w)
     m = r.shape[0]
-    if face.transition(H, w.A, w, rho, p.tau_dep) != face.OK:
+    if face.transition(H, w.A, w, rho) != face.OK:
         return -1.0
     hm = metric.rows(H) > 0
     nF, kk = w.cnt[NF], w.cnt[K]
@@ -149,10 +148,10 @@ class FaceSystem:
     """
 
     def __init__(
-        self, H: Metric, w: Workspace, rho: float, p: Params, D: FloatArray, E: FloatArray,
+        self, H: Metric, w: Workspace, rho: float, D: FloatArray, E: FloatArray,
         c: float,
     ) -> None:  # fmt: skip
-        self._args = (H, w, rho, p)
+        self._args = (H, w, rho)
         self._D, self._E, self._c = D.astype(np.float64), E.astype(np.float64), c
         n, m = D.size, E.size
         code = w.ws[np.r_[:n, n + 1 : n + 1 + m]]
@@ -169,14 +168,14 @@ class FaceSystem:
 
     def solve(self, b: ArrayLike, r: ArrayLike) -> tuple[FloatArray, FloatArray]:
         """Solve ``H_F z + Āᵀμ = b``, ``Ā z = r``; ``z`` and ``μ`` are zero off the face."""
-        H, w, rho, p = self._args
+        H, w, rho = self._args
         n, m, dt = self._D.size, self._E.size, w.x.dtype
         rb, rr, z, mu, sb, sr, best = (
             np.zeros(size, dtype=dt) for size in (n + 1, m, n + 1, m, n + 1, m, n + 1 + m)
         )
         rb[:n] = np.asarray(b) * self._D * self._c
         rr[:] = np.asarray(r) * self._E
-        residual = solve_face(H, w, rho, p, rb, rr, z, mu, sb, sr, best)
+        residual = solve_face(H, w, rho, rb, rr, z, mu, sb, sr, best)
         if not 0.0 <= residual <= np.sqrt(np.finfo(dt).eps):
             raise ValueError(
                 "the solution has no derivative here: it is not unique, or the active "
@@ -186,7 +185,7 @@ class FaceSystem:
 
     def apply(self, z: FloatArray, mu: FloatArray) -> tuple[FloatArray, FloatArray]:
         """Return ``H z + Aᵀμ`` and ``A z``."""
-        H, w, _, _ = self._args
+        H, w, _ = self._args
         n, m, dt = self._D.size, self._E.size, w.x.dtype
         x, out, y = np.zeros(n + 1, dtype=dt), np.zeros(n + 1, dtype=dt), np.zeros(m, dtype=dt)
         x[:n] = z / self._D

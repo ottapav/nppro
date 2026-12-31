@@ -99,7 +99,7 @@ struct Search {
 
   const H_& H;
   const Workspace<A_>& w;
-  double rho, tol_primal, tau;
+  double rho, tol_primal;
   Index capacity;  // rows the projection may hold
 
   Views<T> v = views(w);
@@ -200,7 +200,7 @@ struct Search {
     kernels::trsv_unit_t(read_only(G), q, z);
     double delta = gamma;
     for (Index a = 0; a < q; ++a) delta -= wide(z[a] * z[a] / G[a][a]);
-    if (!(delta > kernels::dependent_tol2(read_only(G), q, tau, eps) * gamma)) return false;
+    if (!(delta > kernels::dependent_tol2(read_only(G), q, eps) * gamma)) return false;
     for (Index a = 0; a < q; ++a) G[a][q] = z[a] / G[a][a];
     G[q][q] = static_cast<T>(delta);
     v.prow[q] = static_cast<std::int32_t>(j);
@@ -232,7 +232,7 @@ struct Search {
     data::column(w.A, i, v.col);
     if (kk > 0) {
       for (Index q = 0; q < kk; ++q) abar[q] = v.col[v.prow[q]];
-      const double tau2 = kernels::dependent_tol2(read_only(G), kk, tau, eps);
+      const double tau2 = kernels::dependent_tol2(read_only(G), kk, eps);
       if (kernels::dyadic_remove_row(G, kk, abar, kk, 1.0, v.pv[2], v.pv[3], tau2) == 0.0) {
         return false;
       }
@@ -463,8 +463,8 @@ struct Search {
 // Move x along the projected path of the Newton direction w.d and activate what it meets.
 template <class H_, class A_>
 Result search(const H_& H, const Workspace<A_>& w, double rho, double tol_primal, double tol_dual,
-              double tau, Index capacity) {
-  Search<H_, A_> path{H, w, rho, tol_primal, tau, capacity};
+              Index capacity) {
+  Search<H_, A_> path{H, w, rho, tol_primal, capacity};
   return path.run(tol_dual);
 }
 

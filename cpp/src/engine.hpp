@@ -97,7 +97,7 @@ Step step(const H_& H, const Workspace<A_>& w, double rho, const Params& p, bool
   const bool lp = metric::rows(H) == 0;
   const Index capacity = path::row_capacity(w);
   if (!is_virtual && !refining && (w.m == 0 || path::applies(w, capacity))) {
-    const auto out = path::search(H, w, rho, p.tol_primal, p.tol_dual, p.tau_dep, capacity);
+    const auto out = path::search(H, w, rho, p.tol_primal, p.tol_dual, capacity);
     // an LP path that met nothing did not move: the ratio test decides about the ray
     if (!lp || out.activated > 0) return {CONTINUE, out.progress, out.activated > 0, out.length};
   }
@@ -149,22 +149,42 @@ bool refine_multipliers(const H_& H, const Workspace<A_>& w, double thresh) {
   return changed;
 }
 
-// Put the active rows back onto their bounds, as far as the other rows allow it: between nearly
-// dependent rows a small residual moves x far, so the correction is a step that other rows can end.
+enum class Correction { UNMOVED, MOVED, OUTSIDE, BLOCKED };
+
+// Move x onto the bounds of its active rows. The point there is a candidate: x stays where it is if
+// the candidate violates a row by more than room (OUTSIDE; the correction is in w.d).
 template <class H_, class A_>
-bool restore(const H_& H, const Workspace<A_>& w, double tol) {
-  using T = typename A_::Entry;
-  const T* x0 = w.dv;
-  std::copy(w.x, w.x + w.n1, w.dv);
-  if (!face::restore(H, w)) return false;
+Correction correct(const H_& H, const Workspace<A_>& w, double room) {
+  if (!face::correction(H, w)) return Correction::UNMOVED;
+  auto* x0 = w.dv;
+  std::copy(w.x, w.x + w.n1, x0);
+  face::shift(w, 1.0);
   rules::row_activity(w);
-  const double after = rules::row_violation(w, w.y);
-  if (after > tol) {
-    data::mul(w.A, x0, w.n1, w.dy);
-    const double before = std::max(tol, rules::row_violation(w, w.dy));
-    if (after > before) rules::shorten(w, x0, before);
-  }
-  return true;
+  if (rules::row_violation(w, w.y) <= room) return Correction::MOVED;
+  std::copy(x0, x0 + w.n1, w.x);
+  rules::row_activity(w);
+  return Correction::OUTSIDE;
+}
+
+// The same at the minimizer of a face. A correction that leads out of the feasible set is a step
+// like any other: it ends at the first constraint in the way, which joins the working set if the
+// objective fell (BLOCKED).
+template <class H_, class A_>
+Correction restore(const H_& H, const Workspace<A_>& w, double rho, double tol) {
+  const double room = std::max(tol, rules::row_violation(w, w.y));
+  const Correction how = correct(H, w, room);
+  if (how != Correction::OUTSIDE) return how;
+  double slope = 0.0;
+  for (Index r = 0; r < w.cnt[NF]; ++r) slope += wide(w.g[w.perm[r]]) * wide(w.d[r]);
+  rules::directions(w);
+  const double floor = rules::rate_floor(w, false);
+  const auto [alpha, arg] = rules::ratio_test(w, room, floor);
+  const double length = std::min(alpha, 1.0);
+  face::shift(w, length);
+  rules::row_activity(w);
+  if (!(length < 1.0 && slope * length < 0.0)) return Correction::MOVED;
+  rules::activate(H, w, rho, arg, tol, floor);
+  return Correction::BLOCKED;
 }
 
 // Minimize 1/2 x'Hx + fk'x (fk'x if H has no rows) from the feasible x and ws.
@@ -213,7 +233,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       status = NUMERICAL_ERROR;
       break;
     }
-    if (face::transition(H, w, rho, p.tau_dep) != face::OK) {
+    if (face::transition(H, w, rho) != face::OK) {
       status = NUMERICAL_ERROR;
       break;
     }
@@ -222,7 +242,12 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
 
     if (at_min) {  // the direction and the multipliers of the last solve still hold
       face::reduced_gradient(w);
-    } else {
+    } else if (!face::newton_direction(H, w)) {
+      // the solve found that the factor does not fit its rows any more: from the data again
+      if (face::reset(H, w, rho) != face::OK) {
+        status = NUMERICAL_ERROR;
+        break;
+      }
       face::newton_direction(H, w);
     }
     rules::multipliers(w);
@@ -255,11 +280,10 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
         w.cnt[STALL] = 0;
       }
       if (!restored && restores < settings::ENGINE_N_RESTORE) {
-        restored = true;
-        if (restore(H, w, p.tol_primal)) {
-          ++restores;
-          g_exact = false;
-        }
+        const Correction how = restore(H, w, rho, p.tol_primal);
+        restored = how != Correction::BLOCKED;  // on the new face there may be more to correct
+        if (how == Correction::MOVED) ++restores;
+        if (how != Correction::UNMOVED) g_exact = false;
       }
       if (!g_exact) {  // verify with a fresh gradient before the exit
         refresh(H, w, rho);
@@ -313,11 +337,6 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       continue;
     }
 
-    // rows measured dependent that the direction moves are independent: into the factor first
-    if (face::any_measured({w.dep, m}) && face::prove(H, w) > 0) {
-      at_min = false;
-      continue;
-    }
     if (is_virtual && !refining) {
       // a tied constraint that the direction moves toward its bound blocks at real length 0
       rules::join_virtual(w, p.tol_primal);

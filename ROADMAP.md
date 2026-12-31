@@ -491,10 +491,9 @@ first breakpoint, after which the blockers join `ws`. The engine only edits
 - Exit (M7): `φ, β_x, β_A ≤ tol_dual + tol_rel·s` (`s = max(‖f‖∞, ‖g‖∞)`), the part of the
   duality gap that `φ` makes, `|x_Fᵀφ|`, below `tol_dual + tol_rel·max(|fᵀx|, |xᵀHx|)` plus
   its rounding floor `16·eps·Σ_F|x_i g_i|` (`rules.free_gap`; a small `φ` is not enough when
-  `x` is large), the active rows restored onto their bounds (`face.restore`: one solve with
-  the factor, the correction of least `H̄`-norm; at most twice per run), `g` exact, and the
-  exact row violation (relative, `ROW_VIOLATION = 100` tolerances) acceptable, else
-  `NUMERICAL_ERROR`. A run on perturbed bounds (§6.4) first restores the true ones.
+  `x` is large), the active rows restored onto their bounds (`engine.restore`: one solve with
+  the factor, the correction of least `H̄`-norm, as far as the feasible set allows it; at most twice per run,
+  and again after a step that lowered the objective), and `g` exact. A run on perturbed bounds (§6.4) first restores the true ones.
 - **Progress invariant (M7).** A full Newton step on an unchanged face must end the run at
   the next verification. After `N_SAME_FACE = 4` of them the face solve has reached its
   accuracy and the run ends with `NUMERICAL_ERROR`. (A `φ` below the rounding floor of its
@@ -564,7 +563,7 @@ smaller fixed limit (3 to 10) costs up to 16 % more iterations without the predi
   - a tied constraint the direction moves toward its bound blocks at real length 0, at the
     smallest `slack/rate` (`rules.virtual_ratio`); the slacks of all tied constraints advance
     by that virtual step and the blocker is activated (`rules.virtual_step`). A row activated
-    there is `DEP_BLOCKED`, so a dependent one is tried under the evidenced floor and, if still
+    there is `DEP_BLOCKED`, so a dependent one is tried once more and, if still
     dependent, becomes `DEP_MEASURED` instead of being tied again;
   - constraints released at a face minimizer (one at a time, as wherever a constraint is tied)
     and rows that became dependent are tied on the next level, with slacks
@@ -597,10 +596,9 @@ smaller fixed limit (3 to 10) costs up to 16 % more iterations without the predi
   `NUMERICAL_ERROR` before the rule.
 - **Dependent rows in LP.** Long LP steps let rows that are in the span of the
   active ones (`DEPENDENT`) drift, because nothing in the ratio test sees them. Two
-  defences: a tighter `τ_dep` (§7.5), and the violation of the bounds is measured at the end of the
-  solve like the other residuals (`refinement.minimize_refined`): a miss continues the solve from
-  the point with a fresh factor, then with a larger proximal weight (§7.9), and what is left makes the result
-  `SUBOPTIMAL`. (Until 2.1.0 the
+  defences: the factor holds rows down to a distance of `√eps` (§7.5), and the violation of the bounds is
+  measured at the end of the solve like the other residuals (`refinement.minimize_refined`): a miss continues the
+  solve from the point with a fresh factor, and what is left makes the result `SUBOPTIMAL`. (Until 2.1.0 the
   engine accepted `100·tol_primal` by itself, and the result was `OPTIMAL`.) Within the proximal loop
   the rows also tell that a weight is too small for the face: beyond `tol_primal` the weight goes up
   again (`prox._with_rows`).
@@ -726,10 +724,8 @@ multipliers ← those of the original problem (gradient H x + f)
   2. a pass that leaves more than a tenth of the last residual `ρ‖Δ‖` divides `ρ` by ten
      (`prox._reweight`, a factor rebuild), down to `1e-4` of the first weight; a numerical
      error at a shrunk weight takes it back up. Not in float32, where it solved fewer problems;
-  3. up to two larger weights: a direct solve goes on at `1e-6`, then `1e-4`; a semidefinite one
-     at `1e-4`, then `1e-2` (float32: `1e-3`, `1e-2`, then `1e-1`). The third weight is not a setting,
-     it follows from the first two. What calls for the next weight is a numerical error (for a semidefinite `H`
-     once) or a result that misses its rows (*Refinement* in §7.9).
+  3. up to two restarts: a direct solve restarts at `1e-6`, then `1e-4`; a semidefinite one once, at
+     `1e-4` (float32: `1e-3`, then `1e-2`).
 
   On 143 test-set problems (n ≤ 700, `tol = 1e-6`), solved as given / rescaled by random
   `10^±3` diagonals: 142/123 before, 143/137 after, none lost; 3× fewer iterations on the
@@ -939,13 +935,13 @@ All arrays are views, all sizes are passed in, and nothing is allocated.
 |---|---|---|
 | `trsv_unit(M, n, b)` | `b ← U⁻¹ b` (dot form, along rows; unit diagonal, `D` not read) | the face solve, `free_var`, row insertion |
 | `trsv_unit_t(M, n, b)` | `b ← U⁻ᵀ b` (axpy form: after `b_i` is final, subtract `M[i, i+1:]·b_i` from the rest, so it also streams along rows) | same |
-| `ldl_solve(M, n, b)` | `b ← (UᵀDU)⁻¹ b` | `R_S` solves |
+| `ldl_solve(M, n, b) → bᵀ(UᵀDU)⁻¹b` | `b ← (UᵀDU)⁻¹ b`; the value is the squared length that a projection takes away | `R_S` solves |
 | `gemv_xt(W, nF, K, w, out)`, `gemv_x(W, nF, K, lam, out)` | `out = Xᵀw`, `out = Xλ` | the face solve, row insertion, `free_var` |
 | `dyadic_add_row(W, n, v, g) → g'` | a row of weight `g ≥ 0` enters: `+ g vᵀv` (destroys `v`); columns beyond `n` are carried along, `v[n:]` and `g'` are what is left in them | `free_var`, `change_metric`, the prediction |
 | `dyadic_add_rows(W, n, V, g, rows, nc, first)` | any number of rows enters, four at a time ([decision](docs/decisions/M14-rows-at-once.md)) | fits, the prediction |
 | `dyadic_remove_row(W, n, v, g, q, σ, tol²) → α²` | a row leaves: `− g vᵀv` (method C2 of Gill, Golub, Murray and Saunders, the dyadic form of LINPACK `dchdd`); `0` and no change if `α² = 1 − g v(UᵀDU)⁻¹vᵀ ≤ tol²` | `fix_var`, `change_metric`, the path, the prediction, `remove_rows` of a fit |
 | `dyadic_delete(M, p, n, X, xc0, xc1) → g` | column `p` of `M[:n,:n]` leaves in **all** rows; rotations restore the form, `X[:, xc0:xc1]` is rotated along; returns the weight of the dropped row | `fix_var` (`U` and `X` together), `remove_rows` (`R_S`), the prediction |
-| `dependent_tol2(RS, K, τ, eps)`, `machine_eps(a)` | dependence threshold, machine epsilon | row insertion, `fix_var` |
+| `dependent_tol2(RS, K, eps)`, `machine_eps(a)` | dependence threshold of a factor that knows differences only, machine epsilon | the path |
 | `metric.ldl_inplace(H, perm, nF, ρ, W) → int` | `U, D ← H[F,F] + ρI = UᵀDU`; returns `0` or the failing pivot + 1 | `reset` |
 
 Rows and columns that enter or leave go through one rotation, `kernels._rotation`: its division is done
@@ -966,13 +962,14 @@ it, and they write `DEPENDENT` into it. The engine updates `ws` itself.
 
 | Function | Reads | Writes |
 |---|---|---|
-| `reset(H, A, w, ρ, τ) → code` | `ws` | `W`, `RS`, `perm`, `pos`, `rows`, `rpos`, `cnt`; `DEPENDENT` marks in `ws` |
-| `newton_direction(H, A, w)` | `g` (by variable), `W`, `RS` | `d`, `hd`, `lam` (by factor position) |
-| `fix_var(H, w, i, τ) → code` | `pos[i]` | `W`, `RS`, `perm`, `pos`, `cnt`; `BREAKDOWN` if rows became dependent |
+| `reset(H, A, w, ρ) → code` | `ws` | `W`, `RS`, `perm`, `pos`, `rows`, `rpos`, `cnt`; `DEPENDENT` marks in `ws` |
+| `newton_direction(H, A, w) → fits` | `g` (by variable), `W`, `RS` | `d`, `hd`, `lam` (by factor position); `False` if the factor turned out not to fit its rows: `reset` and ask again |
+| `correction(H, A, w)`, `shift(w, t)` | `ws`, `x` | `d`, the step that puts `x` back onto its active rows; `x ← x + t·d` |
+| `fix_var(H, w, i) → code` | `pos[i]` | `W`, `RS`, `perm`, `pos`, `cnt`; `BREAKDOWN` if rows became dependent |
 | `free_var(H, A, w, i, ρ) → code` | `H[F,i]`, `A[rows,i]` | same, appended at position `nF`; `BREAKDOWN` on a non-positive pivot (factor unchanged) |
 | row insertion (`_add_rows`, inside `transition`) | `A[j,F]` | `W` (new X column), `RS`, `rows`, `rpos`, `cnt`; `DEPENDENT` leaves them unchanged |
 | `remove_rows(w) → count` | `ws` of the factor rows | `W`, `RS`, `rows`, `rpos`, `cnt`; `y` of each released row recomputed |
-| `transition(H, A, w, ρ, τ) → code` | `ws` and the factor's own face | the factor for the face in `ws` |
+| `transition(H, A, w, ρ) → code` | `ws` and the factor's own face | the factor for the face in `ws` |
 
 Functions that read `H` also take the scalar `ρ` and use `H + ρI`: it
 adds `ρ` to the diagonal in `ldl_inplace` and to `H_ii` in `free_var`, so no
@@ -986,7 +983,7 @@ variables freed, rows in, so dependency is judged on the final face. Every
 change is a single call to the matching operation above, and `newton_direction` is never
 re-run inside it.
 
-**Reference oracle.** `ReferenceFace(H, A, ρ, τ)` offers the same operations on dense
+**Reference oracle.** `ReferenceFace(H, A, ρ)` offers the same operations on dense
 numpy arrays: it stores only the face and solves the KKT system from scratch on every `newton_direction`.
 The tests drive both with one random operation sequence and compare what the
 engine can observe, namely `d`, `hd`, `lam` and the return codes, not the
@@ -1004,26 +1001,26 @@ oracle, and the tests discard those cases: either answer is acceptable there.
   | Constant | float64 | float32 | Use |
   |---|---|---|---|
   | `tol_primal`, `tol_dual` | 1e-9 | 1e-4 | feasibility, optimality (scaled by `s`, §6.1) |
-  | `τ_dep` | 1e-6 | 3e-3 | dependence test (see below); the M3 values 1e-4 / 3e-2 let LP rows drift (§6.4) |
   | `τ_tie` | `16·eps·max(1, ‖x‖∞)` | same | ties between blocking constraints |
   | `N_VIRTUAL` | 1 | 1 | steps without progress before the virtual perturbation (§6.4) |
   | `LEVEL` | 1e-6 | 1e-6 | slacks of a tie inside the virtual problem, relative to the smallest (§6.4) |
 
-- **Dependence test.** A row is dependent if `ρ² ≤ θ²·zᵀz` (`add_row`), or if
-  `1 − ‖R_S⁻ᵀx‖² ≤ θ²` (`fix_var`), with `θ² = max(τ_dep², 16·eps·κ²)` and
-  `κ = max R_S,ii / min R_S,ii`. The Schur complement squares the
-  conditioning of the active rows, and a rank-one downdate loses digits when
-  `R_S` shrinks. A fixed `τ_dep` alone let rounding noise pass for independence
-  (found by the state-machine test), so the threshold grows with the estimated
-  conditioning. A missed dependency is caught later by the final KKT check and
-  the refactorization (§4.5), where `reset` re-tests rows on fresh numbers.
+- **Projections and the dependence test** ([decision](docs/decisions/M14-projections-on-demand.md)). The factor keeps
+  `X` and the triangle of `XᵀDX`, no orthogonal basis. A projection on the rows is repeated until the next one would
+  take away only rounding; each takes away the error of the one before, so rows far from dependent need two. A row is
+  dependent if what is left of it is rounding, `‖z_⊥‖ ≤ 16·eps·κ(U)·‖z‖`, or if it is nearer to the others than
+  `√eps` of its length. The fast difference `zᵀz − tᵀt` decides only while it keeps half of its digits (`√eps`), and a
+  variable is fixed by an update only if it does, else the factor is rebuilt. If the
+  second projection of a solve does not halve the error of the first, the factor does not fit its rows any more: it
+  is rebuilt once. (Until 2026-12-31 thresholds on the difference, `max(τ_dep², 16·eps·κ²)`, with exceptions for rows
+  that moved with the direction.)
 - **Active set from a point:** `x_i ≤ lb_i + tol_primal·max(1, |lb_i|)` gives
   `LOWER`, the same for `UPPER`, and `lb = ub` gives `FIXED`. Affine rows use
   the same rule with `y_j`.
 - **Ratio test (as built in M3):** rows whose `|dy|` is below the rounding of the
   product (`16·eps` times the size of its terms) do not move and are skipped. (Until 2026-12-25 below
-  a level that grew with the condition of the face, which hid real motion; whether an active row
-  outside the factor moves by itself is measured since 2026-12-26, `face.prove`.) One two-pass Harris test over variables and rows (since
+  a level that grew with the condition of the face, which hid real motion; an active row
+  outside the factor that blocks is tried once more, `DEP_BLOCKED`.) One two-pass Harris test over variables and rows (since
   M9; before, the box had its own exact test): pass 1 finds the largest step that stays
   within the bounds relaxed by `tol_primal` (rows) or 0 (variables), and pass 2 picks the
   candidate with the largest `|dv_k|` below it. Both passes compute breakpoints with the
@@ -1115,9 +1112,8 @@ convex: an eigenvalue below `−ρ`, with `ρ` the larger weight times `max|H|`)
   repeated from the point and its working set, for stationarity and gap with the dual tolerances
   divided by four times the miss (at least ten), only while each attempt halves the miss, with the full
   iteration budget (a cycling one is stopped by the cycle detection); a refinement that does
-  not end optimal is undone by one more solve with the original tolerances. If the rows still miss,
-  by more than rounding (`rules.feasible`), the same is done with the next larger proximal weight (§6.6);
-  if that ends worse, the solve returns to the better point. The counters of `Result` add up all solves.
+  not end optimal is undone by one more solve with the original tolerances. The counters of
+  `Result` add up all solves.
 
 ## 8. Open work
 
@@ -1222,7 +1218,7 @@ Open, in order of importance:
    `Result.dual_residual` shows the miss. A separate status (`SUBOPTIMAL`) or a
    flag would make it explicit; a decision for the API (M9).
 3. *Remaining products outside the data-access layer:* `rules.directions` (over the free
-   set), `face.restore`, `certificate.ray_ok` and the Farkas residual need the sum of
+   set), `face.correction`, `certificate.ray_ok` and the Farkas residual need the sum of
    absolute terms as well (rounding bounds). One more kernel, `gemv_abs`, covers them;
    needed for §12 anyway.
 4. *Two row-insertion paths:* `_add_row` (single rows in `transition`) and `_add_rows`
@@ -1346,8 +1342,7 @@ Applied across the package before the first release; new code follows them.
   optimization drivers `minimize…`.
 - **No cryptic abbreviations in compiled code.** LINPACK-style names became
   `chol_update`/`chol_downdate`; `eps_of` → `machine_eps`, `gamma` → `rounding_gamma`
-  (Higham's γₖ), `dep_tol2`/`dep_threshold2` → `dependent_tol2` (from the factor) and
-  `dependent_tol2_from_kappa`; `tick`/`tock` → `timer_start`/`timer_stop`;
+  (Higham's γₖ), `dep_tol2`/`dep_threshold2` → `dependent_tol2`; `tick`/`tock` → `timer_start`/`timer_stop`;
   `measure.finish` → `measure.write_outputs`; `certificate.measure` → `certificate.evaluate`;
   module `premap` → `presolve_map`, `solve` → `driver`.
 - **One name per quantity in the public API:** the objective value is `objective`

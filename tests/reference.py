@@ -25,18 +25,17 @@ class ReferenceFace:
         H: FloatArray | None,
         A: FloatArray,
         rho: float,
-        tau: float,
         gray: tuple[float, float] = (1e-14, 1e-3),
     ) -> None:
         self.H = None if H is None else np.asarray(H, dtype=np.float64)
         self.A = np.asarray(A, dtype=np.float64)  # (m, n'), includes the κ column
         self.rho = float(rho)
-        self.tau = float(tau)
         self.free: list[int] = []
         self.rows: list[int] = []
         #: Set when a dependence decision fell into the gray zone ``gray`` (relative
         #: residual too large to be rounding noise, too small to be clearly
-        #: independent). Tests discard such cases: either answer is acceptable.
+        #: independent). Tests discard such cases: either answer is acceptable. The threshold of
+        #: the factor is inside the zone; here a row is independent above it.
         self.gray = gray
         self.ambiguous = False
 
@@ -57,7 +56,7 @@ class ReferenceFace:
         return np.asarray(a @ np.linalg.solve(self._hbar(free), a.T))
 
     def _independent(self, rows: list[int], j: int) -> bool:
-        """Return whether row ``j`` is independent of ``rows`` on the free set (``ρ² > τ² zᵀz``)."""
+        """Return whether row ``j`` is independent of ``rows`` on the free set (see ``gray``)."""
         free = self.free
         if not free:
             return False
@@ -74,7 +73,7 @@ class ReferenceFace:
         else:
             rho2 = zz
         self._note(rho2 / zz if zz > 0.0 else 0.0)
-        return bool(rho2 > self.tau**2 * zz)
+        return bool(rho2 > self.gray[1] * zz)
 
     # ----------------------------------------------------------------- face construction
     def reset(self, free: list[int], active_rows: list[int]) -> list[int]:
@@ -117,7 +116,7 @@ class ReferenceFace:
             sign, ld_new = np.linalg.slogdet(s_new)
             alpha2 = float(np.exp(ld_new - ld_old)) if sign > 0 else 0.0
             self._note(alpha2)
-            if not alpha2 > self.tau**2:
+            if not alpha2 > self.gray[1]:
                 code = BREAKDOWN
         self.free = new_free
         return code

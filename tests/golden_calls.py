@@ -239,9 +239,8 @@ def kernel_calls(dtype: DType) -> list[Call]:
         ("half_digits", eps),
         ("diag_ratio", RS, p),
         ("kappa", RS, p),
-        ("dependent_tol2_from_kappa", 1e3, 1e-4, eps),
-        ("evidenced_tol2", 1e3, eps),
-        ("dependent_tol2", RS, p, 1e-4, eps),
+        ("dependent_tol2", RS, p, eps),
+        ("scattered", 7),
         ("trsv_unit", W, n, draw(n)),
         ("trsv_unit_t", W, n, draw(n)),
         ("div_diag", W, n, draw(n)),
@@ -326,8 +325,8 @@ def solve_calls() -> list[Call]:
         "qp_float32": (random_qp(12, 6, seed=1, dtype=np.float32)[0], engine_only),
         "psd": (psd, None),
         "psd_no_prediction": (psd, engine_only),
-        "psd_larger_weights": (near_copies(6, 3, 2, 2, seed=197), None),  # both, then optimal
-        "psd_weight_undone": (near_copies(8, 5, 2, 3, seed=303), None),  # the larger one ends worse
+        "psd_near_copies": (near_copies(6, 3, 2, 2, seed=197), None),
+        "psd_near_copies_refined": (near_copies(8, 5, 2, 3, seed=303), None),
         "lp": (lp, None),
         "lp_no_prediction": (lp, engine_only),
         "lp_sparse": (_sparse(lp), engine_only),

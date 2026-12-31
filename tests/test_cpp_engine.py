@@ -81,6 +81,7 @@ def _problems(storage: str, dtype: DType, seed: int) -> Iterator[Problem]:
         yield _outside(rng, n, dtype)
         yield _integers(rng, n, m, dtype, qp=False)
         yield _integers(rng, n, m, dtype, qp=True)
+        yield _near_copies(rng, n, m, dtype)
     else:
         yield _banded(rng, 80, 40, dtype)
 
@@ -89,6 +90,18 @@ def _outside(rng: np.random.Generator, n: int, dtype: DType) -> Problem:
     """A row that no point of the box satisfies."""
     a = rng.standard_normal(n)
     return Problem(None, a, a[None], -1.0, 1.0, lbA=abs(a).sum() + 1.0, dtype=dtype)
+
+
+def _near_copies(rng: np.random.Generator, n: int, m: int, dtype: DType) -> Problem:
+    """A semidefinite QP with some of its rows twice, 1e-6 apart (1e-3 in ``float32``)."""
+    A = rng.standard_normal((m, n))
+    k, apart = m // 2, 1e-3 if dtype == np.float32 else 1e-6
+    A = np.vstack([A, A[:k] + apart * rng.standard_normal((k, n))])
+    x, G = rng.standard_normal(n), rng.standard_normal((n // 3 + 1, n))
+    slack = rng.random(m + k) * (rng.random(m + k) < 0.5)
+    y = A @ x
+    return Problem(G.T @ G, rng.standard_normal(n), A, x - 3.0, x + 3.0,
+                   lbA=y - slack, ubA=y + slack, dtype=dtype)  # fmt: skip
 
 
 def _integers(rng: np.random.Generator, n: int, m: int, dtype: DType, *, qp: bool) -> Problem:

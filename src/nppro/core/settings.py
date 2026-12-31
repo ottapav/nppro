@@ -111,26 +111,11 @@ VIRTUAL_LEVEL: float = 1e-6  # a tie inside the virtual problem: slacks below th
 # its projection on the others, relative to its own ``‖·‖²``. Every limit here is the relative
 # *length*, about the reciprocal of a condition number, and is squared where it meets a pivot.
 #
-# Two limits on a pivot are no settings, for they follow from the rounding of the pivot itself:
-# ``ROUNDING·eps·κ`` and ``ROUNDING·eps·κ²`` (``kernels.evidenced_tol2`` and
-# ``dependent_tol2_from_kappa``), and the one rule for every value that is updated as a difference,
-# ``kernels.half_digits``.
+# The limits that follow from rounding are no settings: a value that is updated as a difference
+# needs half of its digits (``kernels.half_digits``); a row of the face factor counts as dependent
+# if it is rounding, or nearer to the others than ``√ε`` of its length (``face._block_careful``); a
+# row of the projected path, whose factor knows differences only, below ``kernels.dependent_tol2``.
 
-#: Rank-test thresholds τ_dep (ROADMAP §7.5).
-FACE_TAU_DEP = {"float64": 1e-6, "float32": 3e-3}
-#: A row or column that keeps less than this part of its length in a projection has cancelled: two
-#: digits of it are gone, and four of its pivot. Two places act on it.
-#:
-#: The pivot of the difference formula has then a relative error of about
-#: ``2·eps·κ(R_S)/FACE_CANCEL²``, which may decide the rank test. A row it accepts may be dependent
-#: (QCAPRI: rows with residual 1e-46 had pivots 5e-12 > τ²), so the block is decided on residuals
-#: (``face._block_residual``) instead. A row it rejects stays rejected: a dependency verdict is
-#: checked against the direction (``face.prove``), and the dependent rows re-tested at every
-#: transition would otherwise all take the residual path.
-#:
-#: A column projected on a row of its own block is projected once more on every accepted row of the
-#: block ("twice is enough"). Without that QSTAIR is lost.
-FACE_CANCEL: float = 1e-2
 #: A least-squares factor is solved directly from the start if every column keeps more than this,
 #: in units of ``√ε``, about ``κ(C) < 7·10⁶``. Beyond, the direct solve is still accurate,
 #: but on a face far from the solution its long steps along the weak directions zigzag between the

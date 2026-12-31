@@ -19,7 +19,6 @@ using Work = nppro::Workspace<Matrix<double>>;
 namespace face = nppro::face;
 namespace workspace = nppro::workspace;
 
-constexpr double TAU = 1e-4;
 constexpr int REJECTED = -1;  // the row lies in the span of the factor rows
 
 std::string read(const std::string& path) {
@@ -61,10 +60,10 @@ class Memory {
 int apply(const Json& op, Matrix<const double> H, const Work& w) {
   const std::string& kind = op.at("op").text;
   const auto index = [&](const char* key) { return static_cast<Index>(op.at(key).number); };
-  if (kind == "reset") return face::reset(H, w, 0.0, TAU);
+  if (kind == "reset") return face::reset(H, w, 0.0);
   if (kind == "fix") {
     w.ws[index("i")] = workspace::LOWER;
-    return face::fix_var(H, w, index("i"), TAU);
+    return face::fix_var(H, w, index("i"));
   }
   if (kind == "free") {
     w.ws[index("i")] = workspace::FREE;
@@ -73,7 +72,7 @@ int apply(const Json& op, Matrix<const double> H, const Work& w) {
   if (kind == "add") {
     const Index j = index("j");
     nppro::wset::set_code(w, w.n1 + j, workspace::UPPER);
-    face::add_rows(w, TAU, H.rows > 0, face::Rows::fresh, 1);
+    face::add_rows(w, H.rows > 0, face::Rows::fresh, 1);
     if (w.rpos[j] < 0) return REJECTED;
     face::count_updates(w, 1);
     return face::OK;

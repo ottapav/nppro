@@ -35,7 +35,6 @@ NF, K = workspace.NF, workspace.K
 __all__ = ["generate", "make_face_corpus", "read_face_sequence", "replay", "write_face_sequence"]
 
 FORMAT = 1
-TAU = 1e-4
 
 
 class _Face:
@@ -62,16 +61,16 @@ class _Face:
         w, A, H = self.w, self.w.A, self.H
         kind = op["op"]
         if kind == "reset":
-            return int(face.reset(H, A, w, 0.0, TAU))
+            return int(face.reset(H, A, w, 0.0))
         if kind == "fix":
             w.ws[op["i"]] = LOWER
-            return int(face.fix_var(H, w, op["i"], TAU))
+            return int(face.fix_var(H, w, op["i"]))
         if kind == "free":
             w.ws[op["i"]] = FREE
             return int(face.free_var(H, A, w, op["i"], 0.0))
         if kind == "add":
             wset.set_code(w, self.n1 + op["j"], wset.TO_UPPER)
-            face._add_rows(A, w, TAU, self.hm, face.ROWS_NEW, 1, face.NO_COUNT)
+            face._add_rows(A, w, self.hm, face.ROWS_NEW, 1, face.NO_COUNT)
             if w.rpos[op["j"]] < 0:
                 return REJECTED
             face._count(w)

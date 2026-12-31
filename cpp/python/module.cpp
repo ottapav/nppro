@@ -113,8 +113,8 @@ struct Read {
     fields(v, out.primal, out.dual, out.rel);
   }
   static void get(nb::handle v, nppro::Params& out) {
-    fields(v, out.tau_dep, out.tol_primal, out.tol_dual, out.tol_rel, out.deadline,
-           out.interruptible, out.predict, out.prox_floor, out.max_solves);
+    fields(v, out.tol_primal, out.tol_dual, out.tol_rel, out.deadline, out.interruptible,
+           out.predict, out.prox_floor, out.max_solves);
   }
   template <class T>
   static void get(nb::handle v, nppro::Scaling<T>& out) {
@@ -451,7 +451,7 @@ void define_face(nb::module_ face, nb::module_ prox, nb::module_ sensitivity) {
   face.def("change_metric", [](const nb::args& a) {
     return for_storage<Matrix>(a[0].attr("A"), [&](auto h, auto s) {
       using T = TYPE(h)::Entry;
-      return run<Workspace<TYPE(s)>, const T*, double, double>(a, CALL(nppro::face::change_metric));
+      return run<Workspace<TYPE(s)>, const T*, double>(a, CALL(nppro::face::change_metric));
     });
   });
   face.def("invalidate", [](const nb::args& a) {
@@ -477,7 +477,7 @@ void define_face(nb::module_ face, nb::module_ prox, nb::module_ sensitivity) {
     return for_metric(a[0], a[1].attr("A"), [&](auto h, auto s) {
       using T = TYPE(h)::Entry;
       using In = const T*;
-      return run<TYPE(h), Workspace<TYPE(s)>, double, Params, In, In, T*, T*, T*, T*, T*>(
+      return run<TYPE(h), Workspace<TYPE(s)>, double, In, In, T*, T*, T*, T*, T*>(
           a, CALL(nppro::sensitivity::solve_face));
     });
   });

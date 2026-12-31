@@ -26,8 +26,6 @@ constexpr std::int8_t DEP_NONE = 0;
 constexpr std::int8_t DEP_FLOOR = 1;
 constexpr std::int8_t DEP_BLOCKED = 2;
 constexpr std::int8_t DEP_MEASURED = 3;
-constexpr std::int8_t DEP_PROVEN = 4;
-constexpr std::int8_t DEP_UNRESOLVED = 5;
 
 // Indices into the counters cnt.
 constexpr Index NF = 0;  // free variables
@@ -97,7 +95,6 @@ constexpr Counts counts(Index n, Index m, bool dense_a) {
 
 // The scalar settings of a solve. The reference explains them.
 struct Params {
-  double tau_dep;
   double tol_primal;
   double tol_dual, tol_rel;
   double deadline;  // the value of clock at which the solve stops
