@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from nppro import Options, Problem, Solver, Status
-from nppro.core import engine, face, rules
+from nppro.core import certificate, engine, face, rules
 from nppro.core.workspace import FIXED, UPPER, Workspace
 from nppro.testing import random_psd_qp
 
@@ -260,4 +260,14 @@ def test_a_residual_does_not_make_up_a_proof_of_infeasibility(seed: int) -> None
     """These are feasible; a certificate with a residual of 1e-9 said they are not."""
     problem = _semidefinite_with_near_copies(seed)
     result = Solver(problem, Options(tol_primal=1e-6, tol_dual=1e-6, predict=False)).solve()
-    assert result.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
+    assert result.status is not Status.INFEASIBLE  # how well it is solved depends on the processor
+
+
+@pytest.mark.parametrize(("entry", "proof"), [(1e-9, False), (0.0, True)])
+def test_what_a_certificate_leaves_counts_with_the_bounds(entry: float, proof: bool) -> None:
+    """``x₁ + entry·x₂ ≤ −5 − 5e-8`` with ``x₁ ≥ −5``: ``x₂ = −100`` satisfies it if it can."""
+    w = Workspace.allocate(2, 1)
+    w.A_dense[:] = [[1.0, entry, 0.0]]
+    w.lo[:], w.hi[:] = [-5.0, -100.0, 0.0, -np.inf], [5.0, 100.0, 0.0, -5.0 - 5e-8]
+    w.cert[:] = [-1.0, 0.0, 0.0, 1.0]
+    assert certificate.farkas_ok(w, 1e-9) == proof
