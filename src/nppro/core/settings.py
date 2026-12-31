@@ -155,11 +155,10 @@ PREDICT_MAX_RATIO: float = -0.75  # σ_j‖a_j‖²/ρ ≤ ε to this power (5.5
 PREDICT_MAX_PASSES: int = 40
 PREDICT_PASS_TOL: float = 0.1  # each pass divides its first residual and the last tolerance by 10
 #: The proximal weight of a problem that is not strictly convex, in units of ``max|f|`` (scaled):
-#: the first one; the least one is √ε. ``EASY`` and ``VERY_EASY`` are Newton solves of a pass.
+#: the first one; the least one is √ε. After every pass it falls by ``PREDICT_SHRINK``: by 0.1
+#: it costs up to 7 % more Newton solves on real problems.
 PREDICT_WEIGHT: float = 1e-3
-PREDICT_EASY: int = 15
-PREDICT_VERY_EASY: int = 3
-PREDICT_SHRINK: float = 0.1  # of the weight after an easy pass; twice after a very easy one
+PREDICT_SHRINK: float = 0.01
 PREDICT_SETTLED: float = 1e-6  # ρ‖x − x_k‖ of the last pass, in units of max|f|
 PREDICT_UPDATE_COST: int = 8  # an update costs as much as this many rows of a rebuild
 PREDICT_PIVOT: float = 1e4  # least relative pivot of an update, in units of eps; else rebuild

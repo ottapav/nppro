@@ -27,6 +27,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - 21 internal thresholds are gone. Each was varied by a factor of ten or more on 7600 problems, and they decided
   nothing; the rest follows one rule for rounding and one for refinement. Infeasible problems need about half of
   the Newton solves, because a prediction that breaks down is not tried again.
+- The prediction changes its weights by the same factors after every pass and no longer judges how easy the pass was,
+  and its penalties never fall. This is what the proof of its convergence assumes. Two thresholds less.
 
 ### Deprecated
 - The options `prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect any more. In 3 800 test problems no

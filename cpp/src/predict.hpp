@@ -563,15 +563,6 @@ bool has_multipliers(const Workspace<A_>& w) {
          std::any_of(w.lam_x, w.lam_x + w.n1 - 1, nonzero);
 }
 
-// Proximal weight after a pass of that many Newton solves: smaller after an easy one.
-inline double next_weight(double rho, Index solves, double least) {
-  if (solves > settings::PREDICT_EASY) return rho;
-  const double shrink = solves > settings::PREDICT_VERY_EASY
-                            ? settings::PREDICT_SHRINK
-                            : settings::PREDICT_SHRINK * settings::PREDICT_SHRINK;
-  return std::max(rho * shrink, least);
-}
-
 // Predict the working set from x and the multipliers lam_A. true: ws is the prediction and x is
 // feasible or the point of the last pass. false: x is as it was, ws undefined, the face factor
 // empty.
@@ -641,7 +632,7 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
       break;
     }
     const double used = weight;
-    if (proximal) weight = next_weight(weight, solves, least);
+    if (proximal) weight = std::max(settings::PREDICT_SHRINK * weight, least);
     for (Index j = 0; j < m; ++j) {
       const T z = w.y[j] + v.shift[j];
       lam[j] = static_cast<T>(push(z, w.lbA[j], w.ubA[j], v.sig[j], w.cap[j]));
@@ -653,7 +644,8 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
     const bool settled = used * step <= settled_below;  // always, without a proximal term
     double change = settings::PREDICT_GROWTH;
     if (proximal) {
-      change = std::min(change, std::pow(eps, settings::PREDICT_MAX_RATIO) * weight / penalty);
+      const double most = std::pow(eps, settings::PREDICT_MAX_RATIO) * weight / penalty;
+      change = std::max(1.0, std::min(change, most));
     }
     raise(change);
     const auto [free, rows] = codes(w);

@@ -62,12 +62,12 @@ come from the same source: fewer rules, each with a reason. Speed follows; it is
 |---|---|---|
 | **A status says what is true** | `OPTIMAL`: every residual, in the user's units, is within the tolerance the user set. `INFEASIBLE`, `UNBOUNDED`: a certificate that was checked | yes. The residuals are measured once, at the end, and this alone decides: 12 988 `OPTIMAL` results checked independently, no tolerance missed. Up to 2.1.0 a row could miss by 100 tolerances |
 | **A solve can be followed** | the result tells which stages ran, what each one did and which rescue was needed | `Result.events` counts some of it. The iteration log exists only in the Python reference, not in the C++ core that users run |
-| **Every rule has a reason** | a proof or a measurement, written where the rule stands | the engine ends (`ROADMAP.md` §6.3), the prediction converges ([docs/convergence.md](docs/convergence.md), new). 56 settings, 77 before (below) |
+| **Every rule has a reason** | a proof or a measurement, written where the rule stands | the engine ends (`ROADMAP.md` §6.3), the prediction converges ([docs/convergence.md](docs/convergence.md), new). 54 settings, 77 on the morning of 2026-12-30 (below) |
 
 **The settings, measured** (2026-12-30). Three independent studies changed the settings
 one at a time, by a factor of four to ten and more in both directions, on up to 7 600 problems. They agree:
 about ten to twelve settings decide about right answers, most of the others about nothing that can
-be told from rounding. 21 are gone since then, 56 are left
+be told from rounding. 21 went with step 1 and 2 with step 3, 54 are left
 ([the record](docs/decisions/M14-status-and-settings.md)).
 
 ### 0.2 Rules
@@ -93,18 +93,13 @@ One pull request per step, each of value on its own. Steps 1 to 6 come before ne
 |---|---|---|---|
 | 1 | **Honest `OPTIMAL`.** The final check uses the tolerance of the user, for the bounds too; what misses is `SUBOPTIMAL`, and the message says by how much | promise 1 | done: [the record](docs/decisions/M14-status-and-settings.md) |
 | 2 | **The proof of the prediction** | was the oldest gap in this plan | done: [docs/convergence.md](docs/convergence.md) |
-| 3 | **One rule for the weights of the passes.** After every pass `ρ` a hundred times smaller and `σ` ten times larger, both up to a fixed bound, so that `σ` never falls. No judging of "easy" passes. (The rules for slow passes and for breakdowns went with step 1) | what the proof assumes then holds by construction; two more settings go (`PREDICT_EASY`, `PREDICT_VERY_EASY`), 10 of 19 stay | prototype measured, see below. Both cores, no result lost on the test sets |
+| 3 | **One rule for the weights of the passes.** After every pass `ρ` a hundred times smaller and `σ` ten times larger, both up to a fixed bound, so that `σ` never falls. No judging of "easy" passes. (The rules for slow passes and for breakdowns went with step 1) | what the proof assumes then holds by construction; two more settings go (`PREDICT_EASY`, `PREDICT_VERY_EASY`), 10 of 19 stay | done: [the record](docs/decisions/M14-block-changes.md) |
 | 4 | **Every setting on trial.** Half done: 21 are gone. The sweep becomes a script in `benchmarks/`; what has no effect there or on the large sets is removed or derived from `ε` and the size | rules 2 and 3 | each setting that stays has a test that fails without it; the count is locked |
 | 5 | **A solve you can follow.** One line per stage in `Result`: start, passes, Phase I, engine, check, and every rescue (restart, refinement, restoration), with solves and residuals. The same from C++, Python and C | promise 2 | one worked example in the user guide; no rescue without a line |
 | 6 | **One solver.** Python uses the complete solver of the C library (`cpp/src/solver.hpp`) through a thin binding. Its set-up code in Python goes | rule 5; it also takes a cold 5 × 5 solve from 155 to 9 µs | same bits as today; less Python code |
 | 7 | **Warm starts: rows that a release frees in vain return together** | halves the Newton solves after a large change, without a parameter | prototype measured (126 000 solves); both cores |
 
-*Prototype of step 3* (C++ only) against today, Newton solves, geometric means: 73 Maros–Mészáros
-problems with up to 1 000 variables, each in three random orders, 1.00 and as LPs 0.99; random dense problems and ten
-small random families 0.98 to 1.00; 2 700 solves of hard families 1.00. No result is lost. The rule for easy
-passes, which it removes, was kept in the study of the settings because of 63 % more iterations on real
-problems without it; that did not show again here, and has to be checked in the pull request.
-Tried and dropped: to hand over when two passes agree on the working set (5 to 16 % more solves).
+*Step 3* costs 2 to 3 % more Newton solves on the test sets, no time and no result. Tried and dropped: to hand over when two passes agree on the working set (5 to 16 % more solves).
 
 **After that**, in this order: independent benchmark results and the closed-loop comparison; time on
 a real board (E6 T7); the decision on `discrete` (E1, checkpoint 1 of §7.3).

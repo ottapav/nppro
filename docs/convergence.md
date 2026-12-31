@@ -110,7 +110,7 @@ concludes nothing.
 | In the code | Effect on the proof |
 |---|---|
 | A pass may end at a tolerance, a tenth of the last one | allowed: the errors have a finite sum, as `ρ` and `1/σ` are bounded below (Rockafellar's condition) |
-| `σ_j‖a_j‖²` stays below `ε^(−3/4)·ρ`, for the arithmetic, so `σ` can fall when `ρ` does | `ρ` falls a few times at most, down to its bound. From the last time on, (e) holds, and with it the rest |
+| `σ` stops growing where `σ_j‖a_j‖²` reaches `ε^(−3/4)·ρ`, for the arithmetic | allowed: it does not fall when `ρ` does, so (e) holds from the first pass on |
 | A pass that is not solved after `n + m` Newton solves, or breaks down, ends the prediction | (d) gives no bound for the number of steps; the engine goes on from the pass before |
 | At most 40 passes; `x` is handed over as soon as it is good enough | the engine finishes |
 | A penalized row (`wA`) has `λ` limited by its weight | the penalty is convex, so `T` stays maximal monotone |

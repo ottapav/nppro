@@ -13,14 +13,15 @@ part of ``fk``, moves with the passes.
 
 **The weights.** A strictly convex ``H`` needs no ``ρ``. For the others, LPs (``H = 0``) and
 semidefinite QPs, the method converges for any positive weights, so they are chosen for the
-arithmetic. ``ρ`` starts large (``PREDICT_WEIGHT``), which makes a pass easy, and falls after easy
-passes (:func:`_next_weight`). Every pass is solved before the multipliers and weights change: one
-that is not finished, or breaks down, ends the prediction, and the engine starts from the pass
-before (tried again with a larger ``ρ``, it gained nothing on 7600 problems). The violation is no
-measure of progress, as it need not fall from pass to pass. The passes end when the proximal
-term no longer moves the solution (``ρ‖x − x_k‖`` small), not at the first feasible point, which
-can be far from optimal; or when ``x`` stands still and the change of
-the multipliers proves that the rows are inconsistent (:func:`_inconsistent`), which leaves the
+arithmetic. ``ρ`` starts large (``PREDICT_WEIGHT``), which makes the first passes easy. After every
+pass ``ρ`` falls and ``σ`` grows by a fixed factor, within bounds, and ``σ`` never falls: so no pass
+moves away from a solution (``docs/convergence.md``). Every pass is solved before the multipliers
+and weights change: one that is not finished, or breaks down, ends the prediction, and the engine
+starts from the pass before (tried again with a larger ``ρ``, it gained nothing on 7600 problems).
+The violation is no measure of progress, as it need not fall from pass to pass. The passes end
+when the proximal term no longer moves the solution (``ρ‖x − x_k‖`` small), not at the first
+feasible point, which can be far from optimal; or when ``x`` stands still and the change of the
+multipliers proves that the rows are inconsistent (:func:`_inconsistent`), which leaves the
 problem to Phase I. The penalties are bounded by ``ρ·ε^PREDICT_MAX_RATIO``: far beyond,
 ``H + ρI + Σσaaᵀ`` cannot be factored. And a pass ends at its rounding floor: ``σ_j`` multiplies
 the error of ``a_jᵀx``. The weights are those of the prediction; the engine keeps its own.
@@ -70,7 +71,6 @@ from nppro.core.jit import TRACE, clock, jit, jit_inline, plain_int
 from nppro.core.metric import Metric
 from nppro.core.settings import (
     INF,
-    PREDICT_EASY,
     PREDICT_GROWTH,
     PREDICT_MAX_PASSES,
     PREDICT_MAX_RATIO,
@@ -80,7 +80,6 @@ from nppro.core.settings import (
     PREDICT_SHARE,
     PREDICT_SHRINK,
     PREDICT_UPDATE_COST,
-    PREDICT_VERY_EASY,
     PREDICT_WEIGHT,
     ROUNDING,
 )
@@ -644,15 +643,6 @@ def has_multipliers(w: Workspace) -> bool:
 
 
 @jit
-def _next_weight(rho: float, solves: int, least: float) -> float:
-    """Proximal weight after a pass of ``solves`` Newton solves: smaller after an easy one."""
-    if solves > PREDICT_EASY:
-        return rho
-    shrink = PREDICT_SHRINK if solves > PREDICT_VERY_EASY else PREDICT_SHRINK * PREDICT_SHRINK
-    return max(rho * shrink, least)
-
-
-@jit
 def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -> bool:
     """Predict the working set from ``w.x`` and the multipliers ``w.lam_A`` (0 at a cold start).
 
@@ -715,7 +705,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
             break
         used = weight
         if proximal:
-            weight = _next_weight(weight, solves, least)
+            weight = max(PREDICT_SHRINK * weight, least)
         for j in range(m):
             lam[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
         tol = max(PREDICT_PASS_TOL * tol, p.tol_dual)
@@ -726,7 +716,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         settled = used * step <= settled_below  # always, without a proximal term
         change = PREDICT_GROWTH
         if proximal:
-            change = min(change, eps**PREDICT_MAX_RATIO * weight / penalty)
+            change = max(1.0, min(change, eps**PREDICT_MAX_RATIO * weight / penalty))
         penalty *= change
         for j in range(m):
             sig[j] *= change

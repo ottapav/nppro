@@ -213,6 +213,31 @@ random orders, 306 runs of at most 4 s: Newton solves 47 541 → about 36 000 (Q
 36 random infeasible problems: median solves from half to the same. Slower: QGFRDXPN as an LP, where
 both versions mostly need more than 15 s.
 
+## One rule from pass to pass (2026-12-30)
+
+**Now:** after every pass `ρ` is a hundred times smaller and `σ` ten times larger, within the bounds of the
+arithmetic, and `σ` never falls. Before, `ρ` fell only after passes of at most 15 Newton solves, by 10, and by
+100 after at most 3 (`PREDICT_EASY`, `PREDICT_VERY_EASY`, both gone), and `σ` fell with its bound when `ρ` did. The
+[proof of convergence](../convergence.md) assumes the new rule; now the code keeps it by construction.
+
+Newton solves against `main` 1fc8902, C++ core, geometric mean over the problems (standard error). No status
+and no objective changes in 3624 runs.
+
+| | runs | mean | total |
+|---|---|---|---|
+| 41 problems of the test sets, 16 orders of rows and columns, 1e-6 / 1e-9 | 1312 | 1.02 / 1.03 (0.02) | 1.15 |
+| the same as LPs | 1312 | 1.03 / 1.03 (0.02) | 1.10 |
+| random QPs and LPs, also semidefinite, infeasible and integer | 1000 | 1.00 (0.005) | 1.00 |
+
+Most of the difference in the totals is one problem, QSCAGR7 (about twice the solves). The total time does not
+change. That `σ` never falls changes nothing by itself; the rest is the price of not judging the passes.
+
+A first version of this change divided `ρ` by 10. On up to 63 problems that took 2 to 7 % more solves than `main`, where
+100 took 0 to 1 %.
+
+Tried and not taken: `PREDICT_SETTLED` = 0, the passes go on to the dual tolerance (1.5 to 3 % more solves); at most 20
+passes (21 % more on rescaled problems); no limit on the passes (54 % more).
+
 ## The prediction only proposes (2026-12-29)
 
 The passes keep the bounds but may break rows. Their point used to replace `x` at once, also when the

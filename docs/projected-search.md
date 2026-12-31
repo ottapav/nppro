@@ -80,7 +80,7 @@ repeat                            (search)
 
 release wrong bounds    (proportioning)
 only at the minimum of φ:  λ_j ← σ_j·(signed distance)
-                      σ_j ← 10 σ_j  (or 100 σ_j),
+                      σ_j ← 10 σ_j,
                       bounded if H is singular
 rows with λ_j ≠ 0 = predicted active rows
 ```
@@ -121,13 +121,16 @@ And the price:
 
 ## The rules
 
-Three rules for the passes, none of which adds a parameter:
+Four rules for the passes:
 
-1. **A pass is solved before `λ` and `σ` change.** The method of multipliers is defined that way.
-2. **A pass can end exactly.** `φ` is piecewise quadratic and convex. After a full Newton step
+1. **The same step after every pass.** The penalties `σ` grow ten times, and the proximal weight `ρ` (if `H` is
+   singular) falls a hundred times, within bounds set by the arithmetic. `σ` never falls and `ρ` never grows, so
+   [no pass moves away from a solution](convergence.md).
+2. **A pass is solved before `λ` and `σ` change.** The method of multipliers is defined that way.
+3. **A pass can end exactly.** `φ` is piecewise quadratic and convex. After a full Newton step
    that meets no breakpoint and leaves no bound to release, the point is its minimizer. Otherwise
    a pass ends at its tolerance.
-3. **Infeasible only with a proof.** When `x` stands still, the change of `λ` is tested as a
+4. **Infeasible only with a proof.** When `x` stands still, the change of `λ` is tested as a
    Farkas certificate. Without a proof the passes go on.
 
 As a safety net, a pass that is not solved after `n + m` Newton solves or that breaks down ends the
@@ -136,7 +139,7 @@ last pass that was solved, or from the start if there is none.
 
 And one rule for the result:
 
-4. **A feasible start is kept.** The passes may break rows on their way, so their result is only a
+5. **A feasible start is kept.** The passes may break rows on their way, so their result is only a
    candidate. It is made feasible by Phase I if needed, and replaces `x` only if it is feasible and
    has a lower objective. From a feasible start, `x` therefore stays feasible and the objective
    never rises, also when the solve is stopped by a limit.
