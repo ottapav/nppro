@@ -668,7 +668,7 @@ def _still(w: Workspace, hm: bool) -> float:
     for q in range(w.cnt[K]):
         s[q] = 0.0
     for r in range(nF):
-        w.d[r] = 2.0 * kernels.scattered(w.perm[r]) - 1.0
+        w.d[r] = 2.0 * kernels.scattered(np.int64(w.perm[r])) - 1.0  # type: ignore[arg-type]
     _clean(w, w.d, s, w.cnt[K], hm, 0.0)
     if hm:
         kernels.trsv_unit(w.W, nF, w.d)
