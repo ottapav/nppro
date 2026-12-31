@@ -388,6 +388,26 @@ def feasible(w: Workspace, tol: float) -> bool:
 
 
 @jit
+def rows_hold(w: Workspace, tol: float) -> bool:
+    """Whether every active row is on its bound to within ``tol``, beyond rounding; ``y = A x``.
+
+    A row that the factor could not take is active too. If it is not a combination of the others
+    after all, the steps carry it off its bound, to either side.
+    """
+    n1 = n_vars(w)
+    eps = eps_of(w)
+    for j in range(w.A.shape[0]):
+        code = w.ws[n1 + j]
+        if code == FREE:
+            continue
+        bound = w.ubA[j] if code == UPPER else w.lbA[j]
+        _, size = data.row_dot_abs0(w.A, np.int64(j), w.x, n1)
+        if not abs(w.y[j] - bound) <= margin(tol, bound) + ROUNDING * eps * size:
+            return False
+    return True
+
+
+@jit
 def surely_feasible(w: Workspace, x: FloatArray, tol: float) -> bool:
     """Whether ``x`` satisfies all constraints to within ``tol``, whatever rounding hides.
 

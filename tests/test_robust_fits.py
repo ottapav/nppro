@@ -261,3 +261,24 @@ def test_limit_errors() -> None:
         Solver(Problem(None, d, C=C, d=d)).update(wC=1.0)
     with pytest.raises(ValueError, match="only be updated for soft"):
         Solver(Problem(None, d, C=C, d=d)).update(C=C, wC=1.0)
+
+
+@pytest.mark.parametrize("seed", [2261, 5672, 12458, 25976])
+def test_an_active_row_that_leaves_its_bound_is_noticed(seed: int) -> None:
+    """Few rows are fitted, so the last stage of each fit has only a tiny weight.
+
+    An active row that the factor cannot tell from the others then leaves its bound, into the
+    feasible set: the result was SUBOPTIMAL, with a gap of up to 0.5.
+    """
+    rng = np.random.default_rng(seed)
+    n, mc, m = int(rng.integers(4, 18)), int(rng.integers(6, 30)), int(rng.integers(3, 20))
+    C, x, A = rng.normal(size=(mc, n)), rng.normal(size=n), rng.normal(size=(m, n))
+    middle, width = C @ x + rng.normal(size=mc), 2 * rng.random(mc)
+    wC = np.where(rng.random(mc) < 0.6, 3 * rng.random(mc), INF)
+    f, y = rng.normal(size=n) * rng.choice([0.1, 1, 10]), A @ x
+    lb, ub = x - 3 * rng.random(n), x + 3 * rng.random(n)
+    lbA, ubA = y - 2 * rng.random(m), y + 2 * rng.random(m)
+    p = Problem(None, f, A, lb, ub, lbA, ubA, C=C, lbC=middle - width, ubC=middle + width, wC=wC)
+    r = Solver(p).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.duality_gap <= 1e-8

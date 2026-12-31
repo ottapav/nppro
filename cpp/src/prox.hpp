@@ -102,14 +102,16 @@ void step_back(const Workspace<A_>& w) {
 }
 
 // The status of an engine run with a weight that can be raised again. One too small for a nearly
-// dependent face shows in the rows, which drift off their bounds: NUMERICAL_ERROR.
+// dependent face shows in the rows, which drift off their bounds, to either side: NUMERICAL_ERROR.
 template <class A_>
 Status with_rows(const Workspace<A_>& w, const Params& p, Status status) {
-  const bool drifted = status == engine::OPTIMAL && !rules::feasible(w, p.tol_primal);
-  return drifted ? engine::NUMERICAL_ERROR : status;
+  if (status != engine::OPTIMAL) return status;
+  const bool hold = rules::feasible(w, p.tol_primal) && rules::rows_hold(w, p.tol_primal);
+  return hold ? status : engine::NUMERICAL_ERROR;
 }
 
-// Solve a least-squares problem to the accuracy of its factor, from a point near its solution.
+// Solve a least-squares problem to the accuracy of its factor, from a point near its solution. A
+// run counts only when it has ended; else x and ws are the last good ones.
 template <class H_, class A_>
 Status finish_fit(const H_& H, const Workspace<A_>& w, double hnorm, const Params& p,
                   Index max_iter) {
@@ -144,13 +146,10 @@ Status finish_fit(const H_& H, const Workspace<A_>& w, double hnorm, const Param
       std::copy(w.ws, w.ws + n1 + w.m, w.wk);
       centre(w, rho);
     }
-    const bool limit = status == engine::MAX_ITER && w.cnt[workspace::EV_SOLVES] >= p.max_solves;
-    if (limit || status == engine::OPTIMAL || status == engine::TIME_LIMIT ||
-        status == engine::INTERRUPTED) {
-      return status;
-    }
-    w.cnt[workspace::RESTART_ITER] += iters;
     step_back(w);
+    const bool limit = status == engine::MAX_ITER && w.cnt[workspace::EV_SOLVES] >= p.max_solves;
+    if (limit || status == engine::TIME_LIMIT || status == engine::INTERRUPTED) return status;
+    w.cnt[workspace::RESTART_ITER] += iters;
   }
   return engine::NUMERICAL_ERROR;
 }
