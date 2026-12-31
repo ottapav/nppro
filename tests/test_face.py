@@ -629,3 +629,25 @@ def test_a_dependent_row_is_known_by_one_direction(seed: int) -> None:
     h.w.ws[0] = FREE
     assert h.transition() == face.OK
     assert len(h.row_set()) == m - 2
+
+
+def test_a_direction_along_one_variable_moves_no_row_without_it() -> None:
+    """All that such a row does there is rounding, however large it is among the row's own terms."""
+    rng = np.random.default_rng(4)
+    n, m = 9, 14
+    A = np.zeros((m, n + 1))
+    A[:, 1:n] = rng.standard_normal((m, n - 1))  # the first variable is in no row
+    h = Harness.build(None, A, np.float64)
+    h.w.ws[n + 1 :] = UPPER
+    h.w.ws[n] = FIXED
+    assert h.reset() == face.OK
+    assert len(h.row_set()) == n - 1  # one direction is left
+    length = face._still(h.w, False)
+    d = np.zeros(n + 1)
+    d[h.w.perm[:n]] = h.w.d[:n]
+    assert abs(d[0]) == pytest.approx(length)
+    noise = 16 * np.finfo(np.float64).eps
+    for j in range(m):
+        assert not face._moves(h.A, j, h.w.perm, h.w.d, n, noise, length)
+    A[3, 0] = 1e-6
+    assert face._moves(A, 3, h.w.perm, h.w.d, n, noise, length)

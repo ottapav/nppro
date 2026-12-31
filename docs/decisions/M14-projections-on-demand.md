@@ -28,7 +28,9 @@ What follows from it, without a new setting:
 - **The factor checks itself.** If the second projection does not halve the error of the first, the triangle
   is not that of the rows any more. It is built again, once, and the solve repeated.
 - **Rows known to depend on the others** are tested with one product each, against a direction that the factor does
-  not hinder (`face._still`), not with a projection of their own.
+  not hinder (`face._still`), not with a projection of their own. What counts as rounding there is measured by the
+  length of the direction: near a vertex most of its entries are 0, and the first version, which compared with the
+  terms of the row, tested hundreds of rows for nothing (up to twice the time on LPs with 400 to 1200 variables).
 
 This is the owner's variant. The textbook one keeps the orthogonal basis `Q`, updated with the factor: the
 same problems solved (1150 and 1476 of the 1500 semidefinite ones below), but it fills in where the rows are sparse,
@@ -81,7 +83,7 @@ QPs with a planted row at the distance `δ` from two others (`tests/test_near_de
 |---|---|---|---|---|
 | 1e-7, 1e-9 | 991 | 999 | 990 | 994 |
 | 1e-8, 1e-9 | 932 | 979 | 917 | 969 |
-| 1e-9, 1e-9 | 998 | 997 | 994 | 983 |
+| 1e-9, 1e-9 | 998 | 998 | 994 | 983 |
 | 1e-7, 1e-6 | 1000 | 1000 | 1000 | 993 |
 | 1e-8, 1e-6 | 1000 | 998 | 1000 | 994 |
 | 1e-9, 1e-6 | 1000 | 1000 | 1000 | 994 |

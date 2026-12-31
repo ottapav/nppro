@@ -459,6 +459,17 @@ double row_norm2(const A_& A, Index j, const std::int32_t* perm, Index nF) {
   return total;
 }
 
+// Whether row j moves with the direction w.d of that length by more than rounding: of its own
+// terms, or of the length. (Where the direction is 0, all of it is rounding.)
+template <class A_>
+bool moves(const Workspace<A_>& w, Index j, double noise, double length) {
+  const Index nF = w.cnt[NF];
+  const auto moved = data::row_dot_gather_abs(w.A, j, w.perm, w.d, nF);
+  const double s = std::abs(wide(moved.s));
+  if (s <= noise * wide(moved.size)) return false;
+  return s > noise * std::sqrt(row_norm2(w.A, j, w.perm, nF)) * length;
+}
+
 // Pivoted Gram-Schmidt of the block's residuals: insert the rows that differ from the others by
 // more than rounding and more than sqrt(eps) of their length. acc[c]: the order of acceptance from
 // 1, or 0 for a dependent row.
@@ -516,9 +527,10 @@ void block_careful(const Workspace<A_>& w, std::int32_t* acc, const std::int32_t
   }
 }
 
-// A direction that moves no row of the factor, in w.d: a row that it does not move is dependent.
+// Write into w.d a direction that moves no row of the factor: fixed numbers without a pattern,
+// projected. Returns its length.
 template <class A_>
-void still(const Workspace<A_>& w, bool hm) {
+double still(const Workspace<A_>& w, bool hm) {
   using T = typename A_::Entry;
   const Index nF = w.cnt[NF];
   T* s = w.cb.data;
@@ -528,6 +540,7 @@ void still(const Workspace<A_>& w, bool hm) {
   }
   clean(w, w.d, s, w.cnt[K], hm, 0.0);
   if (hm) kernels::trsv_unit(read_only(w.W), nF, w.d);
+  return std::sqrt(norm2(read_only(w.W), w.d, nF, false));
 }
 
 // ------------------------------------------------------------------------- the rows that enter
@@ -553,6 +566,7 @@ Index add_rows(const Workspace<A_>& w, bool hm, Rows kind, Index budget, Index c
   const Index end = kind == Rows::kept ? count : w.m;
   const Index before = w.cnt[K];
   Index known = 0;  // rows known to be dependent on the face before
+  double length = 0.0;
   Index idx = 0;
   while (idx < end && w.cnt[K] - before < budget) {
     const Index K0 = w.cnt[K];
@@ -568,9 +582,8 @@ Index add_rows(const Workspace<A_>& w, bool hm, Rows kind, Index budget, Index c
         continue;
       }
       if (w.dep[j] != DEP_NONE && ++known > 1) {  // a single one costs less by itself
-        if (known == 2) still(w, hm);
-        const auto moved = data::row_dot_gather_abs(w.A, j, w.perm, w.d, nF);
-        if (std::abs(moved.s) <= noise * moved.size) {
+        if (known == 2) length = still(w, hm);
+        if (!moves(w, j, noise, length)) {
           reject(w.dep[j]);
           continue;
         }

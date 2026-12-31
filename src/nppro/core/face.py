@@ -656,11 +656,12 @@ def _block_careful(
 
 
 @jit
-def _still(A: Matrix, w: Workspace, hm: bool) -> None:
+def _still(w: Workspace, hm: bool) -> float:
     """Write into ``w.d`` (by position) a direction that moves no row of the factor.
 
-    A fixed vector of numbers without a pattern, projected. A row that it does not move beyond
-    rounding is dependent: one product instead of a projection of the row.
+    A fixed vector of numbers without a pattern, projected. A row that it does not move
+    (:func:`_moves`) is dependent: one product instead of a projection of the row. Returns the
+    length ``‖d‖``.
     """
     nF = w.cnt[NF]
     s = w.cb.reshape(-1)
@@ -671,6 +672,22 @@ def _still(A: Matrix, w: Workspace, hm: bool) -> None:
     _clean(w, w.d, s, w.cnt[K], hm, 0.0)
     if hm:
         kernels.trsv_unit(w.W, nF, w.d)
+    return np.sqrt(_norm2(w.W, w.d, nF, FALSE))  # type: ignore[no-any-return]
+
+
+@jit
+def _moves(
+    A: Matrix, j: int, perm: Int32Array, d: FloatArray, nF: int, noise: float, length: float
+) -> bool:
+    """Whether row ``j`` moves with ``d``, ``‖d‖ = length``, by more than rounding.
+
+    Rounding of its own terms, or of ``‖a_j‖·‖d‖``: with one direction left on the face, most
+    entries of ``d`` are 0, and all that a row has there is rounding.
+    """
+    moved, size = data.row_dot_gather_abs(A, j, perm, d, nF)
+    if abs(moved) <= noise * size:
+        return False
+    return abs(moved) > noise * np.sqrt(_row_norm2(A, j, perm, nF)) * length  # type: ignore[no-any-return]
 
 
 @jit
@@ -710,6 +727,7 @@ def _add_rows(A: Matrix, w: Workspace, hm: bool, kind: int, budget: int, count: 
     end = count if kind == ROWS_KEPT else m
     before = w.cnt[K]
     known = 0  # rows known to be dependent on the face before
+    length = 0.0
     idx = 0
     while idx < end and w.cnt[K] - before < budget:
         K0 = w.cnt[K]
@@ -728,9 +746,8 @@ def _add_rows(A: Matrix, w: Workspace, hm: bool, kind: int, budget: int, count: 
                 known += 1
             if w.dep[j] != DEP_NONE and known > 1:  # a single one costs less by itself
                 if known == 2:
-                    _still(A, w, hm)
-                moved, size = data.row_dot_gather_abs(A, np.int64(j), w.perm, w.d, nF)
-                if abs(moved) <= noise * size:
+                    length = _still(w, hm)
+                if not _moves(A, np.int64(j), w.perm, w.d, nF, noise, length):  # type: ignore[arg-type]
                     _reject(w, j)
                     continue
             cand[b] = j
