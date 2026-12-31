@@ -15,7 +15,7 @@ from nppro.core.jit import FALSE, TRACE, TRUE, jit, jit_inline
 from nppro.core.metric import Metric
 from nppro.core.profile import P_PREDICT, P_START, timer_start, timer_stop
 from nppro.core.prox import Weights
-from nppro.core.settings import SETTLE_MOVES
+from nppro.core.settings import INF, SETTLE_MOVES
 from nppro.core.workspace import (
     ATTEMPTS,
     EV_PREDICTION,
@@ -32,7 +32,7 @@ from nppro.core.workspace import (
 
 @jit
 def settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
-    """Derive the working set from ``w.x``; with ``move``, put ``x`` exactly on its active rows.
+    """Derive the working set from ``w.x``; with ``move``, put ``x`` on its rows if they allow it.
 
     A predicted point may miss its rows by the tolerance. The engine keeps an exact point exact,
     and at an ill-conditioned vertex the multipliers need that. Returns the code of
@@ -46,8 +46,8 @@ def settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
         rows = start.row_start(w, p.tol_primal)
         if (
             not move or rows != start.ROWS_OK
-            or face.transition(H, w.A, w, rho, p.tau_dep) != face.OK
-            or not face.restore(H, w.A, w)
+            or face.transition(H, w.A, w, rho) != face.OK
+            or engine.correct(H, w, p.tol_primal) != engine.MOVED
         ):  # fmt: skip
             break
     return rows
@@ -132,9 +132,10 @@ def _attempt(
         t0 = timer_start()
         found = predict.working_set(H, w, rho, p, max_iter)
         certificate.clear(w)
-        if found and face.transition(H, w.A, w, rho, p.tau_dep) == face.OK:
-            face.restore(H, w.A, w)
         rules.row_activity(w)
+        if found and face.transition(H, w.A, w, rho) == face.OK:  # x onto the predicted rows
+            feasible = rules.row_violation(w, w.y) <= tol_primal
+            engine.correct(H, w, tol_primal if feasible else INF)
         if found and rules.row_violation(w, w.y) == 0.0:
             rows = start.ROWS_OK  # on the bounds of the predicted working set
         else:
@@ -211,8 +212,8 @@ def minimize_with_restart(
     a restart from the last iterate: the working set is rebuilt from that
     point on fresh numbers, which repairs the drift that long LP steps leave
     in rows the factor had judged dependent. The first attempt uses the weight
-    ``weights.first`` (0: ``H`` is solved directly), the restart ``weights.retry``; after a direct
-    solve a second restart with ``weights.last`` follows if that is not 0. If the solve
+    ``weights.first`` (0: ``H`` is solved directly), the restart ``weights.retry``; a second
+    restart with ``weights.last`` follows if that is not 0. If the solve
     began with a prediction, the last restart leaves it behind: it starts from the origin. That is
     a candidate too: unless it ends ``OPTIMAL``, the better point of the two is returned.
     ``UNBOUNDED`` needs a feasible point besides the ray. A prediction may follow the ray so far
@@ -229,7 +230,7 @@ def minimize_with_restart(
     status = engine.NUMERICAL_ERROR
     kept = False  # w.best holds a feasible point of the attempts before
     for attempt in range(4):
-        if (attempt == 2 and (weights.first > 0.0 or not weights.last > 0.0)) or (
+        if (attempt == 2 and not weights.last > 0.0) or (
             attempt == 3 and w.cnt[EV_PREDICTION] == 0
         ):
             continue

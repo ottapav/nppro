@@ -24,7 +24,6 @@ from nppro.core.workspace import (
 )
 from reference import REJECTED, ReferenceFace
 
-TAU: dict[Any, float] = {np.float64: 1e-4, np.float32: 3e-2}
 TOL: dict[Any, float] = {np.float64: 1e-7, np.float32: 3e-2}
 
 
@@ -53,7 +52,6 @@ class Harness:
     H: np.ndarray
     A: np.ndarray
     rho: float
-    tau: float
     hmetric: bool
 
     @classmethod
@@ -71,15 +69,15 @@ class Harness:
         h = np.zeros((0, 0), dtype=dtype) if H is None else np.asarray(H, dtype=dtype)
         if hm:
             w.ws[n1 - 1] = FIXED  # κ never free with the H metric
-        return cls(w, h, w.A_dense, rho, TAU[dtype], hm)
+        return cls(w, h, w.A_dense, rho, hm)
 
     # ---- operations (ws follows the factor)
     def reset(self) -> int:
-        return int(face.reset(self.H, self.A, self.w, self.rho, self.tau))
+        return int(face.reset(self.H, self.A, self.w, self.rho))
 
     def fix(self, i: int) -> int:
         self.w.ws[i] = LOWER
-        return int(face.fix_var(self.H, self.w, i, self.tau))
+        return int(face.fix_var(self.H, self.w, i))
 
     def free(self, i: int) -> int:
         self.w.ws[i] = FREE
@@ -90,7 +88,7 @@ class Harness:
         wset.set_code(self.w, n1 + j, wset.TO_UPPER)  # a candidate; dependent = outside the factor
         # the rows already outside the factor are DEP_FLOOR (not candidates): only j joins
         hm = self.H.shape[0] > 0
-        face._add_rows(self.A, self.w, self.tau, hm, face.ROWS_NEW, 1, face.NO_COUNT)
+        face._add_rows(self.A, self.w, hm, face.ROWS_NEW, 1, face.NO_COUNT)
         if self.w.rpos[j] < 0:
             return REJECTED
         face._count(self.w)
@@ -104,7 +102,7 @@ class Harness:
         return face.OK
 
     def transition(self) -> int:
-        return int(face.transition(self.H, self.A, self.w, self.rho, self.tau))
+        return int(face.transition(self.H, self.A, self.w, self.rho))
 
     def solve(self, g: np.ndarray) -> tuple[dict[int, float], dict[int, float], dict[int, float]]:
         w = self.w
@@ -182,7 +180,7 @@ def test_reset_and_solve_match_reference(dtype: Any, hmetric: bool) -> None:
     h.w.ws[7 + 0] = UPPER
     h.w.ws[7 + 2] = UPPER
     assert h.reset() == face.OK
-    ref = ReferenceFace(H, A, 0.0, h.tau)
+    ref = ReferenceFace(H, A, 0.0)
     ref.reset(sorted(h.ws_free()), sorted(h.ws_rows()))
     assert h.free_set() == set(ref.free)
     assert h.row_set() == set(ref.rows)
@@ -333,7 +331,6 @@ class FaceMachine(RuleBasedStateMachine):
             None if H is None else self.h.H.astype(np.float64),
             self.h.A.astype(np.float64),
             rho if hmetric else 0.0,
-            self.h.tau,
             gray=(1e-14, 0.1 if f32 else 1e-3),
         )
         assert self.h.reset() == face.OK
@@ -447,7 +444,7 @@ def test_a_dependent_row_rejoins_the_factor_when_the_face_grows() -> None:
     assert h.w.ws[n1 + 1] == UPPER  # back with the code of the bound it sits at
 
 
-def test_restore_moves_x_back_onto_the_active_rows() -> None:
+def test_the_correction_moves_x_back_onto_the_active_rows() -> None:
     rng = np.random.default_rng(3)
     n, m = 6, 3
     for hmetric in (True, False):
@@ -464,16 +461,17 @@ def test_restore_moves_x_back_onto_the_active_rows() -> None:
         w.x[:n] = rng.standard_normal(n)
         w.lbA[:] = w.ubA[:] = A @ w.x + 1e-7 * rng.standard_normal(m)  # off by 1e-7
         assert h.reset() == face.OK
-        assert face.restore(h.H, A, w)
+        assert face.correction(h.H, A, w)
+        face.shift(w, 1.0)
         np.testing.assert_allclose(A @ w.x, w.lbA, atol=1e-14)
-        assert not face.restore(h.H, A, w)  # on the bounds now: nothing to do
+        assert not face.correction(h.H, A, w)  # on the bounds now: nothing to do
 
 
 # =========================================================================== canonical row choice
 def _clone(h: Harness) -> Harness:
     """A harness on a copy of the workspace (same factor, same working set)."""
     w = h.w.copy()
-    return Harness(w, h.H, w.A_dense, h.rho, h.tau, h.hmetric)
+    return Harness(w, h.H, w.A_dense, h.rho, h.hmetric)
 
 
 def _dependent(h: Harness) -> set[int]:
@@ -483,7 +481,7 @@ def _dependent(h: Harness) -> set[int]:
 @pytest.mark.parametrize("path", ["reset", "transition"])
 def test_rows_of_a_nearly_dependent_set_are_chosen_by_conditioning(path: str) -> None:
     # r0 = r1 + 1e-3·r2: in index order r0 and r1 would form the factor (relative pivot 1e-6,
-    # above τ² = 1e-8, condition 1e3); rank-revealing insertion keeps r0 and r2 and leaves
+    # condition 1e3); rank-revealing insertion keeps r0 and r2 and leaves
     # r1, the combination with the small coefficient, DEPENDENT
     A = np.array([[1.0, 1e-3, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]])
     h = Harness.build(None, A, np.float64)
@@ -558,3 +556,76 @@ def test_rows_inserted_as_a_block_or_one_at_a_time_agree(hmetric: bool, seed: in
     a, b = block.solve(g), single.solve(g)
     for u, v, what in zip(a, b, ("d", "Hd", "lambda"), strict=True):
         assert_close(v, u, TOL[np.float64], what)
+
+
+# =========================================================================== projections on demand
+def _two_near_rows(delta: float, hmetric: bool = True) -> tuple[Harness, np.ndarray]:
+    """A face with three active rows, two of which are ``delta`` apart, and a gradient."""
+    rng = np.random.default_rng(8)
+    n = 12
+    A = np.hstack([rng.standard_normal((3, n)), np.zeros((3, 1))])
+    A[1, :n] = A[0, :n] + delta * rng.standard_normal(n)
+    h = Harness.build(random_psd_inverse_pair(rng, n, 30.0) if hmetric else None, A, np.float64)
+    h.w.ws[n + 1 :] = UPPER
+    h.w.ws[n] = FIXED
+    return h, rng.standard_normal(n + 1)
+
+
+@pytest.mark.parametrize("hmetric", [True, False])
+@pytest.mark.parametrize("delta", [1e-2, 1e-4, 1e-6, 1e-7])
+def test_the_direction_moves_no_row_however_near_the_rows_are(delta: float, hmetric: bool) -> None:
+    """Two projections leave ``eps·κ²``, 1e-2 for rows that are 1e-7 apart."""
+    h, g = _two_near_rows(delta, hmetric)
+    assert h.reset() == face.OK
+    assert h.row_set() == {0, 1, 2}
+    d, _, _ = h.solve(g)
+    step = np.array([d.get(i, 0.0) for i in range(h.A.shape[1])])
+    moved = abs(h.A @ step) / (abs(h.A) @ abs(step))
+    assert moved.max() <= 4 * np.finfo(np.float64).eps * 30.0
+
+
+def test_rows_nearer_than_half_of_the_digits_count_as_one() -> None:
+    h, _ = _two_near_rows(1e-10)
+    assert h.reset() == face.OK
+    assert h.row_set() in ({0, 2}, {1, 2})
+
+
+@pytest.mark.parametrize("spoiled", ["U_S", "X"])
+def test_a_factor_that_does_not_fit_is_noticed(spoiled: str) -> None:
+    """The second projection takes away the error of the first, unless the factor is wrong."""
+    h, g = _two_near_rows(1e-2)
+    assert h.reset() == face.OK
+    w, n1 = h.w, h.A.shape[1]
+    w.g[:] = g
+    assert face.newton_direction(h.H, h.A, w)
+    expected = w.d.copy()
+    if spoiled == "X":
+        w.W[: int(w.cnt[NF]), n1] *= 3.0
+    else:
+        w.RS[0, 0] *= 0.1
+    assert not face.newton_direction(h.H, h.A, w)
+    assert h.reset() == face.OK
+    assert face.newton_direction(h.H, h.A, w)
+    np.testing.assert_allclose(w.d, expected, atol=1e-12)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_a_dependent_row_is_known_by_one_direction(seed: int) -> None:
+    """A row in the span of the others does not move with a direction that they do not hinder."""
+    rng = np.random.default_rng(seed)
+    n, m = 14, 9
+    A = np.hstack([rng.standard_normal((m, n)), np.zeros((m, 1))])
+    mixed = rng.standard_normal((3, m - 3))
+    A[-3:] = mixed @ A[:-3]  # in the span of the others ...
+    A[-1, 0] += 1e-5  # ... but for one variable, which is fixed at first
+    h = Harness.build(random_psd_inverse_pair(rng, n, 30.0), A, np.float64)
+    h.w.ws[n + 1 :] = UPPER
+    h.w.ws[0] = LOWER
+    assert h.reset() == face.OK
+    assert len(h.row_set()) == m - 3
+    h.w.ws[1] = LOWER  # the face shrinks: nothing to find
+    assert h.transition() == face.OK
+    assert len(h.row_set()) == m - 3
+    h.w.ws[0] = FREE
+    assert h.transition() == face.OK
+    assert len(h.row_set()) == m - 2

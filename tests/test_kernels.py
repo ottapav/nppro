@@ -214,9 +214,15 @@ def test_eps_of_follows_dtype() -> None:
     assert k.machine_eps(np.zeros(1, dtype=np.float32)) == pytest.approx(np.finfo(np.float32).eps)
 
 
-def test_dep_tol2_grows_with_conditioning() -> None:
+def test_dependent_tol2_grows_with_conditioning() -> None:
     well = np.diag([1.0, 1.0, 1.0])
     bad = np.diag([1.0, 1e-10, 1.0])  # dyadic weights: κ = √(1/1e-10) = 1e5
-    assert k.dependent_tol2(well, 3, 1e-4, 2.2e-16) == pytest.approx(1e-8)
-    assert k.dependent_tol2(bad, 3, 1e-4, 2.2e-16) == pytest.approx(16 * 2.2e-16 * 1e10)
-    assert k.dependent_tol2(well, 0, 1e-4, 2.2e-16) == pytest.approx(1e-8)
+    assert k.dependent_tol2(well, 3, 2.2e-16) == pytest.approx(16 * 2.2e-16)
+    assert k.dependent_tol2(bad, 3, 2.2e-16) == pytest.approx(16 * 2.2e-16 * 1e10)
+    assert k.dependent_tol2(well, 0, 2.2e-16) == pytest.approx(16 * 2.2e-16)
+
+
+def test_scattered_numbers_fill_the_unit_interval_evenly() -> None:
+    values = np.sort([k.scattered(i) for i in range(100)])
+    assert values[0] >= 0.0 and values[-1] < 1.0
+    assert np.diff(values).max() < 0.03 and np.diff(values).min() > 0.005

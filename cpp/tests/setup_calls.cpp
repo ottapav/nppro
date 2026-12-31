@@ -56,8 +56,8 @@ bool call_with(const char* name, CoreArgs& a) {
     return run<H, A, Vector<const T>, const T*, T*, T*>(a, CALL(sensitivity::add_products));
   }
   if (is("sensitivity.solve_face")) {
-    return run<H, nppro::Workspace<A>, double, nppro::Params, const T*, const T*, T*, T*, T*, T*,
-               T*>(a, CALL(sensitivity::solve_face));
+    return run<H, nppro::Workspace<A>, double, const T*, const T*, T*, T*, T*, T*, T*>(
+        a, CALL(sensitivity::solve_face));
   }
   return false;
 }

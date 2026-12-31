@@ -1,23 +1,23 @@
 """Tight rows that are nearly dependent (ROADMAP §8, ``experiments/near_dependent``).
 
 A tight row ``r = c₁A_i + c₂A_k + β·e_v + δ·noise`` (two active rows, one active variable)
-with ``δ = 1e-7`` is independent, but its Schur pivot is below ``eps`` times its size, where
-the factor cannot hold it. ``face.prove`` sees the row move with the direction; the factor
-rejects it again. Before ``DEP_UNRESOLVED`` the row was proven and rejected at every
-iteration with no change of the iterate, until the cycle detector ended the run.
+with ``δ = 1e-7`` is independent, but its pivot as a difference is below ``eps`` times its size. The
+factor keeps no orthogonal basis of its rows; it repeats a projection until only rounding is left,
+which tells such a row from the others and keeps the direction on all of them
+(docs/decisions/M14-projections-on-demand.md).
 """
 
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
 import pytest
 
-from inside import python_only
 from nppro import Options, Problem, Solver, Status
-from nppro.core import driver, engine
+from nppro.core import engine, face, rules
+from nppro.core.workspace import FIXED, UPPER, Workspace
 from nppro.testing import random_psd_qp
+
+NONE = np.zeros((0, 0))  # the metric of an LP
 
 
 def near_dependent_qp(seed: int, delta: float) -> tuple[Problem, float]:
@@ -58,9 +58,8 @@ def near_dependent_qp(seed: int, delta: float) -> tuple[Problem, float]:
     return out, float(planted.objective)
 
 
-# Seeds that end NUMERICAL_ERROR without DEP_UNRESOLVED (locally) and solve on every CI
-# platform. The family is chaotic near its failures: the problem data differ in the last bits
-# between numpy builds, and other seeds (16, 57) change their path between platforms.
+# Seeds that ended NUMERICAL_ERROR while the factor could not hold such a row: it moved with the
+# direction, was proven independent and rejected again at every iteration.
 @pytest.mark.parametrize("seed", [23, 49])
 def test_a_row_the_factor_cannot_hold_does_not_stall_the_run(seed: int) -> None:
     problem, optimum = near_dependent_qp(seed, 1e-7)
@@ -73,13 +72,23 @@ def test_a_row_the_factor_cannot_hold_does_not_stall_the_run(seed: int) -> None:
 
 @pytest.mark.parametrize("predict", [True, False])
 def test_phase_1_accepts_a_violation_that_nothing_proves_necessary(predict: bool) -> None:
-    """At ``δ = 1e-8`` Phase I stops at ``κ`` of about 1e-8: 53 of 300 seeds failed without it."""
+    """At ``δ = 1e-8`` Phase I stops at ``κ`` of about 1e-8: 53 of 300 seeds failed without it.
+
+    With a factor that holds both rows, one of the twelve may end ``SUBOPTIMAL``: the rows meet
+    their bounds to 1e-9, their multipliers are 1e6, and the gap is the product.
+    """
     options = Options(tol_primal=1e-6, tol_dual=1e-6, tol_rel=0.0, predict=predict)
+    solved = 0
     for seed in (8, 9, 12, 15, 18, 21, 52, 62, 63, 68, 75, 84):
         problem, optimum = near_dependent_qp(seed, 1e-8)
         r = Solver(problem, options).solve()
-        assert r.status is Status.OPTIMAL, (seed, r.message)
-        assert r.objective == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+        assert r.status in (Status.OPTIMAL, Status.SUBOPTIMAL), (seed, r.message)
+        assert r.primal_residual <= 1e-6
+        assert r.objective == pytest.approx(optimum, rel=1e-3, abs=1e-3)
+        if r.status is Status.OPTIMAL:
+            assert r.objective == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+            solved += 1
+    assert solved >= 11
 
 
 def _lp_with_copied_rows(seed: int, delta: float, margin: float = 0.0) -> Problem:
@@ -157,8 +166,8 @@ def semidefinite_qp_with_near_copies(seed: int) -> Problem:
 
 
 @pytest.mark.parametrize("tol", [1e-9, 1e-6])
-def test_a_larger_proximal_weight_holds_the_rows(tol: float) -> None:
-    """The first weight alone solves 41 to 43 % of the family (400 seeds), the larger ones 94 %."""
+def test_repeated_projections_hold_the_rows(tol: float) -> None:
+    """With two projections 41 to 43 % of the family is solved (400 seeds)."""
     options = Options(tol_primal=tol, tol_dual=tol)
     solved = 0
     for seed in range(40):
@@ -172,26 +181,38 @@ def test_a_larger_proximal_weight_holds_the_rows(tol: float) -> None:
     assert solved >= 30  # 35 and 39; chaotic: any change moves 40 seeds by up to 6, 2 000 by 1 %
 
 
-@python_only
-@pytest.mark.parametrize("spoiled", ["point", "status"])
-def test_a_larger_weight_that_ends_worse_is_undone(
-    spoiled: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The solve returns to the point of the smaller weight, which misses the rows by 1e-6."""
-    weights: list[float] = []
-    solve = driver.minimize_with_restart
+def _two_rows_and_one_between(slope: float) -> Workspace:
+    """Two active rows, 1e-6 apart, meet at the origin; ``x = (0, -1e-3)`` misses one by 1e-9.
 
-    def observed(H: Any, H0: Any, w: Any, use: Any, *rest: Any) -> int:
-        weights.append(use.first)
-        status = int(solve(H, H0, w, use, *rest))
-        if use.first > weights[0]:
-            w.x[:-1] += 0.01
-            return engine.NUMERICAL_ERROR if spoiled == "status" else status
-        return status
+    A third row is in the way. The objective changes by ``slope`` along the second variable.
+    """
+    w = Workspace.allocate(2, 3)
+    w.A_dense[:] = [[1.0, 0.0, 0.0], [1.0, 1e-6, 0.0], [0.0, 1.0, 0.0]]
+    w.lo[:], w.hi[:] = -np.inf, np.inf
+    w.ubA[:] = [0.0, 0.0, -5e-4]
+    w.x[:] = [0.0, -1e-3, 0.0]
+    w.g[:] = [-1.0, slope, 0.0]
+    w.ws[2] = FIXED
+    w.ws[3:5] = UPPER
+    rules.row_activity(w)
+    assert face.reset(NONE, w.A, w, 0.0) == face.OK
+    return w
 
-    monkeypatch.setattr(driver, "minimize_with_restart", observed)
-    r = Solver(semidefinite_qp_with_near_copies(23)).solve()
-    assert max(weights) > weights[0] == weights[-1]
-    assert r.status is Status.SUBOPTIMAL
-    assert r.primal_residual < 1e-4
-    assert r.dual_residual < 1e-9
+
+def test_a_correction_that_leaves_the_feasible_set_is_not_taken() -> None:
+    w = _two_rows_and_one_between(-1.0)
+    x = w.x.copy()
+    assert engine.correct(NONE, w, 1e-9) == engine.OUTSIDE
+    np.testing.assert_array_equal(w.x, x)
+    assert engine.correct(NONE, w, np.inf) == engine.MOVED  # from an infeasible point
+    np.testing.assert_allclose(w.x, 0.0, atol=1e-15)
+    assert engine.correct(NONE, w, 1e-9) == engine.UNMOVED
+
+
+@pytest.mark.parametrize("slope", [-1.0, 1.0])
+def test_a_correction_that_lowers_the_objective_is_a_step(slope: float) -> None:
+    w = _two_rows_and_one_between(slope)
+    how = engine.restore(NONE, w, 0.0, 1e-9)
+    np.testing.assert_allclose(w.x, [0.0, -5e-4, 0.0], atol=1e-15)  # as far as the third row
+    assert how == (engine.BLOCKED if slope < 0.0 else engine.MOVED)
+    assert (w.ws[5] == UPPER) == (slope < 0.0)

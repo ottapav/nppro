@@ -19,7 +19,6 @@ from nppro.core.workspace import (
     DEP_FLOOR,
     DEP_MEASURED,
     DEP_NONE,
-    DEP_UNRESOLVED,
     DEPENDENT,
     FIXED,
     FREE,
@@ -66,7 +65,7 @@ def public_code(code: int, dep: int) -> int:
 
     From what was measured (``dep``), not from the factor, which a solve may drop at its end.
     """
-    if code != FREE and dep in (DEP_FLOOR, DEP_MEASURED, DEP_UNRESOLVED):
+    if code != FREE and dep in (DEP_FLOOR, DEP_MEASURED):
         return DEPENDENT
     return code
 

@@ -13,7 +13,6 @@ using workspace::DEP_BLOCKED;
 using workspace::DEP_FLOOR;
 using workspace::DEP_MEASURED;
 using workspace::DEP_NONE;
-using workspace::DEP_UNRESOLVED;
 using workspace::DEPENDENT;
 using workspace::FIXED;
 using workspace::FREE;
@@ -35,7 +34,7 @@ void relabel(const Workspace<A_>& w, Index k, std::int8_t code) {
 
 // The code of a row in Result.working_set.
 constexpr std::int8_t public_code(std::int8_t code, std::int8_t dep) {
-  const bool dependent = dep == DEP_FLOOR || dep == DEP_MEASURED || dep == DEP_UNRESOLVED;
+  const bool dependent = dep == DEP_FLOOR || dep == DEP_MEASURED;
   return code != FREE && dependent ? DEPENDENT : code;
 }
 

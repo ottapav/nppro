@@ -62,13 +62,13 @@ come from the same source: fewer rules, each with a reason. Speed follows; it is
 |---|---|---|
 | **A status says what is true** | `OPTIMAL`: every residual, in the user's units, is within the tolerance the user set. `INFEASIBLE`, `UNBOUNDED`: a certificate that was checked | yes. The residuals are measured once, at the end, and this alone decides: 12 988 `OPTIMAL` results checked independently, no tolerance missed. Up to 2.1.0 a row could miss by 100 tolerances |
 | **A solve can be followed** | the result tells which stages ran, what each one did and which rescue was needed | `Result.events` counts some of it. The iteration log exists only in the Python reference, not in the C++ core that users run |
-| **Every rule has a reason** | a proof or a measurement, written where the rule stands | the engine ends (`ROADMAP.md` §6.3), the prediction converges ([docs/convergence.md](docs/convergence.md), new). 52 settings, 77 on the morning of 2026-12-30 (below) |
+| **Every rule has a reason** | a proof or a measurement, written where the rule stands | the engine ends (`ROADMAP.md` §6.3), the prediction converges ([docs/convergence.md](docs/convergence.md), new). 51 settings, 77 on the morning of 2026-12-30 (below) |
 
 **The settings, measured** (2026-12-30). Three independent studies changed the settings
 one at a time, by a factor of four to ten and more in both directions, on up to 7 600 problems. They agree:
 about ten to twelve settings decide about right answers, most of the others about nothing that can
-be told from rounding. 21 went with step 1, 2 with step 3 and 2 when the limits on pivots got one convention, 52 are left
-([the record](docs/decisions/M14-status-and-settings.md)).
+be told from rounding. 21 went with step 1, 2 with step 3, 2 when the limits on pivots got one convention and 1 with the threshold for
+dependent rows, 51 are left ([the record](docs/decisions/M14-status-and-settings.md)).
 
 ### 0.2 Rules
 
@@ -94,7 +94,7 @@ One pull request per step, each of value on its own. Steps 1 to 6 come before ne
 | 1 | **Honest `OPTIMAL`.** The final check uses the tolerance of the user, for the bounds too; what misses is `SUBOPTIMAL`, and the message says by how much | promise 1 | done: [the record](docs/decisions/M14-status-and-settings.md) |
 | 2 | **The proof of the prediction** | was the oldest gap in this plan | done: [docs/convergence.md](docs/convergence.md) |
 | 3 | **One rule for the weights of the passes.** After every pass `ρ` a hundred times smaller and `σ` ten times larger, both up to a fixed bound, so that `σ` never falls. No judging of "easy" passes. (The rules for slow passes and for breakdowns went with step 1) | what the proof assumes then holds by construction; two more settings go (`PREDICT_EASY`, `PREDICT_VERY_EASY`), 10 of 19 stay | done: [the record](docs/decisions/M14-block-changes.md) |
-| 4 | **Every setting on trial.** Half done: 25 are gone. The sweep becomes a script in `benchmarks/`; what has no effect there or on the large sets is removed or derived from `ε` and the size | rules 2 and 3 | each setting that stays has a test that fails without it; the count is locked |
+| 4 | **Every setting on trial.** Half done: 26 are gone. The sweep becomes a script in `benchmarks/`; what has no effect there or on the large sets is removed or derived from `ε` and the size | rules 2 and 3 | each setting that stays has a test that fails without it; the count is locked |
 | 5 | **A solve you can follow.** One line per stage in `Result`: start, passes, Phase I, engine, check, and every rescue (restart, refinement, restoration), with solves and residuals. The same from C++, Python and C | promise 2 | one worked example in the user guide; no rescue without a line |
 | 6 | **One solver.** Python uses the complete solver of the C library (`cpp/src/solver.hpp`) through a thin binding. Its set-up code in Python goes | rule 5; it also takes a cold 5 × 5 solve from 155 to 9 µs | same bits as today; less Python code |
 | 7 | **Warm starts: rows that a release frees in vain return together** | halves the Newton solves after a large change, without a parameter | prototype measured (126 000 solves); both cores |
@@ -1010,7 +1010,7 @@ entry; the exact thresholds are guesses and are to be revisited with the S0 data
    evaluation order of sums, invariants for divisions as in §11.3 of the roadmap).
 4. The public contract of §4.2 is final; the Python API is reviewed.
 5. The **golden-artifact corpus** is complete, versioned and format-documented (below).
-6. The default options and constants (`τ_dep`, `N_stall`, proximal weights, …) are
+6. The default options and constants (`N_stall`, proximal weights, …) are
    recorded as the specification values.
 
 **After the freeze.** An algorithm change needs a change record that updates the specification

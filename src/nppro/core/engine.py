@@ -43,7 +43,7 @@ from __future__ import annotations
 import numpy as np
 
 from nppro.core import certificate, cycle, data, face, invariants, metric, path, rules
-from nppro.core.jit import CHECK, FALSE, TRACE, TRUE, clock, jit, jit_inline
+from nppro.core.jit import CHECK, FALSE, TRACE, TRUE, clock, jit, jit_inline, plain_int
 from nppro.core.metric import Metric
 from nppro.core.profile import (
     P_ACTIVATE,
@@ -191,9 +191,7 @@ def _step(
     tol_primal = p.tol_primal
     if not quiet and not refining and (m == 0 or path.applies(w, capacity)):
         t0 = timer_start()
-        progress, activated, length = path.search(
-            H, w, rho, tol_primal, p.tol_dual, p.tau_dep, capacity
-        )
+        progress, activated, length = path.search(H, w, rho, tol_primal, p.tol_dual, capacity)
         timer_stop(w, P_PATH, t0)
         if TRACE:
             print("  path", length, "activated", activated, "stall", w.cnt[STALL])
@@ -261,28 +259,62 @@ def refine_multipliers(H: Metric, w: Workspace, thresh: float) -> bool:
     return changed
 
 
-@jit
-def restore(H: Metric, w: Workspace, tol: float) -> bool:
-    """Put the active rows back onto their bounds, as far as the other rows allow it.
+# What correct() and restore() did: nothing (every row is on its bound), the correction, nothing (it
+# leads out of the feasible set), or a part of it that ended at a constraint in the way.
+UNMOVED, MOVED, OUTSIDE, BLOCKED = map(plain_int, range(4))
 
-    The correction (:func:`face.restore`) is of the size of the residual, divided by how independent
-    the active rows are: between two rows that differ by 1e-8, a residual of 1e-8 moves ``x`` by 1.
-    So it is a step like any other: it ends where a row would be violated by more than ``x``
-    was. Returns whether there was a correction; the caller recomputes ``w.y`` then.
+
+@jit
+def correct(H: Metric, w: Workspace, room: float) -> int:
+    """Move ``x`` onto the bounds of its active rows: ``UNMOVED``, ``MOVED`` or ``OUTSIDE``.
+
+    The correction (:func:`face.correction`) is of the size of the residual, divided by how
+    independent the active rows are: between two rows that differ by 1e-8, a residual of 1e-9 moves
+    ``x`` by 0.1. So the point there is a candidate like any other: ``x`` stays where it is if the
+    candidate violates a row by more than ``room`` (relative, as in :func:`rules.row_violation`).
+    ``w.y`` follows ``x``; the correction is left in ``w.d``.
     """
-    n1 = n_vars(w)
-    for i in range(n1):
+    if not face.correction(H, w.A, w):
+        return UNMOVED
+    for i in range(n_vars(w)):
         w.dv[i] = w.x[i]
-    if not face.restore(H, w.A, w):
-        return False
+    face.shift(w, 1.0)
     rules.row_activity(w)
-    after = rules.row_violation(w, w.y)
-    if after > tol:
-        data.mul(w.A, w.dv, n1, w.dy)
-        before = max(tol, rules.row_violation(w, w.dy))
-        if after > before:
-            rules.shorten(w, w.dv, before)
-    return True
+    if rules.row_violation(w, w.y) <= room:
+        return MOVED
+    for i in range(n_vars(w)):
+        w.x[i] = w.dv[i]
+    rules.row_activity(w)
+    return OUTSIDE
+
+
+@jit
+def restore(H: Metric, w: Workspace, rho: float, tol: float) -> int:
+    """Do :func:`correct` at the minimizer of a face, as far as the feasible set allows it.
+
+    A correction that leads out of it is a step like any other: it ends at the first constraint in
+    the way (:func:`rules.ratio_test`). If the objective fell until there, ``x`` was not the
+    minimizer that its rows, met only within the tolerance, made of it: the constraint joins the
+    working set and the solve goes on (``BLOCKED``). If it did not, the rows stay as well met as
+    they are (``MOVED``).
+    """
+    room = max(tol, rules.row_violation(w, w.y))
+    how = correct(H, w, room)
+    if how != OUTSIDE:
+        return how
+    slope = 0.0
+    for r in range(w.cnt[NF]):
+        slope += np.float64(w.g[w.perm[r]]) * np.float64(w.d[r])
+    rules.directions(w)
+    floor = rules.rate_floor(w, FALSE)
+    alpha, arg = rules.ratio_test(w, room, floor)
+    length = min(alpha, 1.0)
+    face.shift(w, length)
+    rules.row_activity(w)
+    if not (length < 1.0 and slope * length < 0.0):
+        return MOVED
+    rules.activate(H, w, rho, arg, tol, floor)
+    return BLOCKED
 
 
 @jit
@@ -315,7 +347,6 @@ def iterate(
     least squares refine the optimum by Newton steps (:func:`metric.refines_by_step`): not
     in a proximal pass, whose optimum only is the next centre.
     """
-    tau_dep = p.tau_dep
     tol_primal = p.tol_primal
     n1 = n_vars(w)
     m = w.A.shape[0]
@@ -377,7 +408,7 @@ def iterate(
             break
         t0 = timer_start()
         refacts = w.cnt[REFACTS]
-        code = face.transition(H, w.A, w, rho, tau_dep)
+        code = face.transition(H, w.A, w, rho)
         timer_stop(w, P_REBUILD if w.cnt[REFACTS] != refacts else P_TRANSITION, t0)
         if code != face.OK:
             if TRACE:
@@ -392,7 +423,11 @@ def iterate(
         t0 = timer_start()
         if at_min:  # the direction and λ of the last solve still hold
             face.reduced_gradient(w.A, w)
-        else:
+        elif not face.newton_direction(H, w.A, w):
+            # the solve found that the factor does not fit its rows any more: from the data again
+            if face.reset(H, w.A, w, rho) != face.OK:
+                status = NUMERICAL_ERROR
+                break
             face.newton_direction(H, w.A, w)
         timer_stop(w, P_SOLVE, t0)
         t0 = timer_start()
@@ -437,12 +472,13 @@ def iterate(
                 virtual = FALSE
                 w.cnt[STALL] = 0
             if not restored and restores < ENGINE_N_RESTORE:
-                restored = True
                 t0 = timer_start()
-                shifted = restore(H, w, tol_primal)  # the active rows back onto their bounds
+                how = restore(H, w, rho, tol_primal)  # the active rows back onto their bounds
                 timer_stop(w, P_RESTORE, t0)
-                if shifted:
+                restored = how != BLOCKED  # on the new face there may be more to correct
+                if how == MOVED:
                     restores += 1
+                if how != UNMOVED:
                     g_exact = False
             if not g_exact:
                 t0 = timer_start()
@@ -499,11 +535,6 @@ def iterate(
             last_zero = False
             continue
 
-        # Rows measured dependent that the direction moves are independent after all: they
-        # join the factor before any step could carry them past their bounds
-        if face.any_measured(w.dep) and face.prove(H, w.A, w) > 0:
-            at_min = False
-            continue
         if virtual and not refining:
             # A tied constraint the direction moves toward its bound blocks at real length 0,
             # by its virtual slack. Otherwise the real step follows.

@@ -10,6 +10,10 @@ appendix A; :mod:`nppro.core.kernels`) and stores
   rows with ``U``,
 * ``RS`` (``K × K``, the dyadic factor ``U_S, D_S``), ``U_SᵀD_SU_S = XᵀDX = Ā H̄⁻¹ Āᵀ``.
 
+There is no orthogonal basis of ``X``: a projection on the rows goes through ``RS`` and is repeated
+until only rounding is left of its error (:func:`_clean`, :func:`_solve_multipliers`;
+docs/decisions/M14-projections-on-demand.md).
+
 The rows of ``[U | X]`` with their weights form a dyadic sum; every update is a sequence of
 dyadic rotations that keeps it, so ``UᵀDU = H̄`` and ``UᵀD X = Āᵀ`` hold through all
 updates. The Cholesky factors of the same matrices are ``D^½U``, ``D^½X`` and ``D_S^½U_S``.
@@ -32,18 +36,18 @@ All functions return a status code and never allocate.
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from nppro.core import data, kernels, metric
-from nppro.core.arrays import FloatArray, Int8Array, Int32Array
+from nppro.core.arrays import FloatArray, Int32Array
 from nppro.core.data import Matrix
 from nppro.core.jit import FALSE, TRUE, jit, jit_entry, plain_int
 from nppro.core.metric import Metric
 from nppro.core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro.core.settings import (
     FACE_CANCEL,
+    INF,
+    REFINE_GAIN,
     ROUNDING,
 )
 from nppro.core.workspace import (
@@ -51,8 +55,6 @@ from nppro.core.workspace import (
     DEP_FLOOR,
     DEP_MEASURED,
     DEP_NONE,
-    DEP_PROVEN,
-    DEP_UNRESOLVED,
     FIXED,
     FREE,
     LOWER,
@@ -86,100 +88,98 @@ def wants_factor(code: int, dep: int) -> bool:
     Scalar arguments, not the workspace: helpers called once per row must not take the
     ``Workspace`` tuple, which numba passes by value (about 45 array descriptors).
     """
-    return row_active(code) and dep in (DEP_NONE, DEP_BLOCKED, DEP_PROVEN)
+    return row_active(code) and dep in (DEP_NONE, DEP_BLOCKED)
 
 
 @jit
 def _reject(w: Workspace, j: int) -> None:
-    """Record that active row ``j`` was found dependent on this face.
-
-    A proven row (:func:`prove`) that is still rejected has its pivot below ``eps`` times its
-    size, where the Schur complement cannot tell it from 0: it becomes ``DEP_UNRESOLVED``,
-    which :func:`prove` does not try again. As ``DEP_MEASURED`` it would be proven and
-    rejected at every iteration, with no change of the iterate, until the cycle detector
-    stopped the run.
-    """
+    """Record that active row ``j`` was found dependent on this face."""
     d = w.dep[j]
-    if d == DEP_PROVEN:
-        w.dep[j] = DEP_UNRESOLVED
-    else:
-        w.dep[j] = DEP_MEASURED if d == DEP_BLOCKED else max(d, DEP_FLOOR)
+    w.dep[j] = DEP_MEASURED if d == DEP_BLOCKED else max(d, DEP_FLOOR)
 
 
 @jit
 def forget_measured(w: Workspace) -> None:
     """Forget the measured dependencies: the face grew, those rows may be independent now.
 
-    Both ``DEP_MEASURED`` and ``DEP_UNRESOLVED`` go back to ``DEP_FLOOR``, an equality to
-    ``DEP_BLOCKED`` (:func:`wset.set_code`).
+    ``DEP_MEASURED`` goes back to ``DEP_FLOOR``, an equality to ``DEP_BLOCKED``
+    (:func:`wset.set_code`).
     """
     n1 = n_vars(w)
     for j in range(w.dep.shape[0]):
-        if w.dep[j] in (DEP_MEASURED, DEP_UNRESOLVED):
+        if w.dep[j] == DEP_MEASURED:
             w.dep[j] = DEP_BLOCKED if w.ws[n1 + j] == FIXED else DEP_FLOOR
 
 
-@jit
-def any_measured(dep: Int8Array) -> bool:
-    """Whether some row is ``DEP_MEASURED`` (the array alone: cheap to call every iteration)."""
-    for j in range(dep.shape[0]):  # noqa: SIM110  (a loop: no generator, no allocation)
-        if dep[j] == DEP_MEASURED:
-            return True
-    return False
+# ----------------------------------------------------- projections on the rows of the factor
+# The factor keeps X and the triangle of XᵀDX, not an orthogonal basis of X. One projection through
+# the triangle leaves an error of about eps·κ(X) of what it is applied to, so it is repeated until
+# the error is rounding of the result. For rows far from dependent that is after two.
+_GAIN2: float = REFINE_GAIN * REFINE_GAIN  # of the squared length that a repetition takes away
 
 
 @jit
-def prove(H: Metric, A: Matrix, w: Workspace) -> int:
-    """Check the rows measured dependent against the direction ``d`` of :func:`newton_direction`.
+def _noise(W: FloatArray, nF: int, hm: bool) -> float:
+    """Return the relative length below which a row of the face is rounding: ``16·eps·κ(U)``."""
+    kappa = kernels.kappa(W, nF) if hm else 1.0
+    return ROUNDING * kernels.machine_eps(W) * kappa
 
-    A row is measured dependent (``DEP_MEASURED``) when its pivot is below the rounding
-    floor ``ROUNDING·eps·κ``: on an ill-conditioned face that means the pivot cannot be told from
-    0, not that it is 0. The direction tells: if ``A_j = Σ c_q A_q`` over the factor rows,
-    then ``A_j d = Σ c_q (A_q d)``, the error of ``d`` on the factor rows carried over. ``c``
-    is the least-squares solution ``(XᵀDX)⁻¹XᵀU⁻ᵀa_j`` (exact for a dependent row). ``A_q d`` is
-    measured, so a motion beyond ``Σ |c_q||A_q d|`` and the rounding of the products is the
-    row's own, however ill-conditioned the face is: it is not in the span. (A bound from
-    the condition of the face reached 60 % of the size of the terms on the Klee–Minty cube, and a
-    row was carried 21 % past its bound.) Such a row becomes ``DEP_PROVEN`` and joins the
-    factor under the rounding test of its pivot alone (``_add_rows``); ignored, the step would
-    carry it past its bound. Only rows that move are solved for (one solve with the factor each).
-    Returns the number proven.
+
+@jit
+def _norm2(W: FloatArray, x: FloatArray, nF: int, hm: bool) -> float:
+    """``xᵀDx`` for ``x`` by position."""
+    total = 0.0
+    for r in range(nF):
+        v = np.float64(x[r])
+        total += (W[r, r] if hm else 1.0) * v * v
+    return total
+
+
+@jit
+def _take_out(
+    W: FloatArray, RS: FloatArray, x: FloatArray, s: FloatArray, z: FloatArray, xd: FloatArray,
+    v: FloatArray, kk: int, nF: int, hm: bool,
+) -> float:  # fmt: skip
+    """One projection ``x ← x − X(XᵀDX)⁻¹XᵀDx``; returns the squared length it took away.
+
+    Adds ``U_S⁻ᵀXᵀDx`` to ``s``. ``z`` (``K``), ``xd`` and ``v`` (``nF``) are scratch.
+    """
+    for r in range(nF):
+        xd[r] = x[r] * W[r, r] if hm else x[r]
+    kernels.gemv_xt(W, nF, kk, xd, z)
+    kernels.trsv_unit_t(RS, kk, z)
+    for q in range(kk):
+        s[q] += z[q]
+    taken = kernels.div_diag(RS, kk, z)
+    kernels.trsv_unit(RS, kk, z)
+    kernels.gemv_x(W, nF, kk, z, v)
+    for r in range(nF):
+        x[r] -= v[r]
+    return taken
+
+
+@jit
+def _clean(w: Workspace, x: FloatArray, s: FloatArray, kk: int, hm: bool, least: float) -> float:
+    """Project ``x`` on the ``D``-complement of ``X`` until that changes only its rounding.
+
+    Ends as well if a repetition does not halve the length it takes away, or if no more than
+    ``least`` of ``xᵀDx`` is left. Returns ``xᵀDx``; the coordinates are added to ``s``
+    (:func:`_take_out`). ``w.v``, ``w.hd`` and ``w.tmp`` are scratch.
     """
     nF = w.cnt[NF]
-    kk = w.cnt[K]
-    hm = metric.rows(H) > 0
-    z = w.w  # scratch (position-indexed), free after the direction
-    c = w.t
-    e = w.u  # A_q d of the factor rows, computed once when needed
-    ea = w.v  # sizes of their terms
-    own = ROUNDING * eps_of(w)
-    have_e = False
-    proven = 0
-    for j in range(A.shape[0]):
-        if w.dep[j] != DEP_MEASURED or w.rpos[j] >= 0:
-            continue
-        s, sa = data.row_dot_gather_abs(A, np.int64(j), w.perm, w.d, nF)
-        if abs(s) <= own * sa:
-            continue  # not moving
-        if not have_e:
-            for q in range(kk):
-                row = w.rows[q]
-                eq, eqa = data.row_dot_gather_abs(A, np.int64(row), w.perm, w.d, nF)
-                e[q] = eq
-                ea[q] = eqa
-            have_e = True
-        data.row_gather(A, np.int64(j), w.perm, nF, z)
-        if hm:
-            kernels.trsv_unit_t(w.W, nF, z)
-        kernels.gemv_xt(w.W, nF, kk, z, c)
-        kernels.ldl_solve(w.RS, kk, c)
-        carried = own * sa  # what the measured error of d can move a dependent row by
-        for q in range(kk):
-            carried += abs(c[q]) * (abs(e[q]) + own * ea[q])
-        if abs(s) > carried:
-            w.dep[j] = DEP_PROVEN
-            proven += 1
-    return proven
+    eps = ROUNDING * eps_of(w)
+    last = INF
+    left = _norm2(w.W, x, nF, hm)
+    while kk > 0:
+        taken = _take_out(w.W, w.RS, x, s, w.v, w.hd, w.tmp, kk, nF, hm)
+        left = _norm2(w.W, x, nF, hm)
+        if left <= least or not taken < last / _GAIN2:
+            break
+        rest = taken if last == INF else taken * (taken / last)  # what the next one would take
+        if rest <= eps * eps * left:
+            break
+        last = taken
+    return left
 
 
 # Candidate classes of _add_rows, in the order every path inserts them (numpy scalars: see
@@ -193,16 +193,16 @@ NO_COLS = plain_int(0)  # empty column range of dyadic_delete (int64: see profil
 # --------------------------------------------------------------------------- internal operations
 @jit
 def _block_y(
-    A: Matrix, W: FloatArray, zb: FloatArray, perm: Int32Array, rows: Int32Array, K0: int,
-    b: int, nF: int, hm: bool,
+    A: Matrix, W: FloatArray, zb: FloatArray, perm: Int32Array, cand: Int32Array, b: int,
+    nF: int, hm: bool,
 ) -> None:  # fmt: skip
-    """``Y = U⁻ᵀĀᵀ`` for the block's ``b`` rows ``rows[K0:K0+b]``, in ``zb`` (by position).
+    """``Y = U⁻ᵀĀᵀ`` for the block's ``b`` rows ``cand[:b]``, in ``zb`` (by position).
 
     One forward substitution for all columns: ``U`` is read once per block, four of its rows
     at a time. In the identity metric (``hm`` false) ``Y = Āᵀ``.
     """
     for c in range(b):
-        j = rows[K0 + c]
+        j = cand[c]
         data.load_row(A, j)
         for r in range(nF):
             zb[r, c] = data.loaded(A, j, perm[r])
@@ -280,7 +280,9 @@ def _block_s(
 
 
 @jit
-def _rows_alone(A: Matrix, w: Workspace, K0: int, b: int, nF: int, hm: bool) -> None:
+def _rows_alone(
+    A: Matrix, w: Workspace, cand: Int32Array, K0: int, b: int, nF: int, hm: bool
+) -> None:
     """Do :func:`_block_y` and :func:`_block_s` for a few rows, one after the other.
 
     The same bits, and faster: the loops run along a vector and not over the few columns of the
@@ -289,7 +291,7 @@ def _rows_alone(A: Matrix, w: Workspace, K0: int, b: int, nF: int, hm: bool) -> 
     y = w.rb.reshape(-1)  # free until _block_residual
     s = w.cb.reshape(-1)
     for c in range(b):
-        data.row_gather(A, np.int64(w.rows[K0 + c]), w.perm, nF, y)
+        data.row_gather(A, np.int64(cand[c]), w.perm, nF, y)
         if hm:
             kernels.trsv_unit_t(w.W, nF, y)
         kernels.gemv_xt(w.W, nF, K0, y, s)
@@ -337,20 +339,6 @@ LEFT: int = -1  # acc of a column that is still a candidate (_next_pivot)
 
 
 @jit
-def _extreme_weights(RS: FloatArray, K0: int) -> tuple[float, float]:
-    """Return the largest and the smallest weight of ``R_S`` (``κ² = dmax/dmin``; 0 if empty)."""
-    dmax = 0.0
-    dmin = 0.0
-    if K0 > 0:
-        dmax = RS[0, 0]
-        dmin = RS[0, 0]
-        for q in range(1, K0):
-            dmax = max(dmax, RS[q, q])
-            dmin = min(dmin, RS[q, q])
-    return dmax, dmin
-
-
-@jit
 def _next_pivot(
     res2: FloatArray, znorm2: FloatArray, acc: Int32Array, b: int, pivot: bool
 ) -> int:  # fmt: skip
@@ -370,47 +358,26 @@ def _next_pivot(
 
 
 @jit
-def _pivot_floor(
-    dep: int, kk: int, dmax: float, dmin: float, tau: float, eps: float
-) -> float:  # fmt: skip
-    """Return the relative pivot below which a row counts as dependent, by what is known of it.
-
-    ``dep`` is its ``DEP_*`` state, ``kk`` the rows in the factor, ``dmax`` and ``dmin`` their
-    extreme weights.
-    """
-    if kk == 0:
-        return tau * tau
-    if dep == DEP_PROVEN:  # proof: the direction moves it (prove)
-        return eps
-    kappa = math.sqrt(dmax / dmin)
-    if dep == DEP_BLOCKED:  # evidence: it blocked a step
-        return kernels.evidenced_tol2(kappa, eps)
-    return kernels.dependent_tol2_from_kappa(kappa, tau, eps)
-
-
-@jit
 def _block_ldl(
-    RS: FloatArray, sb: FloatArray, znorm2: FloatArray, res2: FloatArray, acc: Int32Array,
-    rows: Int32Array, dep: Int8Array, K0: int, b: int, budget: int, pivot: bool, tau: float,
-    eps: float,
-) -> int:  # fmt: skip
-    """Pivoted ``LDLᵀ`` of the block's Schur complement with the rank test of each pivot.
+    sb: FloatArray, znorm2: FloatArray, res2: FloatArray, acc: Int32Array, b: int, budget: int,
+    pivot: bool,
+) -> bool:  # fmt: skip
+    """Pivoted ``LDLᵀ`` of the block's Schur complement, while its pivots keep their digits.
 
     Each step takes, among the columns left, the one with the largest relative pivot
-    ``S_cc/‖z_c‖²`` (the first one left if not ``pivot``) and tests it as a single insertion
-    does (per row: a blocked row has the lower evidenced floor, a proven one the floor ``eps``).
-    Which rows of a nearly dependent set join the factor is decided by conditioning, not by
-    their index (as QR with column pivoting). ``sb`` is symmetric, upper triangle stored:
-    ``S[i, j]`` is ``sb[min(i, j), max(i, j)]``; an accepted pivot is eliminated from the
-    columns left, and its row becomes the row of ``U_S`` (``l_cx = S_cx / d``).
+    ``S_cc/‖z_c‖²`` (the first one left if not ``pivot``). Which rows of a nearly dependent
+    set join the factor is decided by conditioning, not by their index (as QR with column
+    pivoting). ``sb`` is symmetric, upper triangle stored: ``S[i, j]`` is
+    ``sb[min(i, j), max(i, j)]``; an accepted pivot is eliminated from the columns left, and its
+    row becomes the row of ``U_S`` (``l_cx = S_cx / d``).
 
-    Writes ``acc[c]``: the order of acceptance from 1, ``0`` dependent. At most ``budget``
-    columns are accepted. Returns their number. ``res2`` is scratch (the pivots).
+    Writes ``acc[c]``: the order of acceptance from 1, at most ``budget`` columns. Returns
+    ``False`` if a pivot kept less than ``FACE_CANCEL`` of its length: a difference cannot tell how
+    near that row is to the others (:func:`_block_careful`). ``res2`` is scratch (the pivots).
     """
-    dmax, dmin = _extreme_weights(RS, K0)
+    cancelled = FACE_CANCEL * FACE_CANCEL
     for c in range(b):
         acc[c] = LEFT
-    kk = K0
     accepted = 0
     while accepted < budget:
         for x in range(b):
@@ -419,12 +386,8 @@ def _block_ldl(
         if c == b:
             break
         piv = res2[c]
-        if not (piv > _pivot_floor(dep[rows[K0 + c]], kk, dmax, dmin, tau, eps) * znorm2[c]):
-            acc[c] = 0  # dependent; a column with a lower floor may still pass
-            continue
-        dmax = piv if kk == 0 else max(dmax, piv)  # piv: the weight of the new row of R_S
-        dmin = piv if kk == 0 else min(dmin, piv)
-        kk += 1
+        if not piv >= cancelled * znorm2[c]:
+            return False
         accepted += 1
         acc[c] = accepted
         inv = 1.0 / piv
@@ -439,7 +402,7 @@ def _block_ldl(
         for x in range(b):  # row c becomes the row of U_S: l_cx = S_cx / d
             if acc[x] < 0:
                 sb[min(c, x), max(c, x)] = sb[min(c, x), max(c, x)] * inv
-    return accepted
+    return True
 
 
 @jit
@@ -486,10 +449,10 @@ def _block_residual(
     being ``tb`` (:func:`_block_s`); one correction (Björck's corrected seminormal equations)
     solves them again for the residual, ``s₂ = U_S⁻ᵀXᵀDr``, adds ``s₂`` to ``tb`` and
     subtracts ``X c₂`` from ``r``. The pivot of a row is then a sum of squares,
-    ``res2[c] = rᵀDr``, not the difference ``‖z‖² − ‖t‖²`` of two nearly equal numbers;
-    its accuracy is that of a QR factorization while ``eps·κ(R_S)²`` is well below 1.
-    ``znorm2[c] = xᵀDx``, the scale of each rank test. ``X`` is read three times more than by
-    the difference formula, with its zeros skipped.
+    ``res2[c] = rᵀDr``, not the difference ``‖z‖² − ‖t‖²`` of two nearly equal numbers.
+    :func:`_clean` goes on where two projections do not do. ``znorm2[c] = xᵀDx``, the scale of each
+    rank test. ``X`` is read three times more than by the difference formula, with its zeros
+    skipped.
     """
     n1 = W.shape[0]
     for c in range(b):
@@ -575,103 +538,143 @@ def _block_project(
 
 
 @jit
-def _block_pivot(
-    W: FloatArray, RS: FloatArray, rb: FloatArray, sb: FloatArray, znorm2: FloatArray,
-    res2: FloatArray, acc: Int32Array, scratch: FloatArray, rows: Int32Array, dep: Int8Array,
-    K0: int, b: int, budget: int, pivot: bool, tau: float, eps: float, nF: int, hm: bool,
-) -> int:  # fmt: skip
-    """Pivoted Gram–Schmidt of the block's residuals with the rank test of each pivot.
+def _write_column(
+    w: Workspace, acc: Int32Array, cand: Int32Array, K0: int, c: int, b: int, hm: bool, sym: bool
+) -> None:
+    """Write the accepted column ``c`` of the block into the factor, in its order of acceptance.
+
+    The column of ``X`` is ``D⁻¹y`` (``y`` in the identity metric), that of ``U_S`` is ``D_S⁻¹s``
+    and the coefficients of the columns of the block accepted before it (``sb[x, c]``;
+    ``sb[min(x, c), max(x, c)]`` if ``sym``: :func:`_block_ldl`), its weight the pivot.
+    """
+    n1 = n_vars(w)
+    at = K0 + acc[c] - 1
+    row = cand[c]
+    for r in range(w.cnt[NF]):
+        w.W[r, n1 + at] = w.zb[r, c] / w.W[r, r] if hm else w.zb[r, c]
+    for q in range(K0):
+        w.RS[q, at] = w.tb[q, c] / w.RS[q, q]
+    for x in range(b):
+        if 0 < acc[x] < acc[c]:
+            w.RS[K0 + acc[x] - 1, at] = w.sb[min(x, c), max(x, c)] if sym else w.sb[x, c]
+    w.RS[at, at] = w.sb[c, c]
+    w.rows[at] = row
+    w.rpos[row] = at
+    w.dep[row] = DEP_NONE
+    w.cnt[K] = at + 1
+
+
+@jit
+def _row_norm2(A: Matrix, j: int, perm: Int32Array, nF: int) -> float:
+    """``‖a_j‖²`` over the free variables."""
+    total = 0.0
+    data.load_row(A, j)
+    for r in range(nF):
+        v = np.float64(data.loaded(A, j, perm[r]))
+        total += v * v
+    data.unload_row(A, j)
+    return total
+
+
+@jit
+def _block_careful(
+    A: Matrix, w: Workspace, acc: Int32Array, cand: Int32Array, K0: int, b: int, budget: int,
+    pivot: bool, hm: bool,
+) -> None:  # fmt: skip
+    """Pivoted Gram–Schmidt of the block's residuals: insert the rows that differ from the others.
 
     Each step takes, among the columns left, the one with the largest relative pivot
-    ``res2[c]/‖x_c‖²`` (the first one left if not ``pivot``) and tests it as a single
-    insertion does (per row: a blocked row has the lower evidenced floor, a proven one the
-    floor ``eps``). Which rows of a nearly dependent set join the factor is decided by
-    conditioning, not by their index (as QR with column pivoting). An accepted column
-    ``c`` is projected out of the columns left (``sb[c, x]`` its coefficient in column ``x``,
-    the entry of ``U_S``; ``sb[c, c]`` its pivot, the weight of the new row of ``R_S``) and
-    their pivots are summed again, as squares; a column that lost all but ``FACE_CANCEL`` of its
-    length is projected once more on every accepted column of the block.
+    ``res2[c]/‖x_c‖²`` (the first one left if not ``pivot``). A column that lost all but
+    ``FACE_CANCEL`` of its length is projected again on every row in the factor
+    (:func:`_clean`), then tested. An accepted column is written, and projected out of the columns
+    left: ``sb[c, x]`` is its coefficient in column ``x``, the entry of ``U_S``.
+
+    A row counts as dependent if what is left of it is rounding (:func:`_noise`), or if it is
+    nearer to the others than ``√eps`` of its length (``H̄⁻¹ ≥ 1/max D``, so ``‖v‖²/max D`` bounds
+    the pivot of a row at the distance ``v``). Nearer rows can be held as well, but the multipliers
+    that keep both reach ``1/distance``, and their rounding exceeds what the row is missed by.
 
     Writes ``acc[c]``: the order of acceptance from 1, ``0`` dependent. At most ``budget``
-    columns are accepted. Returns their number. ``scratch`` holds at least ``3·b`` entries.
+    columns are accepted.
     """
-    mask = scratch[:b]
-    before = scratch[b : 2 * b]
-    lx = scratch[2 * b : 3 * b]
-    cancelled = FACE_CANCEL * FACE_CANCEL
-    dmax, dmin = _extreme_weights(RS, K0)
+    nF = w.cnt[NF]
+    p = w.RS.shape[0]
+    znorm2 = w.u
+    res2 = w.t
+    _block_residual(w.W, w.RS, w.zb, w.tb, w.rb, w.cb, znorm2, res2, K0, b, nF, hm)
+    free = w.cb.reshape(-1)  # p·ROW_BLOCK entries, b ≤ p
+    s = free[:p]
+    mask = free[p : p + b]
+    lx = free[p + b : p + 2 * b]
+    cleaned = free[p + 2 * b : p + 3 * b]  # the pivot after its last projection on every row
+    least = free[p + 3 * b : p + 4 * b]
+    x = w.w
+    noise = _noise(w.W, nF, hm)
+    eps = eps_of(w)
+    dmax = 0.0 if hm else 1.0
+    if hm:
+        for r in range(nF):
+            dmax = max(dmax, w.W[r, r])
     for c in range(b):
         acc[c] = LEFT
-        for x in range(b):
-            sb[c, x] = 0.0
-    kk = K0
+        cleaned[c] = znorm2[c]
+        near = eps * _row_norm2(A, np.int64(cand[c]), w.perm, nF) / dmax  # type: ignore[arg-type]
+        least[c] = max(noise * noise * znorm2[c], near)
+        for c2 in range(b):
+            w.sb[c, c2] = 0.0
     accepted = 0
-    while accepted < budget:
+    while accepted < budget and K0 + accepted < nF:
         c = _next_pivot(res2, znorm2, acc, b, pivot)
         if c == b:
             break
-        piv = res2[c]
-        if not (piv > _pivot_floor(dep[rows[K0 + c]], kk, dmax, dmin, tau, eps) * znorm2[c]):
-            acc[c] = 0  # dependent; a column with a lower floor may still pass
+        kk = K0 + accepted
+        if least[c] < res2[c] < FACE_CANCEL * FACE_CANCEL * cleaned[c]:
+            for r in range(nF):
+                x[r] = w.rb[r, c]
+            for q in range(kk):
+                s[q] = 0.0
+            res2[c] = _clean(w, x, s, kk, hm, np.float64(least[c]))
+            cleaned[c] = res2[c]
+            for r in range(nF):
+                w.rb[r, c] = x[r]
+            for q in range(K0):
+                w.tb[q, c] += s[q]
+            for c2 in range(b):
+                if acc[c2] > 0:
+                    q = K0 + acc[c2] - 1
+                    w.sb[c2, c] += s[q] / w.RS[q, q]
+        if not res2[c] > least[c]:
+            acc[c] = 0
             continue
-        dmax = piv if kk == 0 else max(dmax, piv)
-        dmin = piv if kk == 0 else min(dmin, piv)
-        kk += 1
         accepted += 1
         acc[c] = accepted
-        sb[c, c] = piv
-        for x in range(b):
-            mask[x] = 1.0 if acc[x] < 0 else 0.0
-            before[x] = res2[x]
-        _block_project(W, rb, sb, res2, mask, lx, c, b, nF, hm)
-        again = False  # columns that lost all but FACE_CANCEL of their length: once more
-        for x in range(b):
-            mask[x] = 1.0 if acc[x] < 0 and res2[x] < cancelled * before[x] else 0.0
-            again = again or mask[x] != 0.0
-        if again:
-            for a in range(b):
-                if acc[a] > 0:
-                    _block_project(W, rb, sb, res2, mask, lx, a, b, nF, hm)
-    return accepted
+        w.sb[c, c] = res2[c]
+        _write_column(w, acc, cand, K0, c, b, hm, FALSE)
+        for c2 in range(b):
+            mask[c2] = 1.0 if acc[c2] < 0 else 0.0
+        _block_project(w.W, w.rb, w.sb, res2, mask, lx, c, b, nF, hm)
 
 
 @jit
-def _block_write(
-    W: FloatArray, RS: FloatArray, zb: FloatArray, tb: FloatArray, sb: FloatArray,
-    acc: Int32Array, cand: Int32Array, rows: Int32Array, rpos: Int32Array, dep: Int8Array, K0: int,
-    b: int, accepted: int, nF: int, hm: bool, sym: bool,
-) -> None:  # fmt: skip
-    """Write the accepted columns into the factor at ``K0, K0+1, …``, in the order of acceptance.
+def _still(A: Matrix, w: Workspace, hm: bool) -> None:
+    """Write into ``w.d`` (by position) a direction that moves no row of the factor.
 
-    Column ``K0 + a`` of ``X`` is ``D⁻¹y`` (``y`` in the identity metric), of ``U_S``
-    ``D_S⁻¹s`` (``s`` corrected) and the coefficients of the block's columns accepted
-    before it (``sb[x, c]``; ``sb[min(x, c), max(x, c)]`` if ``sym``: :func:`_block_ldl`), its
-    weight the pivot. ``cand`` holds the candidate rows (``rows[K0:]`` is overwritten here).
+    A fixed vector of numbers without a pattern, projected. A row that it does not move beyond
+    rounding is dependent: one product instead of a projection of the row.
     """
-    n1 = W.shape[0]
-    for a in range(accepted):
-        c = b
-        for x in range(b):
-            if acc[x] == a + 1:
-                c = x
-        row = cand[c]
-        for r in range(nF):
-            W[r, n1 + K0 + a] = zb[r, c] / W[r, r] if hm else zb[r, c]
-        for q in range(K0):
-            RS[q, K0 + a] = tb[q, c] / RS[q, q]
-        for x in range(b):
-            if 0 < acc[x] < a + 1:
-                RS[K0 + acc[x] - 1, K0 + a] = sb[min(x, c), max(x, c)] if sym else sb[x, c]
-        RS[K0 + a, K0 + a] = sb[c, c]
-        rows[K0 + a] = row
-        rpos[row] = K0 + a
-        dep[row] = DEP_NONE
+    nF = w.cnt[NF]
+    s = w.cb.reshape(-1)
+    for q in range(w.cnt[K]):
+        s[q] = 0.0
+    for r in range(nF):
+        w.d[r] = 2.0 * kernels.scattered(w.perm[r]) - 1.0
+    _clean(w, w.d, s, w.cnt[K], hm, 0.0)
+    if hm:
+        kernels.trsv_unit(w.W, nF, w.d)
 
 
 @jit
-def _add_rows(
-    A: Matrix, w: Workspace, tau: float, hm: bool, kind: int, budget: int, count: int
-) -> int:
+def _add_rows(A: Matrix, w: Workspace, hm: bool, kind: int, budget: int, count: int) -> int:
     """Insert one class of candidate rows into the factor, ``ROW_BLOCK`` at a time.
 
     ``kind`` is ``ROWS_KEPT`` (the ``count`` rows in ``w.order`` that are still active, in
@@ -680,96 +683,89 @@ def _add_rows(
     first, so which rows of a nearly dependent set join the factor is decided by
     conditioning; every path (``transition``, ``reset``) inserts the classes in this order,
     so an updated factor and a rebuilt one choose the same rows.
+
     For a candidate order, the result is that of inserting the rows one at a time: the same
     vectors ``y = U⁻ᵀ āᵀ`` (the new column of ``X`` is ``D⁻¹y``) and ``s = U_S⁻ᵀ Xᵀ y`` (the
-    new column of ``U_S`` is ``D_S⁻¹s``), the same pivot ``‖z‖² − ‖t‖² = yᵀD⁻¹y − sᵀD_S⁻¹s``
-    against the same threshold ``dependent_tol2·‖z‖²``; the pivot is the weight of the new
-    row of ``R_S`` (no square root). A block of rows is organized as level-3 work: one pass
-    over ``U`` solves for all its ``y``, one pass over ``X`` forms all its ``s``, and the rank
-    tests are the pivots of a pivoted ``LDLᵀ`` factorization of the block's Schur complement
-    ``YᵀD⁻¹Y − SᵀD_S⁻¹S`` in which a rejected column (a dependent row) is skipped. ``Y``,
-    ``S`` and the Schur complement live in
+    new column of ``U_S`` is ``D_S⁻¹s``), and the same pivot ``yᵀD⁻¹y − sᵀD_S⁻¹s``, the weight of
+    the new row of ``R_S`` (no square root). A block of rows is organized as level-3 work: one pass
+    over ``U`` solves for all its ``y``, one pass over ``X`` forms all its ``s``, and the pivots
+    are those of a pivoted ``LDLᵀ`` factorization of the block's Schur complement
+    ``YᵀD⁻¹Y − SᵀD_S⁻¹S`` (:func:`_block_ldl`). If one of them cancels, the block is decided on
+    residuals (:func:`_block_careful`). ``Y``, ``S`` and the Schur complement live in
     the contiguous buffers ``zb``, ``tb``, ``sb`` (columns of ``W`` are a page apart: the
     block's rows would cost a TLB miss each); accepted columns are then written into the
     factor, rejected ones marked by a ``DEP_*`` state. At most ``budget`` rows join. Returns the
     number that joined.
+
+    Of the rows found dependent before, all but the first are tested only if they move with a
+    direction that the rows of the factor do not hinder (:func:`_still`).
     """
     n1 = n_vars(w)
     p = w.RS.shape[0]
     m = A.shape[0]
     nF = w.cnt[NF]
-    eps = eps_of(w)
+    noise = _noise(w.W, nF, hm)
     cand = w.block[0]
     acc = w.block[1]
     end = count if kind == ROWS_KEPT else m
-    joined = 0
+    before = w.cnt[K]
+    known = 0  # rows known to be dependent on the face before
     idx = 0
-    while idx < end and joined < budget:
-        # the next block of candidates, in rows[K0:K0+b]
+    while idx < end and w.cnt[K] - before < budget:
         K0 = w.cnt[K]
-        room = min(ROW_BLOCK, p - K0)
-        b = 0
-        while idx < end and b < max(room, 1):
+        b = 0  # the next block of candidates
+        while idx < end and b < max(1, min(ROW_BLOCK, p - K0)):
             j = w.order[idx] if kind == ROWS_KEPT else idx
             idx += 1
-            candidate = row_active(w.ws[n1 + j]) and w.rpos[j] < 0
-            if kind == ROWS_NEW:
-                candidate = candidate and wants_factor(w.ws[n1 + j], w.dep[j])
-            elif kind == ROWS_DEPENDENT:
-                candidate = candidate and not wants_factor(w.ws[n1 + j], w.dep[j])
-            if candidate:
-                if room == 0:  # K = p: the rows already span every direction
+            if not row_active(w.ws[n1 + j]) or w.rpos[j] >= 0:
+                continue
+            if kind != ROWS_KEPT and wants_factor(w.ws[n1 + j], w.dep[j]) != (kind == ROWS_NEW):
+                continue
+            if nF <= K0:  # the rows of the factor span every direction
+                _reject(w, j)
+                continue
+            if w.dep[j] != DEP_NONE:
+                known += 1
+            if w.dep[j] != DEP_NONE and known > 1:  # a single one costs less by itself
+                if known == 2:
+                    _still(A, w, hm)
+                moved, size = data.row_dot_gather_abs(A, np.int64(j), w.perm, w.d, nF)
+                if abs(moved) <= noise * size:
                     _reject(w, j)
-                else:
-                    w.rows[K0 + b] = j
-                    b += 1
+                    continue
+            cand[b] = j
+            b += 1
         if b == 0:
-            continue
-        # level-3 work on the block: Y, S, the Schur complement, its pivoted factorization
+            break
         nb = int(b)  # (a counter from 0: a literal type would compile a second copy)
         if nb <= ROW_BLOCK // 2:
-            _rows_alone(A, w, K0, nb, nF, hm)
+            _rows_alone(A, w, cand, K0, nb, nF, hm)
         else:
-            _block_y(A, w.W, w.zb, w.perm, w.rows, K0, nb, nF, hm)
+            _block_y(A, w.W, w.zb, w.perm, cand, nb, nF, hm)
             _block_s(w.W, w.RS, w.zb, w.tb, K0, nb, nF)
-        # the difference formula first; its pivots are accurate unless they cancel
         _block_schur(w.W, w.RS, w.zb, w.tb, w.sb, w.u, K0, nb, nF, hm)
-        accepted = _block_ldl(
-            w.RS, w.sb, w.u, w.t, acc, w.rows, w.dep, K0, nb, int(budget - joined),
-            kind != ROWS_KEPT, tau, eps,
-        )  # fmt: skip
-        sym = TRUE
-        for c in range(b):
-            if acc[c] > 0 and w.sb[c, c] < FACE_CANCEL * FACE_CANCEL * w.u[c]:
-                sym = FALSE  # an accepted pivot lost digits: decide the block on residuals
-        if not sym:
-            _block_residual(w.W, w.RS, w.zb, w.tb, w.rb, w.cb, w.u, w.t, K0, nb, nF, hm)
-            accepted = _block_pivot(
-                w.W, w.RS, w.rb, w.sb, w.u, w.t, acc, w.cb.reshape(-1), w.rows, w.dep, K0, nb,
-                int(budget - joined), kind != ROWS_KEPT, tau, eps, nF, hm,
-            )  # fmt: skip
-        joined += accepted
-        for c in range(b):  # the candidates (rows[K0:] is overwritten by the write)
-            cand[c] = w.rows[K0 + c]
-        _block_write(
-            w.W, w.RS, w.zb, w.tb, w.sb, acc, cand, w.rows, w.rpos, w.dep, K0, nb, int(accepted),
-            nF, hm, sym,
-        )  # fmt: skip
+        left = int(budget - (K0 - before))
+        if _block_ldl(w.sb, w.u, w.t, acc, nb, left, kind != ROWS_KEPT):
+            for a in range(1, b + 1):
+                for c in range(b):
+                    if acc[c] == a:
+                        _write_column(w, acc, cand, K0, c, nb, hm, TRUE)
+        else:
+            _block_careful(A, w, acc, cand, K0, nb, left, kind != ROWS_KEPT, hm)
         for c in range(b):
             if acc[c] <= 0:
                 _reject(w, np.int64(cand[c]))  # type: ignore[arg-type]
-        w.cnt[K] = K0 + accepted
-    return joined
+    return int(w.cnt[K] - before)
 
 
 @jit
-def _retest_dependent(H: Metric, A: Matrix, w: Workspace, tau: float, budget: int) -> None:
+def _retest_dependent(H: Metric, A: Matrix, w: Workspace, budget: int) -> None:
     """Put up to ``budget`` rows found dependent, but independent now, into the factor.
 
     Freeing a variable or removing a row raises the rank of the active rows on the face
     by at most one, so ``budget`` is the number of such changes just made.
     """
-    joined = _add_rows(A, w, tau, metric.rows(H) > 0, ROWS_DEPENDENT, budget, NO_COUNT)
+    joined = _add_rows(A, w, metric.rows(H) > 0, ROWS_DEPENDENT, budget, NO_COUNT)
     for _ in range(joined):
         _count(w)
 
@@ -843,17 +839,17 @@ def remove_rows(w: Workspace) -> int:
 
 
 @jit
-def _schur_loses(w: Workspace, x: FloatArray, g: float, tau: float) -> bool:
+def _schur_loses(w: Workspace, x: FloatArray, g: float) -> bool:
     """Take ``g xxᵀ`` out of ``U_SᵀD_SU_S``; ``False`` and no change if too few digits are left."""
     kk = w.cnt[K]
     if kk == 0 or g == 0.0:
         return True
-    tau2 = kernels.dependent_tol2(w.RS, kk, tau, eps_of(w))
+    tau2 = kernels.half_digits(eps_of(w))
     return kernels.dyadic_remove_row(w.RS, kk, x[:kk], g, w.u, w.v, tau2) > 0.0
 
 
 @jit
-def fix_var(H: Metric, w: Workspace, i: int, tau: float) -> int:
+def fix_var(H: Metric, w: Workspace, i: int) -> int:
     """Variable ``i`` becomes active (leaves the free set).
 
     Its column leaves ``U`` (dyadic rotations, :func:`kernels.dyadic_delete`); the row of
@@ -888,7 +884,7 @@ def fix_var(H: Metric, w: Workspace, i: int, tau: float) -> int:
     w.pos[i] = -1
     w.cnt[NF] = nF - 1
     _count(w)
-    return OK if _schur_loses(w, t, g, tau) else BREAKDOWN
+    return OK if _schur_loses(w, t, g) else BREAKDOWN
 
 
 @jit
@@ -944,7 +940,7 @@ def free_var(H: Metric, A: Matrix, w: Workspace, i: int, rho: float) -> int:
 
 
 @jit_entry
-def change_metric(w: Workspace, v: FloatArray, g: float, tau: float) -> int:
+def change_metric(w: Workspace, v: FloatArray, g: float) -> int:
     """Follow the change ``H + g vvᵀ`` of the metric (``v`` by variable, ``g`` of either sign).
 
     ``v`` enters or leaves the factor as a row ``[v_F | 0]`` with weight ``|g|``: ``UᵀDU`` changes
@@ -964,7 +960,7 @@ def change_metric(w: Workspace, v: FloatArray, g: float, tau: float) -> int:
         weight = kernels.dyadic_add_row(w.W, nF, row, g)
         for q in range(kk):
             w.t[q] = row[n1 + q]
-        return OK if _schur_loses(w, w.t, weight, tau) else BREAKDOWN
+        return OK if _schur_loses(w, w.t, weight) else BREAKDOWN
     alpha2 = kernels.dyadic_remove_row(w.W, nF, row, -g, left, w.w, kernels.half_digits(eps))
     if alpha2 == 0.0:
         return BREAKDOWN
@@ -976,7 +972,7 @@ def change_metric(w: Workspace, v: FloatArray, g: float, tau: float) -> int:
 
 
 @jit
-def reset(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> int:
+def reset(H: Metric, A: Matrix, w: Workspace, rho: float) -> int:
     """Rebuild the factor for the face given by ``w.ws`` (start, refactorization).
 
     Free variables are those with ``ws == FREE``. The rows go in by class
@@ -1013,9 +1009,9 @@ def reset(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> int:
     if hm and metric.ldl_inplace(H, w.perm, nF, rho, w.W) != 0:  # type: ignore[arg-type]
         return BREAKDOWN
     big = A.shape[0] + 1
-    _add_rows(A, w, tau, hm, ROWS_KEPT, big, kept)
-    _add_rows(A, w, tau, hm, ROWS_NEW, big, NO_COUNT)
-    _add_rows(A, w, tau, hm, ROWS_DEPENDENT, big, NO_COUNT)
+    _add_rows(A, w, hm, ROWS_KEPT, big, kept)
+    _add_rows(A, w, hm, ROWS_NEW, big, NO_COUNT)
+    _add_rows(A, w, hm, ROWS_DEPENDENT, big, NO_COUNT)
     for q in range(kept):
         if w.rpos[w.order[q]] < 0:
             _left(w, w.order[q])
@@ -1024,7 +1020,7 @@ def reset(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> int:
 
 
 @jit
-def transition(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> int:
+def transition(H: Metric, A: Matrix, w: Workspace, rho: float) -> int:
     """Move the factor to the face described by ``w.ws``.
 
     Applies the differences through the four update operations (rows out,
@@ -1052,7 +1048,7 @@ def transition(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> in
     if limit < 1:
         limit = 1
     if changes > limit:
-        return reset(H, A, w, rho, tau)
+        return reset(H, A, w, rho)
     grown = 0  # variables freed and rows removed: each may make one dependent row independent
     t0 = timer_start()
     grown += remove_rows(w)
@@ -1060,28 +1056,28 @@ def transition(H: Metric, A: Matrix, w: Workspace, rho: float, tau: float) -> in
     for i in range(n1):
         if w.ws[i] != FREE and w.pos[i] >= 0:
             t0 = timer_start()
-            code = fix_var(H, w, i, tau)
+            code = fix_var(H, w, i)
             timer_stop(w, P_FIX, t0)
             if code != OK:
-                return reset(H, A, w, rho, tau)
+                return reset(H, A, w, rho)
     for i in range(n1):
         if w.ws[i] == FREE and w.pos[i] < 0:
             t0 = timer_start()
             code = free_var(H, A, w, i, rho)
             timer_stop(w, P_FREE, t0)
             if code != OK:
-                return reset(H, A, w, rho, tau)
+                return reset(H, A, w, rho)
             grown += 1
     if grown > 0:
         forget_measured(w)
     t0 = timer_start()
-    joined = _add_rows(A, w, tau, metric.rows(H) > 0, ROWS_NEW, m + 1, NO_COUNT)
+    joined = _add_rows(A, w, metric.rows(H) > 0, ROWS_NEW, m + 1, NO_COUNT)
     for _ in range(joined):
         _count(w)
     timer_stop(w, P_ADD, t0)
     if grown > 0:
         t0 = timer_start()
-        _retest_dependent(H, A, w, tau, grown)
+        _retest_dependent(H, A, w, grown)
         timer_stop(w, P_RETEST, t0)
     return OK
 
@@ -1186,11 +1182,16 @@ def _backward(W: FloatArray, d: FloatArray, t: FloatArray, nF: int, kk: int, hm:
 
 
 @jit
-def _solve_multipliers(w: Workspace, hm: bool) -> None:
+def _solve_multipliers(w: Workspace, hm: bool) -> bool:
     """Multipliers of the rows in the factor for the gradient ``−w.w`` on the free variables.
 
     Writes ``w.lam``, and ``w.d`` and ``w.dy`` (scratch of size ``m ≥ K``, rebuilt by the ratio
-    test), from which :func:`_backward` makes the direction.
+    test), from which :func:`_backward` makes the direction. Overwrites ``w.w``.
+
+    Projects twice, and again while the next projection would take away more than rounding of
+    ``d̃``, or of the first half of the digits of ``D⁻¹y`` if ``d̃`` is less than that. The second
+    projection tells how good the factor is: each one takes away the error of the one before.
+    Returns ``False`` if that did not halve: the triangle is not that of ``XᵀDX`` any more.
     """
     W = w.W
     nF = w.cnt[NF]
@@ -1200,15 +1201,32 @@ def _solve_multipliers(w: Workspace, hm: bool) -> None:
     lam = w.lam
     t = w.dy
     _forward(W, ww, lam, nF, kk, hm)
-    if kk > 0:
-        kernels.ldl_solve(w.RS, kk, lam)  # λ = (XᵀDX)⁻¹Xᵀy
-        _project(W, ww, lam, d, t, nF, kk, hm)
-        kernels.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
-        for q in range(kk):
-            lam[q] += t[q]
-    else:
+    if kk == 0:
         for i in range(nF):
             d[i] = ww[i]
+        return True
+    eps = eps_of(w)
+    noise2 = (ROUNDING * eps) * (ROUNDING * eps)
+    whole = _norm2(W, ww, nF, hm)
+    last = kernels.ldl_solve(w.RS, kk, lam)  # λ = (XᵀDX)⁻¹Xᵀy
+    _project(W, ww, lam, d, t, nF, kk, hm)
+    taken = kernels.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
+    for q in range(kk):
+        lam[q] += t[q]
+    if not taken < last / _GAIN2:
+        return bool(taken <= noise2 * whole)
+    while (
+        taken < last / _GAIN2
+        and taken * (taken / last) > noise2 * eps * whole
+        and taken * (taken / last) > noise2 * _norm2(W, d, nF, hm)
+    ):
+        _project(W, d, t, d, ww, nF, kk, hm)
+        last = taken
+        taken = kernels.ldl_solve(w.RS, kk, ww)
+        for q in range(kk):
+            t[q] = ww[q]
+            lam[q] += t[q]
+    return True
 
 
 @jit
@@ -1247,8 +1265,11 @@ def reduced_gradient(A: Matrix, w: Workspace) -> None:
 
 
 @jit
-def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
+def newton_direction(H: Metric, A: Matrix, w: Workspace) -> bool:
     """Newton direction on the face from the gradient ``w.g`` (by variable).
+
+    Returns ``False`` if the factor turned out not to fit its rows (:func:`_solve_multipliers`):
+    the caller must :func:`reset` it and ask again.
 
     Writes, by factor position: ``w.d`` (direction with ``Ā d = 0`` minimizing
     the quadratic model), ``w.hd`` (``(H + ρI) d`` on ``F``, equal to
@@ -1257,10 +1278,11 @@ def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
     (:func:`reduced_gradient`).
 
     With ``y = U⁻ᵀ(−g_F)``: ``λ = (XᵀDX)⁻¹Xᵀy``, ``d̃ = D⁻¹y − Xλ``, one more projection
-    of ``d̃`` onto the ``D``-orthogonal complement of ``X`` (``t = (XᵀDX)⁻¹XᵀDd̃``; "twice
-    is enough": the projection goes through the normal equations, so ``XᵀDd̃`` keeps an
+    of ``d̃`` onto the ``D``-orthogonal complement of ``X`` (``t = (XᵀDX)⁻¹XᵀDd̃``; the first
+    one goes through the triangle, so ``XᵀDd̃`` keeps an
     error of ``eps·κ`` that an LP step of unbounded length would turn into drift; ``λ``
-    takes the same correction), and ``d = U⁻¹(d̃ − Xt)``. In the Cholesky form
+    takes the same correction), and ``d = U⁻¹(d̃ − Xt)``. Between nearly dependent rows ``κ`` is
+    large, and :func:`_solve_multipliers` projects as often as that needs. In the Cholesky form
     (``R = D^½U``) these are the same ``λ`` and ``d``. The work is organized as three passes
     over the rows of ``W = [U | X]``, which at the sizes of interest does not fit in the
     cache: forward substitution with ``Xᵀy`` accumulated alongside, ``d̃`` with ``XᵀDd̃``
@@ -1273,28 +1295,26 @@ def newton_direction(H: Metric, A: Matrix, w: Workspace) -> None:
     d = w.d
     for r in range(nF):
         w.w[r] = -g[w.perm[r]]
-    _solve_multipliers(w, hm)
+    fits = _solve_multipliers(w, hm)
     _backward(w.W, d, w.dy, nF, kk, hm)
     reduced_gradient(A, w)
     hd = w.hd  # H̃d on F: −g_F − Āᵀλ (d itself in the identity metric)
     for r in range(nF):
         hd[r] = 0.0 - w.tmp[w.perm[r]] if hm else d[r]
+    return fits
 
 
 @jit
-def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
-    """Move ``x`` back onto the bounds of the active rows of the factor (no allocation).
+def correction(H: Metric, A: Matrix, w: Workspace) -> bool:
+    """Write into ``w.d`` the step that puts ``x`` back onto the bounds of the active rows.
 
     Rows activated within the Harris tolerance, and the rounding of long steps,
     leave ``Ā x`` off the bounds ``b̄``. The correction ``δ`` of least ``H̄``-norm with
     ``Ā δ = b̄ − Ā x`` is ``δ = H̄⁻¹Āᵀ(Ā H̄⁻¹Āᵀ)⁻¹(b̄ − Ā x) = U⁻¹ X (U_SᵀD_SU_S)⁻¹(b̄ − Ā x)``,
-    one solve with the factor. Free variables are clipped into their box
-    afterwards (the correction is of the size of the tolerance). ``w.y`` is not
-    updated: the caller recomputes it. Returns ``False``, and leaves ``x`` alone,
-    if every row is on its bound to one ``eps`` of the size of its terms. That is less than other
-    tests allow for rounding (``settings.ROUNDING``): the correction costs one solve and moves
-    ``x`` by about the residual, so acting on rounding does no harm, while a residual that is
-    left can make the solution miss the tolerance.
+    one solve with the factor. Returns ``False`` if every row is on its bound to one ``eps`` of
+    the size of its terms. That is less than other tests allow for rounding (``settings.ROUNDING``):
+    the correction costs one solve and moves ``x`` by about the residual, so acting on rounding does
+    no harm, while a residual that is left can make the solution miss the tolerance.
     """
     nF = w.cnt[NF]
     kk = w.cnt[K]
@@ -1314,19 +1334,21 @@ def restore(H: Metric, A: Matrix, w: Workspace) -> bool:
     if not off:
         return False
     kernels.ldl_solve(w.RS, kk, t)
-    v = w.w
-    kernels.gemv_x(w.W, nF, kk, t, v)
+    kernels.gemv_x(w.W, nF, kk, t, w.d)
     if metric.rows(H) > 0:
-        kernels.trsv_unit(w.W, nF, v)
-    for r in range(nF):
-        i = w.perm[r]
-        xi = w.x[i] + v[r]
-        if xi < w.lb[i]:
-            xi = w.lb[i]
-        elif xi > w.ub[i]:
-            xi = w.ub[i]
-        w.x[i] = xi
+        kernels.trsv_unit(w.W, nF, w.d)
     return True
+
+
+@jit
+def shift(w: Workspace, length: float) -> None:
+    """``x ← x + length·d``, ``d`` by position; the free variables stay in their box.
+
+    ``w.y`` is not updated: the caller recomputes it.
+    """
+    for r in range(w.cnt[NF]):
+        i = w.perm[r]
+        w.x[i] = min(max(w.x[i] + length * np.float64(w.d[r]), w.lb[i]), w.ub[i])
 
 
 @jit_entry

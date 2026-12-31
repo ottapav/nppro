@@ -142,13 +142,13 @@ terms, so rounding cannot make a weight negative. In the identity metric (LP, Ph
 and `D` are the identity and are not stored. The same code then maintains the Gram factor of
 the active rows.
 
-**Linearly dependent rows.** A row whose pivot falls below a threshold set by the
-conditioning of the Schur factor stays active but outside the factor. Rows enter the factor in one
-canonical order: rows already in the factor keep their place, and new rows are chosen
-rank-revealing, largest relative pivot first. An updated factor and a rebuilt one therefore
-choose the same rows. A row judged dependent that the direction nevertheless
-moves is checked against its combination of the factor rows. If the motion is its own,
-the row joins the factor.
+**Linearly dependent rows.** The factor keeps no orthogonal basis of the rows. A projection on them is
+repeated until only rounding is left, and that also tells which rows are independent. A row that is
+rounding after it, or nearer to the others than half of the digits (`√eps` of its length), stays active but
+outside the factor. Rows enter the factor in one canonical order: rows already in the factor keep their
+place, and new rows are chosen rank-revealing, largest relative pivot first. An updated factor and a rebuilt
+one therefore choose the same rows. The repetition is also a check: each one takes away the error of the
+one before, and if it does not, the factor is built again.
 
 ## One engine, one family of constraints
 
@@ -205,8 +205,9 @@ Every problem goes through one engine and one set of kernels (which parts each p
 
 - **Exact scaling.** Ruiz equilibration of the KKT matrix uses powers of two, so scaling and
   unscaling introduce no rounding. Results and tolerances refer to the unscaled problem.
-- **Verified exit.** At the end the active rows are restored onto their bounds, as far as no other
-  row is violated more by it (between nearly dependent rows that step can be long). Then the violation of
+- **Verified exit.** At the end the active rows are restored onto their bounds. Between nearly dependent rows
+  that step can be long, so it is a step like any other: it ends where another constraint is met, and if the
+  objective fell on the way, the solve goes on from there. Then the violation of
   the bounds, the stationarity and the duality gap are measured on the problem as it was given,
   with sums of twice the precision. This measurement alone decides the status. A point that misses
   a tolerance is solved on from, with its working set, as long as that at least halves the miss.

@@ -732,7 +732,6 @@ void Solver<H_, A_>::set_options() {
   // a scaled residual is c D_i times that of the problem: the largest factor is on the safe side
   const double smallest = wide(*std::min_element(scaling_.D, scaling_.D + n));
   wanted_ = {tol_primal, tol_dual, tol_rel};
-  params_.tau_dep = settings::FACE_TAU_DEP<T>;
   params_.tol_primal = std::min(tol_primal, settings::TOLERANCE<T>);
   params_.tol_dual = tol_dual * std::min(1.0, scaling_.c * smallest);
   params_.tol_rel = tol_rel;
@@ -928,7 +927,7 @@ nppro_error Solver<H_, A_>::change_hessian(Base* solver, std::int64_t count, con
     for (Index q = 0; q < terms && follow && w.cnt[workspace::NF] > 0; ++q) {
       if (weight(q) == 0.0) continue;
       for (Index i = 0; i < n; ++i) w.tmp[i] = v(q, i);
-      if (face::change_metric(w, w.tmp, weight(q), self.params_.tau_dep) != face::OK) {
+      if (face::change_metric(w, w.tmp, weight(q)) != face::OK) {
         face::invalidate(w);
       }
     }
@@ -1077,8 +1076,8 @@ nppro_error Solver<H_, A_>::derive(Base* solver, void* memory, const Problem<T>*
   Arena arena(memory);
   const DerivativeMemory<T> to = lay_out_derivative<T>(arena, shape);
   self.take_forces(to.forces);
-  const derivative::FaceSystem<H_, A_> face{self.H_metric_, self.w_,       self.weights_.first,
-                                            self.params_,   self.scaling_, to.scratch};
+  const derivative::FaceSystem<H_, A_> face{self.H_metric_, self.w_, self.weights_.first,
+                                            self.scaling_, to.scratch};
   const auto C = [&](Index q, Index i) { return self.row_entry(q, i); };
   if (!derivative::change(face, to.forces, mc, C, p, self.to_.out, to.x, to.lam_x, to.lam_A)) {
     return NPPRO_NO_DERIVATIVE;
@@ -1100,8 +1099,8 @@ nppro_error Solver<H_, A_>::differentiate(Base* solver, void* memory, const T* v
   const derivative::Forces& F = to.forces;
   self.take_forces(F);
   const derivative::Scratch<T>& s = to.scratch;
-  const derivative::FaceSystem<H_, A_> face{self.H_metric_, self.w_,       self.weights_.first,
-                                            self.params_,   self.scaling_, s};
+  const derivative::FaceSystem<H_, A_> face{self.H_metric_, self.w_, self.weights_.first,
+                                            self.scaling_, s};
   if (!derivative::adjoint(face, v)) return NPPRO_NO_DERIVATIVE;
   for (Index i = 0; i < n; ++i) {
     to.f[i] = static_cast<T>(0.0 - s.dz[i]);

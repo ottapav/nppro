@@ -22,7 +22,6 @@ using settings::INF;
 using workspace::DEP_BLOCKED;
 using workspace::DEP_MEASURED;
 using workspace::DEP_NONE;
-using workspace::DEP_UNRESOLVED;
 using workspace::FIXED;
 using workspace::FREE;
 using workspace::K;
@@ -217,7 +216,7 @@ struct Residuals {
 };
 
 // Whether an active row's motion is the error of the direction: it never blocks.
-constexpr bool ignored(std::int8_t dep) { return dep == DEP_MEASURED || dep == DEP_UNRESOLVED; }
+constexpr bool ignored(std::int8_t dep) { return dep == DEP_MEASURED; }
 
 // The side at which constraint k is tied at the current point (-1, +1; 0: not tied). kappa and
 // equalities are never tied.
@@ -594,12 +593,8 @@ Index activate(const H_& H, const Workspace<A_>& w, double rho, Index arg, doubl
 
 // ------------------------------------------------------------------- the virtual perturbation
 
-constexpr double GOLDEN = 0.6180339887498949;
-
 // Distinct, deterministic virtual slack of constraint k in [1, 2).
-inline double virtual_slack(Index k) {
-  return 1.0 + std::fmod(static_cast<double>(k) * GOLDEN, 1.0);
-}
+inline double virtual_slack(Index k) { return 1.0 + kernels::scattered(k); }
 
 // The side at which constraint k is tied (tied_side). It then leaves the working set.
 template <class A_>
@@ -701,7 +696,7 @@ void virtual_step(const H_& H, const Workspace<A_>& w, double rho, Index arg, do
   w.vside[arg] = T(0);
   w.vslack[arg] = T(0);
   snap_active(H, w, rho, arg, side < T(0) ? LOWER : UPPER);
-  // it blocked a step: if dependent, it is tried under the evidenced floor
+  // it blocked a step: if dependent, it is tried once more
   if (arg >= w.n1) w.dep[arg - w.n1] = DEP_BLOCKED;
 }
 

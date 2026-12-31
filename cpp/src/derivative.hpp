@@ -31,7 +31,6 @@ struct FaceSystem {
   const H_& H;
   const Workspace<A_>& w;
   double rho;
-  const Params& params;
   const Scaling<T>& scaling;
   const Scratch<T>& s;
 
@@ -61,8 +60,8 @@ struct FaceSystem {
     for (Index i = 0; i < n(); ++i) s.b[i] = static_cast<T>(right[i] * wide(D[i]) * c);
     s.b[n()] = T(0);
     for (Index j = 0; j < w.m; ++j) s.r[j] = static_cast<T>(moved[j] * wide(E[j]));
-    const double residual = sensitivity::solve_face(H, w, rho, params, read(s.b), read(s.r), s.z,
-                                                    s.mu, s.sb, s.sr, s.best);
+    const double residual =
+        sensitivity::solve_face(H, w, rho, read(s.b), read(s.r), s.z, s.mu, s.sb, s.sr, s.best);
     const double most = std::sqrt(wide(std::numeric_limits<T>::epsilon()));
     if (!(0.0 <= residual && residual <= most)) return false;
     for (Index i = 0; i < n(); ++i) dx[i] = wide(s.z[i]) * wide(D[i]);

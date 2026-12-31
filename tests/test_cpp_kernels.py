@@ -52,7 +52,7 @@ def _cases(rng: np.random.Generator, dtype: DType) -> dict[str, tuple[Any, ...]]
         "machine_eps": (W,),
         "diag_ratio": (W, n),
         "kappa": (W, n),
-        "dependent_tol2": (W, n, 1e-9, eps),
+        "dependent_tol2": (W, n, eps),
         "trsv_unit": (W, n, draw(n)),
         "trsv_unit_t": (W, n, draw(n)),
         "div_diag": (W, n, draw(n)),

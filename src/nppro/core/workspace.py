@@ -53,16 +53,12 @@ DEPENDENT: int = 3  # public code only (Result.working_set): an active row found
 # Workspace.dep: what was measured about an active row on the current face. ws holds only the
 # membership and the bound side; whether the row is in the factor is rpos >= 0 (face.py).
 DEP_NONE: int = 0  # in the factor, or newly active: wants the factor
-DEP_FLOOR: int = 1  # judged dependent by the conditioning floor (kernels.dependent_tol2)
-# Dependent, but blocked a step: insertion under kernels.evidenced_tol2. An equality starts here: it
+DEP_FLOOR: int = 1  # found dependent (face._block_careful)
+# Dependent, but blocked a step: tested once more. An equality starts here: it
 # is active for good, so left out it would only come back by blocking a step (wset.set_code).
 DEP_BLOCKED: int = 2
 DEP_MEASURED: int = (
     3  # blocked, then measured dependent: ignored by the ratio test until the face grows
-)
-DEP_PROVEN: int = 4  # measured dependent, but the direction moves it: independent (face.prove)
-DEP_UNRESOLVED: int = (
-    5  # proven, but its pivot is below eps: the factor cannot hold it; ignored as DEP_MEASURED
 )
 
 # Indices into the integer counter array ``cnt``.
@@ -158,7 +154,6 @@ class Params(NamedTuple):
     ``max(|fᵀx|, |xᵀHx|)`` for the duality gap).
     """
 
-    tau_dep: float  # rank-test threshold of the face factor (ROADMAP §7.5)
     tol_primal: float  # "at a bound" and row-violation tolerance, relative to max(1, |bound|)
     tol_dual: float  # absolute part of the dual thresholds
     tol_rel: float  # relative part of the dual thresholds
