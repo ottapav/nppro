@@ -57,6 +57,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   last step, which puts the active rows exactly onto their bounds, moved `x` across other rows. It ends at such
   a row now. Semidefinite QPs with such rows need about half the Newton solves.
 
+### CI
+- A draft pull request runs the quick jobs only. Ready for review adds the comparison with the reference (now a job of
+  its own, `bits`), `reference` and `compile-check`, unless nothing the tests see has changed.
+- macOS runs on main and by hand, not on pull requests.
+
 ## [2.1.0] - 2026-12-30
 
 The C library can do what the Python solver does between two solves: new matrices, changes of low rank,

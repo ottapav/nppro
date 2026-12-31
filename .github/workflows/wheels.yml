@@ -1,10 +1,19 @@
 name: Wheels
 
 # The wheels, one for each platform and Python 3.12 or later, and the whole test suite on each of
-# them. The workflow Release publishes them. How they are built: [tool.cibuildwheel] in pyproject.toml.
+# them. A pull request builds all but macOS, which main builds (scarce runners, see macos.yml).
+# The workflow Release publishes them. How they are built: [tool.cibuildwheel] in pyproject.toml.
 
 on:
-  pull_request:
+  push:  # macOS only, see macos.yml
+    branches: [main]
+    paths:
+      - "cpp/**"
+      - "src/nppro/core/**"
+      - "CMakeLists.txt"
+      - "pyproject.toml"
+      - ".github/workflows/wheels.yml"
+  pull_request:  # all but macOS
     paths:
       - "cpp/**"
       - "src/nppro/core/**"
@@ -40,6 +49,8 @@ jobs:
       matrix:
         os: >-
           ${{ fromJSON(inputs.os
+          || (github.event_name == 'push' && '["macos-latest"]')
+          || (github.event_name == 'pull_request' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]')
           || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4

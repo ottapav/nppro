@@ -8,7 +8,7 @@ measurements that led to the port in [ROADMAP.md](../ROADMAP.md) §11.2.
 
 The code is in `cpp/src`, one header per module of `core`, with the names of the reference.
 **A change of an algorithm goes into the reference first, and into `cpp/src` in the same pull request.** The
-job `cpp` in CI compares the two.
+job `bits` in CI compares the two, to the last bit, once the pull request is marked ready for review.
 
 ## Build
 
