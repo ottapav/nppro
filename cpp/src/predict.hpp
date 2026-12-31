@@ -364,7 +364,8 @@ Step search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename
     }
     w.x[i] = l.st[r] == line::AT_UPPER ? w.ub[i] : w.lb[i];
     const double back = (wide(hp[r]) - l.a_cur) * wide(dp[r]);  // it stopped before a_cur
-    if (i < metric::rows(H)) metric::column_axpy(H, i, static_cast<T>(back), q);
+    dp[r] = static_cast<T>(back);
+    if (i < metric::rows(H)) metric::column_axpy(H, i, dp[r], q);
     q[i] = static_cast<T>(wide(q[i]) + rho * back);
   }
   return springs.crossed || l.events > 0 ? Step::CROSSED : Step::FULL;
