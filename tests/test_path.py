@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 
 import pathref
+from inside import python_only
 from nppro import Options, Problem, Solver, Status, kkt_residuals
-from nppro.core import engine, face, path
+from nppro.core import engine, face, line, path
 from nppro.core.workspace import FIXED, FREE, LOWER, UPPER, Workspace, path_rows
 from nppro.testing import random_lp, random_qp
 
@@ -138,6 +141,44 @@ def test_a_row_met_together_with_its_copy_ends_the_path() -> None:
     rows = w.ws[n + 1 :]
     assert np.count_nonzero(rows) == 2  # the row and its copy
     np.testing.assert_array_equal(rows[: m // 2], rows[m // 2 :])
+
+
+@python_only
+def test_the_path_ends_when_as_many_rows_as_variables_are_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The direction is 0 there. A projection would leave its rounding, and the path follow that."""
+    left = []
+    project = path._project
+
+    def observed(A: Any, kk: Any, nF: int, perm: Any, st: Any, *rest: Any) -> None:
+        left.append((np.count_nonzero(st[:nF] == line.MOVING), kk))
+        project(A, kk, nF, perm, st, *rest)
+
+    monkeypatch.setattr(path, "_project", observed)
+    n, k = 32, 3
+    square = 0
+    for seed in range(12):
+        rng = np.random.default_rng(seed)
+        h = np.diag(rng.uniform(1.0, 2.0, n))
+        w = Workspace.allocate(n, k)
+        w.A_dense[:, :n] = rng.standard_normal((k, n))
+        w.f[:n] = w.fk[:n] = -50.0 * rng.standard_normal(n)
+        reach = rng.uniform(0.1, 0.5, n)
+        reach[-k:] = 1e6  # the last three variables meet no bound
+        w.lb[:n], w.ub[:n] = -reach, reach
+        w.lbA[:], w.ubA[:] = -1e9, 0.0
+        w.ws[:] = FREE
+        w.ws[n:] = FIXED, *(UPPER,) * k
+        assert face.reset(h, w.A, w, 0.0, 1e-6) == face.OK
+        engine.refresh(h, w, 0.0)
+        face.newton_direction(h, w.A, w)
+        progress, _, _ = path.search(h, w, 0.0, 1e-9, 1e-9, 1e-6, path_rows(n, k))
+        assert progress
+        np.testing.assert_allclose(w.A_dense[:, :n] @ w.x[:n], 0.0, atol=1e-9)
+        square += np.count_nonzero(w.ws[:n] == FREE) == k
+    assert square  # some paths come to that point
+    assert all(moving > rows for moving, rows in left)
 
 
 def _few_rows(n: int, m: int, seed: int) -> Problem:

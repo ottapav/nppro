@@ -24,6 +24,9 @@ double machine_eps() {
   return wide(std::numeric_limits<T>::epsilon());
 }
 
+// A difference that keeps less than this part of its terms has lost over half of its digits.
+inline double half_digits(double eps) { return std::sqrt(eps); }
+
 inline double rounding_gamma(Index k, double eps) {
   const double e = static_cast<double>(k) * eps;
   return e / (1.0 - e);

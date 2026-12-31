@@ -33,6 +33,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   and its penalties never fall. This is what the proof of its convergence assumes. Two thresholds less.
 - The engine and the prediction share one exact line search (`core/line.py`). Problems with many rows and few variables
   are solved faster (50 variables, 2000 rows: a third less time).
+- The limits on the pivots of a factor follow one convention, and the same question has the same limit
+  everywhere. The projected path ends by counting when the active rows leave no direction, where it compared
+  the rounding of the direction with a threshold. Two thresholds less; in 105 000 solves the results are as good as before.
 
 ### Deprecated
 - The options `prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect any more. In 3 800 test problems no

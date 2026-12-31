@@ -44,7 +44,6 @@ from nppro.core.metric import Metric
 from nppro.core.profile import P_ADD, P_FIX, P_FREE, P_REMOVE, P_RETEST, timer_start, timer_stop
 from nppro.core.settings import (
     FACE_CANCEL,
-    FACE_REORTH,
     ROUNDING,
 )
 from nppro.core.workspace import (
@@ -590,8 +589,8 @@ def _block_pivot(
     conditioning, not by their index (as QR with column pivoting). An accepted column
     ``c`` is projected out of the columns left (``sb[c, x]`` its coefficient in column ``x``,
     the entry of ``U_S``; ``sb[c, c]`` its pivot, the weight of the new row of ``R_S``) and
-    their pivots are summed again, as squares; a column that lost all but ``FACE_REORTH`` of its
-    squared norm is projected once more on every accepted column of the block.
+    their pivots are summed again, as squares; a column that lost all but ``FACE_CANCEL`` of its
+    length is projected once more on every accepted column of the block.
 
     Writes ``acc[c]``: the order of acceptance from 1, ``0`` dependent. At most ``budget``
     columns are accepted. Returns their number. ``scratch`` holds at least ``3·b`` entries.
@@ -599,6 +598,7 @@ def _block_pivot(
     mask = scratch[:b]
     before = scratch[b : 2 * b]
     lx = scratch[2 * b : 3 * b]
+    cancelled = FACE_CANCEL * FACE_CANCEL
     dmax, dmin = _extreme_weights(RS, K0)
     for c in range(b):
         acc[c] = LEFT
@@ -624,9 +624,9 @@ def _block_pivot(
             mask[x] = 1.0 if acc[x] < 0 else 0.0
             before[x] = res2[x]
         _block_project(W, rb, sb, res2, mask, lx, c, b, nF, hm)
-        again = False  # columns that lost all but FACE_REORTH of their squared norm: once more
+        again = False  # columns that lost all but FACE_CANCEL of their length: once more
         for x in range(b):
-            mask[x] = 1.0 if acc[x] < 0 and res2[x] < FACE_REORTH * before[x] else 0.0
+            mask[x] = 1.0 if acc[x] < 0 and res2[x] < cancelled * before[x] else 0.0
             again = again or mask[x] != 0.0
         if again:
             for a in range(b):
@@ -740,7 +740,7 @@ def _add_rows(
         )  # fmt: skip
         sym = TRUE
         for c in range(b):
-            if acc[c] > 0 and w.sb[c, c] < FACE_CANCEL * w.u[c]:
+            if acc[c] > 0 and w.sb[c, c] < FACE_CANCEL * FACE_CANCEL * w.u[c]:
                 sym = FALSE  # an accepted pivot lost digits: decide the block on residuals
         if not sym:
             _block_residual(w.W, w.RS, w.zb, w.tb, w.rb, w.cb, w.u, w.t, K0, nb, nF, hm)
@@ -965,7 +965,7 @@ def change_metric(w: Workspace, v: FloatArray, g: float, tau: float) -> int:
         for q in range(kk):
             w.t[q] = row[n1 + q]
         return OK if _schur_loses(w, w.t, weight, tau) else BREAKDOWN
-    alpha2 = kernels.dyadic_remove_row(w.W, nF, row, -g, left, w.w, np.sqrt(eps))
+    alpha2 = kernels.dyadic_remove_row(w.W, nF, row, -g, left, w.w, kernels.half_digits(eps))
     if alpha2 == 0.0:
         return BREAKDOWN
     for q in range(kk):

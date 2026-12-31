@@ -18,6 +18,7 @@ bool call_kernels(const char* name, CoreArgs& a) {
   const auto is = [&](const char* s) { return std::strcmp(name, s) == 0; };
   if (is("machine_eps")) return run<In>(a, [](In) { return k::machine_eps<T>(); });
   if (is("rounding_gamma")) return run<Index, double>(a, CALL(k::rounding_gamma));
+  if (is("half_digits")) return run<double>(a, CALL(k::half_digits));
   if (is("diag_ratio")) return run<In, Index>(a, CALL(k::diag_ratio));
   if (is("kappa")) return run<In, Index>(a, CALL(k::kappa));
   if (is("dependent_tol2_from_kappa")) {

@@ -19,7 +19,6 @@ scaled as they are read, without a copy.
 
 from __future__ import annotations
 
-import math
 from typing import NamedTuple, Self
 
 import numpy as np
@@ -28,10 +27,6 @@ from nppro.core import kernels
 from nppro.core.arrays import FloatArray, Int64Array
 from nppro.core.jit import jit, jit_entry
 from nppro.core.settings import FIT_BLOCK, FIT_LEAF
-
-# A row may leave the factor if α² > √ε: the rounding of the update is amplified by 1/α², so at
-# least half of the digits are kept. Otherwise the caller builds the factor again.
-MIN_ALPHA2 = math.sqrt(np.finfo(np.float64).eps)
 
 
 class RowFactor(NamedTuple):
@@ -198,7 +193,8 @@ def add(R: RowFactor, C: FloatArray, d: FloatArray, rows: Int64Array, tree: Tree
 @jit_entry
 def remove(R: RowFactor, C: FloatArray, d: FloatArray, rows: Int64Array) -> bool:
     """Take ``rows`` out. ``False``: the factor broke down on the way and must be rebuilt."""
-    return rotate_out(R.W, C, d, rows, R.scale, R.s, R.block[0], R.q, R.sig, MIN_ALPHA2)
+    tau2 = kernels.half_digits(kernels.machine_eps(R.W))
+    return rotate_out(R.W, C, d, rows, R.scale, R.s, R.block[0], R.q, R.sig, tau2)
 
 
 def readonly_rows(C: FloatArray) -> FloatArray:

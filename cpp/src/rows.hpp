@@ -11,9 +11,6 @@
 
 namespace nppro::rows {
 
-// A row may leave if alpha^2 > sqrt(eps), so that half of the digits are kept.
-constexpr double MIN_ALPHA2 = 0x1p-26;
-
 using Rows = Vector<const std::int64_t>;
 
 struct RowFactor {
@@ -133,7 +130,8 @@ inline void add(const RowFactor& R, Matrix<const double> C, const double* d, Row
 }
 
 inline bool remove(const RowFactor& R, Matrix<const double> C, const double* d, Rows rows) {
-  return rotate_out(R.W, C, d, rows, R.scale, R.s, R.block[0], R.q, R.sig, MIN_ALPHA2);
+  const double tau2 = kernels::half_digits(kernels::machine_eps<double>());
+  return rotate_out(R.W, C, d, rows, R.scale, R.s, R.block[0], R.q, R.sig, tau2);
 }
 
 }  // namespace nppro::rows
