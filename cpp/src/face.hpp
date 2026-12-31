@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
+#include <utility>
 
 #include "arrays.hpp"
 #include "data.hpp"
@@ -974,7 +976,7 @@ bool solve_multipliers(const Workspace<A_>& w, bool hm) {
       lam[q] += t[q];
     }
   }
-  return true;
+  return taken < last / GAIN2 || taken <= std::max(noise2 * whole, eps * norm2(W, w.d, nF, hm));
 }
 
 // Correct w.lam by the free part of g + A'lam (w.tmp), which exact multipliers would not have. The
@@ -1013,26 +1015,46 @@ bool newton_direction(const H_& H, const Workspace<A_>& w) {
   return fits;
 }
 
-// Move x back onto the bounds of the rows in the factor. False: they are all on them.
-template <class H_, class A_>
-bool correction(const H_& H, const Workspace<A_>& w) {
+// b - A (x + d) of the rows in the factor, at their bounds b, into w.t, with nF entries of d: the
+// largest of them, and whether it is all rounding, of slack times eps.
+template <class A_>
+std::pair<double, bool> off_bounds(const Workspace<A_>& w, Index nF, double slack) {
   using T = typename A_::Entry;
-  const Index nF = w.cnt[NF];
-  const Index kk = w.cnt[K];
   const double eps = kernels::machine_eps<T>();
-  T *t = w.t, *d = w.d;
-  bool off = false;
-  for (Index q = 0; q < kk; ++q) {
+  double largest = 0.0;
+  bool rounding = true;
+  for (Index q = 0; q < w.cnt[K]; ++q) {
     const Index j = w.rows[q];
     const T b = w.ws[w.n1 + j] == UPPER ? w.ubA[j] : w.lbA[j];
-    const auto row = data::row_dot_abs(w.A, j, w.x, w.n1, std::abs(b));
-    t[q] = static_cast<T>(wide(b) - row.s);
-    if (wide(std::abs(t[q])) > eps * wide(row.size)) off = true;
+    const auto at = data::row_dot_abs(w.A, j, w.x, w.n1, std::abs(b));
+    const auto by = data::row_dot_gather_abs(w.A, j, w.perm, w.d, nF);
+    const double left = wide(b) - wide(at.s) - by.s;
+    w.t[q] = static_cast<T>(left);
+    largest = std::max(largest, std::abs(left));
+    if (std::abs(left) > slack * eps * (wide(at.size) + by.size)) rounding = false;
   }
-  if (!off) return false;
-  kernels::ldl_solve(read_only(w.RS), kk, t);
-  kernels::gemv_x(read_only(w.W), nF, kk, t, d);
-  if (metric::rows(H) > 0) kernels::trsv_unit(read_only(w.W), nF, d);
+  return {largest, rounding};
+}
+
+// Write into w.d the step that puts x back onto the bounds of the rows in the factor. False: they
+// are all on them. Repeated while that halves what is left: between nearly dependent rows one
+// solve is off by eps kappa^2.
+template <class H_, class A_>
+bool correction(const H_& H, const Workspace<A_>& w) {
+  const Index nF = w.cnt[NF];
+  const Index kk = w.cnt[K];
+  if (off_bounds(w, 0, 1.0).second) return false;  // w.d is still the last direction
+  for (Index r = 0; r < nF; ++r) w.d[r] = 0;
+  double left = settings::INF, last;  // the first solve may leave more than there was
+  bool exact;
+  do {
+    kernels::ldl_solve(read_only(w.RS), kk, w.t);
+    kernels::gemv_x(read_only(w.W), nF, kk, w.t, w.w);
+    if (metric::rows(H) > 0) kernels::trsv_unit(read_only(w.W), nF, w.w);
+    for (Index r = 0; r < nF; ++r) w.d[r] += w.w[r];
+    last = left;
+    std::tie(left, exact) = off_bounds(w, nF, settings::ROUNDING);
+  } while (!exact && left < last / settings::REFINE_GAIN);
   return true;
 }
 

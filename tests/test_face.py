@@ -467,6 +467,56 @@ def test_the_correction_moves_x_back_onto_the_active_rows() -> None:
         assert not face.correction(h.H, A, w)  # on the bounds now: nothing to do
 
 
+def _near_dependent(seed: int, distance: float) -> tuple[Harness, np.ndarray]:
+    """A face with a semidefinite ``H`` (``ρ`` = 1e-6) and pairs of rows at ``distance``."""
+    rng = np.random.default_rng(seed)
+    n, k = 20, 6
+    half = rng.standard_normal((n // 3, n))
+    A = np.zeros((2 * k, n + 1))
+    A[:k, :n] = rng.standard_normal((k, n))
+    A[k:, :n] = A[:k, :n] + distance * rng.standard_normal((k, n))
+    h = Harness.build(half.T @ half + 1e-6 * np.eye(n), A, np.float64)
+    w = h.w
+    w.lb[:n], w.ub[:n] = -1e3, 1e3
+    w.lb[n] = w.ub[n] = 0.0
+    w.ws[:n] = FREE
+    w.ws[n + 1 :] = FIXED
+    w.x[:n] = rng.standard_normal(n)
+    w.lbA[:] = w.ubA[:] = A @ w.x + 1e-9 * rng.standard_normal(2 * k)
+    assert h.reset() == face.OK
+    assert w.cnt[K] == 2 * k
+    return h, A
+
+
+def test_the_correction_is_exact_between_nearly_dependent_rows() -> None:
+    """One solve moves the rows by ``eps·κ²`` of a correction that is much longer than the miss."""
+    for seed in range(20):
+        h, A = _near_dependent(seed, 1e-7)
+        w = h.w
+        before = np.abs(A @ w.x - w.lbA).max()
+        assert face.correction(h.H, A, w)
+        face.shift(w, 1.0)
+        assert np.abs(A @ w.x - w.lbA).max() < 1e-4 * before
+
+
+def test_a_direction_that_is_noise_is_not_taken() -> None:
+    """The factor says so whenever its direction moves the rows it is to leave alone."""
+    refused = 0
+    for seed in range(20):
+        h, A = _near_dependent(seed, 1e-7)
+        w = h.w
+        rng = np.random.default_rng(seed)
+        w.g[:] = np.append(rng.standard_normal(w.x.shape[0] - 1), 0.0)
+        kk = w.cnt[K]
+        w.RS[:kk, :kk] *= 1.0 + 1e-8 * rng.standard_normal((kk, kk))  # the triangle has drifted
+        fits = face.newton_direction(h.H, A, w)
+        d = np.zeros(w.x.shape[0])
+        d[w.perm[: w.cnt[NF]]] = w.d[: w.cnt[NF]]
+        refused += not fits
+        assert not fits or np.abs(A @ d).max() < 1e-3 * np.abs(d).max()
+    assert refused
+
+
 # =========================================================================== canonical row choice
 def _clone(h: Harness) -> Harness:
     """A harness on a copy of the workspace (same factor, same working set)."""

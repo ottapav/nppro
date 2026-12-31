@@ -116,3 +116,32 @@ question asked with the wrong measure:
 - A correction that is blocked at length 0 activates the constraint as well: it can cycle (2 % `NUMERICAL_ERROR`).
 - Predicted points are not moved onto their rows at all: multipliers of ill-conditioned vertices lose digits,
   and 9 % of the infeasible LPs with copies at 1e-8 are not recognized.
+
+## Two places that the rule had not reached (2026-12-31, night)
+
+An independent set (24 000 solves: copies of rows, nearly dependent rows, ill-conditioned and low-rank `H`)
+showed 18 results that miss a row or a bound by more than 1e-3, all `SUBOPTIMAL`; before this record there was none.
+Traced step by step, they came from two places:
+
+1. **The correction (`face.correction`) was one solve.** Its error is `eps·κ²` of a step that can be 0.1 long, so it
+   moved the very rows that it is to put right, by up to 1000 times their miss. It is repeated from what is left now,
+   while that halves. The first solve may leave more than there was, so only the later ones are compared.
+2. **The factor checked itself only once.** `face._solve_multipliers` compared the second projection with the first. If
+   a later one took away more instead of less, the loop ended and the direction, by then noise, counted as exact:
+   a step of length 1e-8 along a direction of length 1e6 moved the rows of the factor by 0.1. Now every
+   projection is held to the rule. What is left does no harm if it is rounding, or below half of the digits of the
+   direction.
+
+No new setting. On that set and on a second one with new seeds, 48 000 solves:
+
+| | with #138 | first version | now |
+|---|---|---|---|
+| solved at 1e-9, of 24 000 | 22 307 | 22 606 | **22 665** |
+| solved at 1e-6, of 24 000 | **23 893** | 23 826 | 23 880 |
+| rows or bounds missed by more than 1e-3 | 2 | 35 | 4 |
+| Newton solves, millions | 5.17 | 4.12 | **3.97** |
+
+Two of the four are unbounded LPs, whose point is far out on the ray, in all versions; the other two are not traced
+yet. If a new factor cannot hold its rows either, its direction is taken as it is: to give up there
+(`NUMERICAL_ERROR`) solves fewer, 11 849 instead of 11 942 of 12 000 at 1e-6. Ordinary problems keep their path and their time. Shortening the
+corrected step until no row is missed (`rules.shorten`) as well changes nothing that counts, and was dropped.

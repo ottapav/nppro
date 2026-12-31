@@ -1231,7 +1231,9 @@ def _solve_multipliers(w: Workspace, hm: bool) -> bool:
     Projects twice, and again while the next projection would take away more than rounding of
     ``d̃``, or of the first half of the digits of ``D⁻¹y`` if ``d̃`` is less than that. The second
     projection tells how good the factor is: each one takes away the error of the one before.
-    Returns ``False`` if that did not halve: the triangle is not that of ``XᵀDX`` any more.
+    Returns ``False`` if one of them did not halve it: the triangle is not that of ``XᵀDX`` any
+    more, and ``d̃`` may be noise. A rest below rounding, or below half of the digits of ``d̃``,
+    does no harm.
     """
     W = w.W
     nF = w.cnt[NF]
@@ -1266,7 +1268,7 @@ def _solve_multipliers(w: Workspace, hm: bool) -> bool:
         for q in range(kk):
             t[q] = ww[q]
             lam[q] += t[q]
-    return True
+    return bool(taken < last / _GAIN2 or taken <= max(noise2 * whole, eps * _norm2(W, d, nF, hm)))
 
 
 @jit
@@ -1345,39 +1347,60 @@ def newton_direction(H: Metric, A: Matrix, w: Workspace) -> bool:
 
 
 @jit
+def _off_bounds(A: Matrix, w: Workspace, nF: int, slack: float) -> tuple[float, bool]:
+    """Write ``b̄ − Ā(x + d)`` of the rows in the factor into ``w.t``, ``d = w.d[:nF]``.
+
+    Returns the largest, and whether all are rounding: ``slack`` times ``eps`` of their terms.
+    """
+    n1 = n_vars(w)
+    eps = eps_of(w)
+    largest = 0.0
+    rounding = True
+    for q in range(w.cnt[K]):
+        j = w.rows[q]
+        b = w.ubA[j] if w.ws[n1 + j] == UPPER else w.lbA[j]
+        at, at_size = data.row_dot_abs(A, np.int64(j), w.x, n1, abs(b))
+        by, by_size = data.row_dot_gather_abs(A, np.int64(j), w.perm, w.d, nF)
+        left = np.float64(b) - np.float64(at) - by
+        w.t[q] = left
+        largest = max(largest, abs(left))
+        if abs(left) > slack * eps * (np.float64(at_size) + by_size):
+            rounding = False
+    return largest, rounding
+
+
+@jit
 def correction(H: Metric, A: Matrix, w: Workspace) -> bool:
     """Write into ``w.d`` the step that puts ``x`` back onto the bounds of the active rows.
 
     Rows activated within the Harris tolerance, and the rounding of long steps,
     leave ``Ā x`` off the bounds ``b̄``. The correction ``δ`` of least ``H̄``-norm with
-    ``Ā δ = b̄ − Ā x`` is ``δ = H̄⁻¹Āᵀ(Ā H̄⁻¹Āᵀ)⁻¹(b̄ − Ā x) = U⁻¹ X (U_SᵀD_SU_S)⁻¹(b̄ − Ā x)``,
-    one solve with the factor. Returns ``False`` if every row is on its bound to one ``eps`` of
-    the size of its terms. That is less than other tests allow for rounding (``settings.ROUNDING``):
-    the correction costs one solve and moves ``x`` by about the residual, so acting on rounding does
-    no harm, while a residual that is left can make the solution miss the tolerance.
+    ``Ā δ = b̄ − Ā x`` is ``δ = H̄⁻¹Āᵀ(Ā H̄⁻¹Āᵀ)⁻¹(b̄ − Ā x) = U⁻¹ X (U_SᵀD_SU_S)⁻¹(b̄ − Ā x)``.
+    One solve with the factor has an error of ``eps·κ²`` of it, 1 % between rows that are 1e-7
+    apart, and the correction would move the rows it is to put right. So it is repeated from what
+    is left, until that is rounding or no longer halves. Returns ``False`` if every row is on its
+    bound to one ``eps`` of the size of its terms. That is less than other tests allow for rounding
+    (``settings.ROUNDING``): a residual that is left can make the solution miss the tolerance.
     """
     nF = w.cnt[NF]
     kk = w.cnt[K]
-    if kk == 0:
-        return False
-    n1 = n_vars(w)
-    eps = eps_of(w)
-    t = w.t
-    off = False
-    for q in range(kk):
-        j = w.rows[q]
-        b = w.ubA[j] if w.ws[n1 + j] == UPPER else w.lbA[j]
-        s, size = data.row_dot_abs(A, np.int64(j), w.x, n1, abs(b))
-        t[q] = b - s
-        if abs(t[q]) > eps * size:
-            off = True
-    if not off:
-        return False
-    kernels.ldl_solve(w.RS, kk, t)
-    kernels.gemv_x(w.W, nF, kk, t, w.d)
-    if metric.rows(H) > 0:
-        kernels.trsv_unit(w.W, nF, w.d)
-    return True
+    if _off_bounds(A, w, NO_COUNT, 1.0)[1]:
+        return False  # w.d is still the direction of the last solve
+    for r in range(nF):
+        w.d[r] = 0.0
+    hm = metric.rows(H) > 0
+    left = INF  # the first solve may leave more than there was: the next one tells
+    while True:
+        kernels.ldl_solve(w.RS, kk, w.t)
+        kernels.gemv_x(w.W, nF, kk, w.t, w.w)
+        if hm:
+            kernels.trsv_unit(w.W, nF, w.w)
+        for r in range(nF):
+            w.d[r] += w.w[r]
+        last = left
+        left, exact = _off_bounds(A, w, nF, ROUNDING)
+        if exact or not left < last / REFINE_GAIN:
+            return True
 
 
 @jit
