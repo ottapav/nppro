@@ -363,7 +363,7 @@ void shorten(const Workspace<A_>& w, const typename A_::Entry* x0, double room) 
     const bool up = move > T(0);
     const T bound = up ? w.ubA[j] : w.lbA[j];
     const T over = up ? w.y[j] - bound : bound - w.y[j];
-    if (!(over > T(0))) continue;
+    if (!(over > T(0)) || move == T(0)) continue;  // a row that does not move ends no step
     const double slack = room * std::max(1.0, std::abs(wide(bound)));
     if (wide(over) > slack) {
       const T left = up ? bound - w.dy[j] : w.dy[j] - bound;

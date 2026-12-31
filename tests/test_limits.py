@@ -144,6 +144,17 @@ def test_pull_back_stops_at_the_first_bound_of_the_segment() -> None:
     assert not rules.pull_back(w, 1e-9)  # feasible now
 
 
+def test_a_row_that_does_not_move_does_not_shorten_a_step() -> None:
+    w = Workspace.allocate(2, 2)
+    w.A_dense[:] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+    w.lbA[:], w.ubA[:] = [-np.inf, 1.0], [2.0, np.inf]  # the second row misses by 1 all the way
+    w.x[:] = [4.0, 0.0, 0.0]
+    rules.row_activity(w)
+    rules.shorten(w, np.zeros(3), 0.5)
+    np.testing.assert_allclose(w.x, [3.0, 0.0, 0.0])  # 2 + 0.5 * 2
+    np.testing.assert_allclose(w.y, [3.0, 0.0])
+
+
 def test_the_rounding_allowed_to_a_row_is_that_of_its_own_terms() -> None:
     w = Workspace.allocate(2, 1)
     w.A_dense[:] = [[1.0, 0.0, 0.0]]

@@ -439,7 +439,7 @@ def shorten(w: Workspace, x0: FloatArray, room: float) -> None:
         up = move > 0.0
         bound = w.ubA[j] if up else w.lbA[j]
         over = w.y[j] - bound if up else bound - w.y[j]
-        if not over > 0.0:
+        if not over > 0.0 or move == 0.0:  # a row that does not move ends no step
             continue
         slack = room * max(1.0, abs(np.float64(bound)))
         if over > slack:
