@@ -8,7 +8,7 @@ binding from another language needs no more than this call and the setup of its 
 
 The engine stops on the residuals of the scaled problem. Here they are measured in the units of the
 problem (:func:`measure.residuals`) and compared with the tolerances of the caller; an optimal
-run that misses them is repeated from its point with tighter ones.
+run that misses them is repeated from its point, with tighter ones or a larger proximal weight.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from nppro.core import driver, engine, face, measure
+from nppro.core import driver, engine, face, measure, rules
 from nppro.core.arrays import FloatArray
 from nppro.core.jit import jit, jit_entry
 from nppro.core.measure import Measures, Output
@@ -128,45 +128,70 @@ def minimize_refined(
     or the gap misses its tolerance, the solve is repeated from the point and its working set, as
     long as each time divides the largest miss by ``REFINE_GAIN`` (it cannot go below the rounding
     floor of the problem). For stationarity and gap the dual tolerances are first divided by
-    ``REFINE_MARGIN`` times their miss. A refinement that does not end optimal is undone by one
-    more solve with the original tolerances.
+    ``REFINE_MARGIN`` times their miss.
+
+    If the rows still miss, by more than rounding, the face is nearly dependent, and the next
+    larger proximal weight holds them: the same again with that one. ``out`` always holds the point
+    with the least miss. A run that ends worse, or not optimal, is undone: one more solve from
+    that point, with its weight and the original tolerances.
 
     The code of the report is that of the engine, or ``engine.SUBOPTIMAL``: the best that the
     working precision gave for this problem misses a tolerance.
     """
     counts = no_counts()
+    report = Report(engine.NUMERICAL_ERROR, no_measures(), False, counts)
     now = p  # the tolerances of this run
+    use = weights  # the proximal weights of this run
+    held = weights  # and of the best point
     last = INF  # the miss before the last refinement, inf: there was none
+    best = INF  # the miss of the point in out
     undone = False
     while True:
         # the full budget, also for a refinement: one that cycles is stopped by the exact cycle
         # detection (cycle.py), not by a guessed iteration count
-        code = driver.minimize_with_restart(H, H0, w, weights, now, max_iter)
+        code = driver.minimize_with_restart(H, H0, w, use, now, max_iter)
         counts = add_counts(counts, _last_counts(w))
         stopped = code in (engine.INTERRUPTED, engine.TIME_LIMIT) or (
             code == engine.MAX_ITER and w.cnt[EV_SOLVES] >= p.max_solves
         )
-        if last < INF and code != engine.OPTIMAL and not (undone or stopped):
-            undone = True  # solve with the original tolerances, then judge that result
-            now = p
-            continue
-        has_cert = measure.write_outputs(w, scaling, code == engine.UNBOUNDED, out)
         quality = measure.residuals(H, w, scaling)
-        if code != engine.OPTIMAL:  # also the user's stop: no other solve may hide it
-            break
         primal, dual, gap = misses(quality, wanted)
         miss = max(primal, dual, gap)
-        if not (primal < INF and dual < INF and gap < INF):  # NaN or an overflow: no digit is left
-            code = engine.NUMERICAL_ERROR
+        if code == engine.OPTIMAL and not (primal < INF and dual < INF and gap < INF):
+            code = engine.NUMERICAL_ERROR  # NaN or an overflow: no digit of the point is left
             face.invalidate(w)
+        if code == engine.OPTIMAL or best == INF or stopped:
+            if code != engine.OPTIMAL or miss < best:  # also the user's stop: nothing may hide it
+                has_cert = measure.write_outputs(w, scaling, code == engine.UNBOUNDED, out)
+                status = engine.SUBOPTIMAL if code == engine.OPTIMAL and miss > 1.0 else code
+                report = Report(status, quality, has_cert, counts)
+                held = use
+                best = miss
+            if code != engine.OPTIMAL or miss <= 1.0 or undone:
+                break
+            if miss <= last / REFINE_GAIN:
+                missed = max(dual, gap)
+                if missed > 1.0:  # the scaled thresholds that would meet the unscaled ones
+                    now = tighten(now, 1.0 / (REFINE_MARGIN * missed))
+                last = miss
+                continue
+            if primal > 1.0 and use.retry > use.first and not rules.feasible(w, p.tol_primal):
+                use = Weights(use.retry, max(use.retry, use.last), 0.0)
+                now = p
+                last = INF
+                face.invalidate(w)
+                continue
+            if miss == best:  # the rounding floor
+                break
+        elif undone:
             break
-        if miss <= 1.0:
-            break
-        if undone or miss > last / REFINE_GAIN:
-            code = engine.SUBOPTIMAL  # the last one did not help: the rounding floor
-            break
-        missed = max(dual, gap)
-        if missed > 1.0:  # the scaled thresholds that would meet the unscaled ones, with a margin
-            now = tighten(now, 1.0 / (REFINE_MARGIN * missed))
-        last = miss
-    return Report(code, quality, has_cert, counts)
+        undone = True
+        now = p
+        if use.first != held.first:
+            face.invalidate(w)
+        use = held
+        for i in range(out.x.shape[0]):
+            w.x[i] = out.x[i] / scaling.D[i]
+    if use.first != weights.first:
+        face.invalidate(w)  # the factor holds another weight than the next solve's
+    return Report(report.code, report.measures, report.has_cert, counts)
