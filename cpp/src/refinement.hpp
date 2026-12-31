@@ -83,8 +83,8 @@ inline Misses misses(const measure::Measures& q, const Tolerances& t) {
 // H is the scaled metric (no rows for an LP). p holds the tolerances of the scaled problem. An
 // optimal point that misses those of the caller is refined with tighter ones, while that helps, and
 // if it still misses its rows, with the next larger proximal weight: that holds a nearly dependent
-// face. out always holds the point with the least miss; a run that ends worse is undone by one more
-// solve from there. max_iter limits each engine run, p.max_solves the whole.
+// face. If that ends worse, the solve returns to the better point, which out still holds. max_iter
+// limits each engine run, p.max_solves the whole.
 template <class H_, class A_>
 Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights& weights,
                         const Params& p, Index max_iter, const Scaling<typename A_::Entry>& scaling,
@@ -92,10 +92,11 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
   Report report{};
   Params now = p;                // the tolerances of this run
   prox::Weights use = weights;   // the proximal weights of this run
-  prox::Weights held = weights;  // and of the best point
+  prox::Weights held = weights;  // and of the point in out
   double last = INF;             // the miss before the last refinement, inf: there was none
-  double best = INF;             // the miss of the point in out
-  bool undone = false;
+  double best = INF;             // the miss of the point in out, inf: there is none
+  bool undone = false;           // the last refinement
+  bool returned = false;
   while (true) {
     engine::Status code = driver::minimize_with_restart(H, w, use, now, max_iter);
     add_counts(report.counts, w);
@@ -109,15 +110,16 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
       face::invalidate(w);
     }
     if (code == engine::OPTIMAL || best == INF || limit) {
-      if (code != engine::OPTIMAL || miss < best) {  // also the user's stop: nothing may hide it
+      if (code != engine::OPTIMAL ||  // also the user's stop: nothing may hide it
+          miss < best || (use.first == held.first && !returned)) {
         report.has_cert = measure::write_outputs(w, scaling, code == engine::UNBOUNDED, out);
         report.code = code == engine::OPTIMAL && miss > 1.0 ? engine::SUBOPTIMAL : code;
         report.measures = quality;
         held = use;
         best = miss;
       }
-      if (code != engine::OPTIMAL || miss <= 1.0 || undone) break;
-      if (miss <= last / settings::REFINE_GAIN) {
+      if (code != engine::OPTIMAL || miss <= 1.0 || returned) break;
+      if (miss <= last / settings::REFINE_GAIN && !undone) {
         const double missed = std::max(dual, gap);
         if (missed > 1.0) {  // the scaled thresholds that would meet the unscaled ones
           const double factor = 1.0 / (settings::REFINE_MARGIN * missed);
@@ -131,17 +133,22 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
         use = {use.retry, std::max(use.retry, use.last), 0.0};
         now = p;
         last = INF;
+        undone = false;
         face::invalidate(w);
         continue;
       }
       if (miss == best) break;  // the rounding floor
-    } else if (undone) {
+    } else if (returned) {
       break;
+    } else if (use.first == held.first && !undone) {
+      undone = true;  // solve with the original tolerances, then judge that result
+      now = p;
+      continue;
     }
-    undone = true;
+    returned = true;
     now = p;
-    if (use.first != held.first) face::invalidate(w);
     use = held;
+    face::invalidate(w);
     for (Index i = 0; i < w.n1 - 1; ++i) w.x[i] = out.x[i] / scaling.D[i];
   }
   if (use.first != weights.first) face::invalidate(w);  // it holds a weight of this solve only

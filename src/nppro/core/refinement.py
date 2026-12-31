@@ -128,12 +128,12 @@ def minimize_refined(
     or the gap misses its tolerance, the solve is repeated from the point and its working set, as
     long as each time divides the largest miss by ``REFINE_GAIN`` (it cannot go below the rounding
     floor of the problem). For stationarity and gap the dual tolerances are first divided by
-    ``REFINE_MARGIN`` times their miss.
+    ``REFINE_MARGIN`` times their miss. A refinement that does not end optimal is undone by one
+    more solve with the original tolerances.
 
     If the rows still miss, by more than rounding, the face is nearly dependent, and the next
-    larger proximal weight holds them: the same again with that one. ``out`` always holds the point
-    with the least miss. A run that ends worse, or not optimal, is undone: one more solve from
-    that point, with its weight and the original tolerances.
+    larger proximal weight holds them: the same again with that one. If it ends worse, the solve
+    returns to the better point, which ``out`` still holds, and to its weight.
 
     The code of the report is that of the engine, or ``engine.SUBOPTIMAL``: the best that the
     working precision gave for this problem misses a tolerance.
@@ -142,10 +142,11 @@ def minimize_refined(
     report = Report(engine.NUMERICAL_ERROR, no_measures(), False, counts)
     now = p  # the tolerances of this run
     use = weights  # the proximal weights of this run
-    held = weights  # and of the best point
+    held = weights  # and of the point in out
     last = INF  # the miss before the last refinement, inf: there was none
-    best = INF  # the miss of the point in out
-    undone = False
+    best = INF  # the miss of the point in out, inf: there is none
+    undone = False  # the last refinement
+    returned = False
     while True:
         # the full budget, also for a refinement: one that cycles is stopped by the exact cycle
         # detection (cycle.py), not by a guessed iteration count
@@ -161,15 +162,18 @@ def minimize_refined(
             code = engine.NUMERICAL_ERROR  # NaN or an overflow: no digit of the point is left
             face.invalidate(w)
         if code == engine.OPTIMAL or best == INF or stopped:
-            if code != engine.OPTIMAL or miss < best:  # also the user's stop: nothing may hide it
+            if (
+                code != engine.OPTIMAL  # also the user's stop: nothing may hide it
+                or miss < best or (use.first == held.first and not returned)
+            ):  # fmt: skip
                 has_cert = measure.write_outputs(w, scaling, code == engine.UNBOUNDED, out)
                 status = engine.SUBOPTIMAL if code == engine.OPTIMAL and miss > 1.0 else code
                 report = Report(status, quality, has_cert, counts)
                 held = use
                 best = miss
-            if code != engine.OPTIMAL or miss <= 1.0 or undone:
+            if code != engine.OPTIMAL or miss <= 1.0 or returned:
                 break
-            if miss <= last / REFINE_GAIN:
+            if miss <= last / REFINE_GAIN and not undone:
                 missed = max(dual, gap)
                 if missed > 1.0:  # the scaled thresholds that would meet the unscaled ones
                     now = tighten(now, 1.0 / (REFINE_MARGIN * missed))
@@ -179,17 +183,21 @@ def minimize_refined(
                 use = Weights(use.retry, max(use.retry, use.last), 0.0)
                 now = p
                 last = INF
+                undone = False
                 face.invalidate(w)
                 continue
             if miss == best:  # the rounding floor
                 break
-        elif undone:
+        elif returned:
             break
-        undone = True
+        elif use.first == held.first and not undone:
+            undone = True  # solve with the original tolerances, then judge that result
+            now = p
+            continue
+        returned = True
         now = p
-        if use.first != held.first:
-            face.invalidate(w)
         use = held
+        face.invalidate(w)
         for i in range(out.x.shape[0]):
             w.x[i] = out.x[i] / scaling.D[i]
     if use.first != weights.first:
