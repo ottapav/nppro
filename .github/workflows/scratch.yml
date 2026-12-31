@@ -1,0 +1,20 @@
+name: Scratch roll3000 timing
+on:
+  push:
+    branches: [scratch-roll3000]
+permissions:
+  contents: read
+jobs:
+  roll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with: { python-version: "3.14" }
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/libraries
+          key: miplib-${{ hashFiles('benchmarks/library_instances.json') }}
+      - run: bash scratch/run.sh
