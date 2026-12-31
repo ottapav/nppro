@@ -71,6 +71,9 @@ weight and the correction of #138.
   same status and objective, the same number of Newton solves (0.0 %) and the same time. Maros–Mészáros, 63 QPs
   and their LPs in three orders and at two tolerances: none lost, 2 % fewer Newton solves for the QPs, 5 % less time.
 - **The hardest problems are cheaper**: they need no second and third solve with another weight.
+- **Fits with soft or limited rows** (`wA`, `wC`): 5600 random ones, float64 and float32, have the same results with
+  half the Newton solves. On 1400 of them, three quarters of those of 2.1.0.
+- **float32**: of 14 000 other solves, 7 are not `OPTIMAL` any more and 5 are now.
 
 QPs with a planted row at the distance `δ` from two others (`tests/test_near_dependent.py`), solved of 1000:
 
