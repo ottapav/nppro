@@ -740,7 +740,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
             w.xk[i] = w.x[i]
         face.invalidate(w)
         if face.reset(H, w.A, w, rho) == face.OK:
-            if face.correction(H, w.A, w):
+            if face.correction(H, w.A, w) == face.STEP:
                 face.shift(w, 1.0)
             rules.row_activity(w)
             if _violation(w) <= p.tol_primal:

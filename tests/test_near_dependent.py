@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from nppro import Options, Problem, Solver, Status
-from nppro.core import engine, face, rules
+from nppro.core import certificate, engine, face, rules
 from nppro.core.workspace import FIXED, UPPER, Workspace
 from nppro.testing import random_psd_qp
 
@@ -202,11 +202,11 @@ def _two_rows_and_one_between(slope: float) -> Workspace:
 def test_a_correction_that_leaves_the_feasible_set_is_not_taken() -> None:
     w = _two_rows_and_one_between(-1.0)
     x = w.x.copy()
-    assert engine.correct(NONE, w, 1e-9) == engine.OUTSIDE
+    assert engine.correct(NONE, w, 0.0, 1e-9) == engine.OUTSIDE
     np.testing.assert_array_equal(w.x, x)
-    assert engine.correct(NONE, w, np.inf) == engine.MOVED  # from an infeasible point
+    assert engine.correct(NONE, w, 0.0, np.inf) == engine.MOVED  # from an infeasible point
     np.testing.assert_allclose(w.x, 0.0, atol=1e-15)
-    assert engine.correct(NONE, w, 1e-9) == engine.UNMOVED
+    assert engine.correct(NONE, w, 0.0, 1e-9) == engine.UNMOVED
 
 
 @pytest.mark.parametrize("slope", [-1.0, 1.0])
@@ -216,3 +216,58 @@ def test_a_correction_that_lowers_the_objective_is_a_step(slope: float) -> None:
     np.testing.assert_allclose(w.x, [0.0, -5e-4, 0.0], atol=1e-15)  # as far as the third row
     assert how == (engine.BLOCKED if slope < 0.0 else engine.MOVED)
     assert (w.ws[5] == UPPER) == (slope < 0.0)
+
+
+def _semidefinite_with_near_copies(seed: int) -> Problem:
+    """A semidefinite QP, some of whose rows are copies of others up to 1e-9 to 1e-3."""
+    r = np.random.default_rng(seed)
+    n = int(r.integers(20, 90))
+    m = int(r.integers(10, n))
+    A = r.normal(size=(m, n)) * (r.random((m, n)) < 0.3)
+    k = int(r.integers(1, max(2, m // 3)))
+    rows = r.integers(0, m, k)
+    noise = 10.0 ** r.uniform(-9, -3) * r.normal(size=(k, n)) * (r.random((k, n)) < 0.3)
+    A = np.vstack([A, A[rows] + noise])
+    total = m + k
+    x = r.normal(size=n)
+    y = A @ x
+    width = r.uniform(0, 1, total) * (r.random(total) < 0.5)
+    q = int(r.integers(1, n // 2))
+    G = r.normal(size=(q, n)) * (r.random((q, n)) < 0.5)
+    H = G.T @ G / q * 10.0 ** r.uniform(-2, 2)
+    f = r.normal(size=n)
+    ubA = y + r.uniform(0, 1, total) * (width > 0)
+    return Problem(H, f, A=A, lb=x - 3, ub=x + 3, lbA=y - width, ubA=ubA)
+
+
+@pytest.mark.parametrize(
+    ("seed", "tol", "predict"),
+    [(107, 1e-6, True), (440, 1e-9, False), (14, 1e-9, True), (838, 1e-6, False)],
+)
+def test_no_result_leaves_its_rows(seed: int, tol: float, predict: bool) -> None:
+    """Each of these ended 2e-3 to 0.2 outside a row while a factor that lost it was still used."""
+    problem = _semidefinite_with_near_copies(seed)
+    options = Options(tol_primal=tol, tol_dual=tol, predict=predict)
+    result = Solver(problem, options).solve()
+    assert result.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
+    y = np.asarray(problem.A) @ result.x
+    missed = np.maximum(np.asarray(problem.lbA) - y, y - np.asarray(problem.ubA))
+    assert missed.max() <= 1e-6
+
+
+@pytest.mark.parametrize("seed", [220, 1105])
+def test_a_residual_does_not_make_up_a_proof_of_infeasibility(seed: int) -> None:
+    """These are feasible; a certificate with a residual of 1e-9 said they are not."""
+    problem = _semidefinite_with_near_copies(seed)
+    result = Solver(problem, Options(tol_primal=1e-6, tol_dual=1e-6, predict=False)).solve()
+    assert result.status is not Status.INFEASIBLE  # how well it is solved depends on the processor
+
+
+@pytest.mark.parametrize(("entry", "proof"), [(1e-9, False), (0.0, True)])
+def test_what_a_certificate_leaves_counts_with_the_bounds(entry: float, proof: bool) -> None:
+    """``x₁ + entry·x₂ ≤ −5 − 5e-8`` with ``x₁ ≥ −5``: ``x₂ = −100`` satisfies it if it can."""
+    w = Workspace.allocate(2, 1)
+    w.A_dense[:] = [[1.0, entry, 0.0]]
+    w.lo[:], w.hi[:] = [-5.0, -100.0, 0.0, -np.inf], [5.0, 100.0, 0.0, -5.0 - 5e-8]
+    w.cert[:] = [-1.0, 0.0, 0.0, 1.0]
+    assert certificate.farkas_ok(w, 1e-9) == proof
