@@ -56,6 +56,10 @@ Evaluation evaluate(const Workspace<A_>& w) {
       s += t;
       sa += std::abs(t);
     }
+    // what is left of the stationarity is worth its bound too, or it could make up a proof
+    if (s != T(0) && !unbounded(-s, w.lo[i], w.hi[i])) {
+      out.sigma += wide((s < T(0) ? w.hi[i] : w.lo[i]) * -s);
+    }
     out.res = std::max(out.res, wide(std::abs(s)));
     out.rscale = std::max(out.rscale, wide(sa));
   }

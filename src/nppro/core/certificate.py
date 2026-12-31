@@ -60,13 +60,16 @@ def evaluate(w: Workspace) -> tuple[float, float, float, float]:
     Returns ``(res, rscale, sigma, tsum)``: the stationarity residual
     ``‖z + Aᵀy‖∞``, the size of the terms that make it up, ``σ(c)`` (``inf`` if
     some weight sits on an infinite bound) and the sum of the magnitudes of
-    the terms of ``σ``. The κ column of ``A`` is not part of the original
-    problem and is ignored.
+    the terms of ``σ``. What is left of the stationarity, ``s = z + Aᵀy``, is worth its bound too
+    where that is finite: ``σ`` includes the multiplier ``−s`` that would close it, so a point of
+    the box cannot be left out by a residual alone. The κ column of ``A`` is not part of the
+    original problem and is ignored.
     """
     n = n_vars(w) - 1
     n1 = n + 1
     res = 0.0
     rscale = 0.0
+    sigma = 0.0
     for i in range(n):
         s = w.cert[i]
         sa = abs(s)
@@ -76,11 +79,12 @@ def evaluate(w: Workspace) -> tuple[float, float, float, float]:
                 t = data.col_val(w.A, i, p) * yj
                 s += t
                 sa += abs(t)
+        if s != 0.0 and not _unbounded(-s, w.lo[i], w.hi[i]):
+            sigma += (w.hi[i] if s < 0.0 else w.lo[i]) * -s
         if abs(s) > res:
             res = abs(s)
         if sa > rscale:
             rscale = sa
-    sigma = 0.0
     tsum = 0.0
     for k in range(w.cert.shape[0]):  # (the κ slot is 0)
         c = w.cert[k]

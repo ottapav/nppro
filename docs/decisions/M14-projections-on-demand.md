@@ -26,8 +26,9 @@ What follows from it, without a new setting:
   (`face._block_careful`). Dependent is what is rounding, or nearer to the others than `√eps` of its length. The
   fast formula, a difference, decides only while it keeps half of its digits, the same limit as for every other
   value that is updated as a difference.
-- **The factor checks itself.** If the second projection does not halve the error of the first, the triangle
-  is not that of the rows any more. It is built again, once, and the solve repeated.
+- **The factor checks itself.** If a projection does not halve the error of the one before, the triangle
+  is not that of the rows any more. It is built again, once, and the solve repeated; if that does not help, the solve
+  ends with `NUMERICAL_ERROR` instead of a wrong direction.
 - **Rows known to depend on the others** are tested with one product each, against a direction that the factor does
   not hinder (`face._still`), not with a projection of their own. The same direction answers the
   question that a cancelled pivot leaves open, whether the row is dependent or only near to the others; residuals
@@ -48,6 +49,21 @@ follows the rules for steps:
   (`engine.correct`, for the predicted point too).
 - At the minimizer of a face the correction then goes **as far as the feasible set allows**. If the objective
   fell on the way, the constraint that ended it joins the working set and the solve goes on.
+- It is **repeated by the rule of the projections**: once more for what it leaves, while its length at least halves
+  (`face.correction`). If it stops to, the factor is built again, and if that does not help `x` stays.
+
+## A result that left its rows
+
+The first version checked the second projection only, and made one correction without looking at what it left. An
+independent check found results far outside a row: of 1500 semidefinite QPs below, 32 at 1e-9 and 6 at 1e-6 missed one
+by more than 1e-3 (30 and 21 without the prediction), all of them `SUBOPTIMAL`. Counting solved problems had not
+shown it. With the two rules above, and a correction that is shortened if it carries `x` off a dependent row, which
+the ratio test ignores, **no result misses a row by more than 1e-3**, and more problems are solved.
+
+The same check found feasible problems called `INFEASIBLE`: 6 of 12 000 semidefinite ones, and one more that `main`
+and 2.1.0 have too. The proof had a residual of 1e-9 and was itself worth 1e-9. What is left of the stationarity now
+counts with the bound that it would cost (`certificate.evaluate`), so a residual cannot make up a proof: none of
+24 000 is wrong, and the infeasible ones are recognized as before.
 
 ## What is gone
 
@@ -62,19 +78,20 @@ weight and the correction of #138.
 
 | family, tolerance | 2.1.0 | before | now |
 |---|---|---|---|
-| 1500 semidefinite QPs, nearly dependent rows, 1e-9 | 1096 (441) | 1120 (870) | **1156** (232) |
-| the same, 1e-6 | 1304 (330) | 1450 (303) | **1478** (156) |
-| 750 strictly convex QPs and 750 LPs, nearly dependent rows, 1e-9 | 1115 (55) | 1164 (96) | **1184** (50) |
-| the same, 1e-6 | 1404 (58) | 1476 (45) | **1487** (40) |
-| 400 with copies of a third of the rows, 1e-9 | 332 (64) | **376** (108) | 369 (29) |
-| the same, 1e-6 | 377 (47) | 393 (83) | **400** (28) |
+| 1500 semidefinite QPs, nearly dependent rows, 1e-9 | 1096 (441) | 1120 (870) | **1160** (167) |
+| the same, 1e-6 | 1304 (330) | 1450 (303) | **1483** (133) |
+| 750 strictly convex QPs and 750 LPs, nearly dependent rows, 1e-9 | 1115 (55) | 1164 (96) | **1213** (50) |
+| the same, 1e-6 | 1404 (58) | 1476 (45) | **1483** (40) |
+| 400 with copies of a third of the rows, 1e-9 | 332 (64) | **376** (108) | 372 (26) |
+| the same, 1e-6 | 377 (47) | 393 (83) | **400** (25) |
 | 6000 infeasible LPs with copies, recognized | 5881 (1104) | 5960 (626) | **5991** (552) |
 
 - **Ordinary problems do not change**: 5830 random ones, cold and warm, with and without the prediction, have the
   same status and objective, the same number of Newton solves (0.0 %) and no more time. Maros–Mészáros, 63 QPs
   and their LPs in three orders and at two tolerances: none lost, 2 % fewer Newton solves for the QPs, 9 % less time.
 - **Real LPs** (53 of up to 3000 variables from the test set of HiGHS): the same status, 0.86 of the time on
-  average, 0.71 from 400 variables on, 13.2 s instead of 21.4 s in total.
+  average, 0.71 from 400 variables on. One of them, `perold`, takes anything between 5 700 and more than 15 000 Newton
+  solves, before and now, depending on the order of its columns; without it the rest takes 6.5 s instead of 14.6 s.
 - **The hardest problems are cheaper**: they need no second and third solve with another weight.
 - **Fits with soft or limited rows** (`wA`, `wC`): 5600 random ones, float64 and float32, have the same results with
   half the Newton solves. On 1400 of them, three quarters of those of 2.1.0.
@@ -84,20 +101,21 @@ QPs with a planted row at the distance `δ` from two others (`tests/test_near_de
 
 | `δ`, tolerance | before | now | before, no prediction | now, no prediction |
 |---|---|---|---|---|
-| 1e-7, 1e-9 | 991 | 998 | 990 | 991 |
-| 1e-8, 1e-9 | 932 | 979 | 917 | 973 |
-| 1e-9, 1e-9 | 998 | 998 | 994 | 983 |
-| 1e-7, 1e-6 | 1000 | 1000 | 1000 | 996 |
-| 1e-8, 1e-6 | 1000 | 999 | 1000 | 996 |
-| 1e-9, 1e-6 | 1000 | 1000 | 1000 | 992 |
+| 1e-7, 1e-9 | 989 | 1000 | 993 | 995 |
+| 1e-8, 1e-9 | 964 | 987 | 955 | 974 |
+| 1e-9, 1e-9 | 998 | 999 | 999 | 990 |
+| 1e-7, 1e-6 | 1000 | 1000 | 1000 | 999 |
+| 1e-8, 1e-6 | 1000 | 1000 | 1000 | 998 |
+| 1e-9, 1e-6 | 1000 | 1000 | 1000 | 998 |
 
 **The weak spot** is the lower half: at a loose tolerance it is easier to ignore a row that nearly depends on others
-than to hold it. Without the prediction 0.5 % of these problems end `SUBOPTIMAL`, with bounds that hold and a
+than to hold it. Without the prediction 0.2 % of these problems end `SUBOPTIMAL`, with bounds that hold and a
 gap between 1e-6 and 0.1. There the correction is blocked at length 0: the constraint in the way would have
 to take the place of one of the rows.
 
 **What the benchmark found.** The first version was up to twice as slow on large sparse LPs. Three causes, each a
-question asked with the wrong measure:
+question asked with the wrong measure (`roll3000` is still about twice as slow, 6 to 7 s instead of 3.6 s, with 12 % fewer
+Newton solves):
 
 1. Near a vertex most entries of the test direction are 0. A row without the others moves by rounding only, but by as
    much as its own terms, and was projected in vain after every step. Rounding is measured by the length of the

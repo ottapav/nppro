@@ -1229,8 +1229,8 @@ def _solve_multipliers(w: Workspace, hm: bool) -> bool:
     test), from which :func:`_backward` makes the direction. Overwrites ``w.w``.
 
     Projects twice, and again while the next projection would take away more than rounding of
-    ``d̃``, or of the first half of the digits of ``D⁻¹y`` if ``d̃`` is less than that. The second
-    projection tells how good the factor is: each one takes away the error of the one before.
+    ``d̃``, or of the first half of the digits of ``D⁻¹y`` if ``d̃`` is less than that. Each
+    projection takes away the error of the one before, which tells how good the factor is.
     Returns ``False`` if that did not halve: the triangle is not that of ``XᵀDX`` any more.
     """
     W = w.W
@@ -1266,7 +1266,10 @@ def _solve_multipliers(w: Workspace, hm: bool) -> bool:
         for q in range(kk):
             t[q] = ww[q]
             lam[q] += t[q]
-    return True
+    if taken < last / _GAIN2:
+        return True
+    # the repetitions stopped to help: at the rounding of a projection through this triangle?
+    return bool(taken <= noise2 * kernels.diag_ratio(w.RS, kk) * _norm2(W, d, nF, hm))
 
 
 @jit
@@ -1344,14 +1347,23 @@ def newton_direction(H: Metric, A: Matrix, w: Workspace) -> bool:
     return fits
 
 
+# What correction() found: every row is on its bound, the step that puts them there, or no step.
+ON_ROWS, STEP, MISFIT = map(plain_int, range(3))
+
+
 @jit
-def correction(H: Metric, A: Matrix, w: Workspace) -> bool:
+def correction(H: Metric, A: Matrix, w: Workspace) -> int:
     """Write into ``w.d`` the step that puts ``x`` back onto the bounds of the active rows.
 
     Rows activated within the Harris tolerance, and the rounding of long steps,
     leave ``Ā x`` off the bounds ``b̄``. The correction ``δ`` of least ``H̄``-norm with
     ``Ā δ = b̄ − Ā x`` is ``δ = H̄⁻¹Āᵀ(Ā H̄⁻¹Āᵀ)⁻¹(b̄ − Ā x) = U⁻¹ X (U_SᵀD_SU_S)⁻¹(b̄ − Ā x)``,
-    one solve with the factor. Returns ``False`` if every row is on its bound to one ``eps`` of
+    one solve with the factor. It is repeated for what it leaves of ``b̄ − Ā x``, by the rule of the
+    projections (:func:`_solve_multipliers`): while its length, in ``H̄``, at least halves, down to
+    half of the digits of the first one (what is left moves ``x`` by rounding).
+
+    Returns ``STEP``, or ``MISFIT`` if it stopped to halve: the factor does not fit its rows, and
+    ``w.d`` is not to be used. Returns ``ON_ROWS`` if every row is on its bound to one ``eps`` of
     the size of its terms. That is less than other tests allow for rounding (``settings.ROUNDING``):
     the correction costs one solve and moves ``x`` by about the residual, so acting on rounding does
     no harm, while a residual that is left can make the solution miss the tolerance.
@@ -1359,25 +1371,48 @@ def correction(H: Metric, A: Matrix, w: Workspace) -> bool:
     nF = w.cnt[NF]
     kk = w.cnt[K]
     if kk == 0:
-        return False
+        return ON_ROWS
     n1 = n_vars(w)
     eps = eps_of(w)
-    t = w.t
+    miss = w.t
+    lam = w.v
+    part = w.w
+    full = w.dv
+    d = w.d
     off = False
     for q in range(kk):
         j = w.rows[q]
         b = w.ubA[j] if w.ws[n1 + j] == UPPER else w.lbA[j]
         s, size = data.row_dot_abs(A, np.int64(j), w.x, n1, abs(b))
-        t[q] = b - s
-        if abs(t[q]) > eps * size:
+        miss[q] = b - s
+        if abs(miss[q]) > eps * size:
             off = True
     if not off:
-        return False
-    kernels.ldl_solve(w.RS, kk, t)
-    kernels.gemv_x(w.W, nF, kk, t, w.d)
-    if metric.rows(H) > 0:
-        kernels.trsv_unit(w.W, nF, w.d)
-    return True
+        return ON_ROWS
+    for r in range(nF):
+        d[r] = 0.0
+    for i in range(n1):
+        full[i] = 0.0
+    for q in range(kk):
+        lam[q] = miss[q]
+    taken = kernels.ldl_solve(w.RS, kk, lam)
+    whole = taken
+    while True:
+        kernels.gemv_x(w.W, nF, kk, lam, part)
+        if metric.rows(H) > 0:
+            kernels.trsv_unit(w.W, nF, part)
+        for r in range(nF):
+            d[r] += part[r]
+            full[w.perm[r]] = part[r]
+        for q in range(kk):
+            miss[q] = miss[q] - data.row_dot(A, np.int64(w.rows[q]), full, n1)
+            lam[q] = miss[q]
+        last = taken
+        taken = kernels.ldl_solve(w.RS, kk, lam)
+        if not taken < last / _GAIN2:
+            return MISFIT
+        if taken <= eps * whole:
+            return STEP
 
 
 @jit

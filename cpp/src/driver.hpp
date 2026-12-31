@@ -29,7 +29,7 @@ start::Rows settle(const H_& H, const Workspace<A_>& w, double rho, const Params
     start::box_start(w, p.tol_primal);
     rows = start::row_start(w, p.tol_primal);
     if (!move || rows != start::ROWS_OK || face::transition(H, w, rho) != face::OK ||
-        engine::correct(H, w, p.tol_primal) != engine::Correction::MOVED) {
+        engine::correct(H, w, rho, p.tol_primal) != engine::Correction::MOVED) {
       break;
     }
   }
@@ -93,7 +93,7 @@ Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
     rules::row_activity(w);
     if (found && face::transition(H, w, rho) == face::OK) {  // x onto the predicted rows
       const bool feasible = rules::row_violation(w, w.y) <= tol;
-      engine::correct(H, w, feasible ? tol : INF);
+      engine::correct(H, w, rho, feasible ? tol : INF);
     }
     if (found && rules::row_violation(w, w.y) == 0.0) {
       rows = start::ROWS_OK;  // on the bounds of the predicted working set

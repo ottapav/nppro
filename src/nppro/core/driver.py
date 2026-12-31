@@ -47,7 +47,7 @@ def settle(H: Metric, w: Workspace, rho: float, p: Params, move: bool) -> int:
         if (
             not move or rows != start.ROWS_OK
             or face.transition(H, w.A, w, rho) != face.OK
-            or engine.correct(H, w, p.tol_primal) != engine.MOVED
+            or engine.correct(H, w, rho, p.tol_primal) != engine.MOVED
         ):  # fmt: skip
             break
     return rows
@@ -135,7 +135,7 @@ def _attempt(
         rules.row_activity(w)
         if found and face.transition(H, w.A, w, rho) == face.OK:  # x onto the predicted rows
             feasible = rules.row_violation(w, w.y) <= tol_primal
-            engine.correct(H, w, tol_primal if feasible else INF)
+            engine.correct(H, w, rho, tol_primal if feasible else INF)
         if found and rules.row_violation(w, w.y) == 0.0:
             rows = start.ROWS_OK  # on the bounds of the predicted working set
         else:

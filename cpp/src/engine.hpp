@@ -152,10 +152,16 @@ bool refine_multipliers(const H_& H, const Workspace<A_>& w, double thresh) {
 enum class Correction { UNMOVED, MOVED, OUTSIDE, BLOCKED };
 
 // Move x onto the bounds of its active rows. The point there is a candidate: x stays where it is if
-// the candidate violates a row by more than room (OUTSIDE; the correction is in w.d).
+// the candidate violates a row by more than room (OUTSIDE; the correction is in w.d). A factor that
+// does not fit its rows is made from the data again.
 template <class H_, class A_>
-Correction correct(const H_& H, const Workspace<A_>& w, double room) {
-  if (!face::correction(H, w)) return Correction::UNMOVED;
+Correction correct(const H_& H, const Workspace<A_>& w, double rho, double room) {
+  const face::Onto found = face::correction(H, w);
+  if (found == face::ON_ROWS) return Correction::UNMOVED;
+  if (found == face::MISFIT &&
+      (face::reset(H, w, rho) != face::OK || face::correction(H, w) != face::STEP)) {
+    std::fill(w.d, w.d + w.cnt[NF], typename A_::Entry(0));  // no step is better than a wrong one
+  }
   auto* x0 = w.dv;
   std::copy(w.x, w.x + w.n1, x0);
   face::shift(w, 1.0);
@@ -172,7 +178,7 @@ Correction correct(const H_& H, const Workspace<A_>& w, double room) {
 template <class H_, class A_>
 Correction restore(const H_& H, const Workspace<A_>& w, double rho, double tol) {
   const double room = std::max(tol, rules::row_violation(w, w.y));
-  const Correction how = correct(H, w, room);
+  const Correction how = correct(H, w, rho, room);
   if (how != Correction::OUTSIDE) return how;
   double slope = 0.0;
   for (Index r = 0; r < w.cnt[NF]; ++r) slope += wide(w.g[w.perm[r]]) * wide(w.d[r]);
@@ -180,8 +186,13 @@ Correction restore(const H_& H, const Workspace<A_>& w, double rho, double tol) 
   const double floor = rules::rate_floor(w, false);
   const auto [alpha, arg] = rules::ratio_test(w, room, floor);
   const double length = std::min(alpha, 1.0);
+  std::copy(w.x, w.x + w.n1, w.tmp);
   face::shift(w, length);
   rules::row_activity(w);
+  if (rules::row_violation(w, w.y) > room) {  // a dependent row, which the ratio test ignores
+    rules::shorten(w, static_cast<const typename A_::Entry*>(w.tmp), room);
+    return Correction::MOVED;
+  }
   if (!(length < 1.0 && slope * length < 0.0)) return Correction::MOVED;
   rules::activate(H, w, rho, arg, tol, floor);
   return Correction::BLOCKED;
@@ -248,7 +259,10 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
         status = NUMERICAL_ERROR;
         break;
       }
-      face::newton_direction(H, w);
+      if (!face::newton_direction(H, w)) {
+        status = NUMERICAL_ERROR;
+        break;
+      }
     }
     rules::multipliers(w);
     // without a free direction, and at the minimizer of the face, the residual is rounding noise
