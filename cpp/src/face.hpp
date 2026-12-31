@@ -246,6 +246,8 @@ void block_schur(Matrix<const T> W, Matrix<const T> RS, Matrix<const T> zb, Matr
 }
 
 constexpr std::int32_t LEFT = -1;  // acc of a column that is still a candidate
+// A pivot below this part of the squared length it came from has cancelled.
+constexpr double CANCELLED = settings::FACE_CANCEL * settings::FACE_CANCEL;
 
 // The extreme weights of R_S and of the rows accepted so far.
 struct Weights {
@@ -491,9 +493,9 @@ Index block_pivot(Matrix<const T> W, Matrix<const T> RS, Matrix<T> rb, Matrix<T>
       before[x] = res2[x];
     }
     block_project(W, rb, sb, res2, mask, lx, c, b, nF, hm);
-    bool again = false;  // columns that lost nearly all of their squared norm: once more
+    bool again = false;  // columns that lost nearly all of their length: once more
     for (Index x = 0; x < b; ++x) {
-      const bool lost = acc[x] < 0 && wide(res2[x]) < settings::FACE_REORTH * wide(before[x]);
+      const bool lost = acc[x] < 0 && wide(res2[x]) < CANCELLED * wide(before[x]);
       mask[x] = lost ? T(1) : T(0);
       again = again || lost;
     }
@@ -591,7 +593,7 @@ Index add_rows(const Workspace<A_>& w, double tau, bool hm, Rows kind, Index bud
     Index accepted = block_ldl(RS, w.sb, test, znorm2, res2, acc);
     bool sym = true;
     for (Index c = 0; c < b; ++c) {
-      if (acc[c] > 0 && wide(w.sb[c][c]) < settings::FACE_CANCEL * wide(znorm2[c])) sym = false;
+      if (acc[c] > 0 && wide(w.sb[c][c]) < CANCELLED * wide(znorm2[c])) sym = false;
     }
     if (!sym) {  // an accepted pivot lost digits: decide the block on residuals
       block_residual(W, RS, zb, w.tb, w.rb, w.cb, znorm2, res2, K0, b, nF, hm);
@@ -761,7 +763,7 @@ Code change_metric(const Workspace<A_>& w, const typename A_::Entry* v, double g
     return schur_loses(w, w.t, weight, tau) ? OK : BREAKDOWN;
   }
   const double alpha2 = kernels::dyadic_remove_row(w.W, nF, row, n1 + kk, -g, rest, w.w,
-                                                   std::sqrt(kernels::machine_eps<T>()));
+                                                   kernels::half_digits(kernels::machine_eps<T>()));
   if (alpha2 == 0.0) return BREAKDOWN;
   for (Index q = 0; q < kk; ++q) w.t[q] = rest[n1 + q];
   if (kk > 0) kernels::dyadic_add_row(w.RS, kk, w.t, kk, -g / alpha2);

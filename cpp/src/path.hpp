@@ -459,12 +459,13 @@ struct Search {
   // Follow the path with the projection, from the pending event on.
   void follow_explicit(Index event, double dd0) {
     const Index k0 = w.cnt[K];
-    const double vanished = settings::ROUNDING * eps;  // |d|^2 below this part of |d0|^2: noise
+    const double least = kernels::half_digits(eps);  // of |d0|, the shortest direction to follow
     materialize();
     for (Index q = 0; q < k0; ++q) v.prow[q] = w.rows[q];
     while (kk < k0 && border(v.prow[kk], kk)) ++kk;  // the rows of the face, before this event
     while (true) {
-      if (!take(event, kk >= k0) || moving == 0) return;
+      if (!take(event, kk >= k0)) return;
+      if (moving <= kk) return;  // Abar is square: d is 0, and project would leave its rounding
       if (kk > 0) project();
       slope = 0.0;
       double dd = 0.0;
@@ -474,7 +475,7 @@ struct Search {
         slope += wide(gs[r] * di);
         dd += wide(di * di);
       }
-      if (slope >= 0.0 || dd <= vanished * dd0) return;
+      if (slope >= 0.0 || dd <= least * least * dd0) return;
       if (kk > 0) {
         for (; nz < kk; ++nz) columns(nz);
         follow();

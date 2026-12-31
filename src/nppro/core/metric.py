@@ -744,30 +744,30 @@ def _join_pivot_factor(
 def _definiteness_factor(
     H: Factor, perm: Int32Array, shift_strict: float, shift: float, W: FloatArray
 ) -> int:
-    """``0`` if the QR of ``C`` (``ρ = 0``) has every pivot ``d_i > 100·ε·‖C[:, i]‖²``, else ``1``.
+    """``0`` if every pivot of the QR of ``C`` (``ρ = 0``) is well above rounding, else ``1``.
 
-    ``CᵀC`` is positive semidefinite by construction (never ``2``). The pivots ``d_i = R_ii²``
-    of the column order ``1..n`` compare with ``‖c_i‖²`` as ``1/κ(C)²`` does, so the test
-    asks for about ``κ(C)² ε < 1/100``. That is not where the engine's Newton steps from
-    ``Cᵀ(Cx − d)`` lose the accuracy of the QR factor (``κ(C) ε < 1/100``, :func:`fit_norm`),
-    but where they get long enough to zigzag between bounds: beyond, the proximal loop finds
-    the face and ends with a direct solve (:func:`prox.finish_fit`). The dense test
-    (``H − ρ/100·I`` positive definite) stops at ``κ(C)² < 10⁸``, much earlier.
+    ``CᵀC`` is positive semidefinite by construction (never ``2``). The lengths ``√d_i = R_ii``
+    of the column order ``1..n`` compare with ``‖c_i‖`` as ``1/κ(C)`` does, so the test
+    ``√d_i > 10·√ε·‖c_i‖`` (``FACTOR_DIRECT_MARGIN``) asks for about ``κ(C)² ε < 1/100``. That
+    is not where the engine's Newton steps from ``Cᵀ(Cx − d)`` lose the accuracy of the QR factor
+    (``κ(C) ε < 1/100``, :func:`fit_norm`), but where they get long enough to zigzag between
+    bounds: beyond, the proximal loop finds the face and ends with a direct solve
+    (:func:`prox.finish_fit`). The test of a formed ``H`` (``DIRECT_MARGIN``) stops at about
+    ``κ(H) < 10¹¹``.
     """
     n = H.Ct.shape[0]
+    least = FACTOR_DIRECT_MARGIN * np.sqrt(kernels.machine_eps(W))
     if H.tri:  # C = U is its own QR: the pivots are the weights
-        eps = kernels.machine_eps(W)
         for i in range(n):
-            if not H.g[i] > FACTOR_DIRECT_MARGIN * eps * H.cn[i]:
+            if not H.g[i] > least * least * H.cn[i]:
                 return 1
         return 0
     for i in range(n):
         perm[i] = i
     if _ldl_factor(H, perm, n, 0.0, W) != 0:
         return 1
-    eps = kernels.machine_eps(W)
     for i in range(n):
-        if not W[i, i] > FACTOR_DIRECT_MARGIN * eps * H.cn[i]:
+        if not W[i, i] > least * least * H.cn[i]:
             return 1
     return 0
 
