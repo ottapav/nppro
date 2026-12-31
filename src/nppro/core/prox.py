@@ -86,11 +86,15 @@ from nppro.core.workspace import (
 
 
 class Weights(NamedTuple):
-    """Proximal weights of the attempts of a solve (:func:`driver.minimize_with_restart`)."""
+    """Proximal weights of a solve, from small to large.
+
+    The next one is for a numerical error (:func:`driver.minimize_with_restart`) and for a point
+    that misses its rows (:func:`refinement.minimize_refined`).
+    """
 
     first: float  # 0: H is solved directly
-    retry: float  # after a numerical error
-    last: float  # after the retry failed too (0: no such attempt)
+    retry: float
+    last: float  # 0: there is none
 
 
 class Policy(NamedTuple):
@@ -108,10 +112,11 @@ def choose_weights(
 ) -> tuple[Weights, float, bool]:
     """Return the weights for ``H``, their unit ``max|H|``, and whether ``H`` is convex.
 
-    ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, 0)``: those of ``policy``
-    times ``max|H|``. Two Cholesky attempts (ROADMAP D12): ``H + ρ_2 I`` decides whether ``H`` is
-    convex to within the tolerance, ``H − margin·max|H|·I`` whether it is positive definite enough
-    to be solved without a proximal term (a numerical error falls back to the proximal loop).
+    ``(0, ρ_1, ρ_2)`` if ``H`` is solved directly, else ``(ρ_1, ρ_2, ρ_3)``: ``ρ_1`` and ``ρ_2`` are
+    those of ``policy`` times ``max|H|``, and ``ρ_3`` is larger by the same factor again. Two
+    Cholesky attempts (ROADMAP D12): ``H + ρ_2 I`` decides whether ``H`` is convex to within the
+    tolerance, ``H − margin·max|H|·I`` whether it is positive definite enough to be solved without
+    a proximal term (a numerical error falls back to the proximal loop).
     A least-squares factor has a test of its own
     (``settings.FACTOR_DIRECT_MARGIN``), and its proximal loop ends without the weight
     (:func:`finish_fit`).
@@ -130,7 +135,7 @@ def choose_weights(
     if not definite:
         kind = metric.definiteness(H, perm, -policy.margin * unit, retry, W)
     if kind != 0:
-        return Weights(first, retry, 0.0), unit, kind == 1
+        return Weights(first, retry, retry * (relative.retry / relative.first)), unit, kind == 1
     if metric.refines_by_step(H):
         return Weights(0.0, retry, 0.0), unit, True  # a restart meets a dependent face
     return Weights(0.0, first, retry), unit, True

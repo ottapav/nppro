@@ -211,8 +211,8 @@ def minimize_with_restart(
     a restart from the last iterate: the working set is rebuilt from that
     point on fresh numbers, which repairs the drift that long LP steps leave
     in rows the factor had judged dependent. The first attempt uses the weight
-    ``weights.first`` (0: ``H`` is solved directly), the restart ``weights.retry``; a second
-    restart with ``weights.last`` follows if that is not 0. If the solve
+    ``weights.first`` (0: ``H`` is solved directly), the restart ``weights.retry``; after a direct
+    solve a second restart with ``weights.last`` follows if that is not 0. If the solve
     began with a prediction, the last restart leaves it behind: it starts from the origin. That is
     a candidate too: unless it ends ``OPTIMAL``, the better point of the two is returned.
     ``UNBOUNDED`` needs a feasible point besides the ray. A prediction may follow the ray so far
@@ -229,7 +229,7 @@ def minimize_with_restart(
     status = engine.NUMERICAL_ERROR
     kept = False  # w.best holds a feasible point of the attempts before
     for attempt in range(4):
-        if (attempt == 2 and not weights.last > 0.0) or (
+        if (attempt == 2 and (weights.first > 0.0 or not weights.last > 0.0)) or (
             attempt == 3 and w.cnt[EV_PREDICTION] == 0
         ):
             continue

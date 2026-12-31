@@ -10,6 +10,7 @@
 #include "face.hpp"
 #include "measure.hpp"
 #include "prox.hpp"
+#include "rules.hpp"
 #include "scaling.hpp"
 #include "settings.hpp"
 #include "workspace.hpp"
@@ -80,50 +81,78 @@ inline Misses misses(const measure::Measures& q, const Tolerances& t) {
 // Solve the problem held in w from the point w.x and write the result into out.
 //
 // H is the scaled metric (no rows for an LP). p holds the tolerances of the scaled problem. An
-// optimal point that misses those of the caller is refined with tighter ones, while that helps.
-// max_iter limits each engine run, p.max_solves the whole.
+// optimal point that misses those of the caller is refined with tighter ones, while that helps, and
+// if it still misses its rows, with the next larger proximal weight: that holds a nearly dependent
+// face. If that ends worse, the solve returns to the better point, which out still holds. max_iter
+// limits each engine run, p.max_solves the whole.
 template <class H_, class A_>
 Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights& weights,
                         const Params& p, Index max_iter, const Scaling<typename A_::Entry>& scaling,
                         const measure::Output<typename A_::Entry>& out, const Tolerances& wanted) {
   Report report{};
-  Params now = p;     // the tolerances of this run
-  double last = INF;  // the miss before the last refinement, inf: there was none
-  bool undone = false;
+  Params now = p;                // the tolerances of this run
+  prox::Weights use = weights;   // the proximal weights of this run
+  prox::Weights held = weights;  // and of the point in out
+  double last = INF;             // the miss before the last refinement, inf: there was none
+  double best = INF;             // the miss of the point in out, inf: there is none
+  bool undone = false;           // the last refinement
+  bool returned = false;
   while (true) {
-    report.code = driver::minimize_with_restart(H, w, weights, now, max_iter);
+    engine::Status code = driver::minimize_with_restart(H, w, use, now, max_iter);
     add_counts(report.counts, w);
-    const bool limit =
-        report.code == engine::TIME_LIMIT || report.code == engine::INTERRUPTED ||
-        (report.code == engine::MAX_ITER && w.cnt[workspace::EV_SOLVES] >= p.max_solves);
-    if (last < INF && report.code != engine::OPTIMAL && !undone && !limit) {
+    const bool limit = code == engine::TIME_LIMIT || code == engine::INTERRUPTED ||
+                       (code == engine::MAX_ITER && w.cnt[workspace::EV_SOLVES] >= p.max_solves);
+    const measure::Measures quality = measure::residuals(H, w, scaling);
+    const auto [primal, dual, gap] = misses(quality, wanted);
+    const double miss = std::max({primal, dual, gap});
+    if (code == engine::OPTIMAL && !(primal < INF && dual < INF && gap < INF)) {
+      code = engine::NUMERICAL_ERROR;  // NaN or an overflow: no digit of the point is left
+      face::invalidate(w);
+    }
+    if (code == engine::OPTIMAL || best == INF || limit) {
+      if (code != engine::OPTIMAL ||  // also the user's stop: nothing may hide it
+          miss < best || (use.first == held.first && !returned)) {
+        report.has_cert = measure::write_outputs(w, scaling, code == engine::UNBOUNDED, out);
+        report.code = code == engine::OPTIMAL && miss > 1.0 ? engine::SUBOPTIMAL : code;
+        report.measures = quality;
+        held = use;
+        best = miss;
+      }
+      if (code != engine::OPTIMAL || miss <= 1.0 || returned) break;
+      if (miss <= last / settings::REFINE_GAIN && !undone) {
+        const double missed = std::max(dual, gap);
+        if (missed > 1.0) {  // the scaled thresholds that would meet the unscaled ones
+          const double factor = 1.0 / (settings::REFINE_MARGIN * missed);
+          now.tol_dual *= factor;
+          now.tol_rel *= factor;
+        }
+        last = miss;
+        continue;
+      }
+      if (primal > 1.0 && use.retry > use.first && !rules::feasible(w, p.tol_primal)) {
+        use = {use.retry, std::max(use.retry, use.last), 0.0};
+        now = p;
+        last = INF;
+        undone = false;
+        face::invalidate(w);
+        continue;
+      }
+      if (miss == best) break;  // the rounding floor
+    } else if (returned) {
+      break;
+    } else if (use.first == held.first && !undone) {
       undone = true;  // solve with the original tolerances, then judge that result
       now = p;
       continue;
     }
-    report.has_cert = measure::write_outputs(w, scaling, report.code == engine::UNBOUNDED, out);
-    report.measures = measure::residuals(H, w, scaling);
-    if (report.code != engine::OPTIMAL) return report;
-    const auto [primal, dual, gap] = misses(report.measures, wanted);
-    const double miss = std::max({primal, dual, gap});
-    if (!(primal < INF && dual < INF && gap < INF)) {  // NaN or an overflow: no digit is left
-      report.code = engine::NUMERICAL_ERROR;
-      face::invalidate(w);
-      return report;
-    }
-    if (miss <= 1.0) return report;
-    if (undone || miss > last / settings::REFINE_GAIN) {
-      report.code = engine::SUBOPTIMAL;  // the last one did not help: the rounding floor
-      return report;
-    }
-    const double missed = std::max(dual, gap);
-    if (missed > 1.0) {  // the scaled thresholds that would meet the unscaled ones, with a margin
-      const double factor = 1.0 / (settings::REFINE_MARGIN * missed);
-      now.tol_dual *= factor;
-      now.tol_rel *= factor;
-    }
-    last = miss;
+    returned = true;
+    now = p;
+    use = held;
+    face::invalidate(w);
+    for (Index i = 0; i < w.n1 - 1; ++i) w.x[i] = out.x[i] / scaling.D[i];
   }
+  if (use.first != weights.first) face::invalidate(w);  // it holds a weight of this solve only
+  return report;
 }
 
 }  // namespace nppro::refinement
