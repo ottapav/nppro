@@ -178,7 +178,7 @@ Most vectors have a second life as scratch. Between two uses of the first meanin
 | `w` | – | the face solve, `path` (breakpoints, gradient on the path), `predict` |
 | `hd` | `(H + ρI)d` by position | `path`, `measure` |
 | `mu`, `vslack`, `vside` | multipliers, virtual perturbation | `predict`, `face.change_metric` (between solves) |
-| `dv`, `dy` | rates of the constraints | `path` (displacement), `face.restore`, `predict`, `measure` (`dy`) |
+| `dv`, `dy` | rates of the constraints | `path` (displacement), `engine.restore`, `predict`, `measure` (`dy`) |
 | `zb`, `sb` | block of rows that join the factor | `path` (`N`, Gram factor), `predict` (`zb`), `measure` (`sb`) |
 | `rb`, `cb` | residuals of that block | `predict` (`rb`), a row that joins by itself |
 | `t`, `u`, `v` | – | the face updates |

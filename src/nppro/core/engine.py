@@ -262,6 +262,30 @@ def refine_multipliers(H: Metric, w: Workspace, thresh: float) -> bool:
 
 
 @jit
+def restore(H: Metric, w: Workspace, tol: float) -> bool:
+    """Put the active rows back onto their bounds, as far as the other rows allow it.
+
+    The correction (:func:`face.restore`) is of the size of the residual, divided by how independent
+    the active rows are: between two rows that differ by 1e-8, a residual of 1e-8 moves ``x`` by 1.
+    So it is a step like any other: it ends where a row would be violated by more than ``x``
+    was. Returns whether there was a correction; the caller recomputes ``w.y`` then.
+    """
+    n1 = n_vars(w)
+    for i in range(n1):
+        w.dv[i] = w.x[i]
+    if not face.restore(H, w.A, w):
+        return False
+    rules.row_activity(w)
+    after = rules.row_violation(w, w.y)
+    if after > tol:
+        data.mul(w.A, w.dv, n1, w.dy)
+        before = max(tol, rules.row_violation(w, w.dy))
+        if after > before:
+            rules.shorten(w, w.dv, before)
+    return True
+
+
+@jit
 def iterate(
     H: Metric,
     w: Workspace,
@@ -282,7 +306,7 @@ def iterate(
     The exit needs, besides the residuals of the paper below the dual threshold,
     the part of the duality gap that the free residual makes, ``|x_Fᵀφ|``, below
     the threshold of the gap, and the active rows restored onto their bounds
-    (:func:`face.restore`) before the final check with a fresh gradient.
+    (:func:`restore`) before the final check with a fresh gradient.
 
     ``fresh=False`` takes ``w.g = (H + ρI)x + fk`` and ``w.y = A x`` from the caller (the
     proximal loop, whose previous pass ended on exactly these at the same ``x``) instead of
@@ -415,7 +439,7 @@ def iterate(
             if not restored and restores < ENGINE_N_RESTORE:
                 restored = True
                 t0 = timer_start()
-                shifted = face.restore(H, w.A, w)  # the active rows back onto their bounds
+                shifted = restore(H, w, tol_primal)  # the active rows back onto their bounds
                 timer_stop(w, P_RESTORE, t0)
                 if shifted:
                     restores += 1
