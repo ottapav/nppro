@@ -12,6 +12,7 @@
 #include "face.hpp"
 #include "kernels.hpp"
 #include "ldl.hpp"
+#include "line.hpp"
 #include "metric.hpp"
 #include "path.hpp"
 #include "rules.hpp"
@@ -257,133 +258,116 @@ struct Pass {
 // How a search ended: without a minimum, after an event, or with the Newton step of one piece.
 enum class Step { UNBOUNDED, CROSSED, FULL };
 
-// Exact minimizer of the pass along the projected direction d from x. q is the gradient of the
-// quadratic, hd = (H + rho I)d, y = Ax and dy = Ad; all follow.
+// The rows of a pass on the line: springs. A row costs sig/2 times the squared distance from its
+// range, beyond its limit linearly. y = Ax and dy = Ad follow.
 template <class H_, class A_>
-Step search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename A_::Entry>& v,
-            typename A_::Entry* q, typename A_::Entry* d, typename A_::Entry* hd) {
+struct Springs {
   using T = typename A_::Entry;
-  T *x = w.x, *y = w.y, *dy = w.dy;
-  const T *lbA = w.lbA, *ubA = w.ubA, *cap = w.cap, *sig = v.sig, *shift = v.shift;
-  T *side = v.side, *tx = v.tx, *ty = v.ty;
-  const Index n = w.n1;
-  const Index m = w.m;
-  double slope = 0.0;
-  double curv = 0.0;
-  Index moving = 0;  // variables
-  Step status = Step::FULL;
-  for (Index i = 0; i < n; ++i) {
-    tx[i] = static_cast<T>(INF);
-    if (d[i] != T(0)) {
-      ++moving;
-      tx[i] = ((d[i] > T(0) ? w.ub[i] : w.lb[i]) - x[i]) / d[i];
-    }
-    slope += wide(q[i] * d[i]);
-    curv += wide(hd[i] * d[i]);
+  const Workspace<A_>& w;
+  const Pass<T>& v;
+  line::Line<H_, A_>& l;
+  bool crossed = false;  // the rows that count are not those of the Newton matrix
+
+  double force(Index j) const {
+    return push(static_cast<T>(w.y[j] + v.shift[j]), w.lbA[j], w.ubA[j], v.sig[j], w.cap[j]);
   }
-  for (Index j = 0; j < m; ++j) {
-    const T z = y[j] + shift[j];
-    const T r = dy[j];
-    const bool counted = side[j] != T(0);  // in the Newton matrix
-    side[j] = T(0);
-    if (z < lbA[j] || (z == lbA[j] && r < T(0))) {
-      side[j] = T(-1);
-    } else if (z > ubA[j] || (z == ubA[j] && r > T(0))) {
-      side[j] = T(1);
-    }
-    if (side[j] != T(0)) {
-      const double mult = push(z, lbA[j], ubA[j], sig[j], cap[j]);
-      const double force = wide(sig[j]) * std::abs(miss(z, lbA[j], ubA[j]));  // without the limit
-      if (force > wide(cap[j]) || (force == wide(cap[j]) && !(mult * wide(r) < 0.0))) {
-        side[j] *= T(2);
-      }
-      slope += mult * wide(r);
-      if (std::abs(side[j]) == T(1)) curv += wide(sig[j] * r * r);
-    }
-    if (counted != (std::abs(side[j]) == T(1))) status = Step::CROSSED;
-    ty[j] = static_cast<T>(next_bound(w, j, wide(z), side[j], sig[j]));
+  void next(Index j, double z) const {
+    v.ty[j] = static_cast<T>(l.a_cur + next_bound(w, j, z, v.side[j], v.sig[j]));
   }
-  double t = 0.0;
-  const Index limit = 10 * (n + m) + 1;  // a row passes at most four such points
-  for (Index event = 0; event < limit; ++event) {
-    if (slope >= 0.0 || moving == 0) break;  // (without motion the slope is rounding)
-    double nearest = INF;
-    Index e = -1;
-    for (Index i = 0; i < n; ++i) {
-      if (wide(tx[i]) < nearest) {
-        nearest = wide(tx[i]);
-        e = i;
-      }
+  void start(Index j) {
+    const T z = w.y[j] + v.shift[j];
+    const T r = w.dy[j], lo = w.lbA[j], hi = w.ubA[j], cap = w.cap[j];
+    T& side = v.side[j];
+    const bool counted = side != T(0);
+    side = z < lo || (z == lo && r < T(0)) ? T(-1) : z > hi || (z == hi && r > T(0)) ? T(1) : T(0);
+    if (side != T(0)) {
+      const double mult = force(j);
+      const double free = wide(v.sig[j]) * std::abs(miss(z, lo, hi));  // without the limit
+      if (free > wide(cap) || (free == wide(cap) && !(mult * wide(r) < 0.0))) side *= T(2);
+      l.slope += mult * wide(r);
+      if (std::abs(side) == T(1)) l.curv += wide(v.sig[j] * r * r);
     }
-    for (Index j = 0; j < m; ++j) {
-      if (wide(ty[j]) < nearest) {
-        nearest = wide(ty[j]);
-        e = n + j;
-      }
+    if (counted != (std::abs(side) == T(1))) crossed = true;
+    next(j, wide(z));
+  }
+
+  line::Event nearest(line::Event e) const {
+    for (Index j = 0; j < w.m; ++j) {
+      if (wide(v.ty[j]) - l.a_cur < e.t) e = {wide(v.ty[j]) - l.a_cur, w.n1 + j};
     }
-    const double t_min = curv > 0.0 ? t - slope / curv : INF;
-    const double step = std::min(t_min, nearest) - t;
-    if (step == INF) return Step::UNBOUNDED;
-    for (Index i = 0; i < n; ++i) {
-      x[i] = static_cast<T>(wide(x[i]) + step * wide(d[i]));
-      q[i] = static_cast<T>(wide(q[i]) + step * wide(hd[i]));
+    return e;
+  }
+  void advance(double t) const {
+    for (Index j = 0; j < w.m; ++j) {
+      w.y[j] = static_cast<T>(wide(w.y[j]) + t * wide(w.dy[j]));
     }
-    for (Index j = 0; j < m; ++j) y[j] = static_cast<T>(wide(y[j]) + step * wide(dy[j]));
-    if (t_min <= nearest) break;
-    status = Step::CROSSED;
-    slope += step * curv;
-    t = nearest;
-    if (e >= n) {  // a row starts or stops to count
-      const Index j = e - n;
-      const double c = wide(sig[j] * dy[j] * dy[j]);
-      const double reach = reach_of(cap[j], sig[j]);
-      const T old = side[j];
-      side[j] = dy[j] > T(0) ? old + T(1) : old - T(1);
-      curv += std::abs(side[j]) == T(1) ? c : -c;
-      // where the cost turns linear, or a bound
-      const bool outer = std::max(std::abs(old), std::abs(side[j])) == T(2);
-      double b = 0.0;
-      if (old + side[j] < T(0)) {
-        b = outer ? wide(lbA[j]) - reach : wide(lbA[j]);
-      } else {
-        b = outer ? wide(ubA[j]) + reach : wide(ubA[j]);
-      }
-      y[j] = static_cast<T>(b - wide(shift[j]));
-      ty[j] = static_cast<T>(t + next_bound(w, j, b, side[j], sig[j]));
-      continue;
+  }
+  bool ends_at(Index) const { return false; }
+  void cross(Index j) const {  // the row starts or stops to count, or reaches its limit
+    const double c = wide(v.sig[j] * w.dy[j] * w.dy[j]);
+    const T old = v.side[j];
+    const T now = v.side[j] = w.dy[j] > T(0) ? old + T(1) : old - T(1);
+    l.curv += std::abs(now) == T(1) ? c : -c;
+    const bool below = old + now < T(0);
+    double b = wide(below ? w.lbA[j] : w.ubA[j]);
+    if (std::max(std::abs(old), std::abs(now)) == T(2)) {
+      b += (below ? -1.0 : 1.0) * reach_of(w.cap[j], v.sig[j]);
     }
-    // variable e stops: the slope and the curvature lose its terms
-    const T di = d[e];
-    x[e] = di > T(0) ? w.ub[e] : w.lb[e];
-    double ge = wide(q[e]);
-    T he = hd[e];
-    double hee = rho;
-    if (e < metric::rows(H)) {
-      hee += wide(metric::entry(H, e, e));
-      metric::column_axpy(H, e, -di, hd);
-    }
-    hd[e] = static_cast<T>(wide(hd[e]) - rho * wide(di));
-    data::column(w.A, e, v.col);
-    for (Index j = 0; j < m; ++j) {
+    w.y[j] = static_cast<T>(b - wide(v.shift[j]));
+    next(j, b);
+  }
+  void lose(Index i, T di) const {  // a variable stopped: so do its terms in the rows
+    double ge = 0.0, he = 0.0, hee = 0.0;
+    data::column(w.A, i, v.col);
+    for (Index j = 0; j < w.m; ++j) {
       const T a = v.col[j];
       if (a == T(0)) continue;
-      if (side[j] != T(0)) {
-        ge += wide(a) * push(static_cast<T>(y[j] + shift[j]), lbA[j], ubA[j], sig[j], cap[j]);
+      if (v.side[j] != T(0)) ge += wide(a) * force(j);
+      if (std::abs(v.side[j]) == T(1)) {
+        he += wide(v.sig[j] * a * w.dy[j]);
+        hee += wide(v.sig[j] * a * a);
       }
-      if (std::abs(side[j]) == T(1)) {
-        he += sig[j] * a * dy[j];
-        hee += wide(sig[j] * a * a);
-      }
-      dy[j] -= di * a;
-      ty[j] = static_cast<T>(t + next_bound(w, j, wide(y[j] + shift[j]), side[j], sig[j]));
+      w.dy[j] -= di * a;
+      next(j, wide(w.y[j] + v.shift[j]));
     }
-    slope -= wide(di) * ge;
-    curv += wide(di) * (wide(di) * hee - 2.0 * wide(he));
-    d[e] = T(0);
-    tx[e] = static_cast<T>(INF);
-    --moving;
+    l.slope -= wide(di) * ge;
+    l.curv += wide(di) * (wide(di) * hee - 2.0 * he);
   }
-  return status;
+};
+
+// Exact minimizer of the pass along the projected direction d from x. q is the gradient of the
+// quadratic, hd = (H + rho I)d, y = Ax and dy = Ad; x, q and y follow. nF: the variables in w.perm.
+template <class H_, class A_>
+Step search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename A_::Entry>& v,
+            typename A_::Entry* q, const typename A_::Entry* d, const typename A_::Entry* hd,
+            Index nF) {
+  using T = typename A_::Entry;
+  const auto scratch = path::views(w);
+  T *dp = w.d, *hp = w.vslack;  // by position
+  line::Line<H_, A_> l{H, w, rho, q, w.perm, nF, dp, hp, v.tx, scratch.st, scratch.log};
+  for (Index r = 0; r < nF; ++r) {
+    dp[r] = d[w.perm[r]];
+    hp[r] = hd[w.perm[r]];
+    if (dp[r] != T(0)) ++l.moving;
+    l.start(r);
+  }
+  Springs<H_, A_> springs{w, v, l};
+  for (Index j = 0; j < w.m; ++j) springs.start(j);
+  if (l.slope < 0.0 && l.moving > 0) l.follow(springs, false);
+  if (l.endless) return Step::UNBOUNDED;
+  for (Index i = 0; i < w.n1; ++i) q[i] = static_cast<T>(wide(q[i]) + l.a_cur * wide(hd[i]));
+  for (Index r = 0; r < nF; ++r) {
+    const Index i = w.perm[r];
+    if (l.st[r] == line::MOVING) {
+      w.x[i] = static_cast<T>(wide(w.x[i]) + l.a_cur * wide(dp[r]));
+      continue;
+    }
+    w.x[i] = l.st[r] == line::AT_UPPER ? w.ub[i] : w.lb[i];
+    const double back = (wide(hp[r]) - l.a_cur) * wide(dp[r]);  // it stopped before a_cur
+    if (i < metric::rows(H)) metric::column_axpy(H, i, static_cast<T>(back), q);
+    q[i] = static_cast<T>(wide(q[i]) + rho * back);
+  }
+  return springs.crossed || l.events > 0 ? Step::CROSSED : Step::FULL;
 }
 
 // ------------------------------------------------------------------------------------- one pass
@@ -453,6 +437,10 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
     }
     if (w.buffers.plan.size > 0) {
       if (!ldl::newton(H, w.A, w.W, w.buffers.plan.data, rho, sig, side, g, d)) return -1;
+      nF = 0;
+      for (Index i = 0; i < n; ++i) {
+        if (d[i] != T(0)) w.perm[nF++] = static_cast<std::int32_t>(i);
+      }
     } else {
       nF = dense_newton(H, w, rho, sig, side, held, g, d, nF, w.rb.data, v.tx);
       if (nF < 0) return -1;
@@ -469,7 +457,7 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
     data::mul(w.A, static_cast<const T*>(d), n1, w.dy);
     w.cnt[workspace::EV_PREDICTION] += 1;
     w.cnt[workspace::EV_SOLVES] += 1;
-    const Step status = search(H, w, rho, v, q, d, hd);
+    const Step status = search(H, w, rho, v, q, d, hd, nF);
     if (status == Step::UNBOUNDED) return -1;
     full = status == Step::FULL && !clipped;
   }

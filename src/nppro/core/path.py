@@ -15,12 +15,10 @@ rows of the face first, then the rows met), the direction is always
 that restores ``Ā d = 0``.
 
 **Two states of one search.** While the projection holds no row, the direction only loses the
-components of frozen variables. The search is then *lazy*, as on a box QP: breakpoints are kept
-as path parameters, ``x`` and ``g`` are not touched, and freezing variable ``i`` needs only its
-own terms ``(H̃d)_i`` and ``g_i``, sums over the variables frozen before it (``O(#frozen)``, plus
-``O(m)`` for the rates of the rows). The first row in the projection (an active row of the face
-at the first event, or a row met) makes the state *explicit* (:func:`_materialize`): the
-displacement, ``H̃d`` and the gradient on ``S``, and
+components of frozen variables. The search is then *lazy*, as on a box QP: the walk of
+:mod:`nppro.core.line`, which leaves ``x`` and ``g`` alone. The first row in the projection (an
+active row of the face at the first event, or a row met) makes the state *explicit*
+(:func:`_materialize`): the displacement, ``H̃d`` and the gradient on ``S``, and
 
 * ``N = H̃Āᵀ`` on ``S`` (``zb``), so that ``H̃d`` follows a change of ``μ`` (``ΔH̃d = NΔμ``);
 * ``Z = AĀᵀ`` on the inactive rows (``pz``), so that their rates ``A d`` follow it too;
@@ -59,10 +57,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro.core import data, kernels, metric
+from nppro.core import data, kernels, line, metric
 from nppro.core.arrays import FloatArray, Int32Array
 from nppro.core.data import Matrix
 from nppro.core.jit import jit
+from nppro.core.line import MOVING
 from nppro.core.metric import Metric
 from nppro.core.rules import breakpoint_of, made_progress, objective
 from nppro.core.settings import (
@@ -82,9 +81,6 @@ from nppro.core.workspace import (
     n_vars,
 )
 from nppro.core.wset import set_code, toward
-
-# State of a position: still moving (else LOWER or UPPER, the bound it froze at).
-MOVING: int = FREE
 
 
 @jit
@@ -399,37 +395,6 @@ def _advance(
 
 # --------------------------------------------------------------------------- rows
 @jit
-def _row_breakpoint(
-    dy: FloatArray, thr: FloatArray, y: FloatArray, lo: FloatArray, hi: FloatArray, t_best: float,
-    ev: int, n1: int,
-) -> tuple[float, int]:  # fmt: skip
-    """Find the nearest bound of a moving inactive row from its value, if before ``t_best``.
-
-    Returns ``(t, ev)``: ``ev = n1 + j`` for row ``j``, or the ``ev`` passed in if no row comes
-    first (the variables' event; events of both families share one index).
-    """
-    for j in range(dy.shape[0]):
-        s = dy[j]
-        if thr[j] < 0.0 or abs(s) <= thr[j]:
-            continue
-        a = breakpoint_of(y[j], lo[j], hi[j], s, 0.0)
-        if a < t_best:
-            t_best = a
-            ev = n1 + j
-    return t_best, ev
-
-
-@jit
-def _advance_rows(dy: FloatArray, thr: FloatArray, y: FloatArray, t: float) -> None:
-    """Advance the values of the moving inactive rows by a step ``t`` along the current segment."""
-    if t == 0.0:
-        return
-    for j in range(dy.shape[0]):
-        if thr[j] >= 0.0 and abs(dy[j]) > thr[j]:
-            y[j] += t * dy[j]
-
-
-@jit
 def _next_tied(
     dy: FloatArray, thr: FloatArray, y: FloatArray, lo: FloatArray, hi: FloatArray,
     start: int | np.integer, tol: float,
@@ -478,112 +443,7 @@ def _var_breakpoint(
     return t_best, ev
 
 
-@jit
-def _segment(
-    t_next: float, ev: int, first: bool | np.bool_, slope: float, curv: float
-) -> tuple[float, int, float]:
-    """Take the step along the current segment: to its interior minimizer, or to the next event.
-
-    The minimizer is ``−slope/curv`` (``1`` on the first segment: the Newton step). Returns
-    ``(t, ev, Δobjective)``: the step, the event (``-1`` if the minimizer comes first, which
-    ends the path) and the change of the objective ``t·slope + ½t²·curv``.
-    """
-    if first:
-        a_star = 1.0
-    elif curv > 0.0:
-        a_star = -slope / curv
-    else:
-        a_star = INF
-    if ev < 0 or a_star <= t_next:
-        t_next = a_star if a_star < INF else 0.0
-        ev = -1
-    return t_next, ev, t_next * slope + 0.5 * t_next * t_next * curv
-
-
 # --------------------------------------------------------------------------- the search
-@jit
-def _lazy(
-    H: Metric, A: Matrix, rho: float, n1: int, nF: int, k0: int, perm: Int32Array,
-    pos: Int32Array, x: FloatArray, g: FloatArray, lb: FloatArray, ub: FloatArray, d: FloatArray,
-    hd: FloatArray, gs: FloatArray, st: Int32Array, log: Int32Array, dy: FloatArray,
-    thr: FloatArray, y: FloatArray, lbA: FloatArray, ubA: FloatArray, col: FloatArray,
-    slope: float, curv: float,
-) -> tuple[int, float, int, int, int, float, float, float, float]:  # fmt: skip
-    """Follow the path in the lazy state, while its projection holds no row.
-
-    The direction only loses the components of frozen variables, so breakpoints stay path
-    parameters (``gs``), ``x`` and ``g`` are not touched, and freezing variable ``i`` needs only
-    its terms ``(H̃d)_i`` and ``g_i`` there, sums over the variables frozen before it
-    (``O(#frozen)``; their parameters are kept in ``hd``), plus ``O(m)`` for the rates of the
-    rows. Runs until the path ends, or until an event needs the projection (a row, or any event
-    on a face with rows): that event is returned, at the current point, for :func:`search`.
-
-    Returns ``(ev, a_cur, frozen, moving, events, slope, curv, decrease, length)``: the pending
-    event (a position, ``n1`` + a row, or ``-1`` if the path ended), the path parameter reached,
-    the variables frozen, the positions still moving, the events so far (the pending one
-    included), and the slope and curvature of the segment just travelled.
-    """
-    m = dy.shape[0]
-    a_cur = 0.0
-    frozen = 0
-    moving = nF
-    events = 0
-    decrease = 0.0
-    qp = metric.rows(H) > 0
-    first = qp  # the Newton step; a segment of an LP has no minimizer
-    while True:
-        t_next = INF
-        ev = -1
-        for r in range(nF):
-            if gs[r] < t_next:
-                t_next = gs[r]
-                ev = r
-        if ev >= 0:
-            t_next -= a_cur
-        if m > 0:  # (a call with arrays costs a reference count each: none on a box QP)
-            t_next, ev = _row_breakpoint(dy, thr, y, lbA, ubA, t_next, int(ev), n1)
-        t_next, ev, change = _segment(t_next, ev, first, slope, curv)
-        decrease -= change
-        a_cur += t_next
-        if m > 0:
-            _advance_rows(dy, thr, y, t_next)
-        if ev < 0:
-            return -1, a_cur, frozen, moving, events, slope, curv, decrease, a_cur
-        first = False
-        events += 1
-        if k0 > 0 or ev >= n1:
-            return ev, a_cur, frozen, moving, events, slope, curv, decrease, a_cur
-        r = ev
-        i = perm[r]
-        di = d[r]
-        st[r] = UPPER if di > 0.0 else LOWER
-        moving -= 1
-        slope += t_next * curv  # the slope at the breakpoint, then without d_i
-        su = 0.0  # Σ d_k H[k, i] and Σ d_k (a_cur − a_k) H[k, i] over the frozen k
-        sg = 0.0
-        for t in range(frozen if qp else 0):
-            v = np.int64(log[t])  # (int32 like i: numba would inline metric.entry twice)
-            rv = pos[v]
-            h = metric.entry(H, i, v) * d[rv]
-            su += h
-            sg += h * (a_cur - hd[rv])
-        u0 = hd[r]
-        slope -= di * (g[i] + a_cur * u0 - sg)
-        if qp:
-            curv += di * (di * (metric.entry(H, i, i) + rho) - 2.0 * (u0 - su))
-        hd[r] = a_cur  # (its parameter, for the displacement)
-        log[frozen] = i
-        frozen += 1
-        gs[r] = INF
-        if m > 0:  # the rates of the rows lose d_i
-            data.column(A, np.int64(i), col)
-            for jj in range(m):
-                if thr[jj] >= 0.0:
-                    dy[jj] -= di * col[jj]
-        if slope >= 0.0 or moving == 0:
-            return -1, a_cur, frozen, moving, events, slope, curv, decrease, a_cur
-
-
 @jit
 def _explicit(
     H: Metric, w: Workspace, rho: float, tol_primal: float, tau: float, capacity: int,
@@ -591,7 +451,7 @@ def _explicit(
     a_cur: float,
     frozen: int, moving: int, events: int, decrease: float, length: float, dd0: float,
 ) -> tuple[int, float, float]:  # fmt: skip
-    """Follow the path in the explicit state, from the pending event ``ev`` of :func:`_lazy` on.
+    """Follow the path in the explicit state, from the event ``ev`` that ended :func:`line.follow`.
 
     Makes the state explicit at the path parameter ``a_cur`` (:func:`_materialize`), puts the
     rows of the face into the Gram factor, then handles one event per turn: the variable
@@ -689,12 +549,12 @@ def _explicit(
         # the next event from the current point
         t_next, ev = _var_breakpoint(nF, perm, x, dv, w.lb, w.ub, d, INF)
         if m > 0:  # (a call with arrays costs a reference count each: none on a box QP)
-            t_next, ev = _row_breakpoint(dy, thr, y, lbA, ubA, t_next, int(ev), n1)
-        t_next, ev, change = _segment(t_next, ev, np.bool_(False), slope, curv)
+            t_next, ev = line.row_breakpoint(dy, thr, y, lbA, ubA, t_next, int(ev), n1)
+        t_next, ev, change = line.segment(t_next, ev, np.bool_(False), slope, curv)
         decrease -= change
         length += t_next
         if m > 0:
-            _advance_rows(dy, thr, y, t_next)
+            line.advance_rows(dy, thr, y, t_next)
         _advance(t_next, nF, perm, st, d, hd, dv, gs)
         if ev < 0:
             break
@@ -721,7 +581,7 @@ def search(
     the product ``A_j d``, as in :func:`rules.directions`. ``tau`` is the rank threshold of the
     face factor.
 
-    The path starts in the lazy state (:func:`_lazy`); the first event that needs the
+    The path starts in the lazy state (:func:`line.follow`); the first event that needs the
     projection makes the state explicit (:func:`_materialize`), and the loop below carries it.
 
     Returns ``(progress, activated, length)``: whether the objective fell by more than
@@ -735,39 +595,29 @@ def search(
     """
     n1 = n_vars(w)
     nF = w.cnt[NF]
-    k0 = w.cnt[K]
+    w.cnt[K]
     m = w.dy.shape[0]
     A = w.A
     perm = w.perm
-    x = w.x
     g = w.g
     d = w.d
     hd = w.hd
     dv = w.dv
     dy = w.dy
-    y = w.y
-    lbA = w.lbA
-    ubA = w.ubA
     gs = w.w  # lazy: breakpoint of each position as a path parameter; explicit: gradient on S
     thr, col, pa, pb = views(w)
     st, log = state_views(w)
     obj = objective(w)
     for i in range(n1):
         dv[i] = 0.0
-    slope = 0.0
-    curv = 0.0
     dd0 = 0.0
     lp = metric.rows(H) == 0
     for r in range(nF):
-        i = perm[r]
-        di = d[r]
-        st[r] = MOVING
         if lp:  # H d = 0: the objective is linear on every segment
             hd[r] = 0.0
-        slope += g[i] * di
-        curv += di * hd[r]
-        dd0 += di * di
-        gs[r] = breakpoint_of(x[i], w.lb[i], w.ub[i], di, 0.0) if di != 0.0 else INF
+        dd0 += d[r] * d[r]
+    walk = line.Line(d, hd, gs, st, log)
+    slope, curv = line.start(w, g, walk, nF)
     own = ROUNDING * eps_of(w)
     for j in range(m):
         dy[j] = 0.0
@@ -777,16 +627,15 @@ def search(
         s, sabs = data.row_dot_gather_abs(A, np.int64(j), perm, d, nF)
         dy[j] = s
         thr[j] = own * sabs
-    ev, a_cur, frozen, moving, events, slope, curv, decrease, length = _lazy(
-        H, A, rho, n1, nF, k0, perm, w.pos, x, g, w.lb, w.ub, d, hd, gs, st, log, dy, thr, y,
-        lbA, ubA, col, slope, curv,
-    )  # fmt: skip
+    ev, a_cur, frozen, moving, events, decrease = line.follow(
+        H, w, rho, g, walk, nF, nF, not lp, slope, curv, line.Held(thr, col), None
+    )  # an LP has no Newton step
     if ev < 0:
         return _finish(H, w, thr, st, rho, tol_primal, tol_dual, obj, decrease, events,
-                       np.bool_(True), a_cur, length)  # fmt: skip
+                       np.bool_(True), a_cur, a_cur)  # fmt: skip
     events, decrease, length = _explicit(
         H, w, rho, tol_primal, tau, capacity, thr, col, pa, pb, st, int(ev), a_cur, int(frozen),
-        int(moving), int(events), decrease, length, dd0,
+        int(moving), int(events), decrease, a_cur, dd0,
     )  # fmt: skip
     return _finish(H, w, thr, st, rho, tol_primal, tol_dual, obj, decrease, events,
                    np.bool_(False), a_cur, length)  # fmt: skip

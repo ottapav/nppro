@@ -29,6 +29,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   the Newton solves, because a prediction that breaks down is not tried again.
 - The prediction changes its weights by the same factors after every pass and no longer judges how easy the pass was,
   and its penalties never fall. This is what the proof of its convergence assumes. Two thresholds less.
+- The engine and the prediction share one exact line search (`core/line.py`). Problems with many rows and few variables
+  are solved faster (50 variables, 2000 rows: a third less time).
 
 ### Fixed
 - Problems with nearly dependent rows (copies of a row that differ by 1e-10 to 1e-5, for example) end

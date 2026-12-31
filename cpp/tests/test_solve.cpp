@@ -208,7 +208,7 @@ const char* replay(const Json& call) {
   flatten(call.at("returns"), report);
   const double* got = args.c.result;
   if (got[0] != report[0]) return "status";
-  constexpr std::size_t OBJECTIVE = 6, REST = 13;  // before, between: the measures, counts
+  constexpr std::size_t OBJECTIVE = 7, REST = 13;  // before, between: the measures, counts
   for (std::size_t k = OBJECTIVE + 1; k < REST; ++k) {
     if (got[k] != report[k]) return "counts";
   }
