@@ -196,7 +196,7 @@ def test_the_face_factor(path: Path, dtype: DType) -> None:
     assert seen["reset"] == {face.OK, face.BREAKDOWN, face.INVALID}
     assert seen["fix_var"] | seen["free_var"] == {face.OK, face.BREAKDOWN, face.INVALID}
     assert seen["change_metric"] == {face.OK, face.BREAKDOWN}
-    assert seen["correction"] == {False, True}
+    assert seen["correction"] >= {face.ON_ROWS, face.STEP}
     assert seen["newton_direction"] == {False, True}  # some factors do not fit their rows any more
 
 
