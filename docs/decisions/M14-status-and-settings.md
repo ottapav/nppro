@@ -129,6 +129,34 @@ number). Not a setting, since it follows from the rounding of the pivot itself: 
 | Has an updated value lost its digits? | a row leaves: `√eps` in fits and for a changed metric, `1e4·eps` in the prediction, where a variable joins too; the path: `‖d‖² ≤ 16·eps·‖d₀‖²` | `√eps` of its terms, so half of the digits are left (`kernels.half_digits`) |
 | Has a projection cancelled? | `1e-4` and `1e-6` of the squared length | `1e-2` of the length (`FACE_CANCEL`) |
 
+**Corrected on 2027-01-01: no limit for the matrix of the prediction, its steps are measured.** With `√eps` there,
+`roll3000` took twice the time; the studies of this section count Newton solves and could not show it. Large penalties
+make small pivots the rule, and each refusal was a new factorization. No limit is right, because a pivot does not tell
+how exact a step is. Two facts do without it:
+
+- Positive pivots make every solve a descent direction, and the line search is exact. So an update needs positive
+  pivots, no more.
+- Only one place relies on an exact step: a full Newton step ends a pass as its minimizer, whatever is left of the gradient.
+  That was taken on trust, with every limit: in 24 000 hard solves (all with updated matrices) 33 of 58 such ends after an update had not
+  even halved the gradient at `√eps`. Now only a matrix just built ends a pass so. After a step with an updated one the pass goes on
+  while the gradient halves (`REFINE_GAIN`, as every refinement), and if it does not, the matrix is built anew.
+
+Time of `roll3000` in eight orders of its rows and columns, on one machine: 31.4 s before #139, 46.3 s with `√eps`,
+**23.3 s** now. 33 real LPs whose matrices are updated instead of factored sparsely (forced): 69 s before, 37 s without the limit.
+
+| set | solves | lost | won |
+|---|---|---|---|
+| nearly dependent rows and other hard cases | 24 000 | 3 | 2 |
+| the same in float32 | 18 000 | 1 | 0 |
+| all kinds of problems | 3 825 | 0 | 0 |
+| Maros–Mészáros and their LPs, eight orders, 1e-9 and 1e-6 absolute | 1 440 | 2 | 0 |
+
+The two are QISRAEL at an absolute 1e-9, which is 4e-17 of its objective: with changes of 1e-14 in the data both
+versions solve it in 2 of 200 cases, and in 200 of 200 with the default relative tolerance.
+
+Tried: repeating every full step until the gradient stops falling (5 % more Newton solves, nothing gained); accepting a step
+that halved the gradient as exact (halving is progress, not exactness: a test with a damaged matrix fails).
+
 **The end of the path is counted, not measured.** In 45 of 45 cases in which its direction nearly vanished there
 were as many rows as moving variables: `Ā` is square, the direction is 0, and the projection leaves only
 its rounding. That can be of any size below `eps·κ²`, so no limit is right: `(16·eps)²` would have

@@ -81,6 +81,7 @@ from nppro.core.settings import (
     PREDICT_SHRINK,
     PREDICT_UPDATE_COST,
     PREDICT_WEIGHT,
+    REFINE_GAIN,
     ROUNDING,
 )
 from nppro.core.workspace import (
@@ -192,7 +193,9 @@ def _update(
 
     ``held`` flags the rows it holds. The rows enter first and leave after the variables did,
     which keeps the matrix far from singular. Returns the number of free variables, or ``-1`` if
-    a rebuild is cheaper or an update would lose too many digits.
+    a rebuild is cheaper or a pivot is not positive. Positive pivots make a descent direction of
+    every solve. How exact it is no pivot tells, and large penalties make small ones the rule: so
+    :func:`_minimize_pass` looks at what the step leaves of the gradient.
     """
     n1 = n_vars(w)
     m = active.shape[0]
@@ -209,7 +212,6 @@ def _update(
             changes += 1
     if PREDICT_UPDATE_COST * changes > nF // 3 + count:
         return -1
-    least = kernels.half_digits(kernels.machine_eps(W))
     nh = metric.rows(H)
     v, z = work[:n1], work[n1 : 2 * n1]
     for j in range(m):
@@ -229,7 +231,7 @@ def _update(
     for j in range(m):
         if active[j] == 0.0 and held[j] != 0.0:
             data.row_gather(A, np.int64(j), perm, nF, v)
-            if kernels.dyadic_remove_row(W, nF, v[:nF], np.float64(sig[j]), z, w.d, least) == 0.0:
+            if kernels.dyadic_remove_row(W, nF, v[:nF], np.float64(sig[j]), z, w.d, 0.0) == 0.0:
                 return -1
             held[j] = 0.0
     for i in range(n1):  # variables that enter: a new last column
@@ -248,7 +250,7 @@ def _update(
         g = dd
         for r in range(nF):
             g -= v[r] * v[r] / W[r, r]
-        if not g > least * dd:
+        if not g > 0.0:
             return -1
         for r in range(nF):
             W[r, nF] = v[r] / W[r, r]
@@ -263,17 +265,15 @@ def _update(
 @jit
 def _dense_newton(
     H: Metric, A: Matrix, w: Workspace, rho: float, sig: FloatArray, active: FloatArray,
-    held: FloatArray, g: FloatArray, d: FloatArray, nF: int, work: FloatArray, t: FloatArray,
+    held: FloatArray, g: FloatArray, d: FloatArray, nF: int, t: FloatArray,
 ) -> int:  # fmt: skip
     """Take the Newton step with the dense matrix in ``W``; arguments as :func:`ldl.newton`.
 
-    ``nF``: the variables that the matrix of the last solve holds, ``-1`` if there is none.
-    Returns their number now, or ``-1`` if the matrix cannot be factored. ``t`` is scratch.
+    ``nF``: the number of variables if the matrix holds these rows and variables (``_update``), or
+    ``-1``: it is built. Returns their number, or ``-1`` if it cannot be factored. ``t``: scratch.
     """
     n1 = n_vars(w)
     perm, pos = w.perm, w.pos
-    if nF >= 0:
-        nF = _update(H, A, w, rho, sig, active, held, d, nF, work)
     if nF < 0:
         nF = EMPTY
         for i in range(n1):
@@ -357,9 +357,12 @@ def _minimize_pass(
 ) -> int:  # fmt: skip
     """Minimize one pass over the box from ``w.x`` to the residual ``tol``.
 
-    A pass is also solved after a full Newton step that leaves no bound to release. Returns the
-    number of Newton solves, or ``-1`` if it stopped without a minimizer: a broken
-    factor, an unbounded pass, the time limit or an interrupt. ``w.y = Ax`` on return.
+    A pass is also solved after a full Newton step that leaves no bound to release: what is left
+    of the gradient is rounding. That holds for a matrix just built. After a step with an updated
+    one the pass goes on, like every refinement, while the gradient halves; if it does not, the
+    matrix is built anew. Returns the number of Newton solves, or ``-1`` if it stopped without a
+    minimizer: a broken factor, an unbounded pass, the time limit or an interrupt. ``w.y = Ax``
+    on return.
     """
     n1 = n_vars(w)
     n = n1 - 1
@@ -375,6 +378,8 @@ def _minimize_pass(
     data.mul(A, x, n1, w.y)
     nF = NO_FACTOR
     full = False  # the last step was the full Newton step of one piece
+    updated = False  # and came from a matrix that was updated, not built
+    before = INF  # the gradient that it started from
     for solves in range(budget):
         for i in range(n1):
             g[i] = q[i]
@@ -400,8 +405,15 @@ def _minimize_pass(
                 beta = max(beta, abs(g[i]))
         if solves == 0:
             tol = max(tol_min, min(tol, PREDICT_PASS_TOL * max(phi, beta)))
-        if max(phi, beta) <= max(tol, ROUNDING * eps * noise) or (full and beta <= phi):
+        residual = max(phi, beta)
+        if residual <= max(tol, ROUNDING * eps * noise):
             return solves
+        if full and beta <= phi:
+            if not updated:
+                return solves
+            if not residual < before / REFINE_GAIN:
+                nF = NO_FACTOR
+        before = residual
         if p.deadline < INF or p.interruptible:
             now = clock()  # also lets Python run a pending signal handler
             if now > p.deadline or w.cnt[INTERRUPT] != 0:
@@ -421,7 +433,10 @@ def _minimize_pass(
                     w.perm[nF] = i
                     nF += 1
         else:
-            nF = _dense_newton(H, A, w, rho, sig, side, held, g, d, nF, work, tx)
+            if nF >= 0:
+                nF = _update(H, A, w, rho, sig, side, held, d, nF, work)
+            updated = nF >= 0
+            nF = _dense_newton(H, A, w, rho, sig, side, held, g, d, nF, tx)
             if nF < 0:
                 return -1
         clipped = False
