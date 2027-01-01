@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [2.2.0] - 2027-01-01
+
+`OPTIMAL` now means that the bounds hold as well, within the tolerance that was set; what misses it is `SUBOPTIMAL`, and the
+message says by how much. Problems with nearly dependent rows rarely end in a numerical error any more, and real linear
+programs from 400 variables on take about half of the time. Four options that never helped have no effect
+any more.
+
 ### Changed
 - `OPTIMAL` now also means that the bounds hold: a result that violates one by more than `tol_primal` (relative to
   `max(1, |bound|)`) is `SUBOPTIMAL`, like one that misses `tol_dual`, and the message says by how much. Before, the

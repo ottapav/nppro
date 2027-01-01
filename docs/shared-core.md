@@ -86,17 +86,17 @@ of them a QP runs too. (Derivatives without the solve before them.)
 <!-- shares:start -->
 | Problem | Statements it runs | A QP runs them too | Where the others are |
 |---|---|---|---|
-| QP | 3022 | 100% | – |
-| QP, semidefinite H | 3224 | 93% | `prox` 121, `cycle` 33, `certificate` 20 |
-| LP | 2504 | 94% | `certificate` 73, `predict` 58, `rules` 13 |
-| Least squares | 3521 | 78% | `metric` 229, `prox` 170, `kernels` 79 |
-| Rows added and removed | 2789 | 86% | `metric` 207, `kernels` 78, `rows` 63 |
-| Nonlinear least squares | 3817 | 72% | `metric` 229, `soft` 217, `prox` 182 |
-| Soft and robust fit, SVM | 3831 | 72% | `soft` 284, `metric` 242, `prox` 168 |
-| Penalties, hinge SVM | 3167 | 92% | `penalty` 170, `predict` 56, `rules` 4 |
-| Derivatives | 316 | 51% | `sensitivity` 98, `kernels` 38, `metric` 18 |
+| QP | 2937 | 100% | – |
+| QP, semidefinite H | 3314 | 88% | `face` 163, `prox` 125, `cycle` 30 |
+| LP | 2941 | 94% | `certificate` 75, `predict` 55, `rules` 13 |
+| Least squares | 3639 | 74% | `metric` 229, `face` 180, `prox` 177 |
+| Rows added and removed | 2789 | 86% | `metric` 207, `kernels` 78, `rows` 64 |
+| Nonlinear least squares | 3930 | 68% | `metric` 228, `soft` 222, `prox` 189 |
+| Soft and robust fit, SVM | 3929 | 68% | `soft` 288, `metric` 242, `prox` 175 |
+| Penalties, hinge SVM | 3050 | 92% | `penalty` 166, `predict` 49, `driver` 9 |
+| Derivatives | 321 | 52% | `sensitivity` 98, `kernels` 38, `metric` 18 |
 
-1819 statements run in every one of these solves (all rows but the last).
+2285 statements run in every one of these solves (all rows but the last).
 <!-- shares:end -->
 
 Statements are not time. Half of the QPs start without a prediction and may need Phase I, which is an LP.
