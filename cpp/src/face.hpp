@@ -942,8 +942,8 @@ void backward(Matrix<const T> W, T* d, const T* t, Index nF, Index kk, bool hm) 
 }
 
 // The multipliers of the rows in the factor for the gradient -w.w on the free variables, into
-// w.lam, and with them w.d and w.dy, from which backward() makes the direction. False: the second
-// projection did not halve the error of the first, so the factor does not fit its rows any more.
+// w.lam, and with them w.d and w.dy, from which backward() makes the direction. False: a projection
+// did not halve the error of the one before, so the factor does not fit its rows any more.
 template <class A_>
 bool solve_multipliers(const Workspace<A_>& w, bool hm) {
   using T = typename A_::Entry;
@@ -974,7 +974,9 @@ bool solve_multipliers(const Workspace<A_>& w, bool hm) {
       lam[q] += t[q];
     }
   }
-  return true;
+  if (taken < last / GAIN2) return true;
+  // the repetitions stopped to help: at the rounding of a projection through this triangle?
+  return taken <= noise2 * kernels::diag_ratio(RS, kk) * norm2(W, w.d, nF, hm);
 }
 
 // Correct w.lam by the free part of g + A'lam (w.tmp), which exact multipliers would not have. The
@@ -1013,27 +1015,50 @@ bool newton_direction(const H_& H, const Workspace<A_>& w) {
   return fits;
 }
 
-// Move x back onto the bounds of the rows in the factor. False: they are all on them.
+// What correction() found: every row is on its bound, the step that puts them there, or no step.
+enum Onto : int { ON_ROWS = 0, STEP = 1, MISFIT = 2 };
+
+// Write into w.d the step of least length in H that puts x onto the bounds of its active rows. It
+// is repeated for what it leaves, as the projections of solve_multipliers: while its length at
+// least halves. MISFIT: it stopped to, so the factor does not fit its rows.
 template <class H_, class A_>
-bool correction(const H_& H, const Workspace<A_>& w) {
+Onto correction(const H_& H, const Workspace<A_>& w) {
   using T = typename A_::Entry;
+  const Matrix<const T> W = read_only(w.W), RS = read_only(w.RS);
   const Index nF = w.cnt[NF];
   const Index kk = w.cnt[K];
   const double eps = kernels::machine_eps<T>();
-  T *t = w.t, *d = w.d;
+  T *miss = w.t, *lam = w.v, *part = w.w, *full = w.dv, *d = w.d;
   bool off = false;
   for (Index q = 0; q < kk; ++q) {
     const Index j = w.rows[q];
     const T b = w.ws[w.n1 + j] == UPPER ? w.ubA[j] : w.lbA[j];
     const auto row = data::row_dot_abs(w.A, j, w.x, w.n1, std::abs(b));
-    t[q] = static_cast<T>(wide(b) - row.s);
-    if (wide(std::abs(t[q])) > eps * wide(row.size)) off = true;
+    miss[q] = static_cast<T>(wide(b) - row.s);
+    if (wide(std::abs(miss[q])) > eps * wide(row.size)) off = true;
   }
-  if (!off) return false;
-  kernels::ldl_solve(read_only(w.RS), kk, t);
-  kernels::gemv_x(read_only(w.W), nF, kk, t, d);
-  if (metric::rows(H) > 0) kernels::trsv_unit(read_only(w.W), nF, d);
-  return true;
+  if (!off) return ON_ROWS;
+  for (Index r = 0; r < nF; ++r) d[r] = T(0);
+  for (Index i = 0; i < w.n1; ++i) full[i] = T(0);
+  for (Index q = 0; q < kk; ++q) lam[q] = miss[q];
+  double taken = kernels::ldl_solve(RS, kk, lam);
+  const double whole = taken;
+  while (true) {
+    kernels::gemv_x(W, nF, kk, lam, part);
+    if (metric::rows(H) > 0) kernels::trsv_unit(W, nF, part);
+    for (Index r = 0; r < nF; ++r) {
+      d[r] += part[r];
+      full[w.perm[r]] = part[r];
+    }
+    for (Index q = 0; q < kk; ++q) {
+      miss[q] = static_cast<T>(wide(miss[q]) - data::row_dot(w.A, w.rows[q], full, w.n1));
+      lam[q] = miss[q];
+    }
+    const double last = taken;
+    taken = kernels::ldl_solve(RS, kk, lam);
+    if (!(taken < last / GAIN2)) return MISFIT;
+    if (taken <= eps * whole) return STEP;
+  }
 }
 
 // x += length d, for d by position; the free variables stay in their box. w.y is not updated.

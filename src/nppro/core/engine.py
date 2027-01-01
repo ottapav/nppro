@@ -265,17 +265,24 @@ UNMOVED, MOVED, OUTSIDE, BLOCKED = map(plain_int, range(4))
 
 
 @jit
-def correct(H: Metric, w: Workspace, room: float) -> int:
+def correct(H: Metric, w: Workspace, rho: float, room: float) -> int:
     """Move ``x`` onto the bounds of its active rows: ``UNMOVED``, ``MOVED`` or ``OUTSIDE``.
 
     The correction (:func:`face.correction`) is of the size of the residual, divided by how
     independent the active rows are: between two rows that differ by 1e-8, a residual of 1e-9 moves
     ``x`` by 0.1. So the point there is a candidate like any other: ``x`` stays where it is if the
     candidate violates a row by more than ``room`` (relative, as in :func:`rules.row_violation`).
-    ``w.y`` follows ``x``; the correction is left in ``w.d``.
+    ``w.y`` follows ``x``; the correction is left in ``w.d``. A factor that does not fit its rows is
+    made from the data again; if that does not help, ``x`` stays (``MOVED`` by nothing).
     """
-    if not face.correction(H, w.A, w):
+    found = face.correction(H, w.A, w)
+    if found == face.ON_ROWS:
         return UNMOVED
+    if found == face.MISFIT and (
+        face.reset(H, w.A, w, rho) != face.OK or face.correction(H, w.A, w) != face.STEP
+    ):
+        for r in range(w.cnt[NF]):
+            w.d[r] = 0.0  # no step is better than a wrong one
     for i in range(n_vars(w)):
         w.dv[i] = w.x[i]
     face.shift(w, 1.0)
@@ -299,7 +306,7 @@ def restore(H: Metric, w: Workspace, rho: float, tol: float) -> int:
     they are (``MOVED``).
     """
     room = max(tol, rules.row_violation(w, w.y))
-    how = correct(H, w, room)
+    how = correct(H, w, rho, room)
     if how != OUTSIDE:
         return how
     slope = 0.0
@@ -309,8 +316,13 @@ def restore(H: Metric, w: Workspace, rho: float, tol: float) -> int:
     floor = rules.rate_floor(w, FALSE)
     alpha, arg = rules.ratio_test(w, room, floor)
     length = min(alpha, 1.0)
+    for i in range(n_vars(w)):
+        w.tmp[i] = w.x[i]
     face.shift(w, length)
     rules.row_activity(w)
+    if rules.row_violation(w, w.y) > room:  # a dependent row, which the ratio test ignores
+        rules.shorten(w, w.tmp, room)
+        return MOVED
     if not (length < 1.0 and slope * length < 0.0):
         return MOVED
     rules.activate(H, w, rho, arg, tol, floor)
@@ -428,7 +440,9 @@ def iterate(
             if face.reset(H, w.A, w, rho) != face.OK:
                 status = NUMERICAL_ERROR
                 break
-            face.newton_direction(H, w.A, w)
+            if not face.newton_direction(H, w.A, w):
+                status = NUMERICAL_ERROR
+                break
         timer_stop(w, P_SOLVE, t0)
         t0 = timer_start()
         rules.multipliers(w)

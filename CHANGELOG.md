@@ -16,10 +16,12 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   and returns the result with its residuals, `OPTIMAL` if it meets the tolerances and `SUBOPTIMAL` if not.
 - Nearly dependent rows: the projection on the active rows is repeated until it is exact, so rows are held together
   down to a distance of about `1e-8`, and the correction that puts `x` back onto its rows is a step that other
-  constraints can end. Of 1500 semidefinite QPs with such rows 1478 are solved at `1e-6` (2.1.0: 1304), with less
+  constraints can end. Of 1500 semidefinite QPs with such rows 1483 are solved at `1e-6` (2.1.0: 1304), with less
   than half of the Newton solves, and 5991 of 6000 infeasible LPs are recognized (5881). Problems without
   such rows give the same results. Real LPs with 400 to 2200 variables take 0.4 of the time of 2.1.0 on average,
   this and the changes below together.
+- `INFEASIBLE` needs a proof that rounding cannot make up: what the certificate leaves of the stationarity counts
+  with the bounds of the variables. One feasible problem of 24 000 with nearly dependent rows was called infeasible.
 - Presolved problems: `primal_residual` and the status refer to the original rows. A row that is a large multiple
   of another could miss the tolerance unnoticed.
 - LPs and Phase I follow the same rules as QPs: several constraints are released at once
@@ -58,6 +60,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - With nearly dependent rows the result could violate a bound by up to 0.6 (it was reported as `SUBOPTIMAL`). The
   last step, which puts the active rows exactly onto their bounds, moved `x` across other rows. It ends at such
   a row now. Semidefinite QPs with such rows need about half the Newton solves.
+
+### CI
+- A draft pull request runs the quick jobs only. Ready for review adds the comparison with the reference (now a job of
+  its own, `bits`), `reference` and `compile-check`, unless nothing the tests see has changed.
+- macOS runs on main and by hand, not on pull requests.
 
 ## [2.1.0] - 2026-12-30
 

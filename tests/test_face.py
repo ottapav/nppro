@@ -461,10 +461,13 @@ def test_the_correction_moves_x_back_onto_the_active_rows() -> None:
         w.x[:n] = rng.standard_normal(n)
         w.lbA[:] = w.ubA[:] = A @ w.x + 1e-7 * rng.standard_normal(m)  # off by 1e-7
         assert h.reset() == face.OK
-        assert face.correction(h.H, A, w)
+        assert face.correction(h.H, A, w) == face.STEP
         face.shift(w, 1.0)
         np.testing.assert_allclose(A @ w.x, w.lbA, atol=1e-14)
-        assert not face.correction(h.H, A, w)  # on the bounds now: nothing to do
+        assert face.correction(h.H, A, w) == face.ON_ROWS  # on the bounds now: nothing to do
+        w.x[: h.w.cnt[NF]] += 1e-7
+        w.RS[0, 0] *= 3.0  # a triangle of other rows: the repetitions do not converge
+        assert face.correction(h.H, A, w) == face.MISFIT
 
 
 # =========================================================================== canonical row choice
