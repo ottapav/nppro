@@ -47,9 +47,9 @@ def _core_class(dtype: DType) -> Any:
 class Solver:
     """Solver for ``min ½xᵀHx + fᵀx  s.t.  lb ≤ x ≤ ub,  lbA ≤ A x ≤ ubA``.
 
-    The workspace is allocated once from the sizes of the problem, so the
-    memory footprint is known beforehand (:attr:`memory_footprint`).
-    :meth:`update` changes the data without allocating, and :meth:`solve`
+    The memory is one block, allocated once from the sizes of the problem, so the
+    footprint is known beforehand (:attr:`memory_footprint`).
+    :meth:`update` changes the data in place, and :meth:`solve`
     starts from the previous solution and factor (a warm start).
 
     Parameters
@@ -175,10 +175,12 @@ class Solver:
         wx: ArrayLike | None = None,
         wA: ArrayLike | None = None,
     ) -> Solver:
-        """Replace problem data in place (no allocation of workspace buffers).
+        """Replace problem data in place.
 
         The previous solution and factor are kept, so the next :meth:`solve`
-        is a warm start.
+        is a warm start. If a value is refused (``ValueError``), nothing has changed. Data
+        that need more memory than those of the setup (more rows ``C``, a sparse matrix with more
+        entries, the first weights ``wx`` and ``wA``) move the solver into a larger block.
 
         New matrices ``H`` and ``A`` (sequential quadratic programming, a linear
         time-varying model) keep the solution, the multipliers and the working set as the
@@ -455,8 +457,7 @@ class Solver:
         """Return an independent copy of this solver, for one more worker.
 
         The copy has its own data, iterate, factor and result: it goes on from where this solver is.
-        It shares what never changes (the scaled matrices, the scalings, the presolve map) and has
-        no checkpoints.
+        It has no checkpoints.
         """
         new = object.__new__(Solver)
         new.__dict__.update(self.__dict__)
@@ -470,8 +471,8 @@ class Solver:
     def reserve_checkpoints(self, slots: int) -> Solver:
         """Allocate ``slots`` checkpoint slots now, so that :meth:`checkpoint` never allocates.
 
-        Each slot holds a copy of the solver's state buffers (the layout of
-        :class:`~nppro.core.workspace.Workspace`). Calling it again replaces the pool.
+        Each slot has room for the state of the solver, most of it the factor. Calling it again
+        replaces the pool.
         """
         if slots < 0:
             raise ValueError("slots must be non-negative")

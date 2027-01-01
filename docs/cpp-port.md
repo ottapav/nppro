@@ -21,7 +21,7 @@ cmake --preset gcc                                # or clang, cpp20, small, smal
 cmake --build --preset gcc
 ctest --preset gcc                                # the recorded calls and problems, the C library
 export NPPRO_CPP_BUILD=build/gcc
-pytest tests/test_cpp_library.py                  # the C library against the package
+pytest tests/test_cpp_library.py                  # the C library against the reference
 NPPRO_BACKEND=numba pytest tests/test_cpp_*.py    # each module against the reference
 ```
 
@@ -37,18 +37,19 @@ NPPRO_BACKEND=numba .venv/bin/pytest              # on the reference, and the bi
 
 ## The Python module
 
-* The functions that Python calls are marked `@jit_entry` in `core`, some 30 of them: the three complete
-  calls, and small ones for setup, presolve, updates and derivatives. Each is replaced by the
-  function of the same name in C++. numba is not imported.
-* `cpp/python/module.cpp` (nanobind) reads the arguments of the reference and works in the arrays
-  that Python allocated. It refuses an array that it would have to copy.
+* **`cpp/python/solver.cpp` is what users run**: the complete solver (`cpp/src/solver.hpp`, `nodes.hpp`) as a class.
+  `nppro.Solver` (`convex/solver.py`) checks what the user gives, hands it over and makes the `Result`
+  ([the record](decisions/M14-one-solver.md)). Presolve maps its data with the functions of `presolve_map.hpp`.
+* **Its reference is `convex/_reference.py`**, the same solver set up in Python on the functions of `core`. The
+  tests compare the two to the last bit over random sequences of changes (`tests/test_solver_bits.py`), and look
+  at the inside of a solve there. With `NPPRO_BACKEND=numba` it is `nppro.Solver`.
+* The functions of `core` that the reference calls are marked `@jit_entry`, some 30 of them: the three
+  complete calls, and small ones for setup, presolve and updates. Without numba each is replaced by
+  the function of the same name in C++ (`cpp/python/module.cpp`), which works in the arrays that Python allocated.
 * The functions behind them (`@jit`) stay plain Python that nothing calls. `tests/test_backend.py` checks
   that none with a loop runs: a new call from Python needs `@jit_entry` and a line in `module.cpp`.
-* `cpp/python/solver.cpp` is the complete solver of the C library (`cpp/src/solver.hpp`) as a class, for
-  `nppro.convex._native.NativeSolver`. It will replace the set-up in Python
-  ([the record](decisions/M14-one-solver.md)); until then only the tests use it.
-* A call runs without the GIL. The clock takes it for a moment, and lets Python run the handlers
-  of signals; an exception from one ends the solve and is passed on.
+* A call runs without the GIL. In the main thread the clock takes it for a moment, and lets Python run the
+  handlers of signals; an exception from one ends the solve and is passed on.
 * There are two modules, for plain x86-64 and for AVX2; the processor decides, `NPPRO_ISA=base` forces
   the plain one. One binary serves Python 3.12 and later (stable ABI).
 
@@ -65,8 +66,7 @@ What differs in form, not in results:
 * `path::search` keeps its state in a struct, where the reference passes some twenty arrays and numbers.
 * The clock is a function that the caller gives (`Params::clock`), so the core needs no Python.
 * The timers (`NPPRO_PROFILE`), the trace and the checks of `invariants` are not ported.
-* `setup.hpp`, `ldl::make_plan` and `data::from_rows` serve the C library; the package keeps its own in
-  NumPy. `test_cpp_library.py` compares the two, whole solves with the same bits.
+* `setup.hpp`, `ldl::make_plan` and `data::from_rows` are in NumPy in the reference, with sums in the same order.
 * The library allocates nothing. `solver::lay_out` is the one place that knows the arrays of a solver: it runs
   once without memory to count, and once to give them out. `cpp/tests/symbols.cmake` checks that
   the library calls no function that allocates.
