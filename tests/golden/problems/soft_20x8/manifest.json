@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "soft_20x8",
-  "nppro": "1.3.0",
+  "nppro": "2.1.0",
   "n": 8,
   "m": 4,
   "dtype": "float64",
@@ -32,6 +32,7 @@
     "degenerate_points": 0,
     "virtual_steps": 0,
     "prediction_solves": 0,
-    "newton_solves": 17
+    "newton_solves": 17,
+    "factorizations": 3
   }
 }

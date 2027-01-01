@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_20_10_illcond",
-  "nppro": "2.0.0",
+  "nppro": "2.1.0",
   "n": 20,
   "m": 10,
   "dtype": "float64",
@@ -30,6 +30,7 @@
     "degenerate_points": 0,
     "virtual_steps": 0,
     "prediction_solves": 0,
-    "newton_solves": 22
+    "newton_solves": 22,
+    "factorizations": 3
   }
 }

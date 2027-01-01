@@ -177,6 +177,7 @@ def _nppro_relaxation(path: str, timeout: float) -> dict[str, Any]:
     r = nppro.Solver(problem, options).solve()
     out: dict[str, Any] = {"time": time.perf_counter() - t0, "status": r.status.name}
     out["newton_solves"] = r.events["newton_solves"]
+    out["factorizations"] = r.events["factorizations"]
     out["work"] = {"prediction": r.events["prediction_solves"], "phase1": r.phase1_iterations,
                    "main": r.iterations, "discarded": r.restart_iterations}  # fmt: skip
     if r.status in (nppro.Status.OPTIMAL, nppro.Status.SUBOPTIMAL):

@@ -813,6 +813,7 @@ Code reset(const H_& H, const Workspace<A_>& w, double rho) {
   }
   w.cnt[NF] = nF;
   w.cnt[K] = 0;
+  w.cnt[workspace::EV_FACTORIZATIONS] += 1;
   if (hm && metric::ldl_inplace(H, w.perm, nF, rho, w.W) != 0) return BREAKDOWN;
   const Index all = w.m + 1;
   add_rows(w, hm, Rows::kept, all, kept);

@@ -12,7 +12,7 @@ __all__ = ["STAT_NAMES", "Result", "Status"]
 
 # order of Result.stats (the counters EV_* of nppro.core.workspace)
 STAT_NAMES = ("releases", "zero_steps", "degenerate_points", "virtual_steps", "prediction_solves",
-              "newton_solves")  # fmt: skip
+              "newton_solves", "factorizations")  # fmt: skip
 
 
 class Status(enum.Enum):
@@ -81,18 +81,20 @@ class Result:
         Number of factor updates (add/remove of a variable or row) over every engine
         run of the solve: Phase I, the proximal passes, a discarded attempt, refinement.
     refactorizations : int
-        Number of factor rebuilds from scratch, over the same runs as ``updates``.
+        Number of factor rebuilds from scratch, over the same runs as ``updates`` (all of the solve,
+        with those of the prediction: ``events["factorizations"]``).
     working_set : ndarray of int8, shape (n + m,), or None
         Final working set: variables first, then affine rows. Codes: 0 free,
         -1 at lower bound, +1 at upper bound, 2 equality, 3 dependent row.
-    stats : ndarray of int64, shape (6,), or None
+    stats : ndarray of int64, shape (7,), or None
         Event counts of the solve, over every engine run (:data:`STAT_NAMES` gives the order,
         :attr:`events` a dict): iterations that released constraints, steps of length zero,
         degenerate points met (each starts a virtual perturbation), the steps among the
         zero-length ones that a virtual slack blocked, the Newton solves that predicted the
-        working set before the first iteration (``Options.predict``), and all Newton solves
-        (what ``Options.max_iter`` limits). They only describe the path; that limit is the one
-        decision that reads them.
+        working set before the first iteration (``Options.predict``), all Newton solves
+        (what ``Options.max_iter`` limits), and the factors built from the data, those of the
+        prediction included: each costs as much as many Newton solves. The counts only describe
+        the path; that limit is the one decision that reads them.
     certificate : ndarray of shape (n + m,), or None
         Variables first, then rows. ``INFEASIBLE``: a Farkas vector
         ``(z, y)`` with ``z + Aᵀy = 0`` and ``Σ ub·z⁺ − lb·z⁻ + … < 0``.

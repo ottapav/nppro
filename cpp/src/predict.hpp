@@ -192,6 +192,7 @@ Index dense_newton(const H_& H, const Workspace<A_>& w, double rho, const typena
       w.pos[i] = static_cast<std::int32_t>(nF);
       ++nF;
     }
+    w.cnt[workspace::EV_FACTORIZATIONS] += 1;
     if (!build(H, w, rho, sig, active, nF)) return NO_FACTOR;
     for (Index j = 0; j < w.m; ++j) held[j] = active[j] != T(0) ? T(1) : T(0);
   }
@@ -440,6 +441,7 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
       d[i] = inside(i) || (beta > phi && pulled(i)) ? T(1) : T(0);
     }
     if (w.buffers.plan.size > 0) {
+      w.cnt[workspace::EV_FACTORIZATIONS] += 1;
       if (!ldl::newton(H, w.A, w.W, w.buffers.plan.data, rho, sig, side, g, d)) return -1;
       nF = 0;
       for (Index i = 0; i < n; ++i) {

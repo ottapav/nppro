@@ -45,6 +45,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The prediction no longer factors its matrix anew because a pivot is small. It measures whether a step with the
   updated matrix was exact instead. LPs with many rows of large penalties (`roll3000`) take three quarters of the time.
 
+### Added
+- `Result.events["factorizations"]` (the last entry of `Result.stats`): all factors built from the data in a solve, those
+  of the prediction included. `refactorizations` counts the active-set iterations only.
+
 ### Deprecated
 - The options `prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect any more. In 3 800 test problems no
   other value was better than the defaults, which are fixed constants now; results with the defaults keep every

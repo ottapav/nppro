@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_30_20_eq",
-  "nppro": "2.0.0",
+  "nppro": "2.1.0",
   "n": 30,
   "m": 20,
   "dtype": "float64",
@@ -30,6 +30,7 @@
     "degenerate_points": 5,
     "virtual_steps": 5,
     "prediction_solves": 0,
-    "newton_solves": 45
+    "newton_solves": 45,
+    "factorizations": 4
   }
 }

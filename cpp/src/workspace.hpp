@@ -52,9 +52,10 @@ constexpr Index EV_DEGENERATE = 20;
 constexpr Index EV_VIRTUAL_STEPS = 21;
 constexpr Index EV_PREDICTION = 22;
 constexpr Index EV_SOLVES = 23;
-constexpr Index N_EVENTS = 6;
-constexpr Index STOPPED_INFEASIBLE = 24;
-constexpr Index N_COUNTERS = 25;
+constexpr Index EV_FACTORIZATIONS = 24;
+constexpr Index N_EVENTS = 7;
+constexpr Index STOPPED_INFEASIBLE = 25;
+constexpr Index N_COUNTERS = 26;
 
 constexpr std::int64_t NO_LIMIT = 4611686018427387904;  // 2^62: never reached
 
