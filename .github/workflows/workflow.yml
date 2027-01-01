@@ -38,6 +38,7 @@ jobs:
 
   source:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,6 +57,7 @@ jobs:
     # not delay or block publishing.
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
@@ -77,6 +79,7 @@ jobs:
   publish:
     needs: [wheels, source]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: pypi
     permissions:
       id-token: write
@@ -92,6 +95,7 @@ jobs:
     # Adds its wheel to the release that `publish` has made.
     needs: [macos, publish]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: pypi
     permissions:
       id-token: write
