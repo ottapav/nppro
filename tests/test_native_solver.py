@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from nppro import Options, Problem, Result, Solver, Status
+from nppro import Options, PresolvedProblem, Problem, Result, Solver, Status, presolve
 from nppro.convex._native import NativeSolver
 from nppro.convex.problem import sparse_copy
 from nppro.core.arrays import DType, FloatArray
@@ -98,6 +98,21 @@ def _sparse(problem: Problem) -> Problem:
     p = problem
     return Problem(None, p.f, sparse_copy(p).A, p.lb, p.ub, p.lbA, p.ubA, C=p.C, d=p.d, lbC=p.lbC,
                    ubC=p.ubC, wC=p.wC, wx=p.wx, wA=p.wA, dtype=p.dtype)  # fmt: skip
+
+
+def _reducible(rng: np.random.Generator, p: Problem) -> Problem:
+    """``p`` with rows that presolve takes out: empty, of one entry, a multiple of another one."""
+    A = np.array(p.A if isinstance(p.A, np.ndarray) else p.A.toarray())
+    for j in range(p.m):
+        kind = rng.integers(5)
+        if kind == 0:
+            A[j, rng.random(p.n) < 0.7] = 0.0
+        elif kind == 1:
+            A[j] = np.where(np.arange(p.n) == rng.integers(p.n), A[j], 0.0)
+        elif kind == 2:
+            A[j] = (2.0 if j % 2 else -0.5) * A[j - 1]
+    return Problem(None if p.C is not None else p.H, p.f, A, p.lb, p.ub, p.lbA, p.ubA, C=p.C,
+                   d=p.d, lbC=p.lbC, ubC=p.ubC, wC=p.wC, dtype=p.dtype)  # fmt: skip
 
 
 def _step(rng: np.random.Generator, p: Problem) -> tuple[str, tuple[Any, ...], dict[str, Any]]:
@@ -182,8 +197,12 @@ def test_random_sequences_give_the_same_results(dtype: DType) -> None:
         n, m = int(rng.integers(4, 25)), int(rng.integers(2, 25))
         for k, dense in enumerate(_problems(rng, n, m, dtype)):
             problem = _sparse(dense) if (seed + k) % 2 else dense
+            given: Problem | PresolvedProblem = problem
+            if rng.random() < 0.3 and not problem.is_penalized:
+                problem = _reducible(rng, problem)
+                given = presolve(problem)
             options = Options(predict=seed % 4 != 3, scaling=seed % 3 != 2)
-            ours, theirs = NativeSolver(problem, options), Solver(problem, options)
+            ours, theirs = NativeSolver(given, options), Solver(given, options)
             for s in (ours, theirs):
                 s.reserve_checkpoints(1).checkpoint(0)
             _same(ours.solve(), theirs.solve())
@@ -326,6 +345,60 @@ def test_bad_data_are_refused_as_by_the_solver() -> None:
     assert why and why == _refusal(Solver, "__call__", indefinite)
     with pytest.raises(TypeError):
         NativeSolver(p).update(g=p.f)
+
+
+@BOTH
+def test_derivatives(dtype: DType) -> None:
+    """To rounding: the reference forms the terms in Python."""
+    tol = 1e-8 if dtype is np.float64 else 3e-3
+
+    def close(a: Any, b: Any) -> None:
+        assert (a is None) == (b is None)
+        if a is not None:
+            assert a.dtype == b.dtype == np.float64
+            assert np.max(abs(a - b), initial=0.0) <= tol * (1.0 + np.max(abs(b), initial=0.0))
+
+    seen: Counter[str] = Counter()
+    for seed in range(6):
+        rng = np.random.default_rng(seed)
+        for k, dense in enumerate(_problems(rng, 9, 6, dtype)):
+            problem = _sparse(dense) if (seed + k) % 2 else dense
+            ours, theirs = NativeSolver(problem), Solver(problem)
+            v = rng.standard_normal(9)
+            assert _refusal(ours, "gradient", v) == _refusal(theirs, "gradient", v) != ""
+            if not ours.solve().ok:
+                continue
+            theirs.solve()
+            change: dict[str, Any] = {k: rng.standard_normal(9) for k in ("f", "lb", "ub")}
+            change |= {name: rng.standard_normal(6) for name in ("lbA", "ubA")}
+            change["A"] = rng.standard_normal((6, 9))
+            if problem.C is None:
+                change["H"] = rng.standard_normal((9, 9))
+            if problem.C is not None:
+                rows = ("d",) if problem.lbC is None else ("lbC", "ubC", "wC")
+                change |= {name: rng.standard_normal(problem.C.shape[0]) for name in rows}
+            why = _refusal(theirs, "derivative", **change)
+            assert _refusal(ours, "derivative", **change) == why
+            if why:  # not unique
+                seen["refused"] += 1
+                continue
+            a, b = ours.derivative(**change), theirs.derivative(**change)
+            for name in ("x", "lam_x", "lam_A"):
+                close(getattr(a, name), getattr(b, name))
+            g, h = ours.gradient(v), theirs.gradient(v)
+            names = ["f", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC", "wC", "A"]
+            for name in [*names, "H" if problem.C is None else "C"]:
+                close(getattr(g, name), getattr(h, name))
+            for bad in ({"d": v}, {"lbC": v}, {"H": np.eye(9)}, {"f": np.nan * v}, {"A": v}):
+                assert _refusal(ours, "derivative", **bad) == _refusal(theirs, "derivative", **bad)
+            seen["compared"] += 1
+    assert seen["compared"] > 60
+    assert seen["refused"] >= 3
+    fit = NativeSolver(Problem(None, np.zeros(2), C=np.eye(3, 2), d=np.ones(3)))
+    fit.solve()
+    fit.add_rows(np.ones(2), 1.0).solve()
+    with pytest.raises(ValueError, match="after add_rows"):
+        fit.gradient(np.ones(2))
 
 
 def test_results_are_views_that_keep_the_memory() -> None:

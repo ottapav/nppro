@@ -10,9 +10,16 @@
 #include <memory>
 #include <new>
 
+#include "measure.hpp"
+#include "presolve_map.hpp"
 #include "solver.hpp"
 
 namespace nppro::solver {
+
+// The working set of a workspace (n + 1 + m), and the state of the active rows (m).
+struct Codes {
+  const std::int8_t *ws, *dep;
+};
 
 // What can be done with a solver whose type is not known, beside what it begins with.
 template <class T>
@@ -31,6 +38,11 @@ struct Operations {
   std::size_t (*state_bytes)(const Base*);
   void (*save)(const Base*, void* state);
   bool (*restore)(Base*, const void* state);  // false, and no change: A is another one now
+  // For a presolved problem: how far the point is from its bounds, and the codes of the workspace.
+  measure::Violation (*violation)(const Base*, const presolve_map::PresolveMap<T>&,
+                                  const presolve_map::Bounds<const T>&);
+  Codes (*codes)(const Base*);
+  bool (*optimal)(const Base*);  // the result is the solution of the present data
 };
 
 // Go over from the rows C and d of a small fit, held as they are, to a row factor of them.
@@ -158,8 +170,18 @@ struct Nodes {
     return true;
   }
 
-  static constexpr Operations<T> OPERATIONS{&Made::size, &shape,       &copy, &set_bounds,
-                                            &snapshot,   &state_bytes, &save, &restore};
+  static measure::Violation violation(const Base* solver, const presolve_map::PresolveMap<T>& map,
+                                      const presolve_map::Bounds<const T>& bounds) {
+    const Made& s = of(solver);
+    return presolve_map::postsolve_primal(map, s.w_, s.scaling_, bounds);
+  }
+
+  static Codes codes(const Base* solver) { return {of(solver).w_.ws, of(solver).w_.dep}; }
+  static bool optimal(const Base* solver) { return of(solver).optimal_; }
+
+  static constexpr Operations<T> OPERATIONS{&Made::size, &shape,       &copy,   &set_bounds,
+                                            &snapshot,   &state_bytes, &save,   &restore,
+                                            &violation,  &codes,       &optimal};
 
  private:
   static Made& of(Base* solver) { return *static_cast<Made*>(solver); }

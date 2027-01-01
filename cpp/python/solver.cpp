@@ -4,6 +4,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/string_view.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -54,12 +55,15 @@ struct Watch {
   std::int64_t* interrupt = nullptr;
 };
 
-// Seconds. If the handler of a signal raises, the solve is asked to stop.
+// Seconds: of Python in its main thread, where it then also runs the handlers of signals. If one of
+// them raises, the solve is asked to stop. Elsewhere no thread has to wait for the GIL.
 double clock(void* context) {
   const auto& watch = *static_cast<const Watch*>(context);
   if (watch.signals) {
     const nb::gil_scoped_acquire gil;
+    const nb::object now = nb::module_::import_("time").attr("perf_counter")();
     if (PyErr_CheckSignals() != 0) *watch.interrupt = 1;
+    return nb::cast<double>(now);
   }
   if (!watch.limited) return 0.0;
   const auto now = std::chrono::steady_clock::now().time_since_epoch();
@@ -204,6 +208,52 @@ class Solver {
     return operations_->restore(solver_, elements<std::int64_t>(state, state_size()));
   }
 
+  // ---------------------------------------------------------------- derivatives
+  // The change of x, lam_x and lam_A for a change of the data.
+  nb::tuple derivative(const nb::tuple& data) {
+    const Problem changes = read(data, operations_->shape(solver_).mc);
+    typename Interface::Derivative out{};
+    const auto memory = scratch();
+    derive(solver_->derivative(solver_, memory.get(), &changes, &out));
+    return nb::make_tuple(own(out.x, n_), own(out.lam_x, n_), own(out.lam_A, m_));
+  }
+
+  // The gradient by f, lb, ub, lbA, ubA, d, lbC, ubC, wC, and the forces of the rows of a fit.
+  nb::tuple gradient(nb::handle v) {
+    typename Interface::Gradient out{};
+    const auto memory = scratch();
+    derive(solver_->gradient(solver_, memory.get(), elements<T>(v, n_), &out));
+    const std::int64_t mc = operations_->shape(solver_).mc;
+    return nb::make_tuple(own(out.f, n_), own(out.lb, n_), own(out.ub, n_), own(out.lbA, m_),
+                          own(out.ubA, m_), own(out.d, mc), own(out.lbC, mc), own(out.ubC, mc),
+                          own(out.wC, mc), own(out.force, mc));
+  }
+
+  bool optimal() const { return operations_->optimal(solver_); }
+
+  // ---------------------------------------------------------------- a presolved problem
+  // map: the fields of presolve_map.PresolveMap. How far x is from the original bounds.
+  nb::tuple violation(const nb::tuple& map, nb::handle lb, nb::handle ub, nb::handle lbA,
+                      nb::handle ubA) const {
+    const std::int64_t m = length(lbA);
+    const auto rows = static_cast<Index>(m);
+    const auto n = static_cast<Index>(n_);
+    const auto v =
+        operations_->violation(solver_,
+                               {elements<std::int8_t>(map[0], m), elements<std::int32_t>(map[1], m),
+                                elements<T>(map[2], m)},
+                               {{elements<T>(lb, n_), n},
+                                {elements<T>(ub, n_), n},
+                                {elements<T>(lbA, m), rows},
+                                {elements<T>(ubA, m), rows}});
+    return nb::make_tuple(v.absolute, v.relative);
+  }
+  // The working set of the workspace and the state of its active rows.
+  nb::tuple codes() const {
+    const solver::Codes codes = operations_->codes(solver_);
+    return nb::make_tuple(view(codes.ws, n_ + 1 + m_), view(codes.dep, m_));
+  }
+
   // A solver of its own with the same data and state.
   Solver copy() const {
     Solver out(*this, solver_, operations_->shape(solver_));
@@ -290,6 +340,29 @@ class Solver {
     block_ = Block(operations_->size(shape));
     solver_ = operations_->copy(from, block_.data(), shape, watch_.get());
     watch();
+  }
+
+  // Memory for one call for a derivative.
+  std::unique_ptr<std::int64_t[]> scratch() const {
+    return std::unique_ptr<std::int64_t[]>(
+        new std::int64_t[solver_->derivative_bytes / sizeof(std::int64_t) + 1]);
+  }
+  void derive(nppro_error error) const {
+    if (error == NPPRO_NO_DERIVATIVE) {
+      throw nb::value_error(
+          "the solution has no derivative here: it is not unique, or the active constraints are "
+          "nearly dependent");
+    }
+    check(error, solver_);
+  }
+  // A copy for Python in double; None for what the problem does not have.
+  static nb::object own(const T* data, std::int64_t size) {
+    if (data == nullptr) return nb::none();
+    const auto count = static_cast<std::size_t>(size);
+    auto values = std::make_unique<double[]>(count + 1);
+    std::copy_n(data, count, values.get());
+    nb::capsule owner(values.get(), [](void* at) noexcept { delete[] static_cast<double*>(at); });
+    return nb::cast(nb::ndarray<nb::numpy, double, nb::ndim<1>>(values.release(), {count}, owner));
   }
 
   [[noreturn]] static void other_version() {
@@ -388,6 +461,11 @@ void define(const nb::module_& m, const char* name) {
       .def("snapshot", &Solver<T>::snapshot)
       .def("save", &Solver<T>::save)
       .def("restore", &Solver<T>::restore)
+      .def("derivative", &Solver<T>::derivative)
+      .def("gradient", &Solver<T>::gradient)
+      .def_prop_ro("optimal", &Solver<T>::optimal)
+      .def("violation", &Solver<T>::violation)
+      .def("codes", &Solver<T>::codes)
       .def("copy", &Solver<T>::copy)
       .def("dump", &Solver<T>::dump)
       .def_static("load", &Solver<T>::load)

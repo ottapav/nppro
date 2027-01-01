@@ -2,8 +2,7 @@
 
 Step 6 of ``MASTER_PLAN.md`` §0.3: :class:`NativeSolver` will become ``nppro.Solver``, and the
 set-up in Python (``api.py``, ``_engine_run.py``, ``core/setup.py``) the reference that the tests
-compare it with. Until it can do all that ``nppro.Solver`` does, only the tests use it. What is
-missing: presolved problems and derivatives.
+compare it with. Until then only the tests use it.
 
 This module checks what the user gives; the core takes the arrays as they are.
 """
@@ -18,13 +17,16 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from nppro.convex import _checks, _outcome
+from nppro.convex._postsolve import BOUNDS, Original
 from nppro.convex.api import NodeState
+from nppro.convex.derivative import Derivative, Gradient
 from nppro.convex.options import Options
+from nppro.convex.presolve import PresolvedProblem
 from nppro.convex.problem import Matrix, MatrixLike, Problem, to_dense
 from nppro.convex.result import Result
 from nppro.convex.sparse import CsrMatrix
-from nppro.core import refinement
-from nppro.core.arrays import DType, Int64Array
+from nppro.core import presolve_map, refinement
+from nppro.core.arrays import DType, FloatArray, Int64Array
 from nppro.core.backend import cpp
 from nppro.core.measure import Measures
 
@@ -47,22 +49,27 @@ def _core_class(dtype: DType) -> Any:
 class NativeSolver:
     """A solver whose data and state are in the memory of the core (see :class:`nppro.Solver`)."""
 
-    def __init__(self, problem: Problem, options: Options | None = None) -> None:
+    def __init__(self, problem: Problem | PresolvedProblem, options: Options | None = None) -> None:
         self._opts = o = options or Options()
         self._n, self._m, self._dtype = problem.n, problem.m, problem.dtype
         self._mc = 0 if problem.C is None else int(problem.C.shape[0])
         self._fit = problem.C is not None
         self._has_h = problem.H is not None and not self._fit
-        self._sparse = isinstance(problem.H, CsrMatrix), isinstance(problem.A, CsrMatrix)
-        self._soft, self._penalized = problem.is_soft, problem.is_penalized
+        self._soft = problem.lbC is not None
+        data = {name: getattr(problem, name, None) for name in _DATA[:-1]}
+        self._original: Original | None = None  # the problem before presolve
+        if isinstance(problem, PresolvedProblem):
+            tolerance = o._internal_primal_tolerance(self._dtype)
+            self._original = Original(problem, tolerance)
+            data |= self._original.reduce() | {"A": problem.A_reduced}
+        data["C"] = None if problem.C is None else to_dense(problem.C, "C")
+        if not self._has_h:
+            data["H"] = None
+        self._sparse = isinstance(data["H"], CsrMatrix), isinstance(data["A"], CsrMatrix)
         self._limited = problem.wC is not None  # some force of a soft row
         self._rows_changed = False  # the fit is no longer that of a C and d
         self._core = _core_class(self._dtype)(
-            _data(
-                H=problem.H if self._has_h else None,
-                C=None if problem.C is None else to_dense(problem.C, "C"),
-                **{name: getattr(problem, name) for name in _DATA[2:-1]},
-            ),
+            _data(**data),
             (
                 o.max_iter or 0, o.tol_primal or 0.0, o.tol_dual or 0.0,
                 0.0 if o.tol_rel is None else o.tol_rel or -1.0,  # (0: the default)
@@ -70,15 +77,17 @@ class NativeSolver:
             ),
         )  # fmt: skip
         self._wanted = refinement.Tolerances(*self._core.tolerances)
-        self._checkpoints: list[Int64Array] = []
+        self._checkpoints: list[tuple[Int64Array, dict[str, FloatArray]]] = []
         self._make_views()
 
     def _make_views(self) -> None:
         """Make the views of what a solve writes to: at the setup, and when it has moved."""
-        self._views = _outcome.Views.of(*self._core.arrays())
+        self._raw = self._views = _outcome.Views.of(*self._core.arrays())
+        if self._original is not None:
+            self._views = self._original.views(self._raw)
 
     def __getstate__(self) -> dict[str, object]:
-        state = {k: v for k, v in self.__dict__.items() if k != "_views"}
+        state = {k: v for k, v in self.__dict__.items() if k not in ("_raw", "_views")}
         return state | {"_core": self._core.dump()}
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -89,7 +98,8 @@ class NativeSolver:
     @property
     def memory_footprint(self) -> int:
         """Bytes of the solver, all of them allocated at the setup."""
-        return int(self._core.bytes)
+        original = 0 if self._original is None else self._original.nbytes()
+        return int(self._core.bytes) + original
 
     # ------------------------------------------------------------------ new data
     def update(self, **data: Any) -> NativeSolver:
@@ -108,13 +118,15 @@ class NativeSolver:
             elif name in ("lbA", "ubA"):
                 new[name] = _checks.bound(value, name, m, dt)
             elif name in ("wx", "wA"):
-                if self._soft:
+                if self._soft or self._original is not None:
                     raise ValueError(
                         "a presolved problem or soft rows cannot have penalized bounds"
                     )
                 new[name] = _checks.weights(value, name, n if name == "wx" else m, dt)
         if "H" in given or "A" in given:
             new |= self._new_matrices(given.get("H"), given.get("A"))
+        if self._original is not None:
+            self._move_bounds(self._original, new)
         if self._core.update(_data(**new)):
             self._make_views()
         if "C" in new:
@@ -122,6 +134,17 @@ class NativeSolver:
         if "wC" in new:
             self._limited = bool(np.isfinite(new["wC"]).any())
         return self
+
+    @staticmethod
+    def _move_bounds(original: Original, new: dict[str, Any]) -> None:
+        """Replace original bounds in ``new`` by the reduced ones that follow from them."""
+        moved = [name for name in BOUNDS if name in new]
+        for name in moved:
+            original.bounds[name][:] = new.pop(name)
+        if moved:
+            reduced = original.reduce()
+            if original.outcome[0] == presolve_map.OK:  # else nothing is solved
+                new |= reduced
 
     def _new_fit(self, given: dict[str, Any]) -> dict[str, Any]:
         """Check a new ``C`` with its target or ranges; what is not given stays."""
@@ -167,6 +190,8 @@ class NativeSolver:
         return new
 
     def _new_matrices(self, H: MatrixLike | None, A: MatrixLike | None) -> dict[str, Matrix]:
+        if self._original is not None:
+            raise ValueError("H and A cannot change in a presolved problem")
         if H is not None and self._fit:
             raise ValueError("a least-squares problem has no H: use add_rows and remove_rows")
         if H is not None and not self._has_h:
@@ -231,12 +256,21 @@ class NativeSolver:
             None if value is None else _checks.bound(value, name, ix.size, self._dtype)
             for name, value in (("lb", lb), ("ub", ub))
         ]
-        self._core.set_bounds(ix, *bounds)
+        if self._original is None:
+            self._core.set_bounds(ix, *bounds)
+            return self
+        new: dict[str, Any] = {}
+        for name, value in zip(("lb", "ub"), bounds, strict=True):
+            if value is not None:
+                new[name] = self._original.bounds[name].copy()
+                new[name][ix] = value
+        self._move_bounds(self._original, new)
+        self._core.update(_data(**new))
         return self
 
     def snapshot(self) -> NodeState:
         """Return the iterate and the working set (:meth:`nppro.Solver.snapshot`)."""
-        x, ws = np.empty(self._n, self._dtype), np.empty(self._n + 1 + self._m, np.int8)
+        x, ws = np.empty(self._n, self._dtype), np.empty_like(self._core.codes()[0])
         self._core.snapshot(x, ws)
         return NodeState(x, ws)
 
@@ -252,6 +286,8 @@ class NativeSolver:
         new.__dict__.update(self.__dict__)
         new._core = self._core.copy()
         new._checkpoints = []
+        if self._original is not None:
+            new._original = self._original.copy()
         new._make_views()
         return new
 
@@ -260,22 +296,34 @@ class NativeSolver:
         if slots < 0:
             raise ValueError("slots must be non-negative")
         size = self._core.state_bytes // 8 + 1
-        self._checkpoints = [np.full(size, -1, np.int64) for _ in range(slots)]
+        held = {} if self._original is None else self._original.bounds
+        self._checkpoints = [
+            (np.full(size, -1, np.int64), {name: a.copy() for name, a in held.items()})
+            for _ in range(slots)
+        ]
         return self
 
     def checkpoint(self, slot: int) -> None:
         """Save the state in ``slot`` (:meth:`nppro.Solver.checkpoint`)."""
-        self._core.save(self._slot(slot))
+        state, bounds = self._slot(slot)
+        self._core.save(state)
+        for name, a in bounds.items():
+            assert self._original is not None
+            a[:] = self._original.bounds[name]
 
     def rollback(self, slot: int) -> None:
         """Return to the state saved in ``slot`` (:meth:`nppro.Solver.rollback`)."""
-        state = self._slot(slot)
+        state, bounds = self._slot(slot)
         if state[0] < 0:
             raise ValueError(f"checkpoint slot {slot} is empty")
         if not self._core.restore(state):
             raise ValueError("A changed after this checkpoint")
+        if self._original is not None:
+            new: dict[str, Any] = dict(bounds)
+            self._move_bounds(self._original, new)
+            self._core.update(_data(**new))
 
-    def _slot(self, slot: int) -> Int64Array:
+    def _slot(self, slot: int) -> tuple[Int64Array, dict[str, FloatArray]]:
         pool = self._checkpoints
         if not 0 <= slot < len(pool):
             raise ValueError(f"checkpoint slot {slot} not reserved (have {len(pool)})")
@@ -291,12 +339,72 @@ class NativeSolver:
         t0 = perf_counter()
         if x0 is not None:
             self._core.update(_data(x0=_checks.vector(x0, "x0", self._n, self._dtype, finite=True)))
-        code, measures, has_cert, counts = self._core.solve(threading.current_thread() is _MAIN())
-        quality = Measures(*measures)
-        report = refinement.Report(code, quality, has_cert, refinement.Counts(*counts))
-        result = _outcome.result(
-            report, quality.objective, self._wanted, self._views, perf_counter() - t0
-        )
+        original = self._original
+        if original is not None and original.outcome[0] != presolve_map.OK:
+            x = self.snapshot().x
+            result = original.infeasible(x, self._views, perf_counter() - t0)
+        else:
+            result = self._solve(t0)
         if self._opts.verbose:
             print(result.summary())
         return result
+
+    def _solve(self, t0: float) -> Result:
+        """Run the core and return its result, for the original problem if there is one."""
+        code, measures, has_cert, counts = self._core.solve(threading.current_thread() is _MAIN())
+        report = refinement.Report(
+            code, Measures(*measures), has_cert, refinement.Counts(*counts)
+        )  # fmt: skip
+        objective, original = report.measures.objective, self._original
+        if original is not None:
+            report = original.judge(self._core, report, self._wanted.primal)
+        result = _outcome.result(report, objective, self._wanted, self._views, perf_counter() - t0)
+        if original is not None:
+            original.postsolve(self._core, self._raw, result)
+        return result
+
+    # ------------------------------------------------------------------ derivatives
+    def derivative(self, **data: Any) -> Derivative:
+        """Return the change of the solution with the data (:meth:`nppro.Solver.derivative`)."""
+        self._check_derivative()
+        given = {name: value for name, value in data.items() if value is not None}
+        n, m, mc = self._n, self._m, self._mc
+        shapes: dict[str, tuple[int, ...]] = {
+            "f": (n,), "lb": (n,), "ub": (n,), "lbA": (m,), "ubA": (m,), "H": (n, n), "A": (m, n),
+            "d": (mc,), "lbC": (mc,), "ubC": (mc,), "wC": (mc,),
+        }  # fmt: skip
+        unknown = given.keys() - shapes.keys()
+        if unknown:
+            raise TypeError(f"derivative() got an unexpected keyword argument {min(unknown)!r}")
+        if "H" in given and self._fit:
+            raise ValueError("H is not data of a least-squares problem")
+        if "d" in given and (self._soft or not self._fit):
+            raise ValueError("d is only data of a least-squares problem with targets")
+        if not self._soft and given.keys() & {"lbC", "ubC", "wC"}:
+            raise ValueError("lbC, ubC and wC are only data of soft least squares")
+        changes = {
+            name: np.ascontiguousarray(_checks.change(value, name, shapes[name]), dtype=self._dtype)
+            for name, value in given.items()
+        }
+        return Derivative(*self._core.derivative(_data(**changes)))
+
+    def gradient(self, v: ArrayLike) -> Gradient:
+        """Return the gradient of a scalar of ``x`` (:meth:`nppro.Solver.gradient`)."""
+        self._check_derivative()
+        weight = np.ascontiguousarray(_checks.change(v, "v", (self._n,)), dtype=self._dtype)
+        f, lb, ub, lbA, ubA, d, lbC, ubC, wC, force = self._core.gradient(weight)
+        return Gradient(
+            f=f, lb=lb, ub=ub, lbA=lbA, ubA=ubA, d=None if self._soft else d, lbC=lbC, ubC=ubC,
+            wC=wC, _x=self._raw.x.astype(np.float64), _lam_A=self._raw.lam_A.astype(np.float64),
+            _row_force=lbA + ubA, _residual=force,
+        )  # fmt: skip
+
+    def _check_derivative(self) -> None:
+        """Raise if the solution has no derivative."""
+        if not self._core.optimal:
+            raise ValueError("solve the problem first: there is no optimal solution of this data")
+        if self._original is not None or self._rows_changed:
+            raise ValueError(
+                "derivatives are not available for a presolved problem or a least-squares "
+                "problem after add_rows or remove_rows"
+            )
