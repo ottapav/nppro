@@ -150,7 +150,10 @@ SETTLE_MOVES: int = 4  # moves of a predicted point onto its active rows; each m
 PREDICT_GROWTH: float = 10.0
 PREDICT_MAX_RATIO: float = -0.75  # σ_j‖a_j‖²/ρ ≤ ε to this power (5.5e11; float32 1.6e5)
 PREDICT_MAX_PASSES: int = 40
-PREDICT_PASS_TOL: float = 0.1  # each pass divides its first residual and the last tolerance by 10
+#: Each pass divides its first residual and the last tolerance by ten. Only a point that misses its
+#: rows by no more than this tenth is put onto them, which takes a face factor (0.03 to 0.3: the
+#: same results and times).
+PREDICT_PASS_TOL: float = 0.1
 #: The proximal weight of a problem that is not strictly convex, in units of ``max|f|`` (scaled):
 #: the first one; the least one is √ε. After every pass it falls by ``PREDICT_SHRINK``: by 0.1
 #: it costs up to 7 % more Newton solves on real problems.

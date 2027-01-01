@@ -13,7 +13,7 @@ import scipy.sparse as sp
 import nppro
 from inside import compiled_only, engine_run, python_only
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
-from nppro.core import predict, settings
+from nppro.core import face, predict, settings
 from nppro.core.workspace import Workspace
 from nppro.testing import random_lp, random_psd_qp, random_qp
 from planted import add_redundant_rows
@@ -389,6 +389,36 @@ def _passes(monkeypatch: pytest.MonkeyPatch, problem: Problem, stop: int = 1000)
     monkeypatch.setattr(predict, "_minimize_pass", observed)
     assert Solver(problem).solve().status is Status.OPTIMAL
     return seen
+
+
+@python_only
+def test_a_point_far_from_its_rows_gets_no_face(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A face factor costs several Newton solves: 2 of 3 were built in vain at 400 x 400."""
+    misses: list[float] = []
+    reset, violation = face.reset, predict._violation
+    last = [0.0]
+
+    def measured(w: Any) -> float:
+        last[0] = float(violation(w))
+        return last[0]
+
+    def counted(*args: Any) -> int:
+        misses.append(last[0])
+        return int(reset(*args))
+
+    monkeypatch.setattr(predict, "_violation", measured)
+    monkeypatch.setattr(face, "reset", counted)
+    n = 40
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        q, _ = np.linalg.qr(rng.normal(size=(n, n)))
+        h = (q * np.geomspace(1.0, 100.0, n)) @ q.T
+        A, one = rng.normal(size=(n, n)), np.ones(n)
+        p = Problem(h, 20.0 * rng.normal(size=n), A, -2.0, 2.0, -one, one)
+        misses.clear()
+        assert Solver(p).solve().status is Status.OPTIMAL
+        assert misses
+        assert misses[0] <= 0.1  # (later ones are of the engine)
 
 
 @python_only

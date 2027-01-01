@@ -736,6 +736,8 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
                 x_pass[i] = w.x[i]
         if not settled or (number == 0 and not warm) or rows > free:
             continue
+        if violation > PREDICT_PASS_TOL:  # far from its rows: a face built for it is work in vain
+            continue
         for i in range(n1):
             w.xk[i] = w.x[i]
         face.invalidate(w)
