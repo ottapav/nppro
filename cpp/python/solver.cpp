@@ -361,7 +361,8 @@ class Solver {
     const auto count = static_cast<std::size_t>(size);
     auto values = std::make_unique<double[]>(count + 1);
     std::copy_n(data, count, values.get());
-    const nb::capsule owner(values.get(), [](void* at) noexcept { delete[] static_cast<double*>(at); });
+    const nb::capsule owner(values.get(),
+                            [](void* at) noexcept { delete[] static_cast<double*>(at); });
     return nb::cast(nb::ndarray<nb::numpy, double, nb::ndim<1>>(values.release(), {count}, owner));
   }
 
