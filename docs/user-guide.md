@@ -10,12 +10,18 @@ subject to  lb  ≤ x  ≤ ub
 is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 
 **Contents:** [Entry points](#entry-points) · [Installation](#installation) ·
-[Statuses](#what-a-status-guarantees) · [Options](#options) ·
+[Statuses](#what-a-status-guarantees) · [Degenerate problems](#degenerate-problems) ·
+[Diagnostics](#diagnostics) · [Options](#options) ·
 [Warm start](#repeated-solves-warm-start-update) · [Least squares](#least-squares) ·
+[Nonlinear least squares](#nonlinear-least-squares) ·
 [Exact penalties](#bounds-that-may-be-violated-exact-penalties) ·
 [Derivatives](#derivatives-of-the-solution) · [Results](#result-lifetime) · [Memory](#memory) ·
 [float32](#float32) · [Time limits](#time-limits-and-ctrl-c) · [Threads](#threads) ·
-[Presolve](#presolve) · [Sparse data](#sparse-data) · [Public API](#public-api)
+[Presolve](#presolve) · [Sparse data](#sparse-data) · [Empty problems](#empty-problems) ·
+[Public API](#public-api)
+
+In the examples `H`, `f`, `A`, `C`, `d` and so on are your data, and `import numpy as np` and
+`from nppro import …` are left out.
 
 ## Entry points
 
@@ -25,6 +31,7 @@ is `lbA[i] == ubA[i]`. Nonconvex `H` raises `ValueError`.
 | `solve_lp(f, …)` | one-shot LP |
 | `solve_ls(C, d, …, presolve=…)` | one-shot least squares `½‖Cx − d‖²`, accurate to `κ(C)` (not `κ(C)²`); `lbC=…, ubC=…` instead of `d` for soft rows, `wC=…` for a robust fit |
 | `solve_svm(X, y, rho, …)` | linear support vector machine: squared hinge loss, on soft `solve_ls`; `loss="hinge"` for the standard hinge, on penalized rows |
+| `solve_nls(residual, x0, jacobian, …)` | [nonlinear least squares](#nonlinear-least-squares) under the same constraints, a local minimum; `wr=…` for a robust fit |
 | `Problem(H, f, A, lb, ub, lbA, ubA, dtype=…)` | validated, immutable problem data; `C=…, d=…` (or `lbC=…, ubC=…`, and `wC=…`) instead of `H` for least squares `+ fᵀx` |
 | `Solver(problem, options)` | static workspace for repeated solves |
 | `presolve(problem)` | structure of `A` analysed once (`Solver(presolved)`) |
@@ -75,10 +82,10 @@ with "cycling"). `Result.events` counts the degenerate points met and the zero-l
 | `outer_iterations` | proximal passes: 1 when `H` is solved directly, and for an LP |
 | `phase1_iterations` | iterations of the Phase I run that found a feasible start |
 | `restarts`, `restart_iterations` | restarts after a numerical failure, and the iterations they discarded |
-| `updates`, `refactorizations` | factor updates and rebuilds from scratch, over every run of the solve |
+| `updates`, `refactorizations` | factor updates and rebuilds from scratch of the active-set iterations, over every run of the solve (not those of the prediction) |
 | `primal_residual`, `dual_residual`, `duality_gap` | at `x`, unscaled, as benchmarks measure them |
 | `working_set` | final codes: 0 free, -1 lower, +1 upper, 2 equality, 3 dependent row |
-| `events` (dict; `stats` the array, order `STAT_NAMES`) | `releases` (iterations that released constraints), `zero_steps`, `degenerate_points`, `virtual_steps` (zero-length steps blocked by a virtual slack), `prediction_solves` (Newton solves before the first iteration, `Options.predict`), `newton_solves` (all of them: what `Options.max_iter` limits) |
+| `events` (a dict; `stats` has the same numbers as an array) | `releases` (iterations that released constraints), `zero_steps`, `degenerate_points`, `virtual_steps` (zero-length steps blocked by a virtual slack), `prediction_solves` (Newton solves before the first iteration, `Options.predict`), `newton_solves` (all of them: what `Options.max_iter` limits) |
 
 The work of a solve is `events["newton_solves"]`. The counters only describe the path; the solver
 reads none of them but that one, for the limit.
@@ -134,8 +141,8 @@ test suite).
 
 New `H` and `A` keep the start and the scaling, and the factor is built again. If `H` changes by
 a few terms `g·vvᵀ`, `update_hessian` changes the factor too, `O(n²)` per term. Measured for 200
-variables, 300 rows and two terms per step: 2.7 ms for update and solve, 5.5 ms with
-`update(H=…)`, 19 ms with a new solver.
+variables, 300 rows and two terms per step: 1.5 ms for update and solve, 3.0 ms with
+`update(H=…)`, 12 ms with a new solver.
 
 ## Least squares
 
@@ -253,7 +260,7 @@ w[outputs] = 100.0
 | Soft output limits (MPC) | `solve_qp(H, f, A=A, lbA=l, ubA=u, wA=w)` |
 | Lasso | `solve_ls(C, d, lb=0, ub=0, wx=mu)`: zeros are exact |
 | Least absolute deviations | `solve_lp(np.zeros(n), A=C, lbA=d, ubA=d, wA=1)` |
-| SVM with the hinge loss | `solve_svm(X, y, rho, loss="hinge")`, which is `solve_qp(rho**2 * I, 0, A=y[:, None] * X, lbA=1, wA=1)` |
+| SVM with the hinge loss | `solve_svm(X, y, rho, loss="hinge")`, which is `solve_qp(rho**2 * np.eye(n), np.zeros(n), A=y[:, None] * X, lbA=1, wA=1)` |
 
 Soft rows `lbC`, `ubC` of least squares cost the *square* of the distance: they give way a
 little under any force. An exact penalty does not give way until the force reaches its weight.
@@ -290,7 +297,7 @@ dx = solver.derivative(f=df).x      # one direction, all of the solution
 
 The arrays of a `Result` from `Solver.solve()` (`x`, `lam_x`, `lam_A`, `working_set`,
 `certificate`) are **read-only views of the solver's buffers**, valid until the next `solve()` or
-`update()`. Use `result.copy()` to keep them. `solve_qp` and `solve_lp` return copies.
+`update()`. Use `result.copy()` to keep them. `solve_qp`, `solve_lp`, `solve_ls` and `solve_svm` return copies.
 
 Multipliers follow `H x + f + lam_x + Aᵀ lam_A = 0`: positive at an upper bound and negative at a
 lower bound.
@@ -360,7 +367,7 @@ back with `scipy.sparse.csr_array((M.data, M.indices, M.indptr), shape=M.shape)`
 
 The public interface is what `nppro` exports (`nppro.__all__`) and `nppro.testing` (random
 planted QP, LP and infeasible problems, for testing code that calls a solver). It follows
-[semantic versioning](https://semver.org/): code written for 1.0 keeps working with later 1.x
+[semantic versioning](https://semver.org/): code written for 2.0 keeps working with later 2.x
 releases, which may add arguments, attributes and names.
 
 Not covered, and free to change in any release:

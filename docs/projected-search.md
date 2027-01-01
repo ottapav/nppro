@@ -164,14 +164,14 @@ The passes met 850 breakpoints in 25 solves, 34 per solve. The active-set iterat
 ## Measured
 
 Prediction off and on, everything else equal (`benchmarks/block_changes.py`, median of 5 random
-problems, one thread, C++ core, 2026-12-29):
+problems, one thread, C++ core, 2027-01-01):
 
 | n × m | active | Newton solves | time |
 |---|---|---|---|
-| 200 × 10 | 94 | 13 → 13 | 2.6 → 1.7 ms |
-| 200 × 300 | 186 | 339 → 32 | 60 → 14 ms |
-| 200 × 1000 | 192 | 492 → 48 | 161 → 34 ms |
-| 400 × 400 | 346 | 511 → 29 | 335 → 61 ms |
+| 200 × 10 | 94 | 13 → 13 | 2.3 → 1.5 ms |
+| 200 × 300 | 186 | 339 → 32 | 39 → 12 ms |
+| 200 × 1000 | 192 | 492 → 49 | 124 → 29 ms |
+| 400 × 400 | 346 | 511 → 29 | 202 → 54 ms |
 
 With few rows the thesis search was already good, and the number of solves is the same. The
 gain appears where rows dominate. When the prediction was introduced, on the 143 test-set problems with `n ≤ 700` both ways solved all

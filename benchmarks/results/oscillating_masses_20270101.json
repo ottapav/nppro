@@ -1,9 +1,9 @@
 {
  "meta": {
-  "date": "2026-12-27T03:51:29.831827+00:00",
+  "date": "2027-01-01T00:50:48.878361+00:00",
   "machine": "x86_64",
   "python": "3.13.18",
-  "nppro": "1.3.0",
+  "nppro": "2.1.0",
   "steps": 1000,
   "seed": 0
  },
@@ -17,56 +17,56 @@
    "nppro (warm)": {
     "iter_max": 9.0,
     "iter_mean": 5.305,
-    "time_max_ms": 0.37146600016058073,
-    "time_mean_ms": 0.2630775160014309,
+    "time_max_ms": 0.2084299994749017,
+    "time_mean_ms": 0.10271684199415176,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 13.0,
     "iter_mean": 5.471,
-    "time_max_ms": 0.1025080000545131,
-    "time_mean_ms": 0.041025570997589966,
+    "time_max_ms": 0.07353799992415588,
+    "time_mean_ms": 0.03050182498554932,
     "gap_max": 7.201354755244059e-16,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 41.825,
-    "time_max_ms": 0.21469200009960332,
-    "time_mean_ms": 0.13144679901142808,
+    "time_max_ms": 4.16858999960823,
+    "time_mean_ms": 0.10549726899171219,
     "gap_max": 0.0011187840791294645,
     "failures": 0
    },
    "nppro": {
     "iter_max": 5.0,
     "iter_mean": 1.33,
-    "time_max_ms": 0.6980630000725796,
-    "time_mean_ms": 0.5514368400076819,
+    "time_max_ms": 3.4930779993374017,
+    "time_mean_ms": 0.32188287299413787,
     "gap_max": 6.429176353836785e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 0.19809700006589992,
-    "time_mean_ms": 0.13215994299616796,
+    "time_max_ms": 0.8055010002863128,
+    "time_mean_ms": 0.1002837009873474,
     "gap_max": 8.328121348919864e-16,
     "failures": 0
    },
    "osqp": {
     "iter_max": 50.0,
     "iter_mean": 36.375,
-    "time_max_ms": 1.154326000232686,
-    "time_mean_ms": 0.9071444419928412,
+    "time_max_ms": 4.8085559992614435,
+    "time_mean_ms": 0.7044023380049111,
     "gap_max": 0.0011835702823615286,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 13.0,
     "iter_mean": 5.989,
-    "time_max_ms": 0.23957200028235093,
-    "time_mean_ms": 0.14522866500328746,
+    "time_max_ms": 0.41990200043073855,
+    "time_mean_ms": 0.12130833198170876,
     "gap_max": 6.7275259712060155e-16,
     "failures": 0
    }
@@ -80,56 +80,56 @@
    "nppro (warm)": {
     "iter_max": 10.0,
     "iter_mean": 6.486,
-    "time_max_ms": 0.7095380001373996,
-    "time_mean_ms": 0.33798505299819226,
+    "time_max_ms": 0.26866799998970237,
+    "time_mean_ms": 0.15792073100328707,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 22.0,
     "iter_mean": 9.407,
-    "time_max_ms": 0.2859460000763647,
-    "time_mean_ms": 0.06151862600745517,
+    "time_max_ms": 0.10513800043554511,
+    "time_mean_ms": 0.051480978005201905,
     "gap_max": 1.0317971137084115e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 29.175,
-    "time_max_ms": 1.1589539999476983,
-    "time_mean_ms": 0.17968172599648824,
+    "time_max_ms": 0.2663710001797881,
+    "time_mean_ms": 0.1611999590013511,
     "gap_max": 0.0014088006378025568,
     "failures": 0
    },
    "nppro": {
     "iter_max": 5.0,
     "iter_mean": 1.452,
-    "time_max_ms": 4.355611999926623,
-    "time_mean_ms": 0.7846311879998211,
+    "time_max_ms": 1.6518310003448278,
+    "time_mean_ms": 0.5305267190096856,
     "gap_max": 8.438375876425141e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 3.1799469998077257,
-    "time_mean_ms": 0.4336788900081956,
+    "time_max_ms": 0.5079030006527319,
+    "time_mean_ms": 0.40466052400188346,
     "gap_max": 9.748410788078208e-16,
     "failures": 0
    },
    "osqp": {
     "iter_max": 100.0,
     "iter_mean": 51.45,
-    "time_max_ms": 2.095213999837142,
-    "time_mean_ms": 1.1724293399943235,
+    "time_max_ms": 2.148753000255965,
+    "time_mean_ms": 1.0330450860265046,
     "gap_max": 0.0010388359637300635,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 22.0,
     "iter_mean": 10.593,
-    "time_max_ms": 2.0595699998011696,
-    "time_mean_ms": 0.42740473599269535,
+    "time_max_ms": 1.6422270000475692,
+    "time_mean_ms": 0.39879639698301617,
     "gap_max": 6.328781907318856e-16,
     "failures": 0
    }
@@ -143,56 +143,56 @@
    "nppro (warm)": {
     "iter_max": 11.0,
     "iter_mean": 7.327,
-    "time_max_ms": 0.6846860001132882,
-    "time_mean_ms": 0.43824962899316233,
+    "time_max_ms": 3.130664999844157,
+    "time_mean_ms": 0.2630588550155153,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 31.0,
     "iter_mean": 11.996,
-    "time_max_ms": 0.17751099994711694,
-    "time_mean_ms": 0.08781428999327545,
+    "time_max_ms": 1.5748420000818442,
+    "time_mean_ms": 0.09339327400539332,
     "gap_max": 1.1118790029900167e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 29.925,
-    "time_max_ms": 0.4491750000852335,
-    "time_mean_ms": 0.26226459000281466,
+    "time_max_ms": 4.451212999811105,
+    "time_mean_ms": 0.27054697299172403,
     "gap_max": 0.001402752401143598,
     "failures": 0
    },
    "nppro": {
     "iter_max": 6.0,
     "iter_mean": 1.676,
-    "time_max_ms": 1.4678080001431226,
-    "time_mean_ms": 1.163237883002239,
+    "time_max_ms": 5.102920999888738,
+    "time_mean_ms": 0.9454692510125824,
     "gap_max": 6.346055085880807e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 1.4947010004107142,
-    "time_mean_ms": 1.1652190849949875,
+    "time_max_ms": 5.296282000017527,
+    "time_mean_ms": 1.2285838869984218,
     "gap_max": 1.0246420408384967e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 100.0,
     "iter_mean": 58.6,
-    "time_max_ms": 3.510096000354679,
-    "time_mean_ms": 1.6275135329974546,
+    "time_max_ms": 6.900043999849004,
+    "time_mean_ms": 1.6645629259946872,
     "gap_max": 0.0009431444856140996,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 30.0,
     "iter_mean": 14.061,
-    "time_max_ms": 1.6612999997960287,
-    "time_mean_ms": 1.0489126990059958,
+    "time_max_ms": 5.640439000671904,
+    "time_mean_ms": 1.110545073992398,
     "gap_max": 1.007496782211266e-15,
     "failures": 0
    }
@@ -206,56 +206,56 @@
    "nppro (warm)": {
     "iter_max": 13.0,
     "iter_mean": 7.685,
-    "time_max_ms": 1.0784239998429257,
-    "time_mean_ms": 0.6138280189970828,
+    "time_max_ms": 0.8355869995284593,
+    "time_mean_ms": 0.450242785984301,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 37.0,
     "iter_mean": 13.891,
-    "time_max_ms": 0.3951520002374309,
-    "time_mean_ms": 0.14064077799957886,
+    "time_max_ms": 0.33610100035730284,
+    "time_mean_ms": 0.16560597299849178,
     "gap_max": 1.1580897524897561e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 35.525,
-    "time_max_ms": 0.7570220000161498,
-    "time_mean_ms": 0.44579584998655264,
+    "time_max_ms": 1.91390500003763,
+    "time_mean_ms": 0.48205580800549797,
     "gap_max": 0.001163110289653699,
     "failures": 0
    },
    "nppro": {
     "iter_max": 6.0,
     "iter_mean": 1.824,
-    "time_max_ms": 2.419522999844048,
-    "time_mean_ms": 1.8774451349909214,
+    "time_max_ms": 2.9303220007932396,
+    "time_mean_ms": 1.6090252859985412,
     "gap_max": 7.720598349931708e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 2.9801390001011896,
-    "time_mean_ms": 2.467662687993652,
+    "time_max_ms": 3.97127799988084,
+    "time_mean_ms": 2.6466728740042527,
     "gap_max": 7.778648706445669e-16,
     "failures": 0
    },
    "osqp": {
     "iter_max": 100.0,
     "iter_mean": 70.775,
-    "time_max_ms": 3.2389039997724467,
-    "time_mean_ms": 2.4620548459961356,
+    "time_max_ms": 4.06737399953272,
+    "time_mean_ms": 2.627011226994,
     "gap_max": 0.0015953258535921907,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 39.0,
     "iter_mean": 16.819,
-    "time_max_ms": 3.604528999858303,
-    "time_mean_ms": 2.1732464529977733,
+    "time_max_ms": 3.9660429993091384,
+    "time_mean_ms": 2.311037900009069,
     "gap_max": 8.746006352138531e-16,
     "failures": 0
    }
@@ -269,56 +269,56 @@
    "nppro (warm)": {
     "iter_max": 14.0,
     "iter_mean": 8.036,
-    "time_max_ms": 1.8734489999587822,
-    "time_mean_ms": 0.9940201870090277,
+    "time_max_ms": 1.718384000014339,
+    "time_mean_ms": 0.6092889800029297,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 46.0,
     "iter_mean": 15.517,
-    "time_max_ms": 0.5908789999011788,
-    "time_mean_ms": 0.2583707289927588,
+    "time_max_ms": 4.218983000100707,
+    "time_mean_ms": 0.2533207869901162,
     "gap_max": 1.0429618608349706e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 44.65,
-    "time_max_ms": 1.8937290001304063,
-    "time_mean_ms": 0.8247466230077407,
+    "time_max_ms": 4.989236999790592,
+    "time_mean_ms": 0.7889629679912105,
     "gap_max": 0.0009807741096592337,
     "failures": 0
    },
    "nppro": {
     "iter_max": 7.0,
     "iter_mean": 2.001,
-    "time_max_ms": 4.404708000038227,
-    "time_mean_ms": 3.2520482970003286,
+    "time_max_ms": 3.9109620001909207,
+    "time_mean_ms": 2.4241778500118016,
     "gap_max": 8.325281130135603e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 6.354113000270445,
-    "time_mean_ms": 5.102052589991672,
+    "time_max_ms": 13.297325000166893,
+    "time_mean_ms": 4.950476163995518,
     "gap_max": 7.928664785257025e-16,
     "failures": 0
    },
    "osqp": {
     "iter_max": 125.0,
     "iter_mean": 78.55,
-    "time_max_ms": 5.819379000058689,
-    "time_mean_ms": 3.9451540409941117,
+    "time_max_ms": 8.372942999812949,
+    "time_mean_ms": 3.775555233004525,
     "gap_max": 0.0008094213661411933,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 47.0,
     "iter_mean": 19.041,
-    "time_max_ms": 9.255402999770013,
-    "time_mean_ms": 4.576680923993081,
+    "time_max_ms": 9.782169000573049,
+    "time_mean_ms": 4.214454158006447,
     "gap_max": 7.581700341998968e-16,
     "failures": 0
    }
@@ -332,56 +332,56 @@
    "nppro (warm)": {
     "iter_max": 13.0,
     "iter_mean": 8.284,
-    "time_max_ms": 3.2893170000534155,
-    "time_mean_ms": 1.4212037080014852,
+    "time_max_ms": 2.2479760000351234,
+    "time_mean_ms": 0.9332728279896401,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 43.0,
     "iter_mean": 16.701,
-    "time_max_ms": 1.1864849998346472,
-    "time_mean_ms": 0.39720043099941904,
+    "time_max_ms": 0.9198970001307316,
+    "time_mean_ms": 0.3705072860047949,
     "gap_max": 1.0955059922749842e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 49.0,
-    "time_max_ms": 1.6952089999904274,
-    "time_mean_ms": 1.2885736919984083,
+    "time_max_ms": 2.3824480003895587,
+    "time_mean_ms": 1.1383863879982528,
     "gap_max": 0.0004943390937895319,
     "failures": 0
    },
    "nppro": {
     "iter_max": 7.0,
     "iter_mean": 2.108,
-    "time_max_ms": 7.185595000009926,
-    "time_mean_ms": 5.185248634989875,
+    "time_max_ms": 5.28230599957169,
+    "time_mean_ms": 3.670982473003278,
     "gap_max": 8.143647733451677e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 11.325315000249248,
-    "time_mean_ms": 9.02215972799786,
+    "time_max_ms": 10.376485000051616,
+    "time_mean_ms": 8.320150657998965,
     "gap_max": 9.749621064299248e-16,
     "failures": 0
    },
    "osqp": {
     "iter_max": 150.0,
     "iter_mean": 83.55,
-    "time_max_ms": 7.916339000075823,
-    "time_mean_ms": 5.811191673001304,
+    "time_max_ms": 7.257485000081942,
+    "time_mean_ms": 5.3603300260192555,
     "gap_max": 0.0007511148476159903,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 54.0,
     "iter_mean": 20.656,
-    "time_max_ms": 16.155973999957496,
-    "time_mean_ms": 8.258344882991878,
+    "time_max_ms": 13.187233999815362,
+    "time_mean_ms": 7.086222883983282,
     "gap_max": 7.779829943163653e-16,
     "failures": 0
    }
@@ -395,56 +395,56 @@
    "nppro (warm)": {
     "iter_max": 16.0,
     "iter_mean": 8.53,
-    "time_max_ms": 4.92407000001549,
-    "time_mean_ms": 1.9386301370018373,
+    "time_max_ms": 3.229048999855877,
+    "time_mean_ms": 1.3090957729809816,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 17.355,
-    "time_max_ms": 1.8777139998746861,
-    "time_mean_ms": 0.5284459479967154,
+    "time_max_ms": 1.3219089996709954,
+    "time_mean_ms": 0.4943234030088206,
     "gap_max": 1.2883903488795666e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 49.925,
-    "time_max_ms": 2.9064570003356494,
-    "time_mean_ms": 1.576218606000566,
+    "time_max_ms": 2.760461999969266,
+    "time_mean_ms": 1.4764035339903785,
     "gap_max": 0.0003514177532681628,
     "failures": 0
    },
    "nppro": {
     "iter_max": 8.0,
     "iter_mean": 2.252,
-    "time_max_ms": 9.528323999802524,
-    "time_mean_ms": 7.097615568999117,
+    "time_max_ms": 11.229368999920553,
+    "time_mean_ms": 5.243150235009125,
     "gap_max": 8.492766318611714e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 18.472643999757565,
-    "time_mean_ms": 14.030305362003219,
+    "time_max_ms": 17.480667999734578,
+    "time_mean_ms": 13.18688887098142,
     "gap_max": 9.697364171101592e-16,
     "failures": 0
    },
    "osqp": {
     "iter_max": 150.0,
     "iter_mean": 86.05,
-    "time_max_ms": 11.000757000147132,
-    "time_mean_ms": 7.8129390999934,
+    "time_max_ms": 10.31725099983305,
+    "time_mean_ms": 7.278200114016727,
     "gap_max": 0.0007462874385691479,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 61.0,
     "iter_mean": 21.682,
-    "time_max_ms": 27.310737000334484,
-    "time_mean_ms": 12.302319304004413,
+    "time_max_ms": 20.450642000469088,
+    "time_mean_ms": 10.670312790993194,
     "gap_max": 9.687222017971708e-16,
     "failures": 0
    }
@@ -458,56 +458,56 @@
    "nppro (warm)": {
     "iter_max": 14.0,
     "iter_mean": 8.649,
-    "time_max_ms": 5.5775050000193005,
-    "time_mean_ms": 2.4124600209947857,
+    "time_max_ms": 4.351923999820428,
+    "time_mean_ms": 1.7285819490271024,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 17.967,
-    "time_max_ms": 1.5175290000115638,
-    "time_mean_ms": 0.6351087760035625,
+    "time_max_ms": 1.625181000235898,
+    "time_mean_ms": 0.6202314620177276,
     "gap_max": 1.4448160913620316e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 75.0,
     "iter_mean": 33.025,
-    "time_max_ms": 3.188916999988578,
-    "time_mean_ms": 1.311812474000817,
+    "time_max_ms": 3.4098920004907995,
+    "time_mean_ms": 1.3035115810153002,
     "gap_max": 0.0008213776808348312,
     "failures": 0
    },
    "nppro": {
     "iter_max": 8.0,
     "iter_mean": 2.37,
-    "time_max_ms": 12.975078999716061,
-    "time_mean_ms": 9.025089196008139,
+    "time_max_ms": 9.279380999942077,
+    "time_mean_ms": 7.255712221997783,
     "gap_max": 9.008723602669534e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 26.399664000109624,
-    "time_mean_ms": 20.383883420993698,
+    "time_max_ms": 23.713114999736717,
+    "time_mean_ms": 20.35019194198412,
     "gap_max": 1.0836120685215237e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 125.0,
     "iter_mean": 85.65,
-    "time_max_ms": 13.955613999769412,
-    "time_mean_ms": 9.701135825994243,
+    "time_max_ms": 15.779009000652877,
+    "time_mean_ms": 9.60436117500285,
     "gap_max": 0.0012300669811151441,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 64.0,
     "iter_mean": 22.418,
-    "time_max_ms": 35.48591199978546,
-    "time_mean_ms": 15.633118401001411,
+    "time_max_ms": 28.839423999670544,
+    "time_mean_ms": 14.957695991027322,
     "gap_max": 7.486029900747113e-16,
     "failures": 0
    }
@@ -521,56 +521,56 @@
    "nppro (warm)": {
     "iter_max": 16.0,
     "iter_mean": 8.805,
-    "time_max_ms": 9.807388999888644,
-    "time_mean_ms": 3.605975437991674,
+    "time_max_ms": 6.625564999922062,
+    "time_mean_ms": 2.228455523005323,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 59.0,
     "iter_mean": 18.373,
-    "time_max_ms": 2.6359710000178893,
-    "time_mean_ms": 0.868993833996683,
+    "time_max_ms": 2.4267920007332577,
+    "time_mean_ms": 0.8022825440066299,
     "gap_max": 1.2963813426370012e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 75.0,
     "iter_mean": 42.475,
-    "time_max_ms": 4.716305999863835,
-    "time_mean_ms": 2.1268601630040394,
+    "time_max_ms": 4.27856599981169,
+    "time_mean_ms": 1.9578770510079266,
     "gap_max": 0.0011384648679591055,
     "failures": 0
    },
    "nppro": {
     "iter_max": 8.0,
     "iter_mean": 2.478,
-    "time_max_ms": 21.93741700011742,
-    "time_mean_ms": 12.860966409993125,
+    "time_max_ms": 16.011169999728736,
+    "time_mean_ms": 9.718497842998659,
     "gap_max": 8.215109782872045e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 42.05681299981734,
-    "time_mean_ms": 32.34224674300276,
+    "time_max_ms": 42.62471699985326,
+    "time_mean_ms": 29.78951340101321,
     "gap_max": 1.109999934855711e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 150.0,
     "iter_mean": 85.3,
-    "time_max_ms": 19.730276000245794,
-    "time_mean_ms": 13.491585666996343,
+    "time_max_ms": 26.96918200035725,
+    "time_mean_ms": 12.381464372013397,
     "gap_max": 0.0010154741571103336,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 76.0,
     "iter_mean": 22.876,
-    "time_max_ms": 53.87930100005178,
-    "time_mean_ms": 23.17175693800027,
+    "time_max_ms": 42.3118879998583,
+    "time_mean_ms": 19.936207202998958,
     "gap_max": 8.842227075852113e-16,
     "failures": 0
    }
@@ -584,56 +584,56 @@
    "nppro (warm)": {
     "iter_max": 17.0,
     "iter_mean": 9.454,
-    "time_max_ms": 13.502814000275976,
-    "time_mean_ms": 4.362134360992059,
+    "time_max_ms": 9.011873999952513,
+    "time_mean_ms": 2.930428079029298,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 61.0,
     "iter_mean": 18.549,
-    "time_max_ms": 3.752931999770226,
-    "time_mean_ms": 1.0876684439958808,
+    "time_max_ms": 3.3167889996548183,
+    "time_mean_ms": 1.0327725890156216,
     "gap_max": 1.1009325134392179e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 75.0,
     "iter_mean": 29.475,
-    "time_max_ms": 6.041482999989967,
-    "time_mean_ms": 1.848504224010867,
+    "time_max_ms": 5.258913000034227,
+    "time_mean_ms": 1.7570989119985825,
     "gap_max": 0.0013227814122220983,
     "failures": 0
    },
    "nppro": {
     "iter_max": 9.0,
     "iter_mean": 2.438,
-    "time_max_ms": 23.462156999812578,
-    "time_mean_ms": 16.28732448100436,
+    "time_max_ms": 16.737834999730694,
+    "time_mean_ms": 12.902905992984415,
     "gap_max": 8.174575514760282e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 53.56157100004566,
-    "time_mean_ms": 40.53523611300216,
+    "time_max_ms": 45.603864999975485,
+    "time_mean_ms": 38.19605246299034,
     "gap_max": 8.415256287231904e-16,
     "failures": 0
    },
    "osqp": {
     "iter_max": 175.0,
     "iter_mean": 83.15,
-    "time_max_ms": 26.21255000030942,
-    "time_mean_ms": 16.27812528500226,
+    "time_max_ms": 22.61179000015545,
+    "time_mean_ms": 15.181395500021608,
     "gap_max": 0.0013305109837116853,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 77.0,
     "iter_mean": 23.124,
-    "time_max_ms": 78.40744800023458,
-    "time_mean_ms": 30.27911976799487,
+    "time_max_ms": 54.83452200041938,
+    "time_mean_ms": 26.89124108299802,
     "gap_max": 7.916761056971516e-16,
     "failures": 0
    }
@@ -647,56 +647,56 @@
    "nppro (warm)": {
     "iter_max": 10.0,
     "iter_mean": 6.532,
-    "time_max_ms": 0.3216479999537114,
-    "time_mean_ms": 0.22379615199315595,
+    "time_max_ms": 0.41953500021918444,
+    "time_mean_ms": 0.10555779702553991,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 20.0,
     "iter_mean": 8.408,
-    "time_max_ms": 0.10103700014951755,
-    "time_mean_ms": 0.036336983991986926,
+    "time_max_ms": 0.0772280000091996,
+    "time_mean_ms": 0.03365715101790556,
     "gap_max": 2.429945073506232e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 25.0,
     "iter_mean": 25.0,
-    "time_max_ms": 0.20969900015188614,
-    "time_mean_ms": 0.09006388099533069,
+    "time_max_ms": 0.12280000009923242,
+    "time_mean_ms": 0.08317777201227727,
     "gap_max": 8.751390860956692e-06,
     "failures": 0
    },
    "nppro": {
-    "iter_max": 8.0,
-    "iter_mean": 1.405,
-    "time_max_ms": 1.4968089999456424,
-    "time_mean_ms": 0.4544985450011154,
+    "iter_max": 5.0,
+    "iter_mean": 1.304,
+    "time_max_ms": 0.3903300003003096,
+    "time_mean_ms": 0.31680010802119796,
     "gap_max": 5.975188341336053e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 0.206359000003431,
-    "time_mean_ms": 0.11332044599475921,
+    "time_max_ms": 0.18138599989470094,
+    "time_mean_ms": 0.10833742200793495,
     "gap_max": 1.3527091012821376e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 75.0,
     "iter_mean": 35.275,
-    "time_max_ms": 1.386241000091104,
-    "time_mean_ms": 0.7339300510043358,
+    "time_max_ms": 2.1139700002095196,
+    "time_mean_ms": 0.6778300619780566,
     "gap_max": 8.214333847167779e-05,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 16.0,
     "iter_mean": 11.043,
-    "time_max_ms": 0.23427399992215214,
-    "time_mean_ms": 0.1350306160047694,
+    "time_max_ms": 0.19708099989657057,
+    "time_mean_ms": 0.1388477629798217,
     "gap_max": 9.115247703774376e-16,
     "failures": 0
    }
@@ -710,56 +710,56 @@
    "nppro (warm)": {
     "iter_max": 13.0,
     "iter_mean": 8.486,
-    "time_max_ms": 0.6520850001834333,
-    "time_mean_ms": 0.34616397099580354,
+    "time_max_ms": 0.39810299949749606,
+    "time_mean_ms": 0.17387076799695933,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 31.0,
     "iter_mean": 15.214,
-    "time_max_ms": 0.16405599990321207,
-    "time_mean_ms": 0.0687865779977983,
+    "time_max_ms": 0.13330399997357745,
+    "time_mean_ms": 0.06502123700920492,
     "gap_max": 4.938054698674081e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 50.0,
     "iter_mean": 30.85,
-    "time_max_ms": 0.3125580001324124,
-    "time_mean_ms": 0.1695954230112875,
+    "time_max_ms": 0.30707099995197495,
+    "time_mean_ms": 0.16917202699551126,
     "gap_max": 8.23366011647467e-05,
     "failures": 0
    },
    "nppro": {
-    "iter_max": 11.0,
-    "iter_mean": 1.964,
-    "time_max_ms": 1.1613299998316506,
-    "time_mean_ms": 0.7510340019994146,
+    "iter_max": 6.0,
+    "iter_mean": 1.932,
+    "time_max_ms": 1.312162999965949,
+    "time_mean_ms": 0.5494580810091065,
     "gap_max": 7.532773484433645e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 0.6047329998182249,
-    "time_mean_ms": 0.4267579770039447,
+    "time_max_ms": 1.5075010005602962,
+    "time_mean_ms": 0.4394793830178969,
     "gap_max": 2.8312503904572896e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 125.0,
     "iter_mean": 61.175,
-    "time_max_ms": 2.2766530000808416,
-    "time_mean_ms": 1.1175759290003953,
+    "time_max_ms": 1.6796970003269962,
+    "time_mean_ms": 1.0734778570040362,
     "gap_max": 5.529675746421357e-05,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 29.0,
     "iter_mean": 18.332,
-    "time_max_ms": 2.470504000029905,
-    "time_mean_ms": 0.5221869599981801,
+    "time_max_ms": 0.7474100002582418,
+    "time_mean_ms": 0.5333778500025801,
     "gap_max": 1.1011875839655966e-15,
     "failures": 0
    }
@@ -773,56 +773,56 @@
    "nppro (warm)": {
     "iter_max": 16.0,
     "iter_mean": 9.941,
-    "time_max_ms": 0.9517650000816502,
-    "time_mean_ms": 0.6044241509885069,
+    "time_max_ms": 0.5853310003658407,
+    "time_mean_ms": 0.29960780399505893,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 44.0,
     "iter_mean": 19.123,
-    "time_max_ms": 0.31532200000583543,
-    "time_mean_ms": 0.13813358300149048,
+    "time_max_ms": 0.3242719994887011,
+    "time_mean_ms": 0.11885465299383213,
     "gap_max": 4.027871942047078e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 75.0,
     "iter_mean": 29.05,
-    "time_max_ms": 0.6551289998242282,
-    "time_mean_ms": 0.30417384100701383,
+    "time_max_ms": 0.6917680002516136,
+    "time_mean_ms": 0.2592892160073461,
     "gap_max": 0.0013040897112286936,
     "failures": 0
    },
    "nppro": {
-    "iter_max": 9.0,
-    "iter_mean": 2.44,
-    "time_max_ms": 2.5026779999279825,
-    "time_mean_ms": 1.495912561993464,
+    "iter_max": 8.0,
+    "iter_mean": 2.435,
+    "time_max_ms": 1.8360169997322373,
+    "time_mean_ms": 1.000855602991578,
     "gap_max": 9.8357687498678e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 2.859444000023359,
-    "time_mean_ms": 1.3678252880013133,
+    "time_max_ms": 1.7721710000841995,
+    "time_mean_ms": 1.2976562869962436,
     "gap_max": 3.78372817582694e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 125.0,
     "iter_mean": 75.625,
-    "time_max_ms": 4.075931999977911,
-    "time_mean_ms": 2.089980314003242,
+    "time_max_ms": 3.238930000406981,
+    "time_mean_ms": 1.842393846009145,
     "gap_max": 9.039838610121697e-05,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 40.0,
     "iter_mean": 22.575,
-    "time_max_ms": 2.3760250001032546,
-    "time_mean_ms": 1.549897957007488,
+    "time_max_ms": 2.310492999640701,
+    "time_mean_ms": 1.396872401987821,
     "gap_max": 7.963280196938934e-16,
     "failures": 0
    }
@@ -836,56 +836,56 @@
    "nppro (warm)": {
     "iter_max": 17.0,
     "iter_mean": 11.174,
-    "time_max_ms": 1.519776000350248,
-    "time_mean_ms": 0.8956341219964088,
+    "time_max_ms": 0.9203890003846027,
+    "time_mean_ms": 0.5184497600102986,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 48.0,
     "iter_mean": 21.551,
-    "time_max_ms": 0.5899600000702776,
-    "time_mean_ms": 0.2291162859924043,
+    "time_max_ms": 0.5309839998517418,
+    "time_mean_ms": 0.2067523999903642,
     "gap_max": 6.008625711568491e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 75.0,
     "iter_mean": 29.025,
-    "time_max_ms": 1.0732760001701536,
-    "time_mean_ms": 0.4421660970110679,
+    "time_max_ms": 0.9656480006015045,
+    "time_mean_ms": 0.39139325900760014,
     "gap_max": 0.0014052723792229058,
     "failures": 0
    },
    "nppro": {
     "iter_max": 10.0,
     "iter_mean": 2.63,
-    "time_max_ms": 3.818882999894413,
-    "time_mean_ms": 2.432570718995521,
+    "time_max_ms": 2.573183000095014,
+    "time_mean_ms": 1.6849849280015405,
     "gap_max": 7.501488810822741e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 4.216700999677414,
-    "time_mean_ms": 2.951719690988284,
+    "time_max_ms": 3.6644230003730627,
+    "time_mean_ms": 2.748605648015655,
     "gap_max": 4.369909608413448e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 150.0,
     "iter_mean": 84.475,
-    "time_max_ms": 5.797393999728229,
-    "time_mean_ms": 3.155151807000948,
+    "time_max_ms": 4.508773000452493,
+    "time_mean_ms": 2.8428912490089715,
     "gap_max": 0.00010919605699826119,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 53.0,
     "iter_mean": 25.625,
-    "time_max_ms": 7.206818999748066,
-    "time_mean_ms": 3.2383828010024445,
+    "time_max_ms": 5.852500000401051,
+    "time_mean_ms": 2.8919403020081518,
     "gap_max": 8.4993205792267e-16,
     "failures": 0
    }
@@ -899,56 +899,56 @@
    "nppro (warm)": {
     "iter_max": 20.0,
     "iter_mean": 11.593,
-    "time_max_ms": 2.8884499997730018,
-    "time_mean_ms": 1.3797212339964062,
+    "time_max_ms": 1.5559740004391642,
+    "time_mean_ms": 0.7697664530141992,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 53.0,
     "iter_mean": 23.166,
-    "time_max_ms": 1.0886559998652956,
-    "time_mean_ms": 0.38456056899894975,
+    "time_max_ms": 0.8278839995909948,
+    "time_mean_ms": 0.3327302480029175,
     "gap_max": 6.466023874331048e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 75.0,
     "iter_mean": 25.275,
-    "time_max_ms": 1.6014299999369541,
-    "time_mean_ms": 0.5878912669895726,
+    "time_max_ms": 1.455165000152192,
+    "time_mean_ms": 0.5129797670115295,
     "gap_max": 0.0011930870547446626,
     "failures": 0
    },
    "nppro": {
     "iter_max": 8.0,
     "iter_mean": 2.886,
-    "time_max_ms": 5.602892000297288,
-    "time_mean_ms": 4.001384724002037,
+    "time_max_ms": 3.2958769998003845,
+    "time_mean_ms": 2.6641791829933936,
     "gap_max": 8.405648487593718e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 8.63578200005577,
-    "time_mean_ms": 5.714293391001775,
+    "time_max_ms": 5.811429000459611,
+    "time_mean_ms": 5.097468628984643,
     "gap_max": 3.8372736078830116e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 175.0,
     "iter_mean": 87.625,
-    "time_max_ms": 7.16405700040923,
-    "time_mean_ms": 4.68538597701172,
+    "time_max_ms": 6.244299999707437,
+    "time_mean_ms": 4.175297944002523,
     "gap_max": 0.00019009690295136814,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 59.0,
     "iter_mean": 27.744,
-    "time_max_ms": 11.134894999941025,
-    "time_mean_ms": 6.290042548991096,
+    "time_max_ms": 8.972444000391988,
+    "time_mean_ms": 5.251151595017291,
     "gap_max": 9.499363928257233e-16,
     "failures": 0
    }
@@ -962,56 +962,56 @@
    "nppro (warm)": {
     "iter_max": 20.0,
     "iter_mean": 11.851,
-    "time_max_ms": 3.3517849997224403,
-    "time_mean_ms": 1.8213566970034663,
+    "time_max_ms": 2.548476000811206,
+    "time_mean_ms": 1.158962628000154,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 62.0,
     "iter_mean": 24.316,
-    "time_max_ms": 1.3756079997619963,
-    "time_mean_ms": 0.5233475169893609,
+    "time_max_ms": 1.371340000332566,
+    "time_mean_ms": 0.46002411900008155,
     "gap_max": 7.585328258571031e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 75.0,
     "iter_mean": 25.225,
-    "time_max_ms": 2.8090369996789377,
-    "time_mean_ms": 0.7827628130075936,
+    "time_max_ms": 2.051252000455861,
+    "time_mean_ms": 0.68831166898417,
     "gap_max": 0.0006811621091781454,
     "failures": 0
    },
    "nppro": {
     "iter_max": 9.0,
     "iter_mean": 3.189,
-    "time_max_ms": 7.489853000151925,
-    "time_mean_ms": 5.796922734002237,
+    "time_max_ms": 5.280750000565604,
+    "time_mean_ms": 4.0228714450158805,
     "gap_max": 7.372610287838985e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 11.309124000035808,
-    "time_mean_ms": 9.361236207001184,
+    "time_max_ms": 9.785723999812035,
+    "time_mean_ms": 8.546134539017658,
     "gap_max": 2.6333293813647896e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 175.0,
     "iter_mean": 90.375,
-    "time_max_ms": 9.947917999852507,
-    "time_mean_ms": 6.434699630005525,
+    "time_max_ms": 8.553298999686376,
+    "time_mean_ms": 5.810769405992687,
     "gap_max": 0.00021293712330338038,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 70.0,
     "iter_mean": 29.073,
-    "time_max_ms": 19.231979999858595,
-    "time_mean_ms": 10.193474925004466,
+    "time_max_ms": 15.981442999873252,
+    "time_mean_ms": 8.572131007007556,
     "gap_max": 8.46310694783643e-16,
     "failures": 0
    }
@@ -1025,56 +1025,56 @@
    "nppro (warm)": {
     "iter_max": 19.0,
     "iter_mean": 12.111,
-    "time_max_ms": 5.454263000046922,
-    "time_mean_ms": 2.558387139000388,
+    "time_max_ms": 3.5518810000212397,
+    "time_mean_ms": 1.6662349229782194,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 68.0,
     "iter_mean": 25.024,
-    "time_max_ms": 2.2547460002897424,
-    "time_mean_ms": 0.6951868619980814,
+    "time_max_ms": 1.9413739992160117,
+    "time_mean_ms": 0.6263493179922079,
     "gap_max": 4.518357936213362e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 100.0,
     "iter_mean": 25.225,
-    "time_max_ms": 2.976607000164222,
-    "time_mean_ms": 0.9439690220019656,
+    "time_max_ms": 2.690425999389845,
+    "time_mean_ms": 0.8938256709980124,
     "gap_max": 0.00019745308773673158,
     "failures": 0
    },
    "nppro": {
     "iter_max": 10.0,
     "iter_mean": 3.39,
-    "time_max_ms": 11.568800000077317,
-    "time_mean_ms": 8.086451532002684,
+    "time_max_ms": 7.698119999986375,
+    "time_mean_ms": 5.830621662006706,
     "gap_max": 8.782171199896892e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 19.41997799985984,
-    "time_mean_ms": 14.576036063999254,
+    "time_max_ms": 16.65089500056638,
+    "time_mean_ms": 13.643115471008059,
     "gap_max": 3.5625718449701395e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 225.0,
     "iter_mean": 90.075,
-    "time_max_ms": 14.756336000118608,
-    "time_mean_ms": 8.490499983015525,
+    "time_max_ms": 13.268859000163502,
+    "time_mean_ms": 7.800450923974495,
     "gap_max": 0.00023874538435736688,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 74.0,
     "iter_mean": 29.91,
-    "time_max_ms": 32.577772000422556,
-    "time_mean_ms": 15.286353998995764,
+    "time_max_ms": 23.900178999610944,
+    "time_mean_ms": 12.895229938994817,
     "gap_max": 7.998492156018635e-16,
     "failures": 0
    }
@@ -1088,56 +1088,56 @@
    "nppro (warm)": {
     "iter_max": 21.0,
     "iter_mean": 12.338,
-    "time_max_ms": 8.134096000048885,
-    "time_mean_ms": 3.3723343779856805,
+    "time_max_ms": 5.358050000722869,
+    "time_mean_ms": 2.197501245984313,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 69.0,
     "iter_mean": 25.6,
-    "time_max_ms": 2.7245119999861345,
-    "time_mean_ms": 0.8539062919912794,
+    "time_max_ms": 2.3640799990971573,
+    "time_mean_ms": 0.7841924629901769,
     "gap_max": 7.49577185447591e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 75.0,
     "iter_mean": 25.125,
-    "time_max_ms": 3.6995229997955903,
-    "time_mean_ms": 1.1302938799990443,
+    "time_max_ms": 3.365315000337432,
+    "time_mean_ms": 1.07786212404244,
     "gap_max": 0.0001043120007465153,
     "failures": 0
    },
    "nppro": {
     "iter_max": 10.0,
     "iter_mean": 3.512,
-    "time_max_ms": 15.62654700001076,
-    "time_mean_ms": 10.907299279011113,
+    "time_max_ms": 10.987930998453521,
+    "time_mean_ms": 8.20911862399771,
     "gap_max": 8.479796400455722e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 31.28414499997234,
-    "time_mean_ms": 20.76573045000623,
+    "time_max_ms": 24.044931000389624,
+    "time_mean_ms": 20.26025005401425,
     "gap_max": 3.957232321028031e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 225.0,
     "iter_mean": 94.6,
-    "time_max_ms": 17.27027300012196,
-    "time_mean_ms": 10.853801819001546,
+    "time_max_ms": 17.198528999870177,
+    "time_mean_ms": 10.304434818010122,
     "gap_max": 0.0002469609030750238,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 82.0,
     "iter_mean": 30.515,
-    "time_max_ms": 42.79989399992701,
-    "time_mean_ms": 20.567283901999417,
+    "time_max_ms": 34.878577000199584,
+    "time_mean_ms": 17.90016119302163,
     "gap_max": 8.912677044704483e-16,
     "failures": 0
    }
@@ -1151,56 +1151,56 @@
    "nppro (warm)": {
     "iter_max": 22.0,
     "iter_mean": 12.545,
-    "time_max_ms": 9.120700000039506,
-    "time_mean_ms": 4.574815692005814,
+    "time_max_ms": 7.3186970003007445,
+    "time_mean_ms": 2.8134198619791277,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 72.0,
     "iter_mean": 25.904,
-    "time_max_ms": 2.955764000034833,
-    "time_mean_ms": 1.0741006660023231,
+    "time_max_ms": 3.248642000471591,
+    "time_mean_ms": 0.9817025020001893,
     "gap_max": 5.480003889326648e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 125.0,
     "iter_mean": 25.275,
-    "time_max_ms": 4.779294999934791,
-    "time_mean_ms": 1.4392129530069724,
+    "time_max_ms": 5.081145998701686,
+    "time_mean_ms": 1.3133749700155022,
     "gap_max": 0.0003898003127969324,
     "failures": 0
    },
    "nppro": {
     "iter_max": 10.0,
     "iter_mean": 3.628,
-    "time_max_ms": 27.951611999924353,
-    "time_mean_ms": 15.02320609599974,
+    "time_max_ms": 14.312101000541588,
+    "time_mean_ms": 11.00039874700451,
     "gap_max": 7.493953701610918e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 44.54437799995503,
-    "time_mean_ms": 32.39703314499775,
+    "time_max_ms": 36.32663999997021,
+    "time_mean_ms": 30.637114247030695,
     "gap_max": 4.482572793849224e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 225.0,
     "iter_mean": 95.175,
-    "time_max_ms": 29.6010740003112,
-    "time_mean_ms": 14.802658577988495,
+    "time_max_ms": 21.544563000134076,
+    "time_mean_ms": 13.155327873984788,
     "gap_max": 0.0002658791027243566,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 85.0,
     "iter_mean": 30.823,
-    "time_max_ms": 58.84112700005062,
-    "time_mean_ms": 27.81190177599956,
+    "time_max_ms": 46.84013500082074,
+    "time_mean_ms": 23.52079597502052,
     "gap_max": 8.425756077481865e-16,
     "failures": 0
    }
@@ -1214,56 +1214,56 @@
    "nppro (warm)": {
     "iter_max": 23.0,
     "iter_mean": 13.034,
-    "time_max_ms": 16.21214000033433,
-    "time_mean_ms": 5.558725479003897,
+    "time_max_ms": 9.927516999596264,
+    "time_mean_ms": 3.5522073880292737,
     "gap_max": 0.0,
     "failures": 0
    },
    "daqp (warm)": {
     "iter_max": 76.0,
     "iter_mean": 26.112,
-    "time_max_ms": 5.4642019999846525,
-    "time_mean_ms": 1.3216123559900552,
+    "time_max_ms": 4.518928000834421,
+    "time_mean_ms": 1.2828540059908846,
     "gap_max": 6.7137520100117536e-15,
     "failures": 0
    },
    "osqp (warm)": {
     "iter_max": 125.0,
     "iter_mean": 25.3,
-    "time_max_ms": 9.040067000114504,
-    "time_mean_ms": 1.6787026879992482,
+    "time_max_ms": 7.7028760006214725,
+    "time_mean_ms": 1.5392212940041645,
     "gap_max": 0.00017677222194645834,
     "failures": 0
    },
    "nppro": {
     "iter_max": 13.0,
     "iter_mean": 3.76,
-    "time_max_ms": 42.17340399964087,
-    "time_mean_ms": 18.639063645004626,
+    "time_max_ms": 18.68847700097831,
+    "time_mean_ms": 13.907430408007713,
     "gap_max": 7.053896418200977e-16,
     "failures": 0
    },
    "daqp": {
     "iter_max": null,
     "iter_mean": null,
-    "time_max_ms": 58.858668000084435,
-    "time_mean_ms": 42.49503799999002,
+    "time_max_ms": 51.87222600034147,
+    "time_mean_ms": 39.110865212001954,
     "gap_max": 5.669390586232147e-15,
     "failures": 0
    },
    "osqp": {
     "iter_max": 200.0,
     "iter_mean": 96.725,
-    "time_max_ms": 29.545283000061318,
-    "time_mean_ms": 17.902101103004497,
+    "time_max_ms": 24.65409899923543,
+    "time_mean_ms": 16.21091606000482,
     "gap_max": 0.00026643216497404076,
     "failures": 0
    },
    "quadprog": {
     "iter_max": 89.0,
     "iter_mean": 31.016,
-    "time_max_ms": 74.02571500006161,
-    "time_mean_ms": 35.57786592600678,
+    "time_max_ms": 61.449691998859635,
+    "time_mean_ms": 30.933209789025568,
     "gap_max": 8.758621896460469e-16,
     "failures": 0
    }

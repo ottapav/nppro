@@ -221,10 +221,10 @@ jobs:
           python-version: "3.13"
       - name: Install
         run: uv sync --python 3.13 --group dev
-      - name: Test the C library against the package
+      - name: Test the C library against the package, and the C examples of the documents
         env:
           NPPRO_CPP_BUILD: "build/gcc:build/clang:build/cpp20"
-        run: .venv/bin/pytest tests/test_cpp_library.py
+        run: .venv/bin/pytest tests/test_cpp_library.py tests/test_examples.py
       - name: The same with the sanitizers
         env:
           NPPRO_CPP_BUILD: build/sanitize

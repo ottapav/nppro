@@ -94,13 +94,14 @@ its own interface; *cold* ones get a new problem. Mean time of a step in ms, fir
 
 | Variables × rows | NPPro warm | DAQP warm | OSQP warm | NPPro cold | DAQP cold | OSQP cold | quadprog |
 |---|---|---|---|---|---|---|---|
-| 45 × 30 | 0.26 | **0.04** | 0.13 | 0.55 | 0.13 | 0.91 | 0.15 |
-| 180 × 120 | 0.61 | **0.14** | 0.45 | 1.88 | 2.47 | 2.46 | 2.17 |
-| 450 × 300 | 4.36 | **1.09** | 1.85 | 16.3 | 40.5 | 16.3 | 30.3 |
+| 45 × 30 | 0.10 | **0.03** | 0.11 | 0.32 | 0.10 | 0.70 | 0.12 |
+| 180 × 120 | 0.45 | **0.17** | 0.48 | 1.61 | 2.65 | 2.63 | 2.31 |
+| 450 × 300 | 2.93 | **1.03** | 1.76 | 12.9 | 38.2 | 15.2 | 26.9 |
 
-* Warm, DAQP is 3.5 to 6.4 times faster than NPPro in all 20 configurations. OSQP is 1.1 to 3.3 times
-  faster, with objectives off by up to 1.6e-3 (its default tolerance); the other solvers agree to 1e-14.
-* A warm NPPro is 2 to 3.7 times faster than a cold one, because it keeps the factor.
+* Warm, DAQP is 2.3 to 3.4 times faster than NPPro in all 20 configurations. OSQP needs 0.4 to 1.3 times the time
+  of NPPro, with objectives off by up to 1.4e-3 (its default tolerance); the other solvers agree to 1e-14.
+* A warm NPPro is 3 to 4.4 times faster than a cold one, because it keeps the factor.
 * Its longest warm step took 9 to 23 iterations, depending on the configuration. No solver failed.
 
-All results: `benchmarks/results/oscillating_masses_20261227.*`.
+Measured on 2027-01-01 with the code for version 2.2.0, on a cloud machine with two cores. All results:
+`benchmarks/results/oscillating_masses_20270101.*`.

@@ -10,7 +10,7 @@ where an item here is the same issue.
 
 Three lists follow: what the paper has and the code does not (§1), where the code fixes an error
 or a gap of the paper (§2), and where it extends or deliberately changes the method (§3).
-State: version 2.1.0 (2026-12-30).
+State: `main` after version 2.1.0 (2027-01-01).
 
 ## 1. In the paper, missing here
 
@@ -34,7 +34,7 @@ State: version 2.1.0 (2026-12-30).
 | F6 | (17d), (17e), (27b) | Notation slips: (17d) mixes the LDL form with a `Q̄₀` from a QR form not defined for that system; (17e) writes `dλ` for `d̃λ`; (27b) has `d̄_x` on the right-hand side where the unprojected `d̄` is meant | Solve formulas of the dyadic factor | §4.2 |
 | F7 | (8) | The sign constraint is written `0 ≤ µ` but is meant for the slack `κ`; the brackets of `r` are garbled | `r = clip(y, lbA, ubA) − y` on the clipped start, `0 ≤ κ ≤ 1`. The κ column is normalized (`r/‖r‖∞`): a raw violation made the Schur factor so ill-conditioned that independent rows were declared dependent | §6.5 |
 | F8 | (28) | With `µ_y = λ`, the free residual of the rows `φ_y` is identically zero (the multipliers of inactive rows are zero) | Both proportionality tests use `‖φ‖` | E4 |
-| F9 | (31) | Releasing every wrong-signed constraint **cycles** at degenerate points: after a release the Newton direction can push a just-released variable outward, it is blocked at length 0, fixed again and released again (25 of 300 random cases hit the iteration limit) | `last_zero` guard (no proportioning release right after a zero-length blocked step); at the first stalled step the tied constraints get virtual slacks (Wolfe's perturbation, the lexicographic rule in effect: no repeat of a working set), and wherever a constraint is tied one is released at a time; until 2026-12-16 bound perturbation and Bland's rule); cycle detection as a safety net | E9, E13, §6.4 |
+| F9 | (31) | Releasing every wrong-signed constraint **cycles** at degenerate points: after a release the Newton direction can push a just-released variable outward, it is blocked at length 0, fixed again and released again (25 of 300 random cases hit the iteration limit) | `last_zero` guard (no proportioning release right after a zero-length blocked step); at the first stalled step the tied constraints get virtual slacks (Wolfe's perturbation, the lexicographic rule in effect: no repeat of a working set), and wherever a constraint is tied one is released at a time (until 2026-12-16: bound perturbation and Bland's rule); cycle detection as a safety net | E9, E13, §6.4 |
 | F10 | Sec. 3.2.2 | Deleting a column of the Hessian factor shifts the entries right of it in **every** row, not only in the rows below it | `dyadic_delete` works on all rows of `W` and carries `X` along | E11 |
 | F11 | Sec. 3.2 | **Dependent active rows** in Phase II are not discussed, and there is no numerical test for them | Rank test on what a repeated projection leaves of the row (`face._block_careful`); a dependent row stays active as `DEPENDENT` outside the factor and is re-tested when the face grows | E8, E12, §7.5 |
 | F12 | Sec. 3, Phase I | "The same algorithm, with minor modifications" solves the LP (8); the modifications are not given | The same engine with the identity metric: step capped only by breakpoints; proportioning, block releases and the projected path as for a QP; degeneracy handled as in F9 | E7, D9 |
@@ -56,7 +56,6 @@ State: version 2.1.0 (2026-12-30).
 | Exact ratio test | Harris ratio test for rows (relaxed by `tol_primal`, best-conditioned pivot), exact for the box. Ties within tolerance are activated together and snapped to their bound | §6.3 |
 | Stopping test (28)–(29) | Exit also requires the part of the duality gap made by `φ`, an exact gradient, and the active rows restored onto their bounds as far as the other rows allow it (`engine.restore`). The violation of the bounds is measured with the other residuals at the end of the solve (`refinement.py`) | §6.3, §7.7 |
 | – | Stagnation guard, refactorization policy (rebuild when an update breaks down or more than a quarter of the face changes), deterministic results | §4.5, §6.3 |
-
 | Rows met by the search join the projection | On a cold or infeasible start a **second search** treats the rows as penalties and proposes a point and a working set. Every penalty problem is solved before multipliers and penalties change | [side by side](projected-search.md) |
 | The iterates of Phase II are feasible | Kept as a rule for the whole solve: from a feasible start `x` stays feasible and the objective never rises. A proposed point replaces `x` only if it is feasible and better | [how it works](how-it-works.md) |
 

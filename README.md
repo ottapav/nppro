@@ -11,7 +11,7 @@
 [![PyPI](https://img.shields.io/pypi/v/nppro.svg)](https://pypi.org/project/nppro/)
 [![Downloads](https://img.shields.io/pypi/dm/nppro.svg)](https://pypistats.org/packages/nppro)
 [![Python](https://img.shields.io/pypi/pyversions/nppro.svg)](https://pypi.org/project/nppro/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/ottapav/nppro/blob/main/LICENSE)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Typed: mypy strict](https://img.shields.io/badge/typed-mypy%20strict-2a6db2.svg)](https://mypy-lang.org/)
 [![C++: clang-tidy](https://img.shields.io/badge/C%2B%2B-clang--tidy-00599c.svg)](https://clang.llvm.org/extra/clang-tidy/)
@@ -30,7 +30,7 @@ subject to  lb  ≤ x  ≤ ub
 - **One interface** for quadratic and linear programs, least squares, soft constraints, and the
   derivatives of the solution.
 - **Easy to install.** Compiled packages for Linux, macOS and Windows that need only numpy, and a
-  [C library](docs/c-interface.md) without any dependencies, also for microcontrollers.
+  [C library](https://github.com/ottapav/nppro/blob/main/docs/c-interface.md) without any dependencies, also for microcontrollers.
 
 ## Install
 
@@ -39,7 +39,7 @@ pip install nppro
 ```
 
 Python 3.12 or newer on Linux (x86-64 and ARM), macOS (Apple silicon) or Windows (x86-64). Elsewhere
-pip compiles the source, which needs [g++ or clang](docs/user-guide.md#installation).
+pip compiles the source, which needs [g++ or clang](https://github.com/ottapav/nppro/blob/main/docs/user-guide.md#installation).
 
 ## Quick start
 
@@ -80,7 +80,7 @@ solver.update(ub=[0.5, 2.0]).solve().x   # [0.5, 2.0], from the last solution
 | Derivatives of the solution | `solver.gradient(v)` |
 
 `H`, `A` and `C` may be numpy arrays or scipy sparse matrices. The
-[user guide](docs/user-guide.md) explains each of these, with examples.
+[user guide](https://github.com/ottapav/nppro/blob/main/docs/user-guide.md) explains each of these, with examples.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/nppro_ecosystem-dark.svg">
@@ -114,14 +114,14 @@ the problems that a solver solves within a factor τ of the fastest one; higher 
 better.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/maros_meszaros_profile-dark.svg">
-  <img src="docs/assets/maros_meszaros_profile.svg" alt="Performance profile of NPPro and 15 other solvers on the Maros–Mészáros problems at absolute tolerance 1e-9">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/maros_meszaros_profile-dark.svg">
+  <img src="https://raw.githubusercontent.com/ottapav/nppro/main/docs/assets/maros_meszaros_profile.svg" alt="Performance profile of NPPro and 15 other solvers on the Maros–Mészáros problems at absolute tolerance 1e-9">
 </picture>
 
 These are single solves from a cold start, where PIQP and DAQP are often faster. In closed-loop
-model predictive control with 450 variables and 300 rows, a warm-started NPPro takes 4.4 ms per step
-on average, a quarter of a cold start; a warm-started DAQP takes 1.1 ms. How all this is
-measured, and how many problems of QPLIB and MIPLIB 2017 it solves: [benchmarks](docs/benchmarks.md).
+model predictive control with 450 variables and 300 rows, a warm-started NPPro takes 2.9 ms per step
+on average, a quarter of a cold start; a warm-started DAQP takes 1.0 ms. How all this is
+measured, and how many problems of QPLIB and MIPLIB 2017 it solves: [benchmarks](https://github.com/ottapav/nppro/blob/main/docs/benchmarks.md).
 
 ## How it works
 
@@ -136,23 +136,23 @@ active there. It repeats three steps:
 
 Steps 1 and 2 change many constraints at a time, where a classical active-set method changes one:
 32 Newton solves instead of 339 for a problem with 200 variables, 300 rows and 186 active
-constraints. (On a cold start, a [prediction](docs/projected-search.md) proposes the first set.) One small factor serves every step and is updated, not rebuilt.
+constraints. (On a cold start, a [prediction](https://github.com/ottapav/nppro/blob/main/docs/projected-search.md) proposes the first set.) One small factor serves every step and is updated, not rebuilt.
 
-The [full description](docs/how-it-works.md) covers the method, the factorization and the safeguards;
-[the projected search](docs/projected-search.md) compares the published search with the new one.
+The [full description](https://github.com/ottapav/nppro/blob/main/docs/how-it-works.md) covers the method, the factorization and the safeguards;
+[the projected search](https://github.com/ottapav/nppro/blob/main/docs/projected-search.md) compares the published search with the new one.
 
 ## Documentation
 
-- [User guide](docs/user-guide.md): statuses, options, warm start, soft constraints, derivatives,
-  threads, and what the [stable interface](docs/user-guide.md#public-api) covers
-- [How it works](docs/how-it-works.md): the method and its implementation;
-  [why the prediction converges](docs/convergence.md)
-- [One core, many problems](docs/shared-core.md): what QPs, LPs, fits and support vector machines share, and
+- [User guide](https://github.com/ottapav/nppro/blob/main/docs/user-guide.md): statuses, options, warm start, soft constraints, derivatives,
+  threads, and what the [stable interface](https://github.com/ottapav/nppro/blob/main/docs/user-guide.md#public-api) covers
+- [How it works](https://github.com/ottapav/nppro/blob/main/docs/how-it-works.md): the method and its implementation;
+  [why the prediction converges](https://github.com/ottapav/nppro/blob/main/docs/convergence.md)
+- [One core, many problems](https://github.com/ottapav/nppro/blob/main/docs/shared-core.md): what QPs, LPs, fits and support vector machines share, and
   what is within reach
-- [Benchmarks](docs/benchmarks.md): results and how they are measured
-- [NPPro from C](docs/c-interface.md): the C library, for programs without Python
-- [Development](docs/development.md): setup, tests, package layout
-- [Design and open work](ROADMAP.md), [milestones](docs/history.md), [changelog](CHANGELOG.md)
+- [Benchmarks](https://github.com/ottapav/nppro/blob/main/docs/benchmarks.md): results and how they are measured
+- [NPPro from C](https://github.com/ottapav/nppro/blob/main/docs/c-interface.md): the C library, for programs without Python
+- [Development](https://github.com/ottapav/nppro/blob/main/docs/development.md): setup, tests, package layout
+- [Design and open work](https://github.com/ottapav/nppro/blob/main/ROADMAP.md), [milestones](https://github.com/ottapav/nppro/blob/main/docs/history.md), [changelog](https://github.com/ottapav/nppro/blob/main/CHANGELOG.md)
 
 ## Origin
 
@@ -187,8 +187,8 @@ If you use NPPro, please cite the paper:
 }
 ```
 
-The software itself: [CITATION.cff](CITATION.cff), or *Cite this repository* on GitHub.
+The software itself: [CITATION.cff](https://github.com/ottapav/nppro/blob/main/CITATION.cff), or *Cite this repository* on GitHub.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](https://github.com/ottapav/nppro/blob/main/LICENSE).

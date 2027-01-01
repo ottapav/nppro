@@ -24,7 +24,9 @@ The test suite checks
 * every `OPTIMAL` result against an independent KKT oracle, and every certificate with
   `certificate_residuals`;
 * the factor updates, operation by operation, against a dense reference factor;
-* random problems and operation sequences (Hypothesis), in float64 and float32.
+* random problems and operation sequences (Hypothesis), in float64 and float32;
+* the examples: those of the docstrings, every Python block and every call in a table of the README and the user
+  guide, and the C programs (`tests/test_examples.py`).
 
 ```bash
 .venv/bin/pytest                                # the package with the C++ core, less than a minute

@@ -79,7 +79,7 @@ One call solves a QP, an LP or a least-squares problem completely:
 
 ```
 code, measures, has_cert, counts = refinement.minimize_refined(
-    H, H0, w, weights, params, max_iter, scaling, out, tol, rel)
+    H, H0, w, weights, params, max_iter, scaling, out, wanted)
 ```
 
 Every argument is plain data and maps to a struct of pointers and numbers:
@@ -93,18 +93,19 @@ Every argument is plain data and maps to a struct of pointers and numbers:
 | `params` | `Params` | `EngineRun.__init__` from `Options` |
 | `scaling` | `scaling.Scaling` | `scaling.compute` |
 | `out` | `measure.Output`, the caller's buffers | the caller |
+| `wanted` | `refinement.Tolerances`, in the units of the problem | `EngineRun.__init__` from `Options` |
 | result | `refinement.Report` with `Measures` and `Counts` | – |
 
 The codes are those of `engine.py` (`OPTIMAL` … `SUBOPTIMAL`). `CONTINUE = -1` never leaves the engine.
 
 A problem with bounds crossed at a price (`wx`, `wA`) is solved by a second call of the same kind,
-`penalty.minimize(H, H0, w, P, weights, params, max_iter, scaling, out, tol, rel)`, which calls the
+`penalty.minimize(H, H0, w, P, weights, params, max_iter, scaling, out, wanted)`, which calls the
 first for each choice of sides. `P` is `penalty.Penalties`: the weights and five buffers, made by
 `Penalties.allocate`. It returns the report and the constant of the penalties, which the caller adds
 to the objective.
 
 A fit of soft rows (`lbC`, `ubC`, and `wC` for a robust one) is solved by a third,
-`soft.minimize(H, H0, w, S, policy, params, scaling, out, tol, rel, warm)`, which also calls the first,
+`soft.minimize(H, H0, w, S, policy, params, scaling, out, wanted, warm)`, which also calls the first,
 once for each choice of rows that are fitted and rows that push with their largest force (these are in
 the linear term it writes to `w.f`, and it puts that of the problem back at the end). `S` is `soft.SoftRows`: the rows, their factor
 (`rows.RowFactor`) and scratch, made by `SoftRows.allocate`. `H` is a triangular `metric.Factor` that the
