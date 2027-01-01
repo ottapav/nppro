@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [2.3.0] - 2027-01-02
+
+Python runs the same C++ solver as C now, so small problems take a third to a half of the time. Warm solves after a large change
+need fewer Newton solves, and cold ones with many rows less time. The interface is the same. On 14 460 hard and real
+problems no objective differs from 2.2.0, and 12 statuses at the limit of the precision do: 7 are `OPTIMAL` now that were
+`SUBOPTIMAL`, 5 the other way.
+
 ### Changed
 - The prediction keeps the products of its rows from one Newton matrix to the next and changes only what the
   rows and variables that come or go contribute. Cold dense QPs take 0.83 to 0.89 of the time from 200 variables and 100
