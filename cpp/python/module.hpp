@@ -3,4 +3,5 @@
 
 #include <nanobind/nanobind.h>
 
+void define_checks(nanobind::module_& m);        // checks.cpp
 void define_solver(const nanobind::module_& m);  // solver.cpp

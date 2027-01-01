@@ -36,7 +36,7 @@ _MAIN = threading.main_thread
 
 
 def _data(**given: Any) -> tuple[Any, ...]:
-    return tuple(given.get(name) for name in _DATA)
+    return tuple(map(given.get, _DATA))
 
 
 def _core_class(dtype: DType) -> Any:

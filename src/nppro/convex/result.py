@@ -1,7 +1,7 @@
 """Solver result and status."""
 
 import enum
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import NamedTuple, Self
 
 import numpy as np
@@ -146,19 +146,11 @@ class Result:
 
     def copy(self) -> Self:
         """Return a result that owns copies of all its arrays."""
-
-        def own[T: np.ndarray | None](a: T) -> T:
-            return None if a is None else a.copy()  # type: ignore[return-value]
-
-        return replace(
-            self,
-            x=self.x.copy(),
-            lam_x=self.lam_x.copy(),
-            lam_A=self.lam_A.copy(),
-            working_set=own(self.working_set),
-            stats=own(self.stats),
-            certificate=own(self.certificate),
-        )
+        fields = {name: getattr(self, name) for name in self.__slots__}
+        for name, value in fields.items():
+            if isinstance(value, np.ndarray):
+                fields[name] = value.copy()
+        return type(self)(**fields)
 
     @property
     def events(self) -> dict[str, int]:

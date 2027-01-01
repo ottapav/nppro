@@ -388,8 +388,8 @@ def _symmetric(H: Matrix) -> Matrix:
         scale = max(1.0, float(np.max(np.abs(H.data), initial=0.0)))
         asym = float(np.max(np.abs(diff.data), initial=0.0))
     else:
-        scale = max(1.0, float(np.max(np.abs(H), initial=0.0)))
-        asym = float(np.max(np.abs(H - H.T), initial=0.0))
+        asym, scale = _checks.asymmetry(H)
+        scale = max(1.0, scale)
     if asym > settings.SYMMETRY_RTOL * scale:
         raise ValueError("H must be symmetric")
     if asym == 0.0:
@@ -404,7 +404,7 @@ def _symmetric(H: Matrix) -> Matrix:
 
 
 def _any(M: Matrix) -> bool:
-    return bool(M.nnz) if isinstance(M, CsrMatrix) else bool(np.any(M))
+    return bool(M.nnz) if isinstance(M, CsrMatrix) else not _checks.is_zero(M)
 
 
 def _weights(
@@ -420,7 +420,7 @@ def _weights(
 
 def _freeze[T: np.ndarray | CsrMatrix | None](arr: T) -> T:
     if isinstance(arr, np.ndarray):
-        arr.flags.writeable = False
+        arr.setflags(write=False)
     return arr  # a CsrMatrix is read-only already
 
 
