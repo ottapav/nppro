@@ -28,6 +28,7 @@ jobs:
   changes:
     # Whether the hour-long jobs run.
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       full: ${{ steps.level.outputs.full }}
     steps:
@@ -56,6 +57,7 @@ jobs:
     # The answer within minutes: the whole suite on the reference as plain Python, in parallel. It
     # measures the coverage; the jobs that compile the reference start only when it passes.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
@@ -83,6 +85,7 @@ jobs:
     # The package as users get it, with the C++ core. macOS has a workflow of its own, macos.yml.
     name: test (py${{ matrix.python }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:  # every Python on Linux, the oldest and the newest on Windows
@@ -109,6 +112,7 @@ jobs:
     needs: [changes, fast]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       NPPRO_BACKEND: numba
     steps:
@@ -119,7 +123,7 @@ jobs:
       - name: Install
         run: uv sync --python 3.13 --group dev
       - name: Test (compiled by numba)
-        run: uv run pytest --ignore=tests/test_compile.py  # the job compile-check runs it
+        run: uv run pytest --durations=25 --ignore=tests/test_compile.py  # the job compile-check runs it
 
   compile-check:
     # One specialization of the reference per dtype and storage, and the right result from each:
@@ -127,6 +131,7 @@ jobs:
     needs: [changes, fast]
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       NPPRO_BACKEND: numba
     steps:
@@ -141,6 +146,7 @@ jobs:
 
   package:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
@@ -157,6 +163,7 @@ jobs:
   cpp-lint:
     # Format and static analysis of the C++ core. The tools are pinned by uv.lock.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
@@ -177,6 +184,7 @@ jobs:
   cortex-m:
     # The C library on bare processors with 32 bits, emulated by qemu.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install
@@ -198,6 +206,7 @@ jobs:
     # The C++ core (docs/cpp-port.md) in every build against the recorded calls, and the C library
     # against the package. No reference is compiled here: that is the job `bits`.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Build and test against the recorded calls
@@ -232,6 +241,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -249,7 +259,7 @@ jobs:
         env:
           NPPRO_CPP_BUILD: "build/gcc:build/clang:build/cpp20"
           NPPRO_BACKEND: numba
-        run: .venv/bin/pytest tests/test_cpp_*.py --ignore=tests/test_cpp_library.py
+        run: .venv/bin/pytest --durations=25 tests/test_cpp_*.py --ignore=tests/test_cpp_library.py
       - name: The same with the sanitizers
         env:
           NPPRO_CPP_BUILD: build/sanitize
@@ -257,4 +267,4 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0
         run: |
           export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
-          .venv/bin/pytest tests/test_cpp_*.py --ignore=tests/test_cpp_library.py
+          .venv/bin/pytest --durations=25 tests/test_cpp_*.py --ignore=tests/test_cpp_library.py

@@ -52,8 +52,6 @@ def cases() -> list[Any]:
     for name, info in sorted(INDEX.items()):
         for accuracy in ACCURACY:
             marks = []
-            if accuracy == "high" and name in AT_THE_FLOOR:
-                marks.append(pytest.mark.xfail(strict=False, reason="at the rounding floor"))
             if not JIT and info["n"] + info["m"] > 40:
                 marks.append(pytest.mark.skip(reason="too slow without the JIT"))
             out.append(pytest.param(name, accuracy, marks=marks, id=f"{name}-{accuracy}"))
@@ -65,9 +63,14 @@ def test_benchmark_problem(name: str, accuracy: str) -> None:
     problem, reference = load(name)
     tol = ACCURACY[accuracy]
     r = Solver(problem, benchmark_options(tol)).solve()
-    assert r.status is Status.OPTIMAL, r.message
-    k = kkt_residuals(problem, r.x, r.lam_x, r.lam_A)
-    assert k.primal < tol
-    assert k.stationarity < tol
-    assert k.gap < tol
+    # at the rounding floor a platform may miss the tolerance: it has to say so then
+    if accuracy == "high" and name in AT_THE_FLOOR:
+        assert r.status in (Status.OPTIMAL, Status.SUBOPTIMAL), r.message
+    else:
+        assert r.status is Status.OPTIMAL, r.message
+    if r.status is Status.OPTIMAL:
+        k = kkt_residuals(problem, r.x, r.lam_x, r.lam_A)
+        assert k.primal < tol
+        assert k.stationarity < tol
+        assert k.gap < tol
     assert abs(r.objective - reference) <= 1e-6 * max(1.0, abs(reference))

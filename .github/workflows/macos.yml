@@ -20,6 +20,7 @@ jobs:
   test:
     name: test (py${{ matrix.python }}, macos-latest)
     runs-on: macos-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
