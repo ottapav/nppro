@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import os
 import signal
-import sys
-import threading
 import time
 from typing import Any
 
 import numpy as np
 import pytest
 
-from inside import compiled_only, engine_run, python_only
+from inside import engine_run, python_only
 from nppro import Options, Solver, Status
 from nppro.core import cycle, driver, engine
 from nppro.core.workspace import CYCLED, INTERRUPT, STALL, Workspace
@@ -87,41 +84,33 @@ def test_cycling_status_and_message() -> None:
     assert "cycling" in r.message
 
 
-def _long_problem() -> Solver:
-    problem, _ = random_lp(300, 400, seed=2)
-    return Solver(problem, Options(predict=False))
-
-
-@compiled_only
 @pytest.mark.skipif(not hasattr(signal, "raise_signal"), reason="no signals")
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="os.kill(SIGINT) terminates the process on Windows"
-)
-def test_ctrl_c_stops_the_solve_with_status_interrupted() -> None:
-    if signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
+def test_ctrl_c_stops_the_solve_with_status_interrupted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The signal comes while the core asks for the time, so during the solve on any machine."""
+    previous = signal.getsignal(signal.SIGINT)
+    if previous is not signal.default_int_handler:
         # e.g. a background job (nohup, `&`) inherits SIGINT ignored: the solver leaves a
         # handler it did not install alone (test_a_handler_of_the_application_is_left_alone)
         pytest.skip("SIGINT is not handled by Python's default handler in this process")
-    Solver(random_qp(6, 3, seed=0)[0]).solve()  # compile before timing anything
-    first = _long_problem().solve()
-    assert first.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
-    duration = first.solve_time
-    if duration < 0.05:
-        pytest.skip("problem too fast to interrupt reliably")
-    solver = _long_problem()
-    previous = signal.getsignal(signal.SIGINT)
-    timer = threading.Timer(duration / 4, lambda: os.kill(os.getpid(), signal.SIGINT))
-    t0 = time.perf_counter()
-    try:
-        timer.start()
+    solver = Solver(random_lp(60, 80, seed=2)[0], Options(predict=False))
+    whole = solver.solve().iterations
+    solver = Solver(random_lp(60, 80, seed=2)[0], Options(predict=False))
+    asked = 0
+    now = time.perf_counter
+
+    def clock() -> float:
+        nonlocal asked
+        asked += 1
+        if asked == 2:  # the first question comes before the first iteration
+            signal.raise_signal(signal.SIGINT)
+        return now()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "perf_counter", clock)  # the core looks it up at every question
         r = solver.solve()
-        elapsed = time.perf_counter() - t0
-        timer.cancel()
-        timer.join()
-    except KeyboardInterrupt:  # the solve ended first and the signal came late
-        pytest.skip("the solve finished before the signal")
+    assert asked == 2  # it stopped there
     assert r.status is Status.INTERRUPTED
-    assert elapsed < duration
+    assert 0 < r.iterations + r.phase1_iterations < whole
     assert signal.getsignal(signal.SIGINT) is previous  # the handler is restored
     assert np.all(np.isfinite(r.x))
     assert solver.solve().status in (Status.OPTIMAL, Status.SUBOPTIMAL)  # reusable
