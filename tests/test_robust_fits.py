@@ -194,7 +194,9 @@ def test_rays_with_limited_forces_end_or_fall_forever(seed: int) -> None:
         hi = lo + rng.random(m) * rng.integers(0, 2, m)
         size = float(cap @ np.abs(v))
         for a0 in (-size * (1.0 + 1e-6), -size, -size * (1.0 - 1e-6), -2.0 * size):
-            t = line_search(y, v, lo, hi, cap, a0, INF, np.zeros(4 * m))
+            t = line_search(
+                y, v, lo, hi, cap, a0, INF, np.zeros(4 * m), float(np.finfo(np.float64).eps)
+            )
             if a0 < -size:
                 assert t == INF
             else:  # at the latest where the last row reaches its limit

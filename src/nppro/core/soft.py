@@ -167,7 +167,7 @@ def _median(a: float, b: float, c: float) -> float:
 @jit
 def line_search(
     y: FloatArray, v: FloatArray, lo: FloatArray, hi: FloatArray, cap: FloatArray, a0: float,
-    tmax: float, breaks: FloatArray,
+    tmax: float, breaks: FloatArray, eps: float,
 ) -> float:  # fmt: skip
     """Return the exact minimizer ``t`` in ``[0, tmax]`` of the objective along ``y + t v``.
 
@@ -176,7 +176,7 @@ def line_search(
     around its zero are found by bisection over the breakpoints: the derivative at one of them (a
     median of three) rules out all on one side.
     ``tmax`` may be ``inf``, and so is the result if the objective falls forever. ``breaks`` is
-    scratch for four numbers per row.
+    scratch for four numbers per row, ``eps`` the precision of the data.
     """
     if _slope(y, v, lo, hi, cap, a0, 0.0) >= 0.0:
         return 0.0
@@ -220,16 +220,17 @@ def line_search(
                 size += abs(v[i]) * cap[i]
     if curvature > 0.0:
         return left - sa / curvature
-    return INF if end < -kernels.half_digits(kernels.machine_eps(v)) * size else left
+    return INF if end < -kernels.half_digits(eps) * size else left
 
 
 @jit
 def _search(S: SoftRows, tmax: float) -> float:
     """Return the exact step along ``S.p`` from ``S.x``; ``inf`` if the objective falls forever."""
     n = S.p.shape[0]
+    eps = kernels.machine_eps(S.R.W)
     kernels.gemv(S.C, S.p, n, S.v)
     if tmax == INF:  # a ray: what is zero up to rounding does not end it
-        noise = kernels.half_digits(kernels.machine_eps(S.v))
+        noise = kernels.half_digits(eps)
         for q in range(S.v.shape[0]):
             size = 0.0
             for i in range(n):
@@ -239,7 +240,7 @@ def _search(S: SoftRows, tmax: float) -> float:
     a0 = 0.0
     for i in range(n):
         a0 += S.f[i] * S.p[i]
-    return line_search(S.y, S.v, S.lo, S.hi, S.cap, a0, tmax, S.breaks)
+    return line_search(S.y, S.v, S.lo, S.hi, S.cap, a0, tmax, S.breaks, eps)
 
 
 # --------------------------------------------------------------------------- which rows to fit

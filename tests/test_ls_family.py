@@ -181,7 +181,9 @@ def test_the_line_search_is_exact() -> None:
             return out
 
         for tmax in (1.0, INF):
-            t = line_search(y, v, lo, hi, cap, a0, tmax, np.zeros(4 * m))
+            t = line_search(
+                y, v, lo, hi, cap, a0, tmax, np.zeros(4 * m), float(np.finfo(np.float64).eps)
+            )
             if t == 0.0:
                 assert slope(0.0) >= 0.0
             elif t == tmax:

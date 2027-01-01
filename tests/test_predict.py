@@ -532,7 +532,8 @@ def test_the_search_ends_at_the_first_minimizer_of_the_projected_path(seed: int)
     q, hd = np.r_[h @ x0 + f, 0.0], np.r_[h @ direction, 0.0]
     scratch = [np.zeros(m), np.zeros(n + 1), np.zeros(m), np.zeros(m)]
     side, tx, ty, col = scratch
-    status = predict._search(h, w, 0.0, sig, shift, side, tx, ty, col, q, d, hd)
+    w.perm[:n] = np.arange(n)
+    status = predict._search(h, w, 0.0, sig, shift, side, tx, ty, col, q, d, hd, n)
     assert status != predict.UNBOUNDED
     # reference: the first local minimum on a fine grid of the path P(x0 + t d)
     ts = np.linspace(0.0, 4.0, 400001)
