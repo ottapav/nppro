@@ -1,0 +1,99 @@
+diff --git a/cpp/src/predict.hpp b/cpp/src/predict.hpp
+index 0c641a5..7117805 100644
+--- a/cpp/src/predict.hpp
++++ b/cpp/src/predict.hpp
+@@ -98,7 +98,8 @@ bool build(const H_& H, const Workspace<A_>& w, double rho, const typename A_::E
+ }
+ 
+ // Bring the factor to the rows active and the variables free (flags); held: the rows it holds.
+-// Returns its variables, or NO_FACTOR if a rebuild is cheaper or an update would lose digits.
++// Returns its variables, or NO_FACTOR if a rebuild is cheaper or a pivot is not positive.
++// Positive pivots give a descent direction; minimize_pass looks at how exact its step was.
+ template <class H_, class A_>
+ Index update(const H_& H, const Workspace<A_>& w, double rho, const typename A_::Entry* sig,
+              const typename A_::Entry* active, typename A_::Entry* held,
+@@ -118,7 +119,6 @@ Index update(const H_& H, const Workspace<A_>& w, double rho, const typename A_:
+     if ((free[i] != T(0)) != (pos[i] >= 0)) ++changes;
+   }
+   if (settings::PREDICT_UPDATE_COST * changes > nF / 3 + count) return NO_FACTOR;
+-  const double least = kernels::half_digits(kernels::machine_eps<T>());
+   const Index nh = metric::rows(H);
+   T *v = work, *z = work + n1;
+   for (Index j = 0; j < m; ++j) {
+@@ -141,7 +141,7 @@ Index update(const H_& H, const Workspace<A_>& w, double rho, const typename A_:
+   for (Index j = 0; j < m; ++j) {
+     if (active[j] != T(0) || held[j] == T(0)) continue;
+     data::row_gather(w.A, j, perm, nF, v);
+-    if (kernels::dyadic_remove_row(W, nF, v, nF, wide(sig[j]), z, w.d, least) == 0.0) {
++    if (kernels::dyadic_remove_row(W, nF, v, nF, wide(sig[j]), z, w.d, 0.0) == 0.0) {
+       return NO_FACTOR;
+     }
+     held[j] = T(0);
+@@ -161,7 +161,7 @@ Index update(const H_& H, const Workspace<A_>& w, double rho, const typename A_:
+     kernels::trsv_unit_t(read_only(W), nF, v);
+     double g = dd;
+     for (Index r = 0; r < nF; ++r) g -= wide(v[r] * v[r] / W[r][r]);
+-    if (!(g > least * dd)) return NO_FACTOR;
++    if (!(g > 0.0)) return NO_FACTOR;
+     for (Index r = 0; r < nF; ++r) {
+       W[r][nF] = v[r] / W[r][r];
+       W[nF][r] = T(0);
+@@ -174,15 +174,14 @@ Index update(const H_& H, const Workspace<A_>& w, double rho, const typename A_:
+   return nF;
+ }
+ 
+-// The Newton step d (on entry: flags of the free variables) with the dense matrix in w.W. nF: the
+-// variables it holds now, or NO_FACTOR. Returns their new number, or NO_FACTOR if it breaks down.
++// The Newton step d (on entry: flags of the free variables) with the dense matrix in w.W. nF: its
++// variables if update() brought it here, or NO_FACTOR: it is built. NO_FACTOR if that breaks down.
+ template <class H_, class A_>
+ Index dense_newton(const H_& H, const Workspace<A_>& w, double rho, const typename A_::Entry* sig,
+                    const typename A_::Entry* active, typename A_::Entry* held,
+                    const typename A_::Entry* g, typename A_::Entry* d, Index nF,
+-                   typename A_::Entry* work, typename A_::Entry* t) {
++                   typename A_::Entry* t) {
+   using T = typename A_::Entry;
+-  if (nF >= 0) nF = update(H, w, rho, sig, active, held, static_cast<const T*>(d), nF, work);
+   if (nF < 0) {
+     nF = 0;
+     for (Index i = 0; i < w.n1; ++i) {
+@@ -408,7 +407,9 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
+   }
+   data::mul(w.A, x, n1, w.y);
+   Index nF = NO_FACTOR;
+-  bool full = false;  // the last step was the full Newton step of one piece
++  bool full = false;     // the last step was the full Newton step of one piece
++  bool updated = false;  // and came from a matrix that was updated, not built
++  double before = INF;   // the gradient that it started from
+   for (Index solves = 0; solves < budget; ++solves) {
+     for (Index i = 0; i < n1; ++i) g[i] = q[i];
+     for (Index j = 0; j < m; ++j) {
+@@ -442,10 +443,12 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
+     }
+     const double residual = std::max(phi, beta);
+     if (solves == 0) tol = std::max(tol_min, std::min(tol, settings::PREDICT_PASS_TOL * residual));
+-    if (residual <= std::max(tol, settings::ROUNDING * rules::eps_of(w) * noise) ||
+-        (full && beta <= phi)) {
+-      return solves;
++    if (residual <= std::max(tol, settings::ROUNDING * rules::eps_of(w) * noise)) return solves;
++    if (full && beta <= phi) {  // the minimizer, if the step was exact: an updated matrix shows it
++      if (!updated || residual < before / settings::REFINE_GAIN) return solves;
++      nF = NO_FACTOR;
+     }
++    before = residual;
+     if (engine::asked_to_stop(w, p) != engine::CONTINUE) return -1;
+     d[n] = T(0);
+     for (Index i = 0; i < n; ++i) {  // the variables of the Newton solve
+@@ -454,7 +457,11 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
+     if (w.buffers.plan.size > 0) {
+       if (!ldl::newton(H, w.A, w.W, w.buffers.plan.data, rho, sig, side, g, d)) return -1;
+     } else {
+-      nF = dense_newton(H, w, rho, sig, side, held, g, d, nF, w.rb.data, v.tx);
++      if (nF >= 0) {
++        nF = update(H, w, rho, sig, side, held, static_cast<const T*>(d), nF, w.rb.data);
++      }
++      updated = nF >= 0;
++      nF = dense_newton(H, w, rho, sig, side, held, g, d, nF, v.tx);
+       if (nF < 0) return -1;
+     }
+     bool clipped = false;
