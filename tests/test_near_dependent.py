@@ -255,6 +255,36 @@ def test_no_result_leaves_its_rows(seed: int, tol: float, predict: bool) -> None
     assert missed.max() <= 1e-6
 
 
+@pytest.mark.parametrize("seed", [3, 11, 583, 858, 1289, 1455])
+@pytest.mark.parametrize("tol", [1e-9, 1e-6])
+def test_rounding_of_the_gradient_is_no_misfit(seed: int, tol: float) -> None:
+    """A direction of length 1e-9 on rows 1e-7 apart: no projection takes away less than rounding.
+
+    The factor fitted its rows. It was called broken, and so was every one built from the data.
+    """
+    r = np.random.default_rng(7000 + seed)
+    n = int(r.integers(4, 40))
+    k = max(2, n // 2)
+    A = r.standard_normal((k, n))
+    distance = 10 ** r.uniform(-10, -5)
+    copies = A[r.integers(0, k, k // 2 + 1)] + distance * r.standard_normal((k // 2 + 1, n))
+    A = np.vstack([A, copies])
+    x = r.standard_normal(n)
+    y = A @ x
+    equal = r.random(y.size) < 0.3
+    lbA, ubA = y - r.random(y.size), y + r.random(y.size)
+    lbA[equal] = ubA[equal] = y[equal]
+    G = r.standard_normal((n, n))
+    f = r.standard_normal(n)
+    for H in (G.T @ G, None):
+        problem = Problem(H, f, A=A, lb=x - 1, ub=x + 1, lbA=lbA, ubA=ubA)
+        for predict in (True, False):
+            options = Options(tol_primal=tol, tol_dual=tol, predict=predict)
+            result = Solver(problem, options).solve()
+            assert result.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
+            assert result.primal_residual <= 1e-6
+
+
 @pytest.mark.parametrize("seed", [220, 1105])
 def test_a_residual_does_not_make_up_a_proof_of_infeasibility(seed: int) -> None:
     """These are feasible; a certificate with a residual of 1e-9 said they are not."""

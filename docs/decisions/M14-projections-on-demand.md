@@ -65,6 +65,28 @@ and 2.1.0 have too. The proof had a residual of 1e-9 and was itself worth 1e-9. 
 counts with the bound that it would cost (`certificate.evaluate`), so a residual cannot make up a proof: none of
 24 000 is wrong, and the infeasible ones are recognized as before.
 
+## A factor that was called broken and was not (2027-01-01)
+
+The review before the release found that the check above was inconsistent with itself. If the second projection takes
+away no more than rounding of `D⁻¹y`, the direction is accepted; if a later one stops there, it was compared with the
+length of `d̃` only. Between rows that are 1e-7 apart `d̃` can be as short as 1e-9 of `D⁻¹y`, and then rounding of `D⁻¹y`
+counted as a broken factor. Every factor built from the data had the same rounding, so all attempts ended the same way:
+without the prediction, 12 of 18 000 solves gave up after a few steps with `NUMERICAL_ERROR`, outside their rows by
+2.6 to 11. 2.1.0 and `main` before this record's second half (#142) solve all 12.
+
+Now **both exits have one rule**: what the last projection takes away is rounding of `D⁻¹y`, or of a projection of `d̃`
+through this triangle. One branch less, no new setting. Measured on 108 000 other solves with nearly dependent rows
+(three families, two tolerances, with and without the prediction):
+
+| | 2.1.0 | before | now |
+|---|---|---|---|
+| `NUMERICAL_ERROR` | 2256 | 44 | 4 |
+| a row missed by more than 1e-3 | 1 | 44 | 4 |
+
+The 4 are two problems whose rounding is 1.1 to 17 times the limit (squared). They end with an honest status, and a
+limit fitted to them would be one more constant. On the 4927 problems of the benches no status and no number of Newton
+solves changes.
+
 ## What is gone
 
 The third weight and the return from it (section 3 of the record above), `face.prove`, the states
