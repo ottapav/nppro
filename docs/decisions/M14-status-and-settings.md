@@ -129,6 +129,21 @@ number). Not a setting, since it follows from the rounding of the pivot itself: 
 | Has an updated value lost its digits? | a row leaves: `√eps` in fits and for a changed metric, `1e4·eps` in the prediction, where a variable joins too; the path: `‖d‖² ≤ 16·eps·‖d₀‖²` | `√eps` of its terms, so half of the digits are left (`kernels.half_digits`) |
 | Has a projection cancelled? | `1e-4` and `1e-6` of the squared length | `1e-2` of the length (`FACE_CANCEL`) |
 
+**Corrected on 2027-01-01: the matrix of the prediction needs less.** There `√eps` was too strict. Large penalties
+make small pivots the rule, and each refusal is a new factorization: `roll3000` took twice the time, which the
+studies of this section, that count Newton solves, could not show. The matrix only proposes a direction; the next one
+starts from the exact gradient. So only rounding stops the updates, `ROUNDING·eps`, and no setting is added. Time of
+`roll3000` in eight orders of its rows and columns, on one machine:
+
+| limit | `1e4·eps` (before #139) | `√eps` (#139) | `1e4·eps` | `ROUNDING·eps` | none |
+|---|---|---|---|---|---|
+| core | `ae7fcea` | `0a25167` | `0a25167` | `0a25167` | `0a25167` |
+| seconds | 31.2 | 46.2 | 27.8 | **23.4** | 23.4 |
+
+24 000 hard solves: 2 won, 2 lost; 18 000 in float32: 1 fewer solved; 3 800 of all kinds: as many solved.
+Maros–Mészáros in eight orders (1 440): QISRAEL at 1e-9 is `SUBOPTIMAL` in two orders more, with the same objective; it was in six
+of the eight before. 33 real LPs: same status, 3 % less time.
+
 **The end of the path is counted, not measured.** In 45 of 45 cases in which its direction nearly vanished there
 were as many rows as moving variables: `Ā` is square, the direction is 0, and the projection leaves only
 its rounding. That can be of any size below `eps·κ²`, so no limit is right: `(16·eps)²` would have

@@ -479,6 +479,23 @@ def test_updates_of_the_newton_matrix_match_a_rebuild() -> None:
     assert updated > 20
 
 
+def test_a_row_of_large_penalty_leaves_the_newton_matrix_without_a_rebuild() -> None:
+    """It leaves a pivot of about ``ρ/σ`` of its size: small, but not rounding."""
+    n, m = 40, 20
+    w, h, sig = _workspace(n, m, 0)
+    sig[:] = 1e10
+    active, free = np.ones(m), np.r_[np.ones(n), 0.0]
+    held, work = active.copy(), np.zeros(2 * (n + 1))
+    w.perm[:n] = w.pos[:n] = np.arange(n)
+    w.pos[n] = -1
+    assert predict._build(h, w.A, w, 0.1, sig, active, n)
+    active[1] = 0.0
+    assert predict._update(h, w.A, w, 0.1, sig, active, held, free, n, work) == n
+    a = w.A_dense[:, :n]
+    want = h + 0.1 * np.eye(n) + (a.T * (sig * active)) @ a
+    np.testing.assert_allclose(_held(w, n)[:n, :n], want, atol=1e-10 * np.abs(want).max())
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_the_search_ends_at_the_first_minimizer_of_the_projected_path(seed: int) -> None:
     n, m = 12, 15

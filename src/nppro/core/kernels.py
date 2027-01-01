@@ -49,9 +49,9 @@ def half_digits(eps: float) -> float:
     """``√eps``: a difference that keeps less than this part of its terms is not used.
 
     The rounding of the terms, ``eps``, is then more than ``√eps`` of the difference: over half of
-    its digits are gone. The one rule for what is updated and not computed anew: the pivot a row
-    leaves behind (:func:`dyadic_remove_row`), the pivot of a variable that joins the matrix of
-    the prediction, and the direction of the projected path.
+    its digits are gone. The one rule for what is updated and has to stay accurate: the pivot a
+    row leaves behind (:func:`dyadic_remove_row`) and the direction of the projected path. The
+    matrix of the prediction only proposes directions, and needs less (``predict._update``).
     """
     return math.sqrt(eps)
 

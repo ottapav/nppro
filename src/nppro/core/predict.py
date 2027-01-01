@@ -207,7 +207,9 @@ def _update(
             changes += 1
     if PREDICT_UPDATE_COST * changes > nF // 3 + count:
         return -1
-    least = kernels.half_digits(kernels.machine_eps(W))
+    # Only a pivot that is rounding stops the updates. A direction with few digits still descends,
+    # and the next one starts from the exact gradient; large penalties make small pivots the rule.
+    least = ROUNDING * kernels.machine_eps(W)
     nh = metric.rows(H)
     v, z = work[:n1], work[n1 : 2 * n1]
     for j in range(m):
