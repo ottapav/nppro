@@ -25,7 +25,7 @@ def _contents(arr: FloatArray) -> int:
     if found is not None:
         return int(found)
     tests = (
-        (_NAN, arr != arr),
+        (_NAN, np.isnan(arr)),
         (_HIGH, arr == np.inf),
         (_LOW, arr == -np.inf),
         (_NONZERO, arr != 0.0),
