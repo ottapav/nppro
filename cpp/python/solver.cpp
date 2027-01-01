@@ -60,9 +60,14 @@ double clock(void* context) {
   const auto& watch = *static_cast<const Watch*>(context);
   if (watch.signals) {
     const nb::gil_scoped_acquire gil;
-    const nb::object now = nb::module_::import_("time").attr("perf_counter")();
-    if (PyErr_CheckSignals() != 0) *watch.interrupt = 1;
-    return nb::cast<double>(now);
+    try {
+      const double now = nb::cast<double>(nb::module_::import_("time").attr("perf_counter")());
+      if (PyErr_CheckSignals() == 0) return now;
+    } catch (nb::python_error& raised) {
+      raised.restore();
+    }
+    *watch.interrupt = 1;
+    return 0.0;
   }
   if (!watch.limited) return 0.0;
   const auto now = std::chrono::steady_clock::now().time_since_epoch();
