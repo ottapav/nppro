@@ -88,6 +88,7 @@ namespace nppro::solver {
 using given::entries;
 using given::find;
 using given::for_entries;
+using given::for_pairs;
 using given::has_pattern;
 using given::is_absent;
 using given::is_sparse;
@@ -399,9 +400,22 @@ template <class T, class F>
 bool each(const T* v, Index size, F ok) {
   return v == nullptr || std::all_of(v, v + size, ok);
 }
+// (By the bits, for the vector units: comparisons of numbers could trap.)
 template <class T>
 bool finite(const T* v, Index size) {
-  return each(v, size, [](T x) { return std::isfinite(x); });
+  using Bits = std::conditional_t<sizeof(T) == 8, std::uint64_t, std::uint32_t>;
+  const auto bits = [](T x) {
+    Bits b = 0;
+    std::memcpy(&b, &x, sizeof(b));
+    return b;
+  };
+  const Bits exponent = bits(std::numeric_limits<T>::infinity());  // of infinities and NaN
+  if (v == nullptr) return true;
+  Bits found = 0;
+  for (Index i = 0; i < size; ++i) {
+    found |= (bits(v[i]) & exponent) == exponent ? Bits{1} : Bits{0};
+  }
+  return found == 0;
 }
 // Bounds of the side sign (-1: lower): the other infinity is no bound that a point satisfies.
 template <class T>
@@ -492,10 +506,9 @@ class Solver : public Interface<typename A_::Entry>::Solver {
     return arena.most();
   }
 
-  // Make a solver at the beginning of the memory, which has size(shape) bytes.
+  // Make a solver at the beginning of the memory, which has size(shape) bytes, all 0.
   static nppro_error create(void* memory, const Shape& shape, const Problem<T>& p,
                             const nppro_options& options, Base** solver) {
-    std::memset(memory, 0, size(shape));
     Arena arena(memory);
     auto* s = new (arena.take<Solver>(1)) Solver;
     s->shape_ = shape;
@@ -539,7 +552,7 @@ class Solver : public Interface<typename A_::Entry>::Solver {
   nppro_error init(const Problem<T>& p);
   double scale(const Problem<T>& p);
   void set_options();
-  T held(const Given& H, Index i, Index k, Index p) const;
+  T held(const Given& H, Index i, Index k, Index p, Index q) const;
   nppro_error matrices_ok(const Problem<T>& p) const;
   const char* inverted(const Problem<T>& p) const;
   template <class M>
@@ -706,10 +719,11 @@ void Solver<H_, A_>::plan() {
 
 // ------------------------------------------------------------------------------- the matrices
 
-// The entry (i, k) of a given H, at p, as it is held: of its symmetric part, scaled.
+// The entry (i, k) of a given H, at p, as it is held: of its symmetric part, scaled. (k, i) is at
+// q.
 template <class H_, class A_>
-typename A_::Entry Solver<H_, A_>::held(const Given& H, Index i, Index k, Index p) const {
-  const T half = (H.values[p] + H.values[find(H, shape_.n, k, i)]) / T(2);
+typename A_::Entry Solver<H_, A_>::held(const Given& H, Index i, Index k, Index p, Index q) const {
+  const T half = (H.values[p] + H.values[q]) / T(2);
   return static_cast<T>(((scaling_.c * wide(scaling_.D[i])) * wide(half)) * wide(scaling_.D[k]));
 }
 
@@ -747,7 +761,8 @@ void Solver<H_, A_>::take_hessian([[maybe_unused]] const Given& given) {
       H_metric_ = to_.dense;
       values = to_.dense.data;
     }
-    for_entries(given, n, n, [&](Index i, Index k, Index p) { values[p] = held(given, i, k, p); });
+    for_pairs(given, n,
+              [&](Index i, Index k, Index p, Index q) { values[p] = held(given, i, k, p, q); });
     if (is_zero(given, n)) H_metric_.rows = 0;  // a linear program
   }
 }
@@ -969,7 +984,7 @@ nppro_error Solver<H_, A_>::change(Base* solver, const Problem<T>* changes) {
     if (new_h) {
       auto H = computed(shape.n, self.w_.tmp, [&](Index i, Index k) {
         const Index at = find(p.H, shape.n, i, k);
-        return at < 0 ? T(0) : self.held(p.H, i, k, at);
+        return at < 0 ? T(0) : self.held(p.H, i, k, at, find(p.H, shape.n, k, i));
       });
       if (is_zero(p.H, shape.n)) H.rows = 0;
       if (!self.choose_weights(H)) return NPPRO_NOT_CONVEX;  // the last step that can fail
@@ -1363,9 +1378,11 @@ std::size_t size(const Problem<T>* p, const nppro_options* options) {
                         [&](auto type) { return decltype(type)::type::size(shape); });
 }
 
+// clear: the memory is not 0 yet. (Large memory of calloc is 0 without being touched.)
 template <class T>
 nppro_error setup(void* memory, std::size_t bytes, const Problem<T>* p,
-                  const nppro_options* options, typename Interface<T>::Solver** out) {
+                  const nppro_options* options, typename Interface<T>::Solver** out,
+                  bool clear = true) {
   const nppro_options& o = options == nullptr ? DEFAULTS : *options;
   Shape shape{};
   if (p == nullptr || out == nullptr || !options_ok(o) || !examine<T>(*p, o, shape)) {
@@ -1377,6 +1394,7 @@ nppro_error setup(void* memory, std::size_t bytes, const Problem<T>* p,
         reinterpret_cast<std::uintptr_t>(memory) % Arena::ALIGNMENT != 0) {
       return NPPRO_BAD_MEMORY;
     }
+    if (clear) std::memset(memory, 0, Made::size(shape));
     return Made::create(memory, shape, *p, o, out);
   });
 }

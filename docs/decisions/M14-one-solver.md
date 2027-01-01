@@ -77,6 +77,9 @@ whatever was in the memory.
 * Each array is looked at once, in C++ (`cpp/python/checks.cpp`): is there a NaN, an infinity, a number that is not 0? NumPy took a pass and an
   array for each question. The checks and their messages stay in Python, with NumPy as the reference.
 * `H` is compared with its transpose by tiles, and measured only if they differ.
+* The set-up in C++ reads `H` by tiles too, looks for infinities by the bits of the numbers, and takes memory that is already 0. It was 1 ms
+  slower than the one in Python at 450 variables and 300 rows, and now takes the same. A closed loop of model
+  predictive control with up to 450 variables takes the same time as with 2.2.0, warm and cold, and 0.6 to 0.8 of it with 45.
 
 ## Costs
 

@@ -9,8 +9,10 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -131,7 +133,7 @@ class Solver {
     // (the solver is at the beginning of the memory, also one that is refused)
     solver_ = static_cast<Base*>(block_.data());
     Base* made = nullptr;
-    check(solver::setup<T>(block_.data(), block_.bytes, &p, &o, &made), solver_);
+    check(solver::setup<T>(block_.data(), block_.bytes, &p, &o, &made, false), solver_);
     watch();
   }
 
@@ -359,9 +361,12 @@ class Solver {
     std::size_t bytes = 0;
     Block() = default;
     explicit Block(std::size_t size)
-        : owner(new std::int64_t[size / sizeof(std::int64_t) + 1],
-                [](void* at) noexcept { delete[] static_cast<std::int64_t*>(at); }),
-          bytes(size) {}
+        : owner(cleared(size), [](void* at) noexcept { std::free(at); }), bytes(size) {}
+    static void* cleared(std::size_t size) {
+      void* out = std::calloc(size / sizeof(std::int64_t) + 1, sizeof(std::int64_t));
+      if (out == nullptr) throw std::bad_alloc();
+      return out;
+    }
     void* data() const { return owner.data(); }
   };
   // Memory for the tests of one call, so that the solver keeps its factor if it refuses. size < 0:

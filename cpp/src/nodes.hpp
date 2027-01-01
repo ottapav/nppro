@@ -27,8 +27,8 @@ struct Operations {
   using Base = typename Interface<T>::Solver;
   std::size_t (*size)(const Shape&);
   Shape (*shape)(const Base*);
-  // The solver at from, or a copy of its bytes, in memory with size(shape) bytes. Arrays that the
-  // shape makes larger or smaller are empty: the next update has to give them.
+  // The solver at from, or a copy of its bytes, in memory with size(shape) bytes, all 0. Arrays
+  // that the shape makes larger or smaller are empty: the next update has to give them.
   Base* (*copy)(const void* from, void* memory, const Shape& shape, void* context);
   nppro_error (*set_bounds)(Base*, std::int64_t count, const std::int64_t* index, const T* lb,
                             const T* ub);
@@ -78,7 +78,6 @@ struct Nodes {
   static Shape shape(const Base* solver) { return of(solver).shape_; }
 
   static Base* copy(const void* from, void* memory, const Shape& shape, void* context) {
-    std::memset(memory, 0, Made::size(shape));
     const auto& old = *static_cast<const Made*>(from);  // its pointers can be those of another run
     Arena arena(memory);
     auto* s = new (arena.take<Made>(1)) Made(old);
