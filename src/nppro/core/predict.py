@@ -31,10 +31,11 @@ multiplier of at most that size: farther out its cost goes on linearly.
 
 One pass is the method of the engine on a box problem, with the same two ideas:
 
-* **Exact projected line search** (:func:`_search`). Along the projected Newton direction the
-  objective is piecewise quadratic. A variable that meets its bound stops; a row that meets a
-  bound of its range only starts or stops to count, so the slope is continuous there and the
-  search goes on through it. Either event costs ``O(n + m)``; one Newton solve passes many.
+* **Exact projected line search** (:mod:`nppro.core.line`, shared with the engine).
+  Along the projected Newton direction the objective is piecewise quadratic. A variable that
+  meets its bound stops; a row that meets a bound of its range only starts or stops to count, so
+  the slope is continuous there and the search goes on through it. One Newton solve passes many
+  of either kind.
 * **Proportioning**. Wrongly held bounds are released together, when their gradient outweighs
   the free one.
 
@@ -64,10 +65,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro.core import certificate, data, face, kernels, ldl, metric, path, rules, wset
+from nppro.core import certificate, data, face, kernels, ldl, line, metric, path, rules, wset
 from nppro.core.arrays import FloatArray
 from nppro.core.data import Matrix
-from nppro.core.jit import TRACE, clock, jit, jit_inline, plain_int
+from nppro.core.jit import FALSE, TRACE, clock, jit, jit_inline, plain_int
 from nppro.core.metric import Metric
 from nppro.core.settings import (
     INF,
@@ -80,6 +81,7 @@ from nppro.core.settings import (
     PREDICT_SHRINK,
     PREDICT_UPDATE_COST,
     PREDICT_WEIGHT,
+    REFINE_GAIN,
     ROUNDING,
 )
 from nppro.core.workspace import (
@@ -88,6 +90,7 @@ from nppro.core.workspace import (
     INTERRUPT,
     NO_LIMIT,
     ROW_BLOCK,
+    UPPER,
     Params,
     Workspace,
     eps_of,
@@ -190,7 +193,9 @@ def _update(
 
     ``held`` flags the rows it holds. The rows enter first and leave after the variables did,
     which keeps the matrix far from singular. Returns the number of free variables, or ``-1`` if
-    a rebuild is cheaper or an update would lose too many digits.
+    a rebuild is cheaper or a pivot is not positive. Positive pivots make a descent direction of
+    every solve. How exact it is no pivot tells, and large penalties make small ones the rule: so
+    :func:`_minimize_pass` looks at what the step leaves of the gradient.
     """
     n1 = n_vars(w)
     m = active.shape[0]
@@ -207,7 +212,6 @@ def _update(
             changes += 1
     if PREDICT_UPDATE_COST * changes > nF // 3 + count:
         return -1
-    least = kernels.half_digits(kernels.machine_eps(W))
     nh = metric.rows(H)
     v, z = work[:n1], work[n1 : 2 * n1]
     for j in range(m):
@@ -227,7 +231,7 @@ def _update(
     for j in range(m):
         if active[j] == 0.0 and held[j] != 0.0:
             data.row_gather(A, np.int64(j), perm, nF, v)
-            if kernels.dyadic_remove_row(W, nF, v[:nF], np.float64(sig[j]), z, w.d, least) == 0.0:
+            if kernels.dyadic_remove_row(W, nF, v[:nF], np.float64(sig[j]), z, w.d, 0.0) == 0.0:
                 return -1
             held[j] = 0.0
     for i in range(n1):  # variables that enter: a new last column
@@ -246,7 +250,7 @@ def _update(
         g = dd
         for r in range(nF):
             g -= v[r] * v[r] / W[r, r]
-        if not g > least * dd:
+        if not g > 0.0:
             return -1
         for r in range(nF):
             W[r, nF] = v[r] / W[r, r]
@@ -261,17 +265,15 @@ def _update(
 @jit
 def _dense_newton(
     H: Metric, A: Matrix, w: Workspace, rho: float, sig: FloatArray, active: FloatArray,
-    held: FloatArray, g: FloatArray, d: FloatArray, nF: int, work: FloatArray, t: FloatArray,
+    held: FloatArray, g: FloatArray, d: FloatArray, nF: int, t: FloatArray,
 ) -> int:  # fmt: skip
     """Take the Newton step with the dense matrix in ``W``; arguments as :func:`ldl.newton`.
 
-    ``nF``: the variables that the matrix of the last solve holds, ``-1`` if there is none.
-    Returns their number now, or ``-1`` if the matrix cannot be factored. ``t`` is scratch.
+    ``nF``: the number of variables if the matrix holds these rows and variables (``_update``), or
+    ``-1``: it is built. Returns their number, or ``-1`` if it cannot be factored. ``t``: scratch.
     """
     n1 = n_vars(w)
     perm, pos = w.perm, w.pos
-    if nF >= 0:
-        nF = _update(H, A, w, rho, sig, active, held, d, nF, work)
     if nF < 0:
         nF = EMPTY
         for i in range(n1):
@@ -296,174 +298,55 @@ def _dense_newton(
 
 # --------------------------------------------------------------------------- the line search
 @jit
-def _miss(y: float, lo: float, hi: float) -> float:
-    """Signed distance of ``y`` to the range ``[lo, hi]``."""
-    if y < lo:
-        return y - lo
-    if y > hi:
-        return y - hi
-    return 0.0
-
-
-@jit
-def _push(z: float, lo: float, hi: float, sig: float, cap: float) -> float:
-    """Multiplier of a row of value ``z``: ``σ·distance``, at most the weight ``cap`` in size."""
-    return min(max(sig * _miss(z, lo, hi), -cap), cap)
-
-
-@jit
-def _reach(cap: float, sig: float) -> float:
-    """Distance at which the multiplier ``σ·distance`` of a row reaches its weight."""
-    return INF if cap == INF or sig == 0.0 else cap / sig
-
-
-@jit
-def _next_bound(w: Workspace, j: int, z: float, side: float, sig: float) -> float:
-    """Step to the next point where the cost of row ``j``, of value ``z``, changes its formula.
-
-    ``side``: 0 inside the range (no cost), ±1 outside (quadratic), ±2 farther out than ``_reach``
-    (linear: a penalized row whose multiplier is at its weight).
-    """
-    rate, lo, hi, reach = w.dy[j], w.lbA[j], w.ubA[j], _reach(w.cap[j], sig)
-    if rate == 0.0:
-        return INF
-    if rate > 0.0:
-        b = lo - reach if side == -2.0 else (lo if side == -1.0 else hi)
-        if side == 1.0:
-            b = hi + reach
-        if side == 2.0:
-            return INF
-    else:
-        b = hi + reach if side == 2.0 else (hi if side == 1.0 else lo)
-        if side == -1.0:
-            b = lo - reach
-        if side == -2.0:
-            return INF
-    return INF if abs(b) == INF else max((b - z) / rate, 0.0)
-
-
-@jit
 def _search(
     H: Metric, w: Workspace, rho: float, sig: FloatArray, shift: FloatArray, side: FloatArray,
     tx: FloatArray, ty: FloatArray, col: FloatArray, q: FloatArray, d: FloatArray,
-    hd: FloatArray,
+    hd: FloatArray, nF: int,
 ) -> int:  # fmt: skip
     """Exact minimizer of the pass along the projected direction ``d`` from ``w.x``.
 
-    ``q`` is the gradient of the quadratic, ``hd = (H + ρI)d``, ``w.y = Ax`` and ``w.dy = Ad``;
-    all follow the search. ``tx`` and ``ty`` hold the path parameter of the next event of every
-    variable and row, so an event only recomputes what it changes: a row its own, a variable
-    that stops the rows it moved. Returns ``UNBOUNDED`` if the objective falls without bound,
-    ``FULL_STEP`` if ``d`` was the Newton step of the piece that the search stayed on, else
-    ``CROSSED``.
+    The walk of :mod:`nppro.core.line` with the rows as springs. ``q`` is the gradient of the
+    quadratic, ``hd = (H + ρI)d``, ``w.y = Ax`` and ``w.dy = Ad``; ``x``, ``q`` and ``y`` are those
+    of the minimizer on return. ``w.perm[:nF]`` holds the variables with ``d ≠ 0``, and maybe
+    others. Returns ``UNBOUNDED`` if the objective falls without bound, ``FULL_STEP`` if ``d`` was
+    the Newton step of the piece that the search stayed on, else ``CROSSED``.
     """
-    x, y, dy, lb, ub, lbA, ubA, cap = w.x, w.y, w.dy, w.lb, w.ub, w.lbA, w.ubA, w.cap
-    n = n_vars(w)
-    m = y.shape[0]
-    nh = metric.rows(H)
-    slope = 0.0
-    curv = 0.0
-    moving = EMPTY  # variables
-    status = FULL_STEP
-    for i in range(n):
-        tx[i] = INF
-        if d[i] != 0.0:
+    x, perm = w.x, w.perm
+    n1 = n_vars(w)
+    dp, hp = w.d, w.vslack[:n1]  # by position
+    st, log = path.state_views(w)
+    walk = line.Line(dp, hp, tx, st, log)
+    moving = EMPTY
+    for r in range(nF):
+        dp[r] = d[perm[r]]
+        hp[r] = hd[perm[r]]
+        if dp[r] != 0.0:
             moving += 1
-            tx[i] = ((ub[i] if d[i] > 0.0 else lb[i]) - x[i]) / d[i]
-        slope += q[i] * d[i]
-        curv += hd[i] * d[i]
-    for j in range(m):
-        z = y[j] + shift[j]
-        r = dy[j]
-        counted = side[j] != 0.0  # in the Newton matrix
-        side[j] = 0.0
-        if z < lbA[j] or (z == lbA[j] and r < 0.0):
-            side[j] = -1.0
-        elif z > ubA[j] or (z == ubA[j] and r > 0.0):
-            side[j] = 1.0
-        if side[j] != 0.0:
-            push = _push(z, lbA[j], ubA[j], sig[j], cap[j])
-            force = sig[j] * abs(_miss(z, lbA[j], ubA[j]))  # without the limit
-            if force > cap[j] or (force == cap[j] and not push * r < 0.0):
-                side[j] *= 2.0
-            slope += push * r
-            if abs(side[j]) == 1.0:
-                curv += sig[j] * r * r
-        if counted != (abs(side[j]) == 1.0):
-            status = CROSSED
-        ty[j] = _next_bound(w, j, np.float64(z), side[j], sig[j])
-    t = 0.0
-    for _ in range(10 * (n + m) + 1):  # a row passes at most four such points
-        if slope >= 0.0 or moving == 0:  # (without motion the slope is rounding)
-            break
-        nearest = INF
-        e = -1
-        for i in range(n):
-            if tx[i] < nearest:
-                nearest = tx[i]
-                e = i
-        for j in range(m):
-            if ty[j] < nearest:
-                nearest = ty[j]
-                e = n + j
-        t_min = t - slope / curv if curv > 0.0 else INF
-        step = min(t_min, nearest) - t
-        if step == INF:
+    springs = line.Springs(sig, shift, side, ty, col)
+    slope, curv = line.start(w, q, walk, nF)
+    slope, curv, crossed = line.start_springs(w, springs, slope, curv)
+    a_cur = 0.0
+    events = 0
+    if slope < 0.0 and moving > 0:  # (without motion the slope is rounding)
+        ev, a_cur, _, _, events, _ = line.follow(
+            H, w, rho, q, walk, nF, moving, FALSE, slope, curv, None, springs
+        )
+        if ev == -2:
             return UNBOUNDED
-        for i in range(n):
-            x[i] += step * d[i]
-            q[i] += step * hd[i]
-        for j in range(m):
-            y[j] += step * dy[j]
-        if t_min <= nearest:
-            break
-        status = CROSSED
-        slope += step * curv
-        t = nearest
-        if e >= n:  # a row starts or stops to count
-            j = e - n
-            up = dy[j] > 0.0
-            c = sig[j] * dy[j] * dy[j]
-            reach = _reach(cap[j], sig[j])
-            old = side[j]
-            side[j] = old + 1.0 if up else old - 1.0
-            curv += c if abs(side[j]) == 1.0 else -c
-            outer = max(abs(old), abs(side[j])) == 2.0  # where the cost turns linear, or a bound
-            if old + side[j] < 0.0:
-                b = lbA[j] - reach if outer else lbA[j]
-            else:
-                b = ubA[j] + reach if outer else ubA[j]
-            y[j] = b - shift[j]
-            ty[j] = t + _next_bound(w, j, np.float64(b), side[j], sig[j])
+    for i in range(n1):
+        q[i] += a_cur * hd[i]
+    for r in range(nF):
+        i = perm[r]
+        if st[r] == line.MOVING:
+            x[i] += a_cur * dp[r]
             continue
-        # variable e stops: the slope and the curvature lose its terms
-        di = d[e]
-        x[e] = ub[e] if di > 0.0 else lb[e]
-        ge = q[e]
-        he = hd[e]
-        hee = rho
-        if e < nh:
-            hee += metric.entry(H, e, e)
-            metric.column_axpy(H, e, -di, hd)
-        hd[e] -= rho * di
-        data.column(w.A, np.int64(e), col)
-        for j in range(m):
-            a = col[j]
-            if a == 0.0:
-                continue
-            if side[j] != 0.0:
-                ge += a * _push(y[j] + shift[j], lbA[j], ubA[j], sig[j], cap[j])
-            if abs(side[j]) == 1.0:
-                he += sig[j] * a * dy[j]
-                hee += sig[j] * a * a
-            dy[j] -= di * a
-            ty[j] = t + _next_bound(w, j, np.float64(y[j] + shift[j]), side[j], sig[j])
-        slope -= di * ge
-        curv += di * (di * hee - 2.0 * he)
-        d[e] = 0.0
-        tx[e] = INF
-        moving -= 1
-    return status
+        x[i] = w.ub[i] if st[r] == UPPER else w.lb[i]
+        back = (hp[r] - a_cur) * dp[r]  # it stopped before a_cur
+        dp[r] = back
+        if i < metric.rows(H):
+            metric.column_axpy(H, i, dp[r], q)
+        q[i] += rho * back
+    return CROSSED if crossed or events > 0 else FULL_STEP
 
 
 # --------------------------------------------------------------------------- one pass
@@ -474,9 +357,12 @@ def _minimize_pass(
 ) -> int:  # fmt: skip
     """Minimize one pass over the box from ``w.x`` to the residual ``tol``.
 
-    A pass is also solved after a full Newton step that leaves no bound to release. Returns the
-    number of Newton solves, or ``-1`` if it stopped without a minimizer: a broken
-    factor, an unbounded pass, the time limit or an interrupt. ``w.y = Ax`` on return.
+    A pass is also solved after a full Newton step that leaves no bound to release: what is left
+    of the gradient is rounding. That holds for a matrix just built. After a step with an updated
+    one the pass goes on, like every refinement, while the gradient halves; if it does not, the
+    matrix is built anew. Returns the number of Newton solves, or ``-1`` if it stopped without a
+    minimizer: a broken factor, an unbounded pass, the time limit or an interrupt. ``w.y = Ax``
+    on return.
     """
     n1 = n_vars(w)
     n = n1 - 1
@@ -492,11 +378,13 @@ def _minimize_pass(
     data.mul(A, x, n1, w.y)
     nF = NO_FACTOR
     full = False  # the last step was the full Newton step of one piece
+    updated = False  # and came from a matrix that was updated, not built
+    before = INF  # the gradient that it started from
     for solves in range(budget):
         for i in range(n1):
             g[i] = q[i]
         for j in range(m):
-            col[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
+            col[j] = line.push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
             if solves == 0:
                 side[j] = 0.0 if abs(col[j]) >= w.cap[j] else col[j]  # has curvature
             else:  # as the search ended: at the bound of a row, y does not tell the side
@@ -517,8 +405,15 @@ def _minimize_pass(
                 beta = max(beta, abs(g[i]))
         if solves == 0:
             tol = max(tol_min, min(tol, PREDICT_PASS_TOL * max(phi, beta)))
-        if max(phi, beta) <= max(tol, ROUNDING * eps * noise) or (full and beta <= phi):
+        residual = max(phi, beta)
+        if residual <= max(tol, ROUNDING * eps * noise):
             return solves
+        if full and beta <= phi:
+            if not updated:
+                return solves
+            if not residual < before / REFINE_GAIN:
+                nF = NO_FACTOR
+        before = residual
         if p.deadline < INF or p.interruptible:
             now = clock()  # also lets Python run a pending signal handler
             if now > p.deadline or w.cnt[INTERRUPT] != 0:
@@ -532,8 +427,16 @@ def _minimize_pass(
         if w.plan.shape[0] > 0:
             if not ldl.newton(H, A, w.W, w.plan, rho, sig, side, g, d):
                 return -1
+            nF = EMPTY
+            for i in range(n):
+                if d[i] != 0.0:
+                    w.perm[nF] = i
+                    nF += 1
         else:
-            nF = _dense_newton(H, A, w, rho, sig, side, held, g, d, nF, work, tx)
+            if nF >= 0:
+                nF = _update(H, A, w, rho, sig, side, held, d, nF, work)
+            updated = nF >= 0
+            nF = _dense_newton(H, A, w, rho, sig, side, held, g, d, nF, tx)
             if nF < 0:
                 return -1
         clipped = False
@@ -547,7 +450,7 @@ def _minimize_pass(
         data.mul(A, d, n1, w.dy)
         w.cnt[EV_PREDICTION] += 1
         w.cnt[EV_SOLVES] += 1
-        status = _search(H, w, rho, sig, shift, side, tx, ty, col, q, d, hd)
+        status = _search(H, w, rho, sig, shift, side, tx, ty, col, q, d, hd, nF)
         if status == UNBOUNDED:
             return -1
         full = status == FULL_STEP and not clipped
@@ -592,7 +495,7 @@ def _violation(w: Workspace) -> float:
     """
     out = 0.0
     for j in range(w.y.shape[0]):
-        v = _miss(w.y[j], w.lbA[j], w.ubA[j])
+        v = line.miss(w.y[j], w.lbA[j], w.ubA[j])
         if v != 0.0 and abs(w.lam_A[j]) < w.cap[j]:
             b = w.lbA[j] if v < 0.0 else w.ubA[j]
             out = max(out, abs(v) / max(1.0, abs(b)))
@@ -613,7 +516,7 @@ def _inconsistent(w: Workspace, sig: FloatArray, tol: float) -> bool:
     size = 0.0
     for j in range(m):
         hard = w.cap[j] == INF
-        c[n1 + j] = sig[j] * _miss(w.y[j], w.lbA[j], w.ubA[j]) if hard else 0.0
+        c[n1 + j] = sig[j] * line.miss(w.y[j], w.lbA[j], w.ubA[j]) if hard else 0.0
         size = max(size, abs(c[n1 + j]))
     if size == 0.0:
         return False
@@ -706,7 +609,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
         if proximal:
             weight = max(PREDICT_SHRINK * weight, least)
         for j in range(m):
-            lam[j] = _push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
+            lam[j] = line.push(w.y[j] + shift[j], w.lbA[j], w.ubA[j], sig[j], w.cap[j])
         tol = max(PREDICT_PASS_TOL * tol, p.tol_dual)
         violation = _violation(w)
         step = 0.0
@@ -735,6 +638,8 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
             for i in range(n1):
                 x_pass[i] = w.x[i]
         if not settled or (number == 0 and not warm) or rows > free:
+            continue
+        if violation > PREDICT_PASS_TOL:  # far from its rows: a face built for it is work in vain
             continue
         for i in range(n1):
             w.xk[i] = w.x[i]

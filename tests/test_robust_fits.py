@@ -157,7 +157,8 @@ def test_presolved_saved_and_sparse_problems(tmp_path: Any) -> None:
     for other in (q, loaded, sparse_copy(p)):
         assert Solver(other).solve().objective == pytest.approx(want.objective, rel=1e-9)
     with np.load(tmp_path / "p.npz") as data:  # a file of format 1 has no limits
-        old = {k: data[k] for k in data.files if k != "wC"} | {"format": np.array(1)}
+        old: dict[str, Any] = {k: data[k] for k in data.files if k != "wC"}
+        old["format"] = np.array(1)
     np.savez(tmp_path / "old.npz", **old)
     assert type(q).load(tmp_path / "old.npz").wC is None
 
@@ -193,7 +194,9 @@ def test_rays_with_limited_forces_end_or_fall_forever(seed: int) -> None:
         hi = lo + rng.random(m) * rng.integers(0, 2, m)
         size = float(cap @ np.abs(v))
         for a0 in (-size * (1.0 + 1e-6), -size, -size * (1.0 - 1e-6), -2.0 * size):
-            t = line_search(y, v, lo, hi, cap, a0, INF, np.zeros(4 * m))
+            t = line_search(
+                y, v, lo, hi, cap, a0, INF, np.zeros(4 * m), float(np.finfo(np.float64).eps)
+            )
             if a0 < -size:
                 assert t == INF
             else:  # at the latest where the last row reaches its limit
@@ -260,3 +263,24 @@ def test_limit_errors() -> None:
         Solver(Problem(None, d, C=C, d=d)).update(wC=1.0)
     with pytest.raises(ValueError, match="only be updated for soft"):
         Solver(Problem(None, d, C=C, d=d)).update(C=C, wC=1.0)
+
+
+@pytest.mark.parametrize("seed", [2261, 5672, 12458, 25976])
+def test_an_active_row_that_leaves_its_bound_is_noticed(seed: int) -> None:
+    """Few rows are fitted, so the last stage of each fit has only a tiny weight.
+
+    An active row that the factor cannot tell from the others then leaves its bound, into the
+    feasible set: the result was SUBOPTIMAL, with a gap of up to 0.5.
+    """
+    rng = np.random.default_rng(seed)
+    n, mc, m = int(rng.integers(4, 18)), int(rng.integers(6, 30)), int(rng.integers(3, 20))
+    C, x, A = rng.normal(size=(mc, n)), rng.normal(size=n), rng.normal(size=(m, n))
+    middle, width = C @ x + rng.normal(size=mc), 2 * rng.random(mc)
+    wC = np.where(rng.random(mc) < 0.6, 3 * rng.random(mc), INF)
+    f, y = rng.normal(size=n) * rng.choice([0.1, 1, 10]), A @ x
+    lb, ub = x - 3 * rng.random(n), x + 3 * rng.random(n)
+    lbA, ubA = y - 2 * rng.random(m), y + 2 * rng.random(m)
+    p = Problem(None, f, A, lb, ub, lbA, ubA, C=C, lbC=middle - width, ubC=middle + width, wC=wC)
+    r = Solver(p).solve()
+    assert r.status is Status.OPTIMAL
+    assert r.duality_gap <= 1e-8

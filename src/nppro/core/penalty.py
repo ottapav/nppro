@@ -236,17 +236,6 @@ def _clip(w: Workspace) -> None:
 
 
 @jit
-def _hard_violation(w: Workspace, P: Penalties) -> float:
-    """Largest violation by ``w.y`` of a row that is not penalized."""
-    n1 = n_vars(w)
-    miss = 0.0
-    for j in range(w.y.shape[0]):
-        if P.weights[n1 + j] == INF:
-            miss = max(miss, w.lbA[j] - w.y[j], w.y[j] - w.ubA[j])
-    return miss
-
-
-@jit
 def _predict(
     H: Metric, w: Workspace, P: Penalties, rho: float, p: Params, max_iter: int, tol: float
 ) -> tuple[bool, bool]:
@@ -262,32 +251,25 @@ def _predict(
     for q in range(P.soft.shape[0]):
         if P.soft[q] < n1:
             return False, False
-    _clip(w)
-    kept = _hard_violation(w, P) <= tol
-    if kept and predict.has_multipliers(w):
-        return False, False
-    for i in range(n1):
-        w.best[i] = w.x[i]
     for j in range(w.cap.shape[0]):
         w.cap[j] = P.weights[n1 + j]
-    found = predict.working_set(H, w, rho, p, max_iter)
-    if kept:
+    _clip(w)
+    kept = rules.row_violation(w, w.y) <= tol
+    tried = not (kept and predict.has_multipliers(w))
+    found = False
+    if tried:
+        for i in range(n1):
+            w.best[i] = w.x[i]
+        found = predict.working_set(H, w, rho, p, max_iter)
+    if tried and kept:
         _clip(w)
-        if _hard_violation(w, P) > tol or not rules.lowers(H, w, w.best):
+        if rules.row_violation(w, w.y) > tol or not rules.lowers(H, w, w.best):
             found = False
             for i in range(n1):
                 w.x[i] = w.best[i]
     for j in range(w.cap.shape[0]):
         w.cap[j] = INF
-    return True, found
-
-
-@jit
-def _without_prediction(p: Params) -> Params:
-    return Params(
-        p.tol_primal, p.tol_dual, p.tol_rel,
-        p.deadline, p.interruptible, False, p.prox_floor, p.max_solves,
-    )  # fmt: skip
+    return tried, found
 
 
 @jit_entry
@@ -308,7 +290,7 @@ def minimize(
     enter(w, P)
     tried, found = _predict(H, w, P, weights.first, p, max_iter, p.tol_primal)
     if tried:
-        p = _without_prediction(p)
+        p = refinement.going_on(p, 1.0)
     relax(w, P)
     _clip(w)
     code = engine.OPTIMAL

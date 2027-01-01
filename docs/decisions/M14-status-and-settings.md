@@ -62,8 +62,23 @@ Newton solves; times on the test machine vary by 40 %.
 | `PROVE_MARGIN`, `FACE_RESTORE` | 2, 4 | 1, that is, no factor |
 | `PREDICT_MAX_FAILS`, `PREDICT_RAISE`, `PREDICT_LOWER` | 3, 10, 0.01 | a pass that breaks down ends the prediction. Infeasible problems need 0.4 to 0.6 of the solves |
 | `PREDICT_FAST_GROWTH`, `PREDICT_SLOW` | 100, 0.3 | one growth of the penalties. Of 1440 real problems 2 lost, 9 won, work +1.4 % |
-| `PREDICT_NEAR` | 0.03 | the point of the last pass always goes to the engine: −1.5 % solves |
+| `PREDICT_NEAR` | 0.03 | the point of the last pass always goes to the engine: −1.5 % solves. (Corrected on 2027-01-01, see below) |
 | `PROX_LAST_WEIGHT`, `PROX_RAISE` | 1e-2, 100 | no third weight; a weight that shrank too far goes back to the first |
+
+**Corrected (2027-01-01).** `PREDICT_NEAR` also kept the prediction from building a face for a point that is far from its rows.
+Without it every pass tried, and a try costs a factorization, which the number of Newton solves does not show. Cold
+solves of dense problems, in ms:
+
+| n × m | 2.1.0 | without the threshold | now |
+|---|---|---|---|
+| 300 × 300 | 24 | 32 | 24 |
+| 400 × 200 | 31 | 37 | 31 |
+| 400 × 400 | 55 | 73 | 55 |
+
+Now a point that misses its rows by more than a tenth is not tried, with the tenth that the passes use anyway
+(`PREDICT_PASS_TOL`), so there is no new setting. From 0.03 to 0.3 times and results are the same. Without any threshold (no try while
+rows join, or while a multiplier changes by more than its size): 2 to 5 % more Newton solves. *Learned:* judge a
+mechanism that saves factorizations by time, or count them.
 
 **Tried and kept**
 
@@ -128,6 +143,34 @@ number). Not a setting, since it follows from the rounding of the pivot itself: 
 |---|---|---|
 | Has an updated value lost its digits? | a row leaves: `√eps` in fits and for a changed metric, `1e4·eps` in the prediction, where a variable joins too; the path: `‖d‖² ≤ 16·eps·‖d₀‖²` | `√eps` of its terms, so half of the digits are left (`kernels.half_digits`) |
 | Has a projection cancelled? | `1e-4` and `1e-6` of the squared length | `1e-2` of the length (`FACE_CANCEL`) |
+
+**Corrected on 2027-01-01: no limit for the matrix of the prediction, its steps are measured.** With `√eps` there,
+`roll3000` took twice the time; the studies of this section count Newton solves and could not show it. Large penalties
+make small pivots the rule, and each refusal was a new factorization. No limit is right, because a pivot does not tell
+how exact a step is. Two facts do without it:
+
+- Positive pivots make every solve a descent direction, and the line search is exact. So an update needs positive
+  pivots, no more.
+- Only one place relies on an exact step: a full Newton step ends a pass as its minimizer, whatever is left of the gradient.
+  That was taken on trust, with every limit: in 24 000 hard solves (all with updated matrices) 33 of 58 such ends after an update had not
+  even halved the gradient at `√eps`. Now only a matrix just built ends a pass so. After a step with an updated one the pass goes on
+  while the gradient halves (`REFINE_GAIN`, as every refinement), and if it does not, the matrix is built anew.
+
+Time of `roll3000` in eight orders of its rows and columns, on one machine: 31.4 s before #139, 46.3 s with `√eps`,
+**23.3 s** now. 33 real LPs whose matrices are updated instead of factored sparsely (forced): 69 s before, 37 s without the limit.
+
+| set | solves | lost | won |
+|---|---|---|---|
+| nearly dependent rows and other hard cases | 24 000 | 3 | 2 |
+| the same in float32 | 18 000 | 1 | 0 |
+| all kinds of problems | 3 825 | 0 | 0 |
+| Maros–Mészáros and their LPs, eight orders, 1e-9 and 1e-6 absolute | 1 440 | 2 | 0 |
+
+The two are QISRAEL at an absolute 1e-9, which is 4e-17 of its objective: with changes of 1e-14 in the data both
+versions solve it in 2 of 200 cases, and in 200 of 200 with the default relative tolerance.
+
+Tried: repeating every full step until the gradient stops falling (5 % more Newton solves, nothing gained); accepting a step
+that halved the gradient as exact (halving is progress, not exactness: a test with a damaged matrix fails).
 
 **The end of the path is counted, not measured.** In 45 of 45 cases in which its direction nearly vanished there
 were as many rows as moving variables: `Ā` is square, the direction is 0, and the projection leaves only

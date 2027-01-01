@@ -1231,7 +1231,8 @@ def _solve_multipliers(w: Workspace, hm: bool) -> bool:
     Projects twice, and again while the next projection would take away more than rounding of
     ``d̃``, or of the first half of the digits of ``D⁻¹y`` if ``d̃`` is less than that. Each
     projection takes away the error of the one before, which tells how good the factor is.
-    Returns ``False`` if that did not halve: the triangle is not that of ``XᵀDX`` any more.
+    Returns ``False`` if that stopped to halve while it was more than rounding of ``D⁻¹y`` and than
+    half of the digits of ``‖d̃‖²``: the triangle is not that of ``XᵀDX`` any more.
     """
     W = w.W
     nF = w.cnt[NF]
@@ -1253,8 +1254,6 @@ def _solve_multipliers(w: Workspace, hm: bool) -> bool:
     taken = kernels.ldl_solve(w.RS, kk, t)  # the second projection ("twice is enough")
     for q in range(kk):
         lam[q] += t[q]
-    if not taken < last / _GAIN2:
-        return bool(taken <= noise2 * whole)
     while (
         taken < last / _GAIN2
         and taken * (taken / last) > noise2 * eps * whole
@@ -1268,8 +1267,8 @@ def _solve_multipliers(w: Workspace, hm: bool) -> bool:
             lam[q] += t[q]
     if taken < last / _GAIN2:
         return True
-    # the repetitions stopped to help: at the rounding of a projection through this triangle?
-    return bool(taken <= noise2 * kernels.diag_ratio(w.RS, kk) * _norm2(W, d, nF, hm))
+    # the repetitions stopped to help: at rounding of D⁻¹y, or with half of the digits of d̃ right?
+    return bool(taken <= max(noise2 * whole, kernels.half_digits(eps) * _norm2(W, d, nF, hm)))
 
 
 @jit

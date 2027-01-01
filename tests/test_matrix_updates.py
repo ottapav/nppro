@@ -103,18 +103,19 @@ def test_a_zero_h_and_back(sparse: bool) -> None:
     solver = Solver(Problem(**{**data, "H": store(data["H"])}))
     first = solver.solve().objective
     r = solver.update(H=store(0.0 * data["H"])).solve()
-    lp = Solver(Problem(**{**data, "H": None})).solve()
+    linear: dict[str, Any] = {**data, "H": None}
+    lp = Solver(Problem(**linear)).solve()
     assert r.status is lp.status is Status.OPTIMAL
     assert r.objective == pytest.approx(lp.objective, abs=1e-8)
     assert abs(r.objective - first) > 1e-3
-    _same(solver.fork(), {**data, "H": None})
+    _same(solver.fork(), linear)
     if not sparse:
         v = np.ones(25)
         semidefinite = solver.fork().update_hessian(v).solve()
         ref = Solver(Problem(**{**data, "H": np.outer(v, v)})).solve()
         assert semidefinite.objective == pytest.approx(ref.objective, abs=1e-6)
-        wide = {**data, "H": None, "lb": -9.0, "ub": 9.0, "A": np.zeros((0, 25)), "lbA": None,
-                "ubA": None, "f": np.zeros(25)}  # fmt: skip
+        wide: dict[str, Any] = {**linear, "lb": -9.0, "ub": 9.0, "f": np.zeros(25)}
+        wide |= {"A": np.zeros((0, 25)), "lbA": None, "ubA": None}
         free = Solver(Problem(**{**wide, "H": np.eye(25)}))
         free.update(H=0.0 * np.eye(25)).solve()  # all variables are free: the factor holds them
         free.update_hessian(np.eye(25)).update(f=data["f"])

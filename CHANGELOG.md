@@ -37,9 +37,13 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   the Newton solves, because a prediction that breaks down is not tried again.
 - The prediction changes its weights by the same factors after every pass and no longer judges how easy the pass was,
   and its penalties never fall. This is what the proof of its convergence assumes. Two thresholds less.
+- The engine and the prediction share one exact line search (`core/line.py`). Problems with many rows and few variables
+  are solved faster (50 variables, 2000 rows: a quarter less time).
 - The limits on the pivots of a factor follow one convention, and the same question has the same limit
   everywhere. The projected path ends by counting when the active rows leave no direction, where it compared
   the rounding of the direction with a threshold. Two thresholds less; in 105 000 solves the results are as good as before.
+- The prediction no longer factors its matrix anew because a pivot is small. It measures whether a step with the
+  updated matrix was exact instead. LPs with many rows of large penalties (`roll3000`) take three quarters of the time.
 
 ### Deprecated
 - The options `prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect any more. In 3 800 test problems no
@@ -58,6 +62,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - With nearly dependent rows the result could violate a bound by up to 0.6 (it was reported as `SUBOPTIMAL`). The
   last step, which puts the active rows exactly onto their bounds, moved `x` across other rows. It ends at such
   a row now. Semidefinite QPs with such rows need about half the Newton solves.
+- A solve that a limit stops returns a feasible point that costs no more than a feasible start, as the documentation
+  says. It did not always: with penalized rows (`wA`) and values of about 1e6 and more, where the hard rows were
+  measured in absolute numbers; in fits with ranges or limits (`lbC`, `ubC`, `wC`), where 1 of 60 stopped solves
+  cost more than the start; and, rarely, in fits whose columns depend on each other.
+- A change that is refused with a `ValueError` (`update`, `set_bounds`, `restore`, `rollback`) keeps the solution, so
+  `gradient` and `derivative` still work after it.
+- `Options` takes the numbers of NumPy (`np.float32(1e-6)`, `np.int64(100)`) and refuses `True` for a tolerance or a
+  time limit.
 
 ### CI
 - A draft pull request runs the quick jobs only. Ready for review adds the comparison with the reference (now a job of

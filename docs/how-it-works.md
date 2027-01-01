@@ -58,7 +58,8 @@ The same loop solves every problem class:
   steepest descent and there is no step cap. Constraints join and leave as in a QP.
 - **Feasible start:** `x` stays feasible and the objective never rises. The prediction may break rows
   on its way, so it only proposes a point: that replaces `x` if it is feasible and better. A solve
-  that is stopped returns the best feasible point it has.
+  that is stopped returns the best feasible point it has. This holds for penalties and for every kind of
+  fit too ([what it took](decisions/M14-stopped-solves.md)).
 - **Infeasible start:** the prediction above also gives a feasible point. If it fails, a Phase I
   LP finds one. It runs on the same workspace, with one extra variable `κ` that
   measures the violation.
@@ -210,7 +211,8 @@ Every problem goes through one engine and one set of kernels (which parts each p
   objective fell on the way, the solve goes on from there. Then the violation of
   the bounds, the stationarity and the duality gap are measured on the problem as it was given,
   with sums of twice the precision. This measurement alone decides the status. A point that misses
-  a tolerance is solved on from, with its working set, as long as that at least halves the miss.
+  a tolerance is solved on from, with its working set and without a new prediction, as long as that at least
+  halves the miss.
   One that cannot reach the tolerance is reported as `SUBOPTIMAL`, with every term that misses.
 - **No exceptions on numerical trouble.** A breakdown restarts the solve from the last
   iterate with a larger proximal weight (at most twice), and from the origin if it had started from

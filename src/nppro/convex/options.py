@@ -2,11 +2,17 @@
 
 import warnings
 from dataclasses import InitVar, dataclass
+from numbers import Integral, Real
 
 from nppro.core import settings
 from nppro.core.arrays import DType
 
 __all__ = ["Options"]
+
+
+def _is_number(value: object, kind: type) -> bool:
+    """Whether ``value`` is a number of this kind, of Python or NumPy; a bool is none."""
+    return isinstance(value, kind) and not isinstance(value, bool)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -109,23 +115,21 @@ class Options:
                     stacklevel=3,
                 )
         limit = self.max_iter
-        if limit is not None and (
-            isinstance(limit, bool) or not isinstance(limit, int) or limit < 1
-        ):
-            raise ValueError(f"max_iter must be a positive int, got {limit!r}")
-        rel = self.tol_rel
-        if rel is not None and not (
-            isinstance(rel, (int, float))
-            and not isinstance(rel, bool)
-            and 0.0 <= rel < float("inf")
-        ):
-            raise ValueError(f"tol_rel must be a non-negative finite number, got {rel!r}")
-        for name in ("tol_primal", "tol_dual", "time_limit"):
+        if limit is not None:
+            if not (_is_number(limit, Integral) and limit >= 1):
+                raise ValueError(f"max_iter must be a positive int, got {limit!r}")
+            object.__setattr__(self, "max_iter", int(limit))
+        for name in ("tol_primal", "tol_dual", "tol_rel", "time_limit"):
             value = getattr(self, name)
             if value is None:
                 continue
-            if not (isinstance(value, (int, float)) and 0.0 < value < float("inf")):
-                raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+            may_be_0 = name == "tol_rel"
+            if not (
+                _is_number(value, Real) and 0.0 <= value < float("inf") and (value or may_be_0)
+            ):
+                sign = "non-negative" if may_be_0 else "positive"
+                raise ValueError(f"{name} must be a {sign} finite number, got {value!r}")
+            object.__setattr__(self, name, float(value))
 
     def _primal_tolerance(self, dtype: DType) -> float:
         """Return ``tol_primal`` or the default for ``dtype``."""

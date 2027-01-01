@@ -140,10 +140,12 @@ def choose_weights(
 def _with_rows(w: Workspace, p: Params, status: int) -> int:
     """Return the status of an engine run with a weight that can be raised again.
 
-    One too small for a nearly dependent face shows in the rows, which drift off their bounds:
-    ``NUMERICAL_ERROR``.
+    One too small for a nearly dependent face shows in the rows, which drift off their bounds, out
+    of the feasible set or into it: ``NUMERICAL_ERROR``.
     """
-    if status == engine.OPTIMAL and not rules.feasible(w, p.tol_primal):
+    if status == engine.OPTIMAL and not (
+        rules.feasible(w, p.tol_primal) and rules.rows_hold(w, p.tol_primal)
+    ):
         return engine.NUMERICAL_ERROR
     return status
 
@@ -331,8 +333,9 @@ def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) 
     rounding of ``x`` hides every residual.
 
     Each weight has the whole budget ``max_iter``. Returns the engine's status, or
-    ``NUMERICAL_ERROR`` if both weights failed or needed more iterations; ``w.x`` and ``w.ws``
-    are then the last good ones, but the factor is not. ``w.cnt[ITER]`` and ``w.cnt[OUTER_ITER]``
+    ``NUMERICAL_ERROR`` if both weights failed or needed more iterations. A run counts only when it
+    has ended: if it failed or was stopped, ``w.x`` and ``w.ws`` are the last good ones, but the
+    factor is not. ``w.cnt[ITER]`` and ``w.cnt[OUTER_ITER]``
     count the weight that ended the solve; the iterations of a failed one are added to
     ``w.cnt[RESTART_ITER]``.
     """
@@ -374,11 +377,11 @@ def finish_fit(H: Metric, w: Workspace, hnorm: float, p: Params, max_iter: int) 
             for i in range(n1):
                 w.xk[i] = w.x[i]
                 w.fk[i] = w.f[i] - rho * w.xk[i]
+        _step_back(w)
         limit = status == engine.MAX_ITER and w.cnt[EV_SOLVES] >= p.max_solves
-        if limit or status in (engine.OPTIMAL, engine.TIME_LIMIT, engine.INTERRUPTED):
+        if limit or status in (engine.TIME_LIMIT, engine.INTERRUPTED):
             return status
         w.cnt[RESTART_ITER] += iters
-        _step_back(w)
     return engine.NUMERICAL_ERROR
 
 

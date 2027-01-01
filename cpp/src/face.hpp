@@ -963,7 +963,6 @@ bool solve_multipliers(const Workspace<A_>& w, bool hm) {
   project(W, ww, lam, w.d, t, nF, kk, hm);
   double taken = kernels::ldl_solve(RS, kk, t);  // the second projection
   for (Index q = 0; q < kk; ++q) lam[q] += t[q];
-  if (!(taken < last / GAIN2)) return taken <= noise2 * whole;
   while (taken < last / GAIN2 && taken * (taken / last) > noise2 * eps * whole &&
          taken * (taken / last) > noise2 * norm2(W, w.d, nF, hm)) {
     project(W, w.d, t, w.d, ww, nF, kk, hm);
@@ -975,8 +974,8 @@ bool solve_multipliers(const Workspace<A_>& w, bool hm) {
     }
   }
   if (taken < last / GAIN2) return true;
-  // the repetitions stopped to help: at the rounding of a projection through this triangle?
-  return taken <= noise2 * kernels::diag_ratio(RS, kk) * norm2(W, w.d, nF, hm);
+  // the repetitions stopped to help: at rounding of D^-1 y, or with half of the digits of d right?
+  return taken <= std::max(noise2 * whole, kernels::half_digits(eps) * norm2(W, w.d, nF, hm));
 }
 
 // Correct w.lam by the free part of g + A'lam (w.tmp), which exact multipliers would not have. The

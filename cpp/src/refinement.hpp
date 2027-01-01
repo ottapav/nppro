@@ -77,6 +77,15 @@ inline Misses misses(const measure::Measures& q, const Tolerances& t) {
           q.gap / (t.dual + t.rel * q.gap_scale)};
 }
 
+// p for a run that goes on from the point of the last one, so without a prediction. The dual
+// tolerances are multiplied by factor.
+inline Params going_on(Params p, double factor) {
+  p.tol_dual *= factor;
+  p.tol_rel *= factor;
+  p.predict = false;
+  return p;
+}
+
 // Solve the problem held in w from the point w.x and write the result into out.
 //
 // H is the scaled metric (no rows for an LP). p holds the tolerances of the scaled problem. An
@@ -98,7 +107,7 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
         (report.code == engine::MAX_ITER && w.cnt[workspace::EV_SOLVES] >= p.max_solves);
     if (last < INF && report.code != engine::OPTIMAL && !undone && !limit) {
       undone = true;  // solve with the original tolerances, then judge that result
-      now = p;
+      now = going_on(p, 1.0);
       continue;
     }
     report.has_cert = measure::write_outputs(w, scaling, report.code == engine::UNBOUNDED, out);
@@ -117,11 +126,8 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
       return report;
     }
     const double missed = std::max(dual, gap);
-    if (missed > 1.0) {  // the scaled thresholds that would meet the unscaled ones, with a margin
-      const double factor = 1.0 / (settings::REFINE_MARGIN * missed);
-      now.tol_dual *= factor;
-      now.tol_rel *= factor;
-    }
+    // the scaled thresholds that would meet the unscaled ones, with a margin
+    now = going_on(now, missed > 1.0 ? 1.0 / (settings::REFINE_MARGIN * missed) : 1.0);
     last = miss;
   }
 }

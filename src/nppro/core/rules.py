@@ -348,12 +348,15 @@ def row_violation(w: Workspace, y: FloatArray) -> float:
 
     ``y`` holds ``A x``, computed exactly. From each violation the rounding error of evaluating
     ``y_j``, ``ROUNDING·eps·Σ|A_ji x_i|``, is deducted, and the rest is divided by
-    ``max(1, |bound|)``, so the result is comparable to a tolerance.
+    ``max(1, |bound|)``, so the result is comparable to a tolerance. A row with a price
+    (``w.cap``, while a penalized problem is predicted) may be violated.
     """
     n1 = n_vars(w)
     eps = eps_of(w)
     out = 0.0
     for j in range(w.A.shape[0]):
+        if w.cap[j] < INF:
+            continue
         v = 0.0
         scale = 1.0
         lo = w.lbA[j]
@@ -382,6 +385,26 @@ def feasible(w: Workspace, tol: float) -> bool:
     """
     row_activity(w)
     return bool(row_violation(w, w.y) <= tol)
+
+
+@jit
+def rows_hold(w: Workspace, tol: float) -> bool:
+    """Whether every active row is on its bound to within ``tol``, beyond rounding; ``y = A x``.
+
+    A row that the factor could not take is active too. If it is not a combination of the others
+    after all, the steps carry it off its bound, to either side.
+    """
+    n1 = n_vars(w)
+    eps = eps_of(w)
+    for j in range(w.A.shape[0]):
+        code = w.ws[n1 + j]
+        if code == FREE:
+            continue
+        bound = w.ubA[j] if code == UPPER else w.lbA[j]
+        _, size = data.row_dot_abs0(w.A, np.int64(j), w.x, n1)
+        if not abs(w.y[j] - bound) <= margin(tol, bound) + ROUNDING * eps * size:
+            return False
+    return True
 
 
 @jit

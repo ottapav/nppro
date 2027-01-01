@@ -102,6 +102,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     jit.py           What compiles the functions of the core: numba, or nothing where the C++ port runs
     kernels.py       In-place kernels for the face factor
     ldl.py           Sparse Newton system of the prediction: a quasi-definite LDLᵀ with a fixed ordering
+    line.py          The exact search along the projected path of a direction, for rows of both kinds
     measure.py       Residuals of the original problem at the end of a solve
     metric.py        Metric access: every read of H by the core
     pairs.py         Products and sums carried in pairs of numbers: the residuals of a solution
