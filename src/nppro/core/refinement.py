@@ -65,11 +65,14 @@ class Report(NamedTuple):
 
 
 @jit
-def tighten(p: Params, factor: float) -> Params:
-    """``p`` with the dual tolerances multiplied by ``factor``."""
+def going_on(p: Params, factor: float) -> Params:
+    """``p`` for a run that goes on from the point of the last one, so without a prediction.
+
+    The dual tolerances are multiplied by ``factor``.
+    """
     return Params(
         p.tol_primal, p.tol_dual * factor, p.tol_rel * factor,
-        p.deadline, p.interruptible, p.predict, p.prox_floor, p.max_solves,
+        p.deadline, p.interruptible, False, p.prox_floor, p.max_solves,
     )  # fmt: skip
 
 
@@ -129,7 +132,8 @@ def minimize_refined(
     long as each time divides the largest miss by ``REFINE_GAIN`` (it cannot go below the rounding
     floor of the problem). For stationarity and gap the dual tolerances are first divided by
     ``REFINE_MARGIN`` times their miss. A refinement that does not end optimal is undone by one
-    more solve with the original tolerances.
+    more solve with the original tolerances. A repetition does not predict: that would leave a
+    point which misses by a hair, and if a limit stops it, the result could lie far outside.
 
     The code of the report is that of the engine, or ``engine.SUBOPTIMAL``: the best that the
     working precision gave for this problem misses a tolerance.
@@ -148,7 +152,7 @@ def minimize_refined(
         )
         if last < INF and code != engine.OPTIMAL and not (undone or stopped):
             undone = True  # solve with the original tolerances, then judge that result
-            now = p
+            now = going_on(p, 1.0)
             continue
         has_cert = measure.write_outputs(w, scaling, code == engine.UNBOUNDED, out)
         quality = measure.residuals(H, w, scaling)
@@ -166,7 +170,7 @@ def minimize_refined(
             code = engine.SUBOPTIMAL  # the last one did not help: the rounding floor
             break
         missed = max(dual, gap)
-        if missed > 1.0:  # the scaled thresholds that would meet the unscaled ones, with a margin
-            now = tighten(now, 1.0 / (REFINE_MARGIN * missed))
+        # the scaled thresholds that would meet the unscaled ones, with a margin
+        now = going_on(now, 1.0 / (REFINE_MARGIN * missed) if missed > 1.0 else 1.0)
         last = miss
     return Report(code, quality, has_cert, counts)

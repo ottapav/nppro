@@ -65,6 +65,38 @@ and 2.1.0 have too. The proof had a residual of 1e-9 and was itself worth 1e-9. 
 counts with the bound that it would cost (`certificate.evaluate`), so a residual cannot make up a proof: none of
 24 000 is wrong, and the infeasible ones are recognized as before.
 
+## A factor that was called broken and was not (2027-01-01)
+
+The review before the release found solves that gave up although their factor was right: with nearly dependent rows and
+without the prediction 12 of 9000 ended `NUMERICAL_ERROR` after a few steps, outside their rows by 2.6 to 11. 2.1.0
+and `main` before the second half of this record (#142) solve all 12.
+
+**The cause.** If the repetitions stop to help, the check has to tell rounding from a factor that does not fit. Between
+rows that are 1e-7 apart `d̃` can be as short as 1e-9 of `D⁻¹y`, and each projection leaves rounding of its own. That
+was compared with the length of `d̃` times the condition of the triangle, estimated from its diagonal. The estimate is
+too small for three rows that are near to each other, and for a factor that is really broken it is huge, which excused
+it. A factor built from the data has the same rounding, so every attempt ended the same way.
+
+**What separates the two.** In 108 000 other solves (three families of nearly dependent rows, two tolerances, with and
+without the prediction) the repetitions stopped 350 000 times. Where that was more than rounding of `D⁻¹y`, the last
+projection took away less than 3e-9 of `‖d̃‖²` or, with a factor that does not fit, 2.5e-7 up to 2e5 of it; only four
+different values lie between. The usual limit for a difference, half of the digits (`kernels.half_digits`, 1.5e-8), is
+in that gap.
+
+**The rule.** A direction is used if the repetitions helped to the end, or if what the last one took away is rounding of
+`D⁻¹y` or less than half of the digits of `‖d̃‖²`. One rule for both exits of the loop, one branch and one estimate less,
+no new setting.
+
+| | 2.1.0 | before | now |
+|---|---|---|---|
+| 108 000 solves: `NUMERICAL_ERROR` | 2256 | 44 | 0 |
+| a row missed by more than 1e-3 | 1 | 44 | 0 |
+| 9600 solves of 8 critical problems, data perturbed by rounding: `NUMERICAL_ERROR` | 0 | 3025 | 0 |
+
+The last line imitates other processors. A first repair, which only added the comparison with `D⁻¹y` to the later exit,
+still failed there 528 times, and in one test on ARM. On the 4927 problems of the benches no status and no number of
+Newton solves changes, and the results of the 1500 problems above stay.
+
 ## What is gone
 
 The third weight and the return from it (section 3 of the record above), `face.prove`, the states

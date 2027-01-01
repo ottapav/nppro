@@ -195,18 +195,6 @@ struct Prediction {
   bool tried, found;
 };
 
-// Largest violation by y of a row that is not penalized.
-template <class A_, class T>
-double hard_violation(const Workspace<A_>& w, const Penalties<T>& P) {
-  double miss = 0.0;
-  for (Index j = 0; j < w.m; ++j) {
-    if (wide(P.weights[w.n1 + j]) != INF) continue;
-    miss = std::max(miss, wide(w.lbA[j] - w.y[j]));
-    miss = std::max(miss, wide(w.y[j] - w.ubA[j]));
-  }
-  return miss;
-}
-
 // Move w.x to the predicted solution, penalties included. Only for penalized rows. A warm start is
 // predicted only if it violates a hard row. From a start that satisfies the hard rows, only a point
 // that does too and costs less is taken.
@@ -218,21 +206,24 @@ Prediction predict(const H_& H, const Workspace<A_>& w, const Penalties<T>& P, d
   for (Index q = 0; q < P.soft.size; ++q) {
     if (P.soft[q] < w.n1) return NONE;
   }
-  clip(w);
-  const bool kept = hard_violation(w, P) <= p.tol_primal;
-  if (kept && nppro::predict::has_multipliers(w)) return NONE;
-  std::copy(w.x, w.x + w.n1, w.best);
   std::copy(P.weights + w.n1, P.weights + w.n1 + w.m, w.cap);
-  bool found = nppro::predict::working_set(H, w, rho, p, max_iter);
-  if (kept) {
+  clip(w);
+  const bool kept = rules::row_violation(w, w.y) <= p.tol_primal;
+  const bool tried = !(kept && nppro::predict::has_multipliers(w));
+  bool found = false;
+  if (tried) {
+    std::copy(w.x, w.x + w.n1, w.best);
+    found = nppro::predict::working_set(H, w, rho, p, max_iter);
+  }
+  if (tried && kept) {
     clip(w);
-    if (hard_violation(w, P) > p.tol_primal || !rules::lowers(H, w, w.best)) {
+    if (rules::row_violation(w, w.y) > p.tol_primal || !rules::lowers(H, w, w.best)) {
       found = false;
       std::copy(w.best, w.best + w.n1, w.x);
     }
   }
   std::fill(w.cap, w.cap + w.m, static_cast<T>(INF));
-  return {true, found};
+  return {tried, found};
 }
 
 // The report of the last run, its counters added up over all runs, and what its objective lacks in
@@ -260,7 +251,7 @@ Solution minimize(const H_& H, const Workspace<A_>& w, const Penalties<T>& P,
   };
   enter(w, P);
   const auto [tried, found] = predict(H, w, P, weights.first, p, max_iter);
-  if (tried) p.predict = false;
+  if (tried) p = refinement::going_on(p, 1.0);
   relax(w, P);
   clip(w);
   engine::Status code = engine::OPTIMAL;

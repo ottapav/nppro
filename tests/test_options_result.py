@@ -2,6 +2,7 @@
 
 import warnings
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -18,6 +19,12 @@ from nppro.testing import random_lp, random_psd_qp
         {"max_iter": True},
         {"tol_dual": 0.0},
         {"tol_primal": float("inf")},
+        {"tol_primal": True},
+        {"tol_dual": "1e-9"},
+        {"tol_rel": -1.0},
+        {"tol_rel": float("nan")},
+        {"time_limit": True},
+        {"time_limit": 0},
     ],
 )
 def test_options_reject_invalid(kwargs: dict[str, object]) -> None:
@@ -37,6 +44,19 @@ def test_options_that_are_fixed_now_warn_and_do_nothing(name: str) -> None:
     problem, _ = random_psd_qp(20, 10, rank=7, seed=3)
     a, b = Solver(problem, options).solve(), Solver(problem).solve()
     assert a.x.tobytes() == b.x.tobytes() and a.events == b.events
+
+
+def test_options_take_numbers_of_numpy() -> None:
+    numbers: dict[str, Any] = {
+        "max_iter": np.int64(5),
+        "tol_primal": np.float32(0.5),
+        "tol_rel": 0,
+        "time_limit": np.float32(2.0),
+    }
+    options = Options(**numbers)
+    assert options == Options(max_iter=5, tol_primal=0.5, tol_rel=0.0, time_limit=2.0)
+    assert type(options.max_iter) is int
+    assert type(options.time_limit) is float  # float32 added to the clock has no seconds left
 
 
 def test_options_are_immutable() -> None:

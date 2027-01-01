@@ -658,6 +658,7 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
       std::copy(w.x, w.x + n1, x_pass);
     }
     if (!settled || first || rows > free) continue;
+    if (missed > settings::PREDICT_PASS_TOL) continue;  // far from its rows: a face is in vain
     std::copy(w.x, w.x + n1, w.xk);
     face::invalidate(w);
     if (face::reset(H, w, rho) == face::OK) {

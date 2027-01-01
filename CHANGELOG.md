@@ -62,6 +62,14 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - With nearly dependent rows the result could violate a bound by up to 0.6 (it was reported as `SUBOPTIMAL`). The
   last step, which puts the active rows exactly onto their bounds, moved `x` across other rows. It ends at such
   a row now. Semidefinite QPs with such rows need about half the Newton solves.
+- A solve that a limit stops returns a feasible point that costs no more than a feasible start, as the documentation
+  says. It did not always: with penalized rows (`wA`) and values of about 1e6 and more, where the hard rows were
+  measured in absolute numbers; in fits with ranges or limits (`lbC`, `ubC`, `wC`), where 1 of 60 stopped solves
+  cost more than the start; and, rarely, in fits whose columns depend on each other.
+- A change that is refused with a `ValueError` (`update`, `set_bounds`, `restore`, `rollback`) keeps the solution, so
+  `gradient` and `derivative` still work after it.
+- `Options` takes the numbers of NumPy (`np.float32(1e-6)`, `np.int64(100)`) and refuses `True` for a tolerance or a
+  time limit.
 
 ### CI
 - A draft pull request runs the quick jobs only. Ready for review adds the comparison with the reference (now a job of

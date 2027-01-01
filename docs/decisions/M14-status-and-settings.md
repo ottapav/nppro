@@ -62,8 +62,23 @@ Newton solves; times on the test machine vary by 40 %.
 | `PROVE_MARGIN`, `FACE_RESTORE` | 2, 4 | 1, that is, no factor |
 | `PREDICT_MAX_FAILS`, `PREDICT_RAISE`, `PREDICT_LOWER` | 3, 10, 0.01 | a pass that breaks down ends the prediction. Infeasible problems need 0.4 to 0.6 of the solves |
 | `PREDICT_FAST_GROWTH`, `PREDICT_SLOW` | 100, 0.3 | one growth of the penalties. Of 1440 real problems 2 lost, 9 won, work +1.4 % |
-| `PREDICT_NEAR` | 0.03 | the point of the last pass always goes to the engine: −1.5 % solves |
+| `PREDICT_NEAR` | 0.03 | the point of the last pass always goes to the engine: −1.5 % solves. (Corrected on 2027-01-01, see below) |
 | `PROX_LAST_WEIGHT`, `PROX_RAISE` | 1e-2, 100 | no third weight; a weight that shrank too far goes back to the first |
+
+**Corrected (2027-01-01).** `PREDICT_NEAR` also kept the prediction from building a face for a point that is far from its rows.
+Without it every pass tried, and a try costs a factorization, which the number of Newton solves does not show. Cold
+solves of dense problems, in ms:
+
+| n × m | 2.1.0 | without the threshold | now |
+|---|---|---|---|
+| 300 × 300 | 24 | 32 | 24 |
+| 400 × 200 | 31 | 37 | 31 |
+| 400 × 400 | 55 | 73 | 55 |
+
+Now a point that misses its rows by more than a tenth is not tried, with the tenth that the passes use anyway
+(`PREDICT_PASS_TOL`), so there is no new setting. From 0.03 to 0.3 times and results are the same. Without any threshold (no try while
+rows join, or while a multiplier changes by more than its size): 2 to 5 % more Newton solves. *Learned:* judge a
+mechanism that saves factorizations by time, or count them.
 
 **Tried and kept**
 

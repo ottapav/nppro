@@ -31,7 +31,18 @@ from typing import Any, NamedTuple, Self
 
 import numpy as np
 
-from nppro.core import engine, face, kernels, metric, prox, refinement, rows
+from nppro.core import (
+    driver,
+    engine,
+    face,
+    kernels,
+    measure,
+    metric,
+    prox,
+    refinement,
+    rows,
+    rules,
+)
 from nppro.core.arrays import FloatArray, Int8Array, Int64Array
 from nppro.core.jit import FALSE, TRUE, clock, jit, jit_entry, plain_int
 from nppro.core.measure import Measures, Output
@@ -39,9 +50,16 @@ from nppro.core.refinement import Report, Tolerances
 from nppro.core.rows import RowFactor, Tree
 from nppro.core.scaling import Scaling
 from nppro.core.settings import FACTOR_RANK, INF, ROUNDING
-from nppro.core.workspace import EV_SOLVES, INTERRUPT, Params, Workspace, eps_of, n_vars
+from nppro.core.workspace import (
+    EV_SOLVES,
+    INTERRUPT,
+    STOPPED_INFEASIBLE,
+    Params,
+    Workspace,
+    eps_of,
+    n_vars,
+)
 
-RAY_NOISE = float(np.sqrt(np.finfo(np.float64).eps))
 FITTED, PUSHED = plain_int(1), plain_int(2)  # a row outside: with its distance, or at the limit
 
 
@@ -149,7 +167,7 @@ def _median(a: float, b: float, c: float) -> float:
 @jit
 def line_search(
     y: FloatArray, v: FloatArray, lo: FloatArray, hi: FloatArray, cap: FloatArray, a0: float,
-    tmax: float, breaks: FloatArray,
+    tmax: float, breaks: FloatArray, eps: float,
 ) -> float:  # fmt: skip
     """Return the exact minimizer ``t`` in ``[0, tmax]`` of the objective along ``y + t v``.
 
@@ -158,7 +176,7 @@ def line_search(
     around its zero are found by bisection over the breakpoints: the derivative at one of them (a
     median of three) rules out all on one side.
     ``tmax`` may be ``inf``, and so is the result if the objective falls forever. ``breaks`` is
-    scratch for four numbers per row.
+    scratch for four numbers per row, ``eps`` the precision of the data.
     """
     if _slope(y, v, lo, hi, cap, a0, 0.0) >= 0.0:
         return 0.0
@@ -202,25 +220,27 @@ def line_search(
                 size += abs(v[i]) * cap[i]
     if curvature > 0.0:
         return left - sa / curvature
-    return INF if end < -RAY_NOISE * size else left
+    return INF if end < -kernels.half_digits(eps) * size else left
 
 
 @jit
 def _search(S: SoftRows, tmax: float) -> float:
     """Return the exact step along ``S.p`` from ``S.x``; ``inf`` if the objective falls forever."""
     n = S.p.shape[0]
+    eps = kernels.machine_eps(S.R.W)
     kernels.gemv(S.C, S.p, n, S.v)
     if tmax == INF:  # a ray: what is zero up to rounding does not end it
+        noise = kernels.half_digits(eps)
         for q in range(S.v.shape[0]):
             size = 0.0
             for i in range(n):
                 size += abs(S.C[q, i] * S.p[i])
-            if abs(S.v[q]) <= RAY_NOISE * size:
+            if abs(S.v[q]) <= noise * size:
                 S.v[q] = 0.0
     a0 = 0.0
     for i in range(n):
         a0 += S.f[i] * S.p[i]
-    return line_search(S.y, S.v, S.lo, S.hi, S.cap, a0, tmax, S.breaks)
+    return line_search(S.y, S.v, S.lo, S.hi, S.cap, a0, tmax, S.breaks, eps)
 
 
 # --------------------------------------------------------------------------- which rows to fit
@@ -391,7 +411,7 @@ def _stopped(w: Workspace, p: Params) -> bool:
 
 
 @jit
-def _newton(w: Workspace, S: SoftRows, p: Params, max_iter: int) -> None:
+def _newton(w: Workspace, S: SoftRows, p: Params, max_iter: int, warm: bool) -> None:
     """Minimize without hard constraints from ``S.x``, fitting the active rows first.
 
     Ends at the minimizer, unless the fit of some set of rows was singular or the solve was
@@ -404,7 +424,7 @@ def _newton(w: Workspace, S: SoftRows, p: Params, max_iter: int) -> None:
         if are_active(S):
             _take_new(S)
             return
-        if number == 0:  # taken whole: the first fit need not be of the rows outside at x
+        if number == 0 and not warm:  # taken whole: the first fit is not of the rows outside at x
             _take_new(S)
         elif _toward_new(S) == 0.0:
             _take_new(S)
@@ -508,6 +528,40 @@ def _set_linear_term(w: Workspace, f: FloatArray, scaling: Scaling) -> None:
         w.f[i] = f[i] * scaling.c * scaling.D[i]
 
 
+@jit
+def _set_point(w: Workspace, S: SoftRows, scaling: Scaling) -> None:
+    """Make ``S.x`` the point of the engine."""
+    for i in range(S.x.shape[0]):
+        w.x[i] = S.x[i] / scaling.D[i]
+
+
+@jit
+def _end_at_base(
+    H: metric.Factor, w: Workspace, S: SoftRows, p: Params, scaling: Scaling, out: Output, code: int
+) -> Report:  # fmt: skip
+    """Make ``S.x``, a feasible point, the result of a solve that was stopped, and measure it there.
+
+    The rows outside at ``S.x`` are fitted, so the residuals are those of the soft problem.
+    """
+    for i in range(S.x.shape[0]):
+        S.x_new[i] = S.x[i]
+    for q in range(S.y.shape[0]):
+        S.y_new[q] = S.y[q]
+    outside(S, S.y)
+    activate(S, FALSE)
+    _set_linear_term(w, S.tilted, scaling)
+    metric.load_triangle(H, S.R.W)
+    face.invalidate(w)
+    _set_point(w, S, scaling)
+    for i in range(w.fk.shape[0]):
+        w.fk[i] = w.f[i]
+    driver.settle(H, w, 0.0, p, FALSE)
+    engine.finalize(H, w, 0.0, FALSE)
+    has_cert = measure.write_outputs(w, scaling, FALSE, out)
+    w.cnt[STOPPED_INFEASIBLE] = 0
+    return Report(code, measure.residuals(H, w, scaling), has_cert, refinement.no_counts())
+
+
 @jit_entry
 def minimize(
     H: metric.Factor, H0: FloatArray, w: Workspace, S: SoftRows, policy: prox.Policy, p: Params,
@@ -520,16 +574,18 @@ def minimize(
     result is accepted if the gradient of the soft rows, computed from ``C``, is the one the
     engine worked with: then the rows fitted are the rows outside, the factor has not drifted, and
     the multipliers are those of the soft problem. ``warm``: ``w.x`` is a solution or a given
-    start. The measures of the report are those of the soft problem, the counters add up all steps.
+    start. If it is feasible, every step goes on only as far as the objective falls, and a solve
+    that is stopped returns the best point it has. The measures of the report are those of the soft
+    problem, the counters add up all steps.
     Also returns the proximal weights for the fit that ``H`` holds at the end.
     """
     n = n_vars(w) - 1
-    based = False  # x is feasible: the base of the next line search
-    if not _start(w, S, scaling, warm):
-        _newton(w, S, p, policy.proximal_limit)
-        for i in range(n):
-            w.x[i] = S.x[i] / scaling.D[i]
-        based = True
+    hard = _start(w, S, scaling, warm)
+    if not hard:
+        _newton(w, S, p, policy.proximal_limit, warm)
+    _set_point(w, S, scaling)
+    # x is feasible: the base of the next line search, so the objective never rises
+    based = not hard or (warm and rules.feasible(w, p.tol_primal))
     counts = refinement.no_counts()
     unit = 1.0
     code = engine.MAX_ITER
@@ -600,10 +656,16 @@ def minimize(
             break
         based = True
         code = engine.MAX_ITER  # if no step is left
-        for i in range(n):
-            w.x[i] = S.x[i] / scaling.D[i]  # feasible: on the segment between feasible points
+        _set_point(w, S, scaling)  # feasible: on the segment between feasible points
         outside(S, S.y)
         activate(S, FALSE)
+    stopped = code in (engine.MAX_ITER, engine.TIME_LIMIT, engine.INTERRUPTED)
+    if based and (stopped or code == engine.NUMERICAL_ERROR):
+        # x_new solves the fit of some rows: go toward it only as far as the objective falls
+        if report.measures.violation <= p.tol_primal:
+            _toward_new(S)
+        report = _end_at_base(H, w, S, p, scaling, out, code)
+        dual = report.measures.dual
     _set_linear_term(w, S.f, scaling)
     q = report.measures
     measures = Measures(
