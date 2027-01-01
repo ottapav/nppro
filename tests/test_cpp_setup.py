@@ -15,7 +15,7 @@ import pytest
 
 from cpp_core import EACH, Draw, check, library, require_build, sparse, symmetric
 from nppro import Problem
-from nppro.convex.api import Solver
+from nppro.convex._reference import ReferenceSolver as Solver
 from nppro.convex.problem import sparse_copy
 from nppro.core import metric, presolve_map, scaling, sensitivity
 from nppro.core.arrays import DType, FloatArray

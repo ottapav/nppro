@@ -16,7 +16,7 @@ from nppro.convex._outcome import INCONSISTENT, Views
 from nppro.convex.presolve import PresolvedProblem
 from nppro.convex.result import Result, Status
 from nppro.core import engine, presolve_map, refinement
-from nppro.core.arrays import FloatArray
+from nppro.core.arrays import DType, FloatArray
 
 __all__ = ["BOUNDS", "Original"]
 
@@ -48,10 +48,11 @@ class Original:
             setattr(new, name, getattr(self, name).copy())
         return new
 
-    def nbytes(self) -> int:
-        """Return the bytes of its arrays, without the map."""
-        own = (self.lam_x, self.lam_A, self.working_set, self.certificate)
-        return sum(a.nbytes for a in (*self.bounds.values(), *self.state, *self.reduced, *own))
+    @staticmethod
+    def size(n: int, m: int, m_reduced: int, dtype: DType) -> int:
+        """Return the bytes of its arrays, without the map (which is shared)."""
+        numbers = 2 * (n + m) + 2 * (n + m_reduced) + 2 * (n + m)  # bounds; reduced; multipliers
+        return numbers * int(np.dtype(dtype).itemsize) + 8 * (n + m_reduced) + (n + m)
 
     def views(self, core: Views) -> Views:
         """Return the arrays of a result: ``x`` and the counters are those of the core."""

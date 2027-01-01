@@ -18,7 +18,8 @@ import pytest
 import c_library
 from c_library import CError, CSolver, Outcome
 from cpp_core import EACH_NPPRO, require_build
-from nppro import CsrMatrix, Options, Problem, Result, Solver
+from nppro import CsrMatrix, Options, Problem, Result
+from nppro.convex._reference import ReferenceSolver as Solver
 from nppro.convex.problem import sparse_copy
 from nppro.core.arrays import DType, FloatArray
 from nppro.testing import (
@@ -687,7 +688,7 @@ def test_bad_arguments_are_refused(path: Path) -> None:
         (p, {"f": nan}), (p, {"f": inf}), (p, {"lb": nan}), (p, {"lb": inf}), (p, {"ub": -inf}),
         (p, {"ubA": np.array([np.nan])}), (p, {"lbA": np.array([INF])}), (p, {"x0": nan}),
         (p, {"d": np.ones(2)}), (p, {"lbC": np.ones(2)}), (p, {"wC": np.ones(2)}),
-        (p, {"wx": -np.ones(2)}), (p, {"wx": nan}), (p, {"n": 0}), (p, {"m": -1}), (p, {"mc": 1}),
+        (p, {"wx": -np.ones(2)}), (p, {"wx": nan}), (p, {"n": -1}), (p, {"m": -1}), (p, {"mc": 1}),
         (p, {"C": H, "mc": 2}), (p, {"wx": np.ones(2), "lb": np.ones(2), "ub": np.zeros(2)}),
         (p, {"wA": np.ones(1), "lbA": np.ones(1), "ubA": np.zeros(1)}), (p, {"n": 2**40}),
         (fit, {"lbC": np.ones(2)}), (fit, {"d": nan}), (fit, {"d": inf}), (fit, {"C": H * nan}),

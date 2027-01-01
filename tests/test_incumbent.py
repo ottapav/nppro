@@ -13,6 +13,7 @@ import pytest
 
 from inside import engine_run, python_only
 from nppro import Options, Problem, Solver, Status
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import predict, rules
 
 KINDS = ["qp", "lp", "semidefinite"]
@@ -203,7 +204,7 @@ def test_only_a_feasible_and_better_proposal_replaces_x(
 def test_the_comparison_of_two_points(kind: str) -> None:
     """It resolves differences that the objectives themselves lose to rounding."""
     p = _problem(kind, 1)
-    e = engine_run(Solver(p, Options(scaling=False)))
+    e = engine_run(ReferenceSolver(p, Options(scaling=False)))
     w = e.w
     rng = np.random.default_rng(0)
     for _ in range(20):

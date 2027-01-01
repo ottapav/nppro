@@ -2,13 +2,13 @@
 
 import enum
 from dataclasses import dataclass, replace
-from typing import Self
+from typing import NamedTuple, Self
 
 import numpy as np
 
 from nppro.core.arrays import FloatArray, Int8Array, Int64Array
 
-__all__ = ["STAT_NAMES", "Result", "Status"]
+__all__ = ["STAT_NAMES", "NodeState", "Result", "Status"]
 
 # order of Result.stats (the counters EV_* of nppro.core.workspace)
 STAT_NAMES = ("releases", "zero_steps", "degenerate_points", "virtual_steps", "prediction_solves",
@@ -195,3 +195,17 @@ class Result:
             f"Result(status={self.status.name}, objective={self.objective:.6g}, "
             f"iterations={self.iterations}, solve_time={self.solve_time:.3g}s)"
         )
+
+
+class NodeState(NamedTuple):
+    """The warm-start state of a solver at one moment: ``O(n + m)`` numbers, no factor.
+
+    ``x`` is the iterate in the units of the problem. ``ws`` is the working set in the
+    unified index (variables, the Phase I slot, rows; the codes of
+    :mod:`nppro.core.workspace`). The next :meth:`Solver.solve` derives its working set from
+    ``x`` (the start pass), so ``x`` alone restores a node; ``ws`` is kept for diagnostics and
+    for the cost model of ``nppro.discrete``.
+    """
+
+    x: FloatArray
+    ws: Int8Array

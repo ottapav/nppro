@@ -77,21 +77,23 @@ If a release was not published, start `Release` by hand with its tag.
 src/nppro/           NPPro – Newton Projection with Proportioning for convex QP, LP and least squares
   testing.py         Random test problems with known ("planted") solutions
   convex/            The convex solver: QP, LP, least squares and support vector machines
-    api.py           Public entry points: Solver, solve_qp, solve_ls and solve_lp
+    api.py           The one-shot functions: solve_qp, solve_ls, solve_svm and solve_lp
     certificates.py  Independent check of the certificates a Result carries
     _checks.py       Checks of the arrays a caller passes in: one rule for every entry point
+    _choice.py       nppro.Solver: the C++ solver, or with NPPRO_BACKEND=numba its reference in Python
     _compile.py      What was the compilation ahead of the first solve (nppro.compile)
     derivative.py    Derivatives of the solution with respect to the data (Solver.derivative, .gradient)
     _engine_run.py   The state of the engine runs of one Solver, and one run
     _interrupt.py    Ctrl-C support for Solver.solve (status INTERRUPTED)
     kkt.py           KKT residuals – the independent optimality oracle
-    _native.py       The complete solver in C++ (cpp/src/solver.hpp) with the interface of nppro.Solver
     options.py       Solver options
     _outcome.py      The Result of a solve, from the report of the core and the arrays it wrote
     _postsolve.py    A presolved problem in front of its solver: original bounds in, original multipliers out
     presolve.py      Presolve as a separate, explicit step
     problem.py       Problem data for NPPro
+    _reference.py    The reference of cpp/src/solver.hpp: a solve set up in Python, on the functions of core
     result.py        Solver result and status
+    solver.py        nppro.Solver: the C++ solver (cpp/src/solver.hpp) for Python
     sparse.py        Sparse matrices: CsrMatrix, the form in which a Problem keeps them
   core/              The compiled core: kernels, the face factor, the engine and the loops around it
     arrays.py        Shared type aliases

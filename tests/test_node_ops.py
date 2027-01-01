@@ -11,6 +11,7 @@ import pytest
 
 from inside import engine_run
 from nppro import NodeState, Problem, Solver, Status, presolve, solve_qp
+from nppro.convex._reference import ReferenceSolver
 from nppro.convex.result import STAT_NAMES
 from nppro.testing import random_qp
 
@@ -84,14 +85,19 @@ def test_fork_is_independent_and_equal(presolved: bool) -> None:
     solver, problem = _solver(presolved=presolved)
     a = solver.solve().x.copy()
     twin = solver.fork()
-    assert (
-        engine_run(twin).H is engine_run(solver).H and engine_run(twin).D is engine_run(solver).D
-    )  # shared, immutable
-    assert engine_run(twin).w.fbuf is not engine_run(solver).w.fbuf
+    again = twin.solve()
+    assert again.refactorizations == 0 and again.iterations <= 1  # with the factor of the parent
     np.testing.assert_allclose(twin.solve().x, a, atol=1e-9)
     twin.set_bounds([0], ub=problem.lb[0] + 1e-3 if np.isfinite(problem.lb[0]) else 0.0)
     twin.solve()
     np.testing.assert_allclose(solver.solve().x, a, atol=1e-9)  # the parent did not change
+
+
+def test_a_fork_of_the_reference_shares_what_does_not_change() -> None:
+    solver = ReferenceSolver(random_qp(N, M, seed=1)[0])
+    a, b = engine_run(solver), engine_run(solver.fork())
+    assert b.H is a.H and b.D is a.D
+    assert b.w.fbuf is not a.w.fbuf
 
 
 def test_fork_after_update_copies_the_current_data() -> None:

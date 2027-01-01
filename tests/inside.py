@@ -10,6 +10,7 @@ import pytest
 
 from nppro import Solver
 from nppro.convex._engine_run import EngineRun
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import data
 from nppro.core.arrays import FloatArray
 from nppro.core.backend import BACKEND
@@ -33,8 +34,9 @@ def allocations() -> int:
     return int(_rtsys.get_allocation_stats().alloc)
 
 
-def engine_run(solver: Solver) -> EngineRun:
-    """The workspace, scaled data, weights and output buffers of ``solver``."""
+def engine_run(solver: Solver | ReferenceSolver) -> EngineRun:
+    """The workspace, scaled data, weights and output buffers of a solver of the reference."""
+    assert isinstance(solver, ReferenceSolver)
     return solver._eng
 
 

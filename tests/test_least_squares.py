@@ -18,6 +18,7 @@ from nppro import (
     solve_ls,
     solve_qp,
 )
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import metric
 from nppro.core.setup import (
     compressed_target,
@@ -259,7 +260,7 @@ def test_fork_and_presolve() -> None:
     rng = np.random.default_rng(9)
     C, d = rng.standard_normal((12, 5)), rng.standard_normal(12)
     p = Problem(None, np.zeros(5), A=rng.standard_normal((2, 5)), ubA=0.1, C=C, d=d, lb=-1.0)
-    s = Solver(p)
+    s = ReferenceSolver(p)
     t = s.fork()
     H, Ht = engine_run(s).H, engine_run(t).H
     assert isinstance(H, metric.Factor) and isinstance(Ht, metric.Factor)
@@ -267,7 +268,7 @@ def test_fork_and_presolve() -> None:
     x = s.solve().x.copy()
     np.testing.assert_allclose(t.solve().x, x, atol=1e-12)
     # presolve continues as the QP CᵀC (no factor), with the same solution
-    pre = Solver(nppro.presolve(p)).solve()
+    pre = ReferenceSolver(nppro.presolve(p)).solve()
     assert pre.status is Status.OPTIMAL
     np.testing.assert_allclose(pre.x, x, atol=1e-8)
 
@@ -437,8 +438,8 @@ def test_the_relative_tolerance_does_not_depend_on_the_form_of_the_problem(seed:
     rng = np.random.default_rng(100 + seed)
     C = np.abs(rng.standard_normal((300, 40)))
     d = 30.0 * C @ np.maximum(rng.standard_normal(40), 0.0) + rng.standard_normal(300)
-    ls = Solver(Problem(None, np.zeros(40), C=C, d=d, lb=0.0))
-    qp = Solver(Problem(C.T @ C, -(C.T @ d), lb=0.0))
+    ls = ReferenceSolver(Problem(None, np.zeros(40), C=C, d=d, lb=0.0))
+    qp = ReferenceSolver(Problem(C.T @ C, -(C.T @ d), lb=0.0))
     r, q = ls.solve(), qp.solve()
     assert r.status is Status.OPTIMAL and q.status is Status.OPTIMAL
     fit, reference = engine_run(ls).quality, engine_run(qp).quality

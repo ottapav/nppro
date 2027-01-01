@@ -62,13 +62,13 @@ come from the same source: fewer rules, each with a reason. Speed follows; it is
 |---|---|---|
 | **A status says what is true** | `OPTIMAL`: every residual, in the user's units, is within the tolerance the user set. `INFEASIBLE`, `UNBOUNDED`: a certificate that was checked | yes. The residuals are measured once, at the end, and this alone decides: 12 988 `OPTIMAL` results checked independently, no tolerance missed. Up to 2.1.0 a row could miss by 100 tolerances |
 | **A solve can be followed** | the result tells which stages ran, what each one did and which rescue was needed | `Result.events` counts some of it. The iteration log exists only in the Python reference, not in the C++ core that users run |
-| **Every rule has a reason** | a proof or a measurement, written where the rule stands | the engine ends (`ROADMAP.md` §6.3), the prediction converges ([docs/convergence.md](docs/convergence.md), new). 50 settings, 77 on the morning of 2026-12-30 (below) |
+| **Every rule has a reason** | a proof or a measurement, written where the rule stands | the engine ends (`ROADMAP.md` §6.3), the prediction converges ([docs/convergence.md](docs/convergence.md), new). 49 settings, 77 on the morning of 2026-12-30 (below) |
 
 **The settings, measured** (2026-12-30). Three independent studies changed the settings
 one at a time, by a factor of four to ten and more in both directions, on up to 7 600 problems. They agree:
 about ten to twelve settings decide about right answers, most of the others about nothing that can
 be told from rounding. 21 went with step 1, 2 with step 3, 2 when the limits on pivots got one convention and 2 with the limits for
-dependent rows, 50 are left ([the record](docs/decisions/M14-status-and-settings.md)).
+dependent rows, one when Python took the C++ solver, 49 are left ([the record](docs/decisions/M14-status-and-settings.md)).
 
 ### 0.2 Rules
 

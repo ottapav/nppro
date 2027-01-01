@@ -13,6 +13,7 @@ import scipy.sparse as sp
 import nppro
 from inside import compiled_only, engine_run, python_only
 from nppro import Options, Problem, Solver, Status, kkt_residuals, solve_ls
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import face, predict, settings
 from nppro.core.workspace import Workspace
 from nppro.testing import random_lp, random_psd_qp, random_qp
@@ -138,7 +139,9 @@ def test_a_pass_with_limited_multipliers_is_exact(seed: int) -> None:
     A, H = rng.normal(size=(m, n)), 0.01 * np.eye(n)
     d = A @ rng.normal(size=n) + 0.3 * rng.normal(size=m)
     d[:6] += 8.0 * rng.normal(size=6)
-    e = engine_run(Solver(Problem(H, np.zeros(n), A, -1.0, 1.0, d, d), Options(scaling=False)))
+    e = engine_run(
+        ReferenceSolver(Problem(H, np.zeros(n), A, -1.0, 1.0, d, d), Options(scaling=False))
+    )
     w = e.w
     w.x[:] = 0.0
     w.fk[:] = 0.0
@@ -189,7 +192,7 @@ def test_a_warm_start_that_violates_rows_needs_no_phase_one() -> None:
 
 def test_a_feasible_warm_start_goes_straight_to_the_engine() -> None:
     problem = _dense_qp(30, 20, 3)
-    solver = Solver(problem)
+    solver = ReferenceSolver(problem)
     solver.solve()
     r = solver.update(f=problem.f * 1.001).solve()
     assert r.status is Status.OPTIMAL
@@ -288,7 +291,9 @@ def test_a_pass_ends_where_a_full_newton_step_ends(seed: int) -> None:
     H = 1e4 * (root @ root.T + np.eye(n))
     f = 1e3 * rng.normal(size=n)  # most variables end inside the box
     e = engine_run(
-        Solver(Problem(H, f, A, -1.0, 1.0, -np.ones(m), np.ones(m)), Options(scaling=False))
+        ReferenceSolver(
+            Problem(H, f, A, -1.0, 1.0, -np.ones(m), np.ones(m)), Options(scaling=False)
+        )
     )
     w = e.w
     w.x[:] = 0.0
@@ -312,7 +317,7 @@ def test_a_row_that_rounding_puts_on_its_bound_counts() -> None:
     comes again and again, and the search never leaves the bound.
     """
     problem = Problem(np.eye(2), -np.ones(2), np.ones((1, 2)), -5.0, 5.0, -np.inf, 0.2)
-    e = engine_run(Solver(problem, Options(scaling=False)))
+    e = engine_run(ReferenceSolver(problem, Options(scaling=False)))
     w = e.w
     w.x[:] = 0.0
     w.fk[:] = w.f
@@ -328,7 +333,7 @@ def test_a_row_that_rounding_puts_on_its_bound_counts() -> None:
 def test_the_prediction_leaves_the_engine_its_share_of_the_limit(limit: int) -> None:
     d = np.load(Path(__file__).parent / "data" / "benchmarks" / "QSCAGR7.npz")
     problem = Problem(d["H"], d["f"], d["A"], d["lb"], d["ub"], d["lbA"], d["ubA"])
-    r = Solver(problem, Options(max_iter=limit)).solve()
+    r = ReferenceSolver(problem, Options(max_iter=limit)).solve()
     assert r.events["prediction_solves"] <= settings.PREDICT_SHARE * limit
     assert r.events["newton_solves"] <= limit
 
@@ -345,7 +350,7 @@ def test_only_a_proof_calls_the_rows_inconsistent(seed: int) -> None:
     A = np.vstack([np.ones(n), rng.normal(size=n)])
     for b, impossible in ((n + 0.5, True), (n - 0.5, False)):
         e = engine_run(
-            Solver(
+            ReferenceSolver(
                 Problem(np.eye(n), np.zeros(n), A, -1.0, 1.0, [b, -50.0], [np.inf, 50.0]),
                 Options(scaling=False),
             )
@@ -612,7 +617,9 @@ def test_a_step_that_was_not_exact_does_not_end_the_pass(monkeypatch: pytest.Mon
         root, A = rng.normal(size=(n, n)), rng.normal(size=(m, n))
         H, f = root @ root.T / n + np.eye(n), 3.0 * rng.normal(size=n)
         e = engine_run(
-            Solver(Problem(H, f, A, -1.0, 1.0, -np.ones(m), np.ones(m)), Options(scaling=False))
+            ReferenceSolver(
+                Problem(H, f, A, -1.0, 1.0, -np.ones(m), np.ones(m)), Options(scaling=False)
+            )
         )
         w = e.w
         w.x[:] = 0.0

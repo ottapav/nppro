@@ -21,6 +21,7 @@ from nppro import (
     solve_qp,
     solve_svm,
 )
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import kernels, metric, soft
 from nppro.core.jit import FALSE
 from nppro.core.rows import RowFactor, Tree, add, readonly_rows
@@ -273,8 +274,6 @@ def test_forks_of_a_soft_problem_solve_in_threads(box: dict[str, Any]) -> None:
     s = Solver(Problem(None, np.zeros(40), C=C, lbC=d - 0.3, ubC=d + 0.3, **box))
     s.solve()
     forks = [s.fork() for _ in f]
-    for a, b in zip(metric_arrays(s), metric_arrays(forks[0]), strict=True):
-        assert not np.shares_memory(a, b)
 
     def solutions(solver: Solver, terms: np.ndarray) -> list[np.ndarray]:
         return [solver.update(f=g).solve().x.copy() for g in terms]
@@ -285,7 +284,14 @@ def test_forks_of_a_soft_problem_solve_in_threads(box: dict[str, Any]) -> None:
         np.testing.assert_allclose(xs, solutions(s, f[k]), atol=1e-8)
 
 
-def metric_arrays(s: Solver) -> list[np.ndarray]:
+def test_forks_of_the_reference_share_no_metric() -> None:
+    _, C, d = data(40, 4, 0)
+    s = ReferenceSolver(Problem(None, np.zeros(4), C=C, lbC=d - 0.3, ubC=d + 0.3))
+    for a, b in zip(metric_arrays(s), metric_arrays(s.fork()), strict=True):
+        assert not np.shares_memory(a, b)
+
+
+def metric_arrays(s: ReferenceSolver) -> list[np.ndarray]:
     assert isinstance(s._eng.H, metric.Factor)
     return [a for a in s._eng.H if isinstance(a, np.ndarray)]
 
@@ -373,7 +379,7 @@ def test_a_drifted_factor_is_found_and_built_anew(seed: int) -> None:
     """The gradient of the rows themselves does not agree with that of a wrong factor."""
     rng, C, d = data(30, 4, seed)
     p = Problem(None, 0.1 * d[:4], C=C, lbC=d - 0.3, ubC=d + 0.3, lb=-0.2, ub=0.3)
-    s = Solver(p)
+    s = ReferenceSolver(p)
     x = s.solve().x.copy()
     rows = s._soft
     assert rows is not None

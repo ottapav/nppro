@@ -45,8 +45,6 @@ DIRECT_MARGIN = {"float64": 1e-11, "float32": 1e-5}
 
 #: ``PresolveOptions.parallel_tol`` in units of eps.
 PARALLEL_ROWS = 64.0
-#: Below this ``n + m`` a solve takes microseconds: Ctrl-C is not worth a signal handler (1.7 µs).
-INTERRUPTIBLE_SIZE = 40
 
 # ---------------------------------------------------------------- the solve in the user's units
 #: A re-solve because the unscaled residuals miss (``refinement.py``) divides the dual tolerances by

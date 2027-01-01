@@ -25,6 +25,7 @@ import pytest
 from golden_calls import Call, arguments, read
 from inside import PARTS
 from nppro import Options, Problem, Result, Solver, Status, presolve
+from nppro.convex._reference import ReferenceSolver
 from nppro.convex.problem import sparse_copy
 from nppro.core import face, penalty, refinement, soft
 from nppro.core.soft import SoftRows
@@ -229,7 +230,7 @@ def test_an_exception_during_a_solve_stops_it_and_is_passed_on() -> None:
         raise RuntimeError("from the handler")
 
     module = _module("_cpp_base")
-    e = Solver(random_lp(300, 400, seed=2)[0], Options(predict=False))._eng
+    e = ReferenceSolver(random_lp(300, 400, seed=2)[0], Options(predict=False))._eng
     p = e.params._replace(interruptible=True)
     args = (e.H, e.H0, e.w, e.weights, p, e.max_iter, e.scaling, e.raw, e.wanted)
     start = time.perf_counter()

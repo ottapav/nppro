@@ -1,10 +1,8 @@
-"""The complete solver in C++ as Python sees it (``nppro.convex._native``) against ``nppro.Solver``.
+"""``nppro.Solver``, the solver in C++, against its reference in Python.
 
 Random sequences of new data, new matrices, rows and starts, in both: every field of every result
-must be the same, to the bit, the counters and the message too. What the two add up in another order
-(``d`` of a fit with more rows than columns, several terms of a Hessian at once) is compared to
-rounding in ``test_cpp_library.py``, on the same C++ code. That the functions of the core, which
-``nppro.Solver`` calls, have the bits of numba is the matter of ``test_backend.py``.
+must be the same, to the bit, the counters and the message too. That the functions of the core,
+which the reference calls, have the bits of numba is the matter of ``test_backend.py``.
 """
 
 from __future__ import annotations
@@ -26,7 +24,7 @@ import numpy as np
 import pytest
 
 from nppro import Options, PresolvedProblem, Problem, Result, Solver, Status, presolve
-from nppro.convex._native import NativeSolver
+from nppro.convex._reference import ReferenceSolver
 from nppro.convex.problem import sparse_copy
 from nppro.core.arrays import DType, FloatArray
 from nppro.core.backend import BACKEND
@@ -138,6 +136,7 @@ def _step(rng: np.random.Generator, p: Problem) -> tuple[str, tuple[Any, ...], d
         steps += [("update", (), h) for h in new]
         if isinstance(p.H, np.ndarray):
             steps.append(("update_hessian", (small(n), 0.5), {}))
+            steps.append(("update_hessian", (small((3, n)), [0.5, -0.01, 0.2]), {}))
     elif p.C is None:
         steps.append(("update", (), {"wA": np.full(m, 0.3)}))  # the first weights
     if p.C is not None:
@@ -153,7 +152,8 @@ def _step(rng: np.random.Generator, p: Problem) -> tuple[str, tuple[Any, ...], d
         elif p.d is not None:
             steps.append(("update", (), {"C": C}))
             steps += 2 * [("update", (), {"C": D, "d": e})]
-            steps += 2 * [("add_rows", (D[0], e[0]), {})]
+            steps += [("add_rows", (D[0], e[0]), {}), ("add_rows", (D, e), {"forget": 0.7})]
+            steps.append(("update", (), {"d": p.d + 0.1 * small(len(p.d))}))
     some = rng.choice(n, 2, replace=False)
     steps.append(("set_bounds", (some,), {"lb": p.lb[some] - 0.1, "ub": p.ub[some] - 0.1}))
     name, args, data = steps[rng.integers(len(steps))]
@@ -202,7 +202,7 @@ def test_random_sequences_give_the_same_results(dtype: DType) -> None:
                 problem = _reducible(rng, problem)
                 given = presolve(problem)
             options = Options(predict=seed % 4 != 3, scaling=seed % 3 != 2)
-            ours, theirs = NativeSolver(given, options), Solver(given, options)
+            ours, theirs = Solver(given, options), ReferenceSolver(given, options)
             for s in (ours, theirs):
                 s.reserve_checkpoints(1).checkpoint(0)
             _same(ours.solve(), theirs.solve())
@@ -230,7 +230,7 @@ def test_rows_that_come_and_go(dtype: DType) -> None:
     C: FloatArray = rng.standard_normal((60, 8)).astype(dtype)
     d: FloatArray = rng.standard_normal(60).astype(dtype)
     fit = Problem(None, np.zeros(8), C=C[:20], d=d[:20], lb=-0.2, ub=0.2, dtype=dtype)
-    ours, theirs = NativeSolver(fit), Solver(fit)
+    ours, theirs = Solver(fit), ReferenceSolver(fit)
     for k in range(20, 30):
         _same(ours.add_rows(C[k], d[k]).solve(), theirs.add_rows(C[k], d[k]).solve())
         old = k - 20
@@ -238,6 +238,8 @@ def test_rows_that_come_and_go(dtype: DType) -> None:
     for solver in (ours, theirs):
         with pytest.raises(ValueError, match="rank deficient"):
             solver.remove_rows(100.0 * C[:8], d[:8])
+    _same(ours.solve(), theirs.solve())  # (nothing was lost)
+    for solver in (ours, theirs):
         with pytest.raises(ValueError, match="the rows are not kept"):
             solver.update(d=d[:20])
         with pytest.raises(ValueError, match="needs its target d"):
@@ -253,7 +255,7 @@ def test_rows_that_come_to_a_fit_of_few(count: int, dtype: DType) -> None:
     C: FloatArray = rng.standard_normal((40, 8)).astype(dtype)
     d: FloatArray = rng.standard_normal(40).astype(dtype)
     fit = Problem(None, np.zeros(8), C=C[:count], d=d[:count], lb=-0.2, ub=0.2, dtype=dtype)
-    ours, theirs = NativeSolver(fit), Solver(fit)
+    ours, theirs = Solver(fit), ReferenceSolver(fit)
     _same(ours.solve(), theirs.solve())
     for k in range(count, count + 12):
         forget = 0.9 if k % 3 == 0 else 1.0
@@ -271,7 +273,7 @@ def test_rows_that_come_to_a_fit_of_few(count: int, dtype: DType) -> None:
 def test_old_results_outlive_a_move() -> None:
     rng = np.random.default_rng(0)
     C, d = rng.standard_normal((30, 6)), rng.standard_normal(30)
-    solver = NativeSolver(Problem(None, np.zeros(6), C=C[:10], d=d[:10]))
+    solver = Solver(Problem(None, np.zeros(6), C=C[:10], d=d[:10]))
     before, held = solver.solve(), solver.memory_footprint
     kept = before.copy()
     after = solver.update(C=C, d=d).solve()
@@ -282,12 +284,12 @@ def test_old_results_outlive_a_move() -> None:
 
 
 def test_a_solver_of_another_version_is_not_loaded() -> None:
-    solver = NativeSolver(random_qp(5, 3, seed=0)[0])
+    solver = Solver(random_qp(5, 3, seed=0)[0])
     state = solver.__getstate__()
     core: Any = state["_core"]
     for bad in (("1.0.0", *core[1:]), (*core[:-1], core[-1][:-8])):
         with pytest.raises(ValueError, match="another version"):
-            object.__new__(NativeSolver).__setstate__(state | {"_core": bad})
+            object.__new__(Solver).__setstate__(state | {"_core": bad})
 
 
 @pytest.mark.parametrize(
@@ -301,7 +303,7 @@ def test_the_options_and_every_message(options: Options) -> None:
     for seed in range(6):
         for problem in (random_psd_qp(25, 15, rank=12, seed=seed)[0],
                         random_qp(25, 15, cond=1e6, seed=seed)[0]):  # fmt: skip
-            _same(NativeSolver(problem, options).solve(), Solver(problem, options).solve())
+            _same(Solver(problem, options).solve(), ReferenceSolver(problem, options).solve())
 
 
 def test_bad_data_are_refused_as_by_the_solver() -> None:
@@ -331,20 +333,17 @@ def test_bad_data_are_refused_as_by_the_solver() -> None:
         (sparse_copy(p), "update_hessian", (np.ones(n),), {}), (p, "solve", (nan,), {}),
     ]  # fmt: skip
     for problem, name, args, data in bad:
-        ours, theirs = NativeSolver(problem), Solver(problem)
+        ours, theirs = Solver(problem), ReferenceSolver(problem)
         ours.solve()
         theirs.solve()
         why = _refusal(ours, name, *args, **data)
         assert why and why == _refusal(theirs, name, *args, **data)
-        if "not positive semidefinite" in why:  # the test of H took the memory of the factor
-            assert np.allclose(ours.solve().x, theirs.solve().x, rtol=0, atol=1e-12)
-        else:
-            _same(ours.solve(), theirs.solve())
+        _same(ours.solve(), theirs.solve())
     indefinite = Problem(-p.H, p.f)
-    why = _refusal(NativeSolver, "__call__", indefinite)
-    assert why and why == _refusal(Solver, "__call__", indefinite)
+    why = _refusal(Solver, "__call__", indefinite)
+    assert why and why == _refusal(ReferenceSolver, "__call__", indefinite)
     with pytest.raises(TypeError):
-        NativeSolver(p).update(g=p.f)
+        Solver(p).update(g=p.f)  # type: ignore[call-arg]
 
 
 @BOTH
@@ -363,7 +362,7 @@ def test_derivatives(dtype: DType) -> None:
         rng = np.random.default_rng(seed)
         for k, dense in enumerate(_problems(rng, 9, 6, dtype)):
             problem = _sparse(dense) if (seed + k) % 2 else dense
-            ours, theirs = NativeSolver(problem), Solver(problem)
+            ours, theirs = Solver(problem), ReferenceSolver(problem)
             v = rng.standard_normal(9)
             assert _refusal(ours, "gradient", v) == _refusal(theirs, "gradient", v) != ""
             if not ours.solve().ok:
@@ -394,7 +393,7 @@ def test_derivatives(dtype: DType) -> None:
             seen["compared"] += 1
     assert seen["compared"] > 60
     assert seen["refused"] >= 3
-    fit = NativeSolver(Problem(None, np.zeros(2), C=np.eye(3, 2), d=np.ones(3)))
+    fit = Solver(Problem(None, np.zeros(2), C=np.eye(3, 2), d=np.ones(3)))
     fit.solve()
     fit.add_rows(np.ones(2), 1.0).solve()
     with pytest.raises(ValueError, match="after add_rows"):
@@ -403,7 +402,7 @@ def test_derivatives(dtype: DType) -> None:
 
 def test_results_are_views_that_keep_the_memory() -> None:
     problem = random_qp(10, 6, seed=1)[0]
-    solver = NativeSolver(problem)
+    solver = Solver(problem)
     first = solver.solve()
     kept = first.copy()
     assert first.x is solver.solve().x and not first.x.flags.writeable
@@ -422,14 +421,14 @@ SLOW = Options(predict=False)
 
 def test_the_time_limit() -> None:
     short = Options(predict=False, time_limit=1e-9)
-    r = NativeSolver(_long(), short).solve()
+    r = Solver(_long(), short).solve()
     assert r.status is Status.TIME_LIMIT
-    assert r.message == Solver(_long(), short).solve().message
+    assert r.message == ReferenceSolver(_long(), short).solve().message
     problem = random_qp(20, 10, seed=1)[0]
-    _same(NativeSolver(problem, Options(time_limit=60.0)).solve(), Solver(problem).solve())
+    _same(Solver(problem, Options(time_limit=60.0)).solve(), ReferenceSolver(problem).solve())
 
 
-def _stopped_by(number: int, solver: NativeSolver, after: float) -> Result:
+def _stopped_by(number: int, solver: Solver, after: float) -> Result:
     timer = threading.Timer(after, lambda: os.kill(os.getpid(), number))
     timer.start()
     try:
@@ -442,9 +441,9 @@ def _stopped_by(number: int, solver: NativeSolver, after: float) -> Result:
 def test_ctrl_c() -> None:
     previous = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
-        solver = NativeSolver(_long(), SLOW)
+        solver = Solver(_long(), SLOW)
         whole = solver.solve().copy()
-        solver = NativeSolver(_long(), SLOW)
+        solver = Solver(_long(), SLOW)
         r = None
         with contextlib.suppress(KeyboardInterrupt):  # the signal came after the solve
             r = _stopped_by(signal.SIGINT, solver, whole.solve_time / 4)
@@ -472,13 +471,13 @@ def test_a_handler_of_the_application() -> None:
     def own(number: int, frame: FrameType | None) -> None:
         raise KeyboardInterrupt("mine")
 
-    solver = NativeSolver(_long(), SLOW)
+    solver = Solver(_long(), SLOW)
     time_needed = solver.solve().solve_time
     for number, handler, error in (
         (signal.SIGUSR1, note, None), (signal.SIGUSR1, fail, OverflowError),
         (signal.SIGINT, own, KeyboardInterrupt),
     ):  # fmt: skip
-        solver = NativeSolver(_long(), SLOW)
+        solver = Solver(_long(), SLOW)
         previous = signal.signal(number, handler)
         try:
             if error is None:
@@ -494,9 +493,9 @@ def test_a_handler_of_the_application() -> None:
 
 def test_solves_in_threads_do_not_wait_for_python() -> None:
     """A thread other than the main one never asks for the GIL during a solve."""
-    solver = NativeSolver(_long(), SLOW)
+    solver = Solver(_long(), SLOW)
     alone = solver.solve().solve_time
-    solver = NativeSolver(_long(), SLOW)
+    solver = Solver(_long(), SLOW)
     results: list[Result] = []
     thread = threading.Thread(target=lambda: results.append(solver.solve()))
     thread.start()

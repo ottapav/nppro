@@ -7,7 +7,8 @@ import math
 import numpy as np
 import pytest
 
-from nppro import Problem, Solver
+from nppro import Problem
+from nppro.convex._reference import ReferenceSolver as Solver
 from nppro.core import face, rules, settings, start
 from nppro.core.jit import FALSE, TRUE
 from nppro.core.workspace import FIXED, FREE, LOWER, NF, UPPER, Workspace

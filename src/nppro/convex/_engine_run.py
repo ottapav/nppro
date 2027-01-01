@@ -57,6 +57,7 @@ class EngineRun:
         # least squares: the data (C, d), for a new target or new rows, or the factor of its rows
         self.ls: tuple[Matrix, FloatArray] | None = None
         self.rows: RowFactor | None = None
+        self.room = 0  # how many rows the C++ solver has memory for
         self.tol_p = opts._internal_primal_tolerance(dt)
         self.weights = prox.Weights(0.0, 0.0, 0.0)
         self.unit = 1.0  # max|H|, the unit of the proximal weights (1: a fit of zero rows)
@@ -162,8 +163,13 @@ class EngineRun:
 
     def replace_fit(self, C: Matrix, d: FloatArray) -> None:
         """Take ``(C, d)`` as the least-squares problem, in the scaling of the solver."""
-        self.rows, self.ls = None, (C, d)
+        self.rows, self.ls, self.room = None, (C, d), C.shape[0]
         self.change_metric(setup.factor_metric(to_dense(C, "C"), d, self.D, self.c, self.dtype))
+
+    def rows_at_once(self) -> int:
+        """Return how many rows are added to a fit at a time: whole blocks, if there is room."""
+        block = settings.FIT_BLOCK
+        return self.room if self.room < block else self.room // block * block
 
     def set_target(self, d: FloatArray) -> None:
         """Replace the target ``d`` of least squares."""

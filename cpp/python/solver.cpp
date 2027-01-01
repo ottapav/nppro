@@ -13,6 +13,7 @@
 #include <memory>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "module.hpp"
 #include "nodes.hpp"
@@ -24,17 +25,25 @@ namespace {
 namespace solver = nppro::solver;
 using nppro::Index;
 
-// The elements of an array of one precision and size; nothing is copied.
+// Arrays that Python made for a call: they live until it ends.
+using Kept = std::vector<nb::object>;
+
+// The elements of an array of one precision and size, by rows. If they lie in another way (a
+// transposed matrix, a column) they are copied.
 template <class E>
-const E* elements(nb::handle array, std::int64_t size) {
+const E* elements(nb::handle array, std::int64_t size, Kept& kept) {
   nb::ndarray<const E, nb::c_contig, nb::device::cpu> out;
-  constexpr bool CONVERT = false;  // that would be a copy
-  if (!nb::try_cast(array, out, CONVERT)) throw nb::type_error("an array of another type");
+  constexpr bool CONVERT = false;
+  if (!nb::try_cast(array, out, CONVERT)) {
+    kept.push_back(nb::module_::import_("numpy").attr("ascontiguousarray")(array));
+    if (!nb::try_cast(kept.back(), out, CONVERT)) throw nb::type_error("an array of another type");
+  }
   if (static_cast<std::int64_t>(out.size()) != size)
     throw nb::value_error("an array of other size");
   static const E none{};
   return size > 0 ? out.data() : &none;  // (NULL would be: not given)
 }
+
 template <class E>
 E* writeable(nb::handle array, std::int64_t size) {
   nb::ndarray<E, nb::c_contig, nb::device::cpu> out;
@@ -94,7 +103,8 @@ class Solver {
     const nb::object f = data[3], A = data[2], C = data[1];
     n_ = length(f);
     m_ = A.is_none() ? 0 : length(A);
-    Problem p = read(data, C.is_none() ? 0 : length(C));
+    Kept kept;
+    Problem p = read(data, C.is_none() ? 0 : length(C), kept);
     p.n = n_;
     p.m = m_;
     p.mc = C.is_none() ? 0 : length(C);
@@ -111,7 +121,9 @@ class Solver {
     watch_->limited = o.time_limit > 0.0;
     kind_ = {p.C != nullptr, solver::is_sparse(p.H), solver::is_sparse(p.A)};
     operations_ = solver::operations<T>(p);
-    block_ = Block(solver::size<T>(&p, &o));
+    const std::size_t size = solver::size<T>(&p, &o);
+    if (size == 0) throw nb::value_error("the problem is too large for the memory of this machine");
+    block_ = Block(size);
     // (the solver is at the beginning of the memory, also one that is refused)
     solver_ = static_cast<Base*>(block_.data());
     Base* made = nullptr;
@@ -124,7 +136,8 @@ class Solver {
     const nb::object C = data[1];
     const solver::Shape now = operations_->shape(solver_);
     const std::int64_t mc = C.is_none() ? now.mc : length(C);
-    const Problem p = read(data, mc);
+    Kept kept;
+    const Problem p = read(data, mc, kept);
     solver::Shape wanted = now;
     bool moves = false;
     if (p.C != nullptr && (mc != now.mc || now.rows_change)) {
@@ -144,24 +157,32 @@ class Solver {
       wanted.penalized = true;
       moves = true;
     }
-    return change(moves, wanted, [&p](Base* s) { return s->update(s, &p); });
+    return change(moves, wanted, [&](Base* s) {
+      const Loan loan(*operations_, s, given(p.H) ? n_ : -1);
+      return s->update(s, &p);
+    });
   }
 
   void update_hessian(nb::handle V, nb::handle g) {
+    Kept kept;
     const std::int64_t count = length(V);
-    check(solver_->low_rank(solver_, count, elements<T>(V, count * n_), elements<T>(g, count)),
+    const Loan loan(*operations_, solver_, n_);
+    check(solver_->low_rank(solver_, count, elements<T>(V, count * n_, kept),
+                            elements<T>(g, count, kept)),
           solver_);
   }
 
   // forget = 0: remove the rows. True as for update().
   bool change_rows(nb::handle C, nb::handle d, double forget) {
     const std::int64_t count = length(C);
-    const T* rows = elements<T>(C, count * n_);
-    const T* target = elements<T>(d, count);
+    Kept kept;
+    const T* rows = elements<T>(C, count * n_, kept);
+    const T* target = elements<T>(d, count, kept);
     solver::Shape wanted = operations_->shape(solver_);
     const bool moves = !wanted.tri();
     wanted.rows_change = wanted.rows_change || moves;
     return change(moves, wanted, [&](Base* s) {
+      const Loan loan(*operations_, s, forget == 0.0 ? n_ : -1);
       const nppro_error error = s->rows(s, count, rows, target, forget);
       if (error == NPPRO_NOT_CONVEX) {
         throw nb::value_error("without these rows C would be rank deficient; nothing was removed");
@@ -190,12 +211,13 @@ class Solver {
 
   // ---------------------------------------------------------------- the nodes of a tree
   void set_bounds(nb::handle index, nb::handle lb, nb::handle ub) {
+    Kept kept;
     const std::int64_t count = length(index);
-    const T* lower = lb.is_none() ? nullptr : elements<T>(lb, count);
-    const T* upper = ub.is_none() ? nullptr : elements<T>(ub, count);
-    check(
-        operations_->set_bounds(solver_, count, elements<std::int64_t>(index, count), lower, upper),
-        solver_);
+    const T* lower = lb.is_none() ? nullptr : elements<T>(lb, count, kept);
+    const T* upper = ub.is_none() ? nullptr : elements<T>(ub, count, kept);
+    check(operations_->set_bounds(solver_, count, elements<std::int64_t>(index, count, kept), lower,
+                                  upper),
+          solver_);
   }
   void snapshot(nb::handle x, nb::handle ws) const {
     operations_->snapshot(solver_, writeable<T>(x, n_), writeable<std::int8_t>(ws, n_ + 1 + m_));
@@ -205,13 +227,14 @@ class Solver {
     operations_->save(solver_, writeable<std::int64_t>(state, state_size()));
   }
   bool restore(nb::handle state) {
-    return operations_->restore(solver_, elements<std::int64_t>(state, state_size()));
+    return operations_->restore(solver_, writeable<std::int64_t>(state, state_size()));
   }
 
   // ---------------------------------------------------------------- derivatives
   // The change of x, lam_x and lam_A for a change of the data.
   nb::tuple derivative(const nb::tuple& data) {
-    const Problem changes = read(data, operations_->shape(solver_).mc);
+    Kept kept;
+    const Problem changes = read(data, operations_->shape(solver_).mc, kept);
     typename Interface::Derivative out{};
     const auto memory = scratch();
     derive(solver_->derivative(solver_, memory.get(), &changes, &out));
@@ -222,7 +245,8 @@ class Solver {
   nb::tuple gradient(nb::handle v) {
     typename Interface::Gradient out{};
     const auto memory = scratch();
-    derive(solver_->gradient(solver_, memory.get(), elements<T>(v, n_), &out));
+    Kept kept;
+    derive(solver_->gradient(solver_, memory.get(), elements<T>(v, n_, kept), &out));
     const std::int64_t mc = operations_->shape(solver_).mc;
     return nb::make_tuple(own(out.f, n_), own(out.lb, n_), own(out.ub, n_), own(out.lbA, m_),
                           own(out.ubA, m_), own(out.d, mc), own(out.lbC, mc), own(out.ubC, mc),
@@ -235,17 +259,18 @@ class Solver {
   // map: the fields of presolve_map.PresolveMap. How far x is from the original bounds.
   nb::tuple violation(const nb::tuple& map, nb::handle lb, nb::handle ub, nb::handle lbA,
                       nb::handle ubA) const {
+    Kept kept;
     const std::int64_t m = length(lbA);
     const auto rows = static_cast<Index>(m);
     const auto n = static_cast<Index>(n_);
-    const auto v =
-        operations_->violation(solver_,
-                               {elements<std::int8_t>(map[0], m), elements<std::int32_t>(map[1], m),
-                                elements<T>(map[2], m)},
-                               {{elements<T>(lb, n_), n},
-                                {elements<T>(ub, n_), n},
-                                {elements<T>(lbA, m), rows},
-                                {elements<T>(ubA, m), rows}});
+    const auto v = operations_->violation(
+        solver_,
+        {elements<std::int8_t>(map[0], m, kept), elements<std::int32_t>(map[1], m, kept),
+         elements<T>(map[2], m, kept)},
+        {{elements<T>(lb, n_, kept), n},
+         {elements<T>(ub, n_, kept), n},
+         {elements<T>(lbA, m, kept), rows},
+         {elements<T>(ubA, m, kept), rows}});
     return nb::make_tuple(v.absolute, v.relative);
   }
   // The working set of the workspace and the state of its active rows.
@@ -283,7 +308,7 @@ class Solver {
     if (out.kind_.sparse_h) p.H.row_start = &place;
     if (out.kind_.sparse_a) p.A.row_start = &place;
     out.operations_ = solver::operations<T>(p);
-    Block saved(bytes.size());  // (a copy that is aligned)
+    const Block saved(bytes.size());  // (a copy that is aligned)
     std::memcpy(saved.data(), bytes.data(), bytes.size());
     const auto* old = static_cast<const Base*>(saved.data());
     const solver::Shape shape = out.operations_->shape(old);
@@ -306,6 +331,21 @@ class Solver {
 
   std::size_t bytes() const { return block_.bytes; }
 
+  // The bytes of a solver for a QP or an LP with dense matrices.
+  static std::size_t footprint(std::int64_t n, std::int64_t m, bool qp) {
+    if (n < 0 || m < 0 || std::max(n, m) > solver::LARGEST) {
+      throw nb::value_error("n and m must not be negative");
+    }
+    solver::Shape shape{};
+    shape.n = static_cast<Index>(n);
+    shape.m = static_cast<Index>(m);
+    shape.has_h = qp;
+    shape.nnz_h = qp ? shape.n * shape.n : 0;
+    shape.nnz_a = shape.m * shape.n;
+    shape.predict = true;
+    return solver::operations<T>(Problem{})->size(shape);
+  }
+
  private:
   static constexpr const char* VERSION = NPPRO_VERSION;
 
@@ -320,6 +360,27 @@ class Solver {
           bytes(size) {}
     void* data() const { return owner.data(); }
   };
+  // Memory for the tests of one call, so that the solver keeps its factor if it refuses. size < 0:
+  // none.
+  class Loan {
+   public:
+    Loan(const solver::Operations<T>& operations, Base* solver, std::int64_t size)
+        : operations_(operations), solver_(solver) {
+      if (size < 0) return;
+      memory_.reset(new double[static_cast<std::size_t>((size + 1) * (size + 2))]);
+      operations_.lend(solver_, memory_.get());
+    }
+    ~Loan() { operations_.lend(solver_, nullptr); }
+    Loan(const Loan&) = delete;
+    Loan& operator=(const Loan&) = delete;
+
+   private:
+    const solver::Operations<T>& operations_;
+    Base* solver_;
+    std::unique_ptr<double[]> memory_;
+  };
+  static bool given(const Given& M) { return !solver::is_absent(M); }
+
   struct Kind {
     bool fit = false, sparse_h = false, sparse_a = false;
   };
@@ -361,7 +422,8 @@ class Solver {
     const auto count = static_cast<std::size_t>(size);
     auto values = std::make_unique<double[]>(count + 1);
     std::copy_n(data, count, values.get());
-    nb::capsule owner(values.get(), [](void* at) noexcept { delete[] static_cast<double*>(at); });
+    const nb::capsule owner(values.get(),
+                            [](void* at) noexcept { delete[] static_cast<double*>(at); });
     return nb::cast(nb::ndarray<nb::numpy, double, nb::ndim<1>>(values.release(), {count}, owner));
   }
 
@@ -391,22 +453,23 @@ class Solver {
     return static_cast<std::int64_t>(state_bytes() / sizeof(std::int64_t) + 1);
   }
 
-  static Given matrix(nb::handle M, std::int64_t rows, std::int64_t cols) {
+  static Given matrix(nb::handle M, std::int64_t rows, std::int64_t cols, Kept& kept) {
     if (M.is_none()) return {};
-    if (!nb::hasattr(M, "indptr")) return {elements<T>(M, rows * cols), nullptr, nullptr};
+    if (!nb::hasattr(M, "indptr")) return {elements<T>(M, rows * cols, kept), nullptr, nullptr};
     const nb::object values = M.attr("data");
-    return {elements<T>(values, length(values)), elements<std::int64_t>(M.attr("indptr"), rows + 1),
-            elements<std::int64_t>(M.attr("indices"), length(values))};
+    return {elements<T>(values, length(values), kept),
+            elements<std::int64_t>(M.attr("indptr"), rows + 1, kept),
+            elements<std::int64_t>(M.attr("indices"), length(values), kept)};
   }
 
-  Problem read(const nb::tuple& data, std::int64_t mc) const {
+  Problem read(const nb::tuple& data, std::int64_t mc, Kept& kept) const {
     Problem p{};
     if (data.size() != 15) throw nb::type_error("3 matrices and 12 vectors are needed");
-    p.H = matrix(data[0], n_, n_);
-    p.A = matrix(data[2], m_, n_);
+    p.H = matrix(data[0], n_, n_, kept);
+    p.A = matrix(data[2], m_, n_, kept);
     const auto take = [&](std::size_t at, std::int64_t size) -> const T* {
       const nb::object value = data[at];
-      return value.is_none() ? nullptr : elements<T>(value, size);
+      return value.is_none() ? nullptr : elements<T>(value, size, kept);
     };
     p.C = take(1, mc * n_);
     std::size_t at = 3;
@@ -469,6 +532,7 @@ void define(const nb::module_& m, const char* name) {
       .def("copy", &Solver<T>::copy)
       .def("dump", &Solver<T>::dump)
       .def_static("load", &Solver<T>::load)
+      .def_static("footprint", &Solver<T>::footprint)
       .def_prop_ro("state_bytes", &Solver<T>::state_bytes)
       .def_prop_ro("tolerances", &Solver<T>::tolerances)
       .def_prop_ro("bytes", &Solver<T>::bytes);

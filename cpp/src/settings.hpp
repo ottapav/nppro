@@ -24,7 +24,6 @@ inline constexpr double PROX_FLOOR = std::is_same_v<T, float> ? 1.0 : 0.0001;
 template <class T>
 inline constexpr double DIRECT_MARGIN = std::is_same_v<T, float> ? 1e-05 : 1e-11;
 inline constexpr double PARALLEL_ROWS = 64.0;
-inline constexpr Index INTERRUPTIBLE_SIZE = 40;
 inline constexpr double REFINE_MARGIN = 4.0;
 inline constexpr double REFINE_GAIN = 2.0;
 inline constexpr double ROUNDING = 16.0;

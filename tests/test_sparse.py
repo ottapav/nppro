@@ -26,6 +26,7 @@ from nppro import (
     kkt_residuals,
     presolve,
 )
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import data, metric
 from nppro.core.arrays import FloatArray
 from nppro.testing import sparse_copy
@@ -180,10 +181,13 @@ def test_solves_agree_bitwise(kind: str, dtype: type, how: str) -> None:
 def test_presolve_fork_and_update_agree_bitwise() -> None:
     p = _problem("qp", 4)
     q = sparse_copy(p)
-    dense, sparse = Solver(presolve(p)), Solver(presolve(q))  # presolve: A dense, H sparse
+    dense, sparse = (
+        ReferenceSolver(presolve(p)),
+        ReferenceSolver(presolve(q)),
+    )  # presolve: A dense, H sparse
     _same(dense.solve(), sparse.solve())
     _same(dense.update(f=p.f * 0.5).solve(), sparse.update(f=p.f * 0.5).solve())
-    d2, s2 = Solver(p), Solver(q)
+    d2, s2 = ReferenceSolver(p), ReferenceSolver(q)
     d2.solve()
     s2.solve()
     _same(d2.fork().solve(), s2.fork().solve())
@@ -197,18 +201,18 @@ def test_presolve_keeps_a_sparse(tmp_path: object) -> None:
     dense, sparse = presolve(p), presolve(q)
     assert isinstance(sparse.A_reduced, CsrMatrix) and isinstance(dense.A_reduced, np.ndarray)
     np.testing.assert_array_equal(sparse.A_reduced.toarray(), dense.A_reduced)
-    assert isinstance(engine_run(Solver(sparse)).w.A, data.Csr)
-    _same(Solver(dense).solve(), Solver(sparse).solve())
+    assert isinstance(engine_run(ReferenceSolver(sparse)).w.A, data.Csr)
+    _same(ReferenceSolver(dense).solve(), ReferenceSolver(sparse).solve())
     assert isinstance(sparse.reduced.A, CsrMatrix)
     path = f"{tmp_path}/pre.npz"
     sparse.save(path)
     back = PresolvedProblem.load(path)
     assert back.A_reduced == sparse.A_reduced
-    _same(Solver(sparse).solve(), Solver(back).solve())
+    _same(ReferenceSolver(sparse).solve(), ReferenceSolver(back).solve())
     # every row reduced away: a sparse matrix without rows
     empty = presolve(Problem(np.eye(3), np.ones(3), A=sp.csr_array((2, 3))))
     assert isinstance(empty.A_reduced, CsrMatrix) and empty.m_reduced == 0
-    assert Solver(empty).solve().ok
+    assert ReferenceSolver(empty).solve().ok
 
 
 @pytest.mark.parametrize("make", [sp.csr_array, sp.csc_matrix, sp.coo_array, CsrMatrix.from_dense])
