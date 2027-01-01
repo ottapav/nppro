@@ -40,8 +40,7 @@ const E* elements(nb::handle array, std::int64_t size, Kept& kept) {
   }
   if (static_cast<std::int64_t>(out.size()) != size)
     throw nb::value_error("an array of other size");
-  static const E none{};
-  return size > 0 ? out.data() : &none;  // (NULL would be: not given)
+  return size > 0 ? out.data() : static_cast<const E*>(nothing());
 }
 
 template <class E>

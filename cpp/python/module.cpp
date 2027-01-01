@@ -565,6 +565,11 @@ bool has_avx2() {
 
 }  // namespace
 
+const void* nothing() {
+  static const double none = 0.0;
+  return &none;
+}
+
 NB_MODULE(NPPRO_MODULE, m) {  // NOLINT: what the macro expands to
   m.def("has_avx2", &has_avx2);
   m.def_submodule("refinement").def("minimize_refined", &minimize_refined);
