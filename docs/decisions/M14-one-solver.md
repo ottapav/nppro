@@ -14,7 +14,7 @@ general way, and no release with two ways: `nppro.Solver` changes in one step, w
 | 2. Its memory can move: another number of rows `C`, more entries of a sparse matrix, the first weights; `fork`, pickling, checkpoints, `set_bounds` | **done** |
 | 3. Presolved problems, derivatives | **done** |
 | 4. `nppro.Solver` is the new class; the set-up in Python is the reference | **done** |
-| 5. The checks of `Problem` faster: they take longer than the rest now | open |
+| 5. The checks of `Problem` faster: they took longer than the rest by then | **done** |
 
 ## Step 1
 
@@ -72,20 +72,30 @@ whatever was in the memory.
 * **Compared with the reference** on 10 000 problems of 14 hard families and 230 real ones (Maros-Meszaros, HiGHS), each cold and after a change of
   `f`, a third of them presolved: 28 920 solves, no bit differs.
 
-**Costs.** The modules are 0.7 MB larger than before, because they hold the functions for the reference as well. A pickled solver is
+## Step 5
+
+* Each array is looked at once, in C++ (`cpp/python/checks.cpp`): is there a NaN, an infinity, a number that is not 0? NumPy took a pass and an
+  array for each question. The checks and their messages stay in Python, with NumPy as the reference.
+* `H` is compared with its transpose by tiles, and measured only if they differ.
+
+## Costs
+
+The modules are 0.7 MB larger than before, because they hold the functions for the reference as well. A pickled solver is
 loaded by the same version only.
 
 ## Measurements
 
-Median us on a cloud VM, random QPs (`Problem` comes on top: 29 to 41 us up to 50 x 100), 2.2.0 and with step 4:
+Median us on a cloud VM, random QPs, 2.2.0 and with all steps. The last column of each pair is new.
 
-| n x m | setup | | setup and solve | | `update(f)` and solve | | memory, kB | |
-|---|---|---|---|---|---|---|---|---|
-| | 2.2.0 | new | 2.2.0 | new | 2.2.0 | new | 2.2.0 | new |
-| 2 x 1 | 70 | 12 | 86 | 19 | 16 | 11 | 12 | 15 |
-| 5 x 5 | 69 | 13 | 87 | 21 | 16 | 11 | 18 | 22 |
-| 20 x 40 | 86 | 24 | 143 | 60 | 26 | 17 | 68 | 82 |
-| 50 x 100 | 146 | 85 | 444 | 377 | 105 | 79 | 233 | 273 |
-| 200 x 200 | 1020 | 1110 | 4480 | 4290 | 602 | 527 | 1908 | 2157 |
+| n x m | `Problem` | | `Solver` | | and `solve` | | `solve_qp` | | `update(f)`, `solve` | | memory, kB | |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2 x 1 | 29 | 9 | 70 | 10 | 86 | 17 | 138 | 40 | 16 | 8 | 12 | 15 |
+| 5 x 5 | 31 | 9 | 69 | 11 | 87 | 19 | 151 | 43 | 16 | 9 | 18 | 22 |
+| 10 x 20 | 32 | 10 | 79 | 14 | 107 | 28 | 165 | 53 | 19 | 12 | 33 | 40 |
+| 20 x 40 | 33 | 14 | 86 | 22 | 143 | 55 | 216 | 84 | 26 | 14 | 68 | 82 |
+| 50 x 100 | 42 | 19 | 146 | 82 | 440 | 350 | 530 | 385 | 106 | 72 | 233 | 273 |
+| 200 x 200 | 140 | 135 | 1050 | 1100 | 4450 | 4550 | 4800 | 4800 | 570 | 510 | 1908 | 2157 |
 
-The memory is 10 to 25 % larger: the plan of the sparse Newton systems and the scratch of the setup are inside.
+C takes 9 us for a cold 5 x 5 solve, set-up included. What Python adds is the objects: a `Problem` with its own copies of the
+arrays, a `Result` with copies. The memory is 10 to 25 % larger: the plan of the sparse Newton systems and the scratch of the setup
+are inside.
