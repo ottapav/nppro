@@ -13,8 +13,8 @@ from typing import Literal, NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nppro.convex import _checks
-from nppro.convex._engine_run import NO_RESULT, EngineRun
+from nppro.convex import _checks, _outcome
+from nppro.convex._engine_run import EngineRun
 from nppro.convex._interrupt import sigint_flag
 from nppro.convex.derivative import Derivative, Gradient, loss_gradient, solution_change
 from nppro.convex.options import Options
@@ -29,6 +29,7 @@ from nppro.core import (
     face,
     metric,
     presolve_map,
+    refinement,
     scaling,
     settings,
     setup,
@@ -58,22 +59,6 @@ class NodeState(NamedTuple):
     ws: Int8Array
 
 
-# the event counters of a solve (Result.stats)
-_EVENTS = slice(workspace.EV_RELEASES, workspace.EV_RELEASES + workspace.N_EVENTS)
-_STATUS = {
-    engine.OPTIMAL: (Status.OPTIMAL, "optimal"),
-    engine.SUBOPTIMAL: (Status.SUBOPTIMAL, ""),  # the message names the limiting term
-    engine.MAX_ITER: (Status.MAX_ITER, "iteration limit reached"),
-    engine.NUMERICAL_ERROR: (
-        Status.NUMERICAL_ERROR,
-        "the factorization broke down, a certificate failed its check, or the problem is too "
-        "ill-conditioned for the working precision",
-    ),
-    engine.INFEASIBLE: (Status.INFEASIBLE, "the constraints admit no point"),
-    engine.UNBOUNDED: (Status.UNBOUNDED, "the objective is unbounded below"),
-    engine.TIME_LIMIT: (Status.TIME_LIMIT, "time limit reached"),
-    engine.INTERRUPTED: (Status.INTERRUPTED, "interrupted (Ctrl-C)"),
-}
 _NO_TARGET = "soft least squares has the ranges lbC and ubC, no target d"
 _ONLY_SOFT = "lbC, ubC and wC can only be updated for soft least squares"
 
@@ -188,16 +173,14 @@ class Solver:
 
     def _make_views(self) -> None:
         """Make the read-only views of the output buffers, once (the buffers are static)."""
-        self._x_view: FloatArray = _readonly(self._eng.x_out)
-        self._lam_x_view: FloatArray = _readonly(self._eng.lam_x_out)
-        self._lam_A_view: FloatArray = _readonly(self._eng.lam_A_out)
-        self._ws_view = _readonly(self._eng.ws_out)
-        self._cert_view: FloatArray = _readonly(self._eng.cert_out)
-        self._stats_view = _readonly(self._eng.w.cnt[_EVENTS])
+        eng = self._eng
+        self._views = _outcome.Views.of(
+            eng.x_out, eng.lam_x_out, eng.lam_A_out, eng.ws_out, eng.cert_out, eng.w.cnt
+        )
 
     def __getstate__(self) -> dict[str, object]:
         """Leave the views out: a loaded view would be a copy that no solve writes to."""
-        return {k: v for k, v in self.__dict__.items() if not k.endswith("_view")}
+        return {k: v for k, v in self.__dict__.items() if k != "_views"}
 
     def __setstate__(self, state: dict[str, object]) -> None:
         self.__dict__.update(state)
@@ -776,7 +759,7 @@ class Solver:
         w.cnt[workspace.INTERRUPT] = 0
         w.cnt[workspace.TOTAL_UPDATES] = 0
         w.cnt[workspace.TOTAL_REFACTS] = 0
-        w.cnt[_EVENTS] = 0
+        w.cnt[_outcome.EVENTS] = 0
         # small problems finish in microseconds: not worth installing a handler (1.7 µs)
         with sigint_flag(
             w.cnt, enabled=self._n + self._m >= settings.INTERRUPTIBLE_SIZE
@@ -923,20 +906,16 @@ class Solver:
         proved = presolve_map.farkas(
             self._pm, self._state, self._data[2], outcome, index, n, self._eng.cert_out
         )
-        message = (
-            "the affine constraints admit no point"
-            if proved
-            else "the bounds are inconsistent (lb > ub or lbA > ubA)"
-        )
+        message = "the affine constraints admit no point" if proved else _outcome.INCONSISTENT
         np.multiply(w.x[:n], self._eng.D, out=self._eng.x_out)
         return Result(
             status=Status.INFEASIBLE,
-            x=self._x_view,
-            lam_x=self._lam_x_view,
-            lam_A=self._lam_A_view,
+            x=self._views.x,
+            lam_x=self._views.lam_x,
+            lam_A=self._views.lam_A,
             objective=math.inf,
-            working_set=self._ws_view,
-            certificate=self._cert_view if proved else None,
+            working_set=self._views.working_set,
+            certificate=self._views.certificate if proved else None,
             solve_time=seconds,
             message=message,
         )
@@ -954,60 +933,12 @@ class Solver:
     def _result(self, code: int, seconds: float) -> Result:
         if self._pm is not None:
             code = self._judge(code)
-        status, message = _STATUS[code]
-        if status is Status.SUBOPTIMAL:
-            message = self._eng.describe_miss()
-        elif self._eng.w.cnt[workspace.STOPPED_INFEASIBLE]:  # stopped: limit, clock or Ctrl-C
-            message += (
-                ", before a feasible point was found: x violates a constraint beyond the "
-                "tolerance (primal_residual)"
-            )
-        elif status is Status.NUMERICAL_ERROR and self._eng.w.cnt[workspace.CYCLED]:
-            message = (
-                "cycling: the working set and the iterate repeated exactly, so the run would "
-                "never end (a degenerate vertex the anti-cycling rules did not resolve)"
-            )
-        has_cert = self._eng.has_cert and status in (
-            Status.INFEASIBLE, Status.UNBOUNDED, Status.OPTIMAL, Status.SUBOPTIMAL
-        )  # fmt: skip
-        if status is Status.INFEASIBLE and not has_cert:
-            message = "the bounds are inconsistent (lb > ub or lbA > ubA)"
-        wants_cert = has_cert or status in (Status.OPTIMAL, Status.SUBOPTIMAL)
+        eng = self._eng
+        report = refinement.Report(code, eng.quality, eng.has_cert, eng.counts)
+        result = _outcome.result(report, eng.obj, eng.wanted, self._views, seconds)
         if self._pm is not None:
-            self._postsolve(status, wants_cert)
-        quality = self._eng.quality
-        if status in (Status.INFEASIBLE, Status.UNBOUNDED):
-            quality = NO_RESULT
-        counts = self._eng.counts
-        updates, refacts = (
-            int(self._eng.w.cnt[workspace.TOTAL_UPDATES]),
-            int(self._eng.w.cnt[workspace.TOTAL_REFACTS]),
-        )
-        obj = math.inf if status is Status.INFEASIBLE else self._eng.obj
-        if status is Status.UNBOUNDED:
-            obj = -math.inf
-        return Result(
-            status=status,
-            x=self._x_view,
-            lam_x=self._lam_x_view,
-            lam_A=self._lam_A_view,
-            objective=obj,
-            iterations=counts.iterations,
-            outer_iterations=counts.passes,
-            updates=updates,
-            refactorizations=refacts,
-            phase1_iterations=counts.phase1,
-            restart_iterations=counts.discarded,
-            restarts=counts.restarts,
-            working_set=self._ws_view,
-            stats=self._stats_view,
-            certificate=self._cert_view if wants_cert else None,
-            primal_residual=quality.primal,
-            dual_residual=quality.dual,
-            duality_gap=quality.gap,
-            solve_time=seconds,
-            message=message,
-        )
+            self._postsolve(result.status, result.certificate is not None)
+        return result
 
     def _postsolve(self, status: Status, wants_cert: bool) -> None:
         """Map multipliers, working set and certificate back to the original problem."""
@@ -1056,12 +987,6 @@ def _soft_rows(problem: Problem | PresolvedProblem, D: FloatArray, c: float) -> 
 def _array(M: data.Matrix) -> FloatArray | None:
     """Return a dense matrix, ``None`` for a sparse one."""
     return M if isinstance(M, np.ndarray) else None
-
-
-def _readonly[T: np.ndarray](a: T) -> T:
-    view = a.view()
-    view.flags.writeable = False
-    return view
 
 
 def solve_qp(

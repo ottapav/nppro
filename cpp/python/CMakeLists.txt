@@ -12,8 +12,10 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
 endif()
 
 foreach(isa ${ISAS})
-  # one binary for Python 3.12 and later; NOMINSIZE: for speed (-O3) and not for size
-  nanobind_add_module(_cpp_${isa} STABLE_ABI NB_STATIC NOMINSIZE module.cpp)
+  # one binary for Python 3.12 and later; NOMINSIZE: for speed (-O3) and not for size;
+  # NB_DOMAIN: Python loads both modules, and each has classes of these names
+  nanobind_add_module(_cpp_${isa} STABLE_ABI NB_STATIC NOMINSIZE NB_DOMAIN nppro_${isa}
+                      module.cpp solver.cpp)
   target_link_libraries(_cpp_${isa} PRIVATE nppro_core)
   target_compile_definitions(_cpp_${isa} PRIVATE NPPRO_MODULE=_cpp_${isa})
   install(TARGETS _cpp_${isa} DESTINATION nppro/core)

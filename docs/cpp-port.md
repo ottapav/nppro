@@ -44,6 +44,9 @@ NPPRO_BACKEND=numba .venv/bin/pytest              # on the reference, and the bi
   that Python allocated. It refuses an array that it would have to copy.
 * The functions behind them (`@jit`) stay plain Python that nothing calls. `tests/test_backend.py` checks
   that none with a loop runs: a new call from Python needs `@jit_entry` and a line in `module.cpp`.
+* `cpp/python/solver.cpp` is the complete solver of the C library (`cpp/src/solver.hpp`) as a class, for
+  `nppro.convex._native.NativeSolver`. It will replace the set-up in Python
+  ([the record](decisions/M14-one-solver.md)); until then only the tests use it.
 * A call runs without the GIL. The clock takes it for a moment, and lets Python run the handlers
   of signals; an exception from one ends the solve and is passed on.
 * There are two modules, for plain x86-64 and for AVX2; the processor decides, `NPPRO_ISA=base` forces
