@@ -181,7 +181,7 @@ def start_springs(w: Workspace, s: Springs, slope: float, curv: float) -> tuple[
 def _cross(w: Workspace, s: Springs, j: int, a_cur: float, curv: float) -> float:
     """Spring ``j`` starts or stops to count, or reaches its limit. Returns the curvature."""
     dy, cap, sig, side = w.dy, w.cap, s.sig, s.side
-    c = sig[j] * dy[j] * dy[j]
+    c: float = sig[j] * dy[j] * dy[j]
     old = side[j]
     side[j] = old + 1.0 if dy[j] > 0.0 else old - 1.0
     curv += c if abs(side[j]) == 1.0 else -c
