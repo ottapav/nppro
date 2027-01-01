@@ -33,7 +33,10 @@ constraints tied at the point get virtual slacks (:func:`rules.enter_virtual`, W
 perturbation, the lexicographic rule in effect). Until a real step of positive length leaves
 the point, or the point is optimal, the tied constraints block by their virtual slacks and the
 path is not taken. Wherever a constraint is tied, before a stall too, constraints are released one
-at a time, at face minimizers. Every
+at a time, at face minimizers.
+Several constraints released together are another matter: no other was tied there. If the new
+direction pushes some of them straight back over their bounds, one step of length zero returns
+them all, and that is no stall. Every
 step of this local problem lowers its objective, so no working set repeats; the cycle
 detector (:mod:`nppro.core.cycle`) remains as a safety net.
 """
@@ -380,6 +383,7 @@ def iterate(
     g_exact = True
     at_min = False  # x is the minimizer on the current face: no solve needed
     last_zero = False  # the previous step was blocked at length zero
+    freed = False  # several constraints were released, and the objective has not fallen since
     restored = False  # the active rows were put back onto their bounds since the last step
     restores = 0
     same_face = 0  # full Newton steps without a change of the working set
@@ -538,11 +542,12 @@ def iterate(
         )  # fmt: skip
         if phi_ok:
             early = 0
-        elif released:
+        elif released > 0:
             early += 1
         timer_stop(w, P_RELEASE, t0)
-        if released:
+        if released > 0:
             w.cnt[EV_RELEASES] += 1
+            freed = released > 1 and not freed  # twice without progress: a stall counts
             last_refine = INF
             same_face = 0
             at_min = False
@@ -583,7 +588,8 @@ def iterate(
             break
         g_exact = lp
         restored = False
-        w.cnt[STALL] = 0 if progress else w.cnt[STALL] + 1
+        freed = freed and blocked and not progress  # those released in vain are back: no stall
+        w.cnt[STALL] = 0 if progress or freed else w.cnt[STALL] + 1
         if blocked:
             same_face = 0
             last_zero = step == 0.0

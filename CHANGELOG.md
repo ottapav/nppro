@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The prediction keeps the products of its rows from one Newton matrix to the next and changes only what the
   rows and variables that come or go contribute. Cold dense QPs take 0.83 to 0.89 of the time from 200 variables and 100
   rows on, dense LPs 0.9 to 0.97, with the same results.
+- Constraints that a release sets free in vain return to the working set in one step. They returned one per Newton
+  solve, as at a degenerate point. Warm solves after a large change of `f` need 15 to 40 % fewer Newton solves.
 
 ## [2.2.0] - 2027-01-01
 

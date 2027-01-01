@@ -193,3 +193,28 @@ def test_an_lp_can_be_updated_and_resolved_through_all_three_outcomes() -> None:
     r = solver.update(lbA=-np.inf, ubA=2.0).solve()
     assert r.status is Status.OPTIMAL
     assert r.objective == pytest.approx(-2.0)
+
+
+def test_constraints_released_in_vain_return_in_one_step() -> None:
+    """Several are released at a point where no other is tied; some come straight back.
+
+    That is no degenerate point: under the virtual perturbation they would return one per solve.
+    """
+    n = 60
+    degenerate = zero = 0
+    for seed in range(4):
+        rng = np.random.default_rng(seed)
+        q, _ = np.linalg.qr(rng.normal(size=(n, n)))
+        h = (q * np.geomspace(1.0, 100.0, n)) @ q.T
+        f = 3.0 * rng.normal(size=n)
+        a = rng.normal(size=(2 * n, n))
+        solver = Solver(Problem(h, f, a, None, None, -np.ones(2 * n), np.ones(2 * n)))
+        solver.solve()
+        for _ in range(3):
+            solver.update(f=f + 3.0 * rng.normal(size=n))
+            result = solver.solve()
+            assert result.status is Status.OPTIMAL
+            degenerate += result.events["degenerate_points"]
+            zero += result.events["zero_steps"]
+    assert zero > 0  # some were released in vain
+    assert degenerate == 0
