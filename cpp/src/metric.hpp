@@ -508,7 +508,6 @@ void gather(const M& H, const std::int32_t* perm, Index nF, double rho,
       data::unload_row(H, perm[i]);
     }
     w[i] = static_cast<T>(wide(w[i]) + rho);
-    for (Index j = 0; j < i; ++j) w[j] = T(0);
   }
 }
 
@@ -516,9 +515,7 @@ template <class T>
 void gather(const Factor<T>& H, const std::int32_t* perm, Index nF, double rho, Matrix<T> W) {
   for (Index i = 0; i < nF; ++i) {
     T* w = W[i];
-    for (Index j = 0; j < nF; ++j) {
-      w[j] = j >= i ? static_cast<T>(entry(H, perm[i], perm[j])) : T(0);
-    }
+    for (Index j = i; j < nF; ++j) w[j] = static_cast<T>(entry(H, perm[i], perm[j]));
     w[i] = static_cast<T>(wide(w[i]) + rho);
   }
 }

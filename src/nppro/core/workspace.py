@@ -12,7 +12,8 @@ Conventions
   (``d[r]`` belongs to variable ``perm[r]``, ``lam[q]`` to row ``rows[q]``),
   not by variable.
 * The face factor ``[U | X]`` lives in ``W``: ``U = W[:nF, :nF]`` (its weights on the diagonal)
-  and ``X = W[:nF, n':n'+K]``. Which vectors serve as scratch, and of what, is in
+  and ``X = W[:nF, n':n'+K]``. Below the diagonal the factor has nothing; the prediction keeps
+  the products of its rows there. Which vectors serve as scratch, and of what, is in
   docs/cpp-port.md.
 * The projected path (``path.py``) keeps its data between two face transitions only: in the
   row-block scratch of the factor (``zb`` holds ``N = H̃Āᵀ`` by factor position, ``sb`` the
@@ -117,8 +118,8 @@ def path_floats(n: int, m: int) -> int:
 
 
 def path_ints(n: int, m: int) -> int:
-    """Integers of the path at the tail of ``ibuf``: two vectors of n' entries, one of c."""
-    return 2 * (n + 1) + path_rows(n, m)
+    """Integers of the path at the tail of ``ibuf``: three vectors of n' entries, one of c."""
+    return 3 * (n + 1) + path_rows(n, m)
 
 
 def sizes(n: int, m: int) -> tuple[int, int]:

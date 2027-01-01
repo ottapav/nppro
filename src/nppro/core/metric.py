@@ -316,8 +316,6 @@ def _gather_dense(H: FloatArray, perm: Int32Array, nF: int, rho: float, W: Float
         for j in range(i, nF):
             W[i, j] = 0.0 if empty else H[pi, perm[j]]
         W[i, i] += rho
-        for j in range(i):
-            W[i, j] = 0.0
 
 
 @jit
@@ -653,8 +651,8 @@ def _column_axpy_factor(H: Factor, j: int | np.integer, alpha: float, y: FloatAr
 @jit
 def _gather_factor(H: Factor, perm: Int32Array, nF: int, rho: float, W: FloatArray) -> None:
     for i in range(nF):
-        for j in range(nF):
-            W[i, j] = _entry_factor(H, perm[i], perm[j]) if j >= i else 0.0
+        for j in range(i, nF):
+            W[i, j] = _entry_factor(H, perm[i], perm[j])
         W[i, i] += rho
 
 
@@ -920,8 +918,6 @@ def _gather_csr(H: Csr, perm: Int32Array, nF: int, rho: float, W: FloatArray) ->
             W[i, j] = H.row[perm[j]]
         data.csr_unload(H, pi)
         W[i, i] += rho
-        for j in range(i):
-            W[i, j] = 0.0
 
 
 @jit

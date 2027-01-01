@@ -44,6 +44,9 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   the rounding of the direction with a threshold. Two thresholds less; in 105 000 solves the results are as good as before.
 - The prediction no longer factors its matrix anew because a pivot is small. It measures whether a step with the
   updated matrix was exact instead. LPs with many rows of large penalties (`roll3000`) take three quarters of the time.
+- The prediction keeps the products of its rows from one Newton matrix to the next and changes only what the
+  rows and variables that come or go contribute. Cold dense QPs take 0.83 to 0.89 of the time from 200 variables and 100
+  rows on, dense LPs 0.9 to 0.97, with the same results.
 
 ### Deprecated
 - The options `prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect any more. In 3 800 test problems no

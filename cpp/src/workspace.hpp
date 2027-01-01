@@ -75,7 +75,7 @@ constexpr Index path_floats(Index n, Index m) {
   return m * c + 2 * m + 2 * (n + 1) + 4 * c;
 }
 
-constexpr Index path_ints(Index n, Index m) { return 2 * (n + 1) + path_rows(n, m); }
+constexpr Index path_ints(Index n, Index m) { return 3 * (n + 1) + path_rows(n, m); }
 
 // Entries of the three buffers.
 struct Counts {

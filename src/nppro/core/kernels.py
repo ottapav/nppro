@@ -286,11 +286,11 @@ def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: i
 
     Row ``p`` loses its leading entry and becomes the *carry*. For ``r = p .. n-2`` a rotation
     (:func:`_rotation`) combines the carry in row ``r`` with row ``r+1`` into row ``r`` of the new
-    factor and a new carry with leading 0 in row ``r+1``. ``UᵀDU`` and ``UᵀD X`` lose the column
-    and nothing else. The same rotations are applied to columns ``xc0..xc1-1`` of ``X`` (``M``
-    itself for the right-hand block of ``W``, or an empty range). Returns the weight ``g`` of the
-    last carry, row ``n - 1``: its ``U`` part is zero, its ``X`` part ``x`` is the term that left
-    the Schur complement, ``XᵀDX`` lost ``g xxᵀ``.
+    factor and a new carry in row ``r+1`` (its leading 0 is not stored). ``UᵀDU`` and ``UᵀD X``
+    lose the column and nothing else. The same rotations are applied to columns ``xc0..xc1-1`` of
+    ``X`` (``M`` itself for the right-hand block of ``W``, or an empty range). Returns the weight
+    ``g`` of the last carry, row ``n - 1``: its ``U`` part is zero, its ``X`` part ``x`` is the
+    term that left the Schur complement, ``XᵀDX`` lost ``g xxᵀ``.
     """
     for i in range(p):  # the rows above lose column p
         for j in range(p, n - 1):
@@ -306,7 +306,6 @@ def dyadic_delete(M: FloatArray, p: int, n: int, X: FloatArray, xc0: int, xc1: i
             M[r + 1, j] = M[r + 1, j + 1]
         a, c, m, g, d = _rotation(M[r, r], g, d)
         M[r, r] = d
-        M[r + 1, r] = 0.0
         _pass_down(M[r, r + 1 : n - 1], M[r + 1, r + 1 : n - 1], a, c, m)
         _pass_down(X[r, xc0:xc1], X[r + 1, xc0:xc1], a, c, m)
         _settle(X[r + 1, xc0:xc1], g)
