@@ -496,6 +496,51 @@ def test_a_row_of_large_penalty_leaves_the_newton_matrix_without_a_rebuild() -> 
     np.testing.assert_allclose(_held(w, n)[:n, :n], want, atol=1e-10 * np.abs(want).max())
 
 
+@python_only
+def test_a_step_that_was_not_exact_does_not_end_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A full step ends a pass as its minimizer. An updated matrix has to show that it was exact."""
+    update, build = predict._update, predict._build
+    log = []
+
+    def drifted(H: np.ndarray, A: np.ndarray, w: Workspace, *rest: Any) -> int:
+        nF = update(H, A, w, *rest)
+        if nF > 0:
+            w.W[np.arange(nF), np.arange(nF)] *= np.geomspace(0.1, 10.0, nF)
+            log.append("updated")
+        return nF
+
+    def built(*args: Any) -> bool:
+        log.append("built")
+        return build(*args)
+
+    monkeypatch.setattr(predict, "_update", drifted)
+    monkeypatch.setattr(predict, "_build", built)
+    rebuilt = 0
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        n, m = 30, 20
+        root, A = rng.normal(size=(n, n)), rng.normal(size=(m, n))
+        H, f = root @ root.T / n + np.eye(n), 3.0 * rng.normal(size=n)
+        e = engine_run(
+            Solver(Problem(H, f, A, -1.0, 1.0, -np.ones(m), np.ones(m)), Options(scaling=False))
+        )
+        w = e.w
+        w.x[:] = 0.0
+        w.fk[:] = w.f
+        sig = 10.0 * np.ones(m)
+        log.clear()
+        solves = predict._minimize_pass(
+            e.H, w, 0.0, e.params, sig, np.zeros(m), np.zeros(m), np.zeros(m), 1e-9, 1e-9, 1000
+        )
+        assert solves > 0
+        x = w.x[:n]
+        y = A @ x
+        g = H @ x + f + A.T @ (sig * (y - np.clip(y, -1.0, 1.0)))
+        np.testing.assert_allclose(x, np.clip(x - g, -1.0, 1.0), atol=1e-8)
+        rebuilt += log[-1] == "built" and "updated" in log
+    assert rebuilt
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_the_search_ends_at_the_first_minimizer_of_the_projected_path(seed: int) -> None:
     n, m = 12, 15
