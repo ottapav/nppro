@@ -233,7 +233,7 @@ class Solver {
     if (out.kind_.sparse_h) p.H.row_start = &place;
     if (out.kind_.sparse_a) p.A.row_start = &place;
     out.operations_ = solver::operations<T>(p);
-    Block saved(bytes.size());  // (a copy that is aligned)
+    const Block saved(bytes.size());  // (a copy that is aligned)
     std::memcpy(saved.data(), bytes.data(), bytes.size());
     const auto* old = static_cast<const Base*>(saved.data());
     const solver::Shape shape = out.operations_->shape(old);
