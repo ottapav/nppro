@@ -147,7 +147,7 @@ struct Search {
   // the moving positions H d and the gradient gs.
   void materialize() {
     for (Index r = 0; r < nF; ++r) w.dv[w.perm[r]] = l.displacement(r);
-    if (l.frozen == 0) {
+    if (l.stopped == 0) {
       for (Index r = 0; r < nF; ++r) {
         gs[r] = static_cast<T>(wide(w.g[w.perm[r]]) + l.a_cur * wide(w.hd[r]));
       }

@@ -451,7 +451,7 @@ def _explicit(
     H: Metric, w: Workspace, rho: float, tol_primal: float, capacity: int,
     thr: FloatArray, col: FloatArray, pa: FloatArray, pb: FloatArray, st: Int32Array, ev: int,
     a_cur: float,
-    frozen: int, moving: int, events: int, decrease: float, length: float, dd0: float,
+    frozen: int, moving: int, events: int, decrease: float, dd0: float,
 ) -> tuple[int, float, float]:  # fmt: skip
     """Follow the path in the explicit state, from the event ``ev`` that ended :func:`line.follow`.
 
@@ -483,6 +483,7 @@ def _explicit(
     Z, pv, prow = explicit_views(w)
     _materialize(H, rho, a_cur, np.int64(frozen), nF, perm, st, d, hd, gs, g, dv, pa, pb)
     cap = row_cap(nF, capacity)
+    length = a_cur  # of the path so far
     for q in range(k0):
         prow[q] = w.rows[q]
     kk = 0  # rows of the projection (columns of the Gram factor)
@@ -595,7 +596,6 @@ def search(
     """
     n1 = n_vars(w)
     nF = w.cnt[NF]
-    w.cnt[K]
     m = w.dy.shape[0]
     A = w.A
     perm = w.perm
@@ -635,7 +635,7 @@ def search(
                        np.bool_(True), a_cur, a_cur)  # fmt: skip
     events, decrease, length = _explicit(
         H, w, rho, tol_primal, capacity, thr, col, pa, pb, st, int(ev), a_cur, int(frozen),
-        int(moving), int(events), decrease, a_cur, dd0,
+        int(moving), int(events), decrease, dd0,
     )  # fmt: skip
     return _finish(H, w, thr, st, rho, tol_primal, tol_dual, obj, decrease, events,
                    np.bool_(False), a_cur, length)  # fmt: skip

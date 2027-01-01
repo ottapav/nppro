@@ -4,7 +4,8 @@
 // that meets its bound stops. What a row does is told by Rows: a held row (path.hpp) ends the walk,
 // because the direction has to change; a spring (predict.hpp) is passed and changes the curvature.
 // While only variables stop, neither x nor the gradient has to follow: the slope and the curvature
-// lose the terms of the variable, in O(stopped variables + rows).
+// lose the terms of the variable, in O(stopped variables + rows). Both kinds of rows are in line.py
+// in the reference; here each is with its phase.
 #pragma once
 
 #include <algorithm>
@@ -47,7 +48,7 @@ struct Line {
 
   double slope = 0.0, curv = 0.0, decrease = 0.0;
   double a_cur = 0.0;  // the path parameter reached
-  Index moving = 0, frozen = 0, events = 0;
+  Index moving = 0, stopped = 0, events = 0;
   bool endless = false;  // the last segment has neither a minimizer nor an end
 
   // Position r starts to move; its terms of the slope and the curvature.
@@ -77,7 +78,7 @@ struct Line {
   }
 
   // Position r stops: the slope and the curvature at a_cur lose the terms of its variable.
-  void freeze(Index r) {
+  void stop_at(Index r) {
     const Index i = var[r];
     const Index nh = metric::rows(H);
     const T di = d[r];
@@ -85,7 +86,7 @@ struct Line {
     --moving;
     double su = 0.0;  // sum of d_k H[k, i] and of d_k (a_cur - a_k) H[k, i], k stopped
     double sg = 0.0;
-    for (Index t = 0; t < (nh > 0 ? frozen : 0); ++t) {
+    for (Index t = 0; t < (nh > 0 ? stopped : 0); ++t) {
       const Index rk = log[t];
       const auto hik = metric::entry(H, i, var[rk]);
       const double h = wide(hik * decltype(hik)(d[rk]));
@@ -98,7 +99,7 @@ struct Line {
     const double hii = nh > 0 ? wide(metric::entry(H, i, i)) : 0.0;
     curv += dw * (dw * (hii + rho) - 2.0 * (u0 - su));
     hd[r] = static_cast<T>(a_cur);
-    log[frozen++] = static_cast<std::int32_t>(r);
+    log[stopped++] = static_cast<std::int32_t>(r);
     stop[r] = static_cast<T>(INF);
   }
 
@@ -123,7 +124,7 @@ struct Line {
         rows.cross(e.at - w.n1);
         continue;
       }
-      freeze(e.at);
+      stop_at(e.at);
       rows.lose(var[e.at], d[e.at]);
       if (slope >= 0.0 || moving == 0) return -1;
     }
