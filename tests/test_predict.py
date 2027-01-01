@@ -606,3 +606,31 @@ def test_the_search_ends_at_the_first_minimizer_of_the_projected_path(seed: int)
     assert value(w.x[:n]) <= best + 1e-6 * (1 + abs(best))
     np.testing.assert_allclose(w.y, a @ w.x[:n], atol=1e-12)
     np.testing.assert_allclose(q[:n], h @ w.x[:n] + f, atol=1e-11)
+
+
+def test_a_dense_prediction_builds_few_factors() -> None:
+    """A face built in vain in every pass cost a third of the time once, and no count showed it.
+
+    The same Newton solves: 30 factors without it, 36 with it.
+    """
+    built = 0
+    one = np.ones(200)
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        q, _ = np.linalg.qr(rng.normal(size=(200, 200)))
+        H = (q * np.geomspace(1.0, 100.0, 200)) @ q.T
+        f, A = 20.0 * rng.normal(size=200), rng.normal(size=(200, 200))
+        r = Solver(Problem(H, f, A, -2.0, 2.0, -one, one)).solve()
+        assert r.refactorizations < r.events["factorizations"]
+        built += r.events["factorizations"]
+    assert built <= 33
+
+
+def test_a_sparse_prediction_builds_a_factor_for_every_solve() -> None:
+    rng = np.random.default_rng(0)
+    A = sp.random_array((400, 400), density=0.0075, rng=rng, format="csr")
+    H = sp.diags_array(np.geomspace(1.0, 100.0, 400)).tocsr()
+    bound = np.full(400, 0.3)
+    problem = Problem(H, 20.0 * rng.normal(size=400), A, -2.0, 2.0, -bound, bound)
+    events = Solver(problem).solve().events
+    assert 0 < events["prediction_solves"] <= events["factorizations"]

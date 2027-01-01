@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "penalties_8_4",
-  "nppro": "1.4.0",
+  "nppro": "2.1.0",
   "n": 8,
   "m": 4,
   "dtype": "float64",
@@ -32,6 +32,7 @@
     "degenerate_points": 0,
     "virtual_steps": 0,
     "prediction_solves": 0,
-    "newton_solves": 24
+    "newton_solves": 24,
+    "factorizations": 5
   }
 }

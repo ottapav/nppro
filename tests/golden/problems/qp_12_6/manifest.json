@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_12_6",
-  "nppro": "2.0.0",
+  "nppro": "2.1.0",
   "n": 12,
   "m": 6,
   "dtype": "float64",
@@ -30,6 +30,7 @@
     "degenerate_points": 2,
     "virtual_steps": 1,
     "prediction_solves": 0,
-    "newton_solves": 29
+    "newton_solves": 29,
+    "factorizations": 6
   }
 }

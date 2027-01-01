@@ -25,14 +25,15 @@
   "objective": 17.129215602935886,
   "iterations": 39,
   "phase1_iterations": 0,
-  "updates": 33,
-  "refactorizations": 19,
+  "updates": 43,
+  "refactorizations": 25,
   "stats": {
-    "releases": 11,
-    "zero_steps": 22,
-    "degenerate_points": 15,
-    "virtual_steps": 12,
+    "releases": 15,
+    "zero_steps": 38,
+    "degenerate_points": 19,
+    "virtual_steps": 23,
     "prediction_solves": 0,
-    "newton_solves": 102
+    "newton_solves": 129,
+    "factorizations": 28
   }
 }

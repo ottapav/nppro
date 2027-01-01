@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "lp_25_18",
-  "nppro": "2.0.0",
+  "nppro": "2.1.0",
   "n": 25,
   "m": 18,
   "dtype": "float64",
@@ -29,6 +29,7 @@
     "degenerate_points": 4,
     "virtual_steps": 4,
     "prediction_solves": 0,
-    "newton_solves": 46
+    "newton_solves": 46,
+    "factorizations": 6
   }
 }

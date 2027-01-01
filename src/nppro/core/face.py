@@ -54,6 +54,7 @@ from nppro.core.workspace import (
     DEP_FLOOR,
     DEP_MEASURED,
     DEP_NONE,
+    EV_FACTORIZATIONS,
     FIXED,
     FREE,
     LOWER,
@@ -1046,6 +1047,7 @@ def reset(H: Metric, A: Matrix, w: Workspace, rho: float) -> int:
             nF += 1
     w.cnt[NF] = nF
     w.cnt[K] = 0
+    w.cnt[EV_FACTORIZATIONS] += 1
     if hm and metric.ldl_inplace(H, w.perm, nF, rho, w.W) != 0:  # type: ignore[arg-type]
         return BREAKDOWN
     big = A.shape[0] + 1
