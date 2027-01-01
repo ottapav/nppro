@@ -974,8 +974,8 @@ bool solve_multipliers(const Workspace<A_>& w, bool hm) {
     }
   }
   if (taken < last / GAIN2) return true;
-  // the repetitions stopped to help: at the rounding of D^-1 y, or of a projection of d?
-  return taken <= noise2 * std::max(whole, kernels::diag_ratio(RS, kk) * norm2(W, w.d, nF, hm));
+  // the repetitions stopped to help: at rounding of D^-1 y, or with half of the digits of d right?
+  return taken <= std::max(noise2 * whole, kernels::half_digits(eps) * norm2(W, w.d, nF, hm));
 }
 
 // Correct w.lam by the free part of g + A'lam (w.tmp), which exact multipliers would not have. The

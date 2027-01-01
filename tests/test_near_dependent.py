@@ -261,6 +261,7 @@ def test_rounding_of_the_gradient_is_no_misfit(seed: int, tol: float) -> None:
     """A direction of length 1e-9 on rows 1e-7 apart: no projection takes away less than rounding.
 
     The factor fitted its rows. It was called broken, and so was every one built from the data.
+    How large the rounding is depends on the processor, so the data are also perturbed by it.
     """
     r = np.random.default_rng(7000 + seed)
     n = int(r.integers(4, 40))
@@ -270,19 +271,20 @@ def test_rounding_of_the_gradient_is_no_misfit(seed: int, tol: float) -> None:
     copies = A[r.integers(0, k, k // 2 + 1)] + distance * r.standard_normal((k // 2 + 1, n))
     A = np.vstack([A, copies])
     x = r.standard_normal(n)
-    y = A @ x
-    equal = r.random(y.size) < 0.3
-    lbA, ubA = y - r.random(y.size), y + r.random(y.size)
-    lbA[equal] = ubA[equal] = y[equal]
+    equal = r.random(A.shape[0]) < 0.3
+    below, above = r.random((2, A.shape[0])) * ~equal
     G = r.standard_normal((n, n))
     f = r.standard_normal(n)
-    for H in (G.T @ G, None):
-        problem = Problem(H, f, A=A, lb=x - 1, ub=x + 1, lbA=lbA, ubA=ubA)
-        for predict in (True, False):
-            options = Options(tol_primal=tol, tol_dual=tol, predict=predict)
-            result = Solver(problem, options).solve()
-            assert result.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
-            assert result.primal_residual <= 1e-6
+    for _ in range(10):
+        y = A @ x
+        for H in (G.T @ G, None):
+            problem = Problem(H, f, A=A, lb=x - 1, ub=x + 1, lbA=y - below, ubA=y + above)
+            for predict in (True, False):
+                options = Options(tol_primal=tol, tol_dual=tol, predict=predict)
+                result = Solver(problem, options).solve()
+                assert result.status in (Status.OPTIMAL, Status.SUBOPTIMAL)
+                assert result.primal_residual <= 1e-6
+        A = A * (1 + np.finfo(np.float64).eps * r.integers(-1, 2, A.shape))
 
 
 @pytest.mark.parametrize("seed", [220, 1105])
