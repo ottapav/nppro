@@ -10,7 +10,7 @@ import pytest
 import pathref
 from inside import python_only
 from nppro import Options, Problem, Solver, Status, kkt_residuals
-from nppro.core import engine, face, path
+from nppro.core import engine, face, line, path
 from nppro.core.workspace import FIXED, FREE, LOWER, UPPER, Workspace, path_rows
 from nppro.testing import random_lp, random_qp
 
@@ -152,7 +152,7 @@ def test_the_path_ends_when_as_many_rows_as_variables_are_left(
     project = path._project
 
     def observed(A: Any, kk: Any, nF: int, perm: Any, st: Any, *rest: Any) -> None:
-        left.append((np.count_nonzero(st[:nF] == path.MOVING), kk))
+        left.append((np.count_nonzero(st[:nF] == line.MOVING), kk))
         project(A, kk, nF, perm, st, *rest)
 
     monkeypatch.setattr(path, "_project", observed)

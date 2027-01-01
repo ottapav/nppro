@@ -238,6 +238,24 @@ A first version of this change divided `ρ` by 10. On up to 63 problems that too
 Tried and not taken: `PREDICT_SETTLED` = 0, the passes go on to the dual tolerance (1.5 to 3 % more solves); at most 20
 passes (21 % more on rescaled problems); no limit on the passes (54 % more).
 
+## One line search for both phases (2026-12-31)
+
+The engine and a pass of the prediction walk along the same path: the projection of a ray on the box. They differ
+in what a row does. The engine holds the active rows, so a row that is met ends the walk and the projection takes
+over. In a pass the rows are springs, so a row is passed and changes the curvature. `core/line.py` (`cpp/src/line.hpp`)
+is the one walk, with the rows as an argument. The prediction gains the engine's way of not touching `x`, the
+gradient and `Hd` until the end of the walk.
+
+| Against the branch before (C++ core) | |
+|---|---|
+| Engine alone, 4752 solves with 148 076 Newton solves | same bits |
+| Prediction, 3624 runs (test sets in 16 orders, random) | no status or objective changes; Newton solves 0.996 to 1.000 |
+| Time, runs in turn | 0.97 to 1.01; QP 50 x 2000: 0.68 |
+
+The code is not shorter: 1118 lines in C++ without comments, 1087 before. Soft fits keep their own search: no variable
+stops in it, and it finds the minimizer by bisection over the breakpoints. The two factors stay apart as well: a
+pass can have more acting rows than free variables, and the matrix of the prediction does not grow with them.
+
 ## The prediction only proposes (2026-12-29)
 
 The passes keep the bounds but may break rows. Their point used to replace `x` at once, also when the
