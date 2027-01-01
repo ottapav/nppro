@@ -121,8 +121,8 @@ def path_floats(n: int, m: int) -> int:
 
 
 def path_ints(n: int, m: int) -> int:
-    """Integers of the path at the tail of ``ibuf``: three vectors of n' entries, one of c."""
-    return 3 * (n + 1) + path_rows(n, m)
+    """Integers of the path at the tail of ``ibuf``: three vectors of n' entries, one of m and c."""
+    return 3 * (n + 1) + m + path_rows(n, m)
 
 
 def sizes(n: int, m: int) -> tuple[int, int]:

@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   rows on, dense LPs 0.9 to 0.97, with the same results.
 - Constraints that a release sets free in vain return to the working set in one step. They returned one per Newton
   solve, as at a degenerate point. Warm solves after a large change of `f` need 15 to 40 % fewer Newton solves.
+- The line search of the prediction no longer looks at every row at each of its events. Cold solves with many rows and few
+  variables take less time: 0.6 at 20 variables and 5000 rows, 0.7 to 0.75 at 50 and 2000.
 
 ## [2.2.0] - 2027-01-01
 

@@ -632,12 +632,17 @@ def test_a_step_that_was_not_exact_does_not_end_the_pass(monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize("seed", range(10))
-def test_the_search_ends_at_the_first_minimizer_of_the_projected_path(seed: int) -> None:
-    n, m = 12, 15
+@pytest.mark.parametrize("m", [15, 200])
+def test_the_search_ends_at_the_first_minimizer_of_the_projected_path(seed: int, m: int) -> None:
+    n = 12
     w, h, sig = _workspace(n, m, seed)
     rng = np.random.default_rng(100 + seed)
     a = w.A_dense[:, :n]
     x0, shift, f = rng.uniform(-1, 1, n), rng.normal(size=m), 3.0 * rng.normal(size=n)
+    if m > 100:  # rows that are crossed together, and a pull far across the others
+        a[::7], shift[::7] = a[0], shift[0]
+        sig /= m
+        f *= 10.0
 
     def value(x: np.ndarray) -> float:
         z = a @ x + shift

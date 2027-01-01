@@ -32,6 +32,44 @@ struct Event {
   Index at;
 };
 
+// Events in the order of their parameter at[k], the smaller k first of two at the same: a heap of
+// those up to the parameter `end`. Only the first one can change.
+template <class T>
+struct Queue {
+  const T* at;
+  std::int32_t* heap;
+  double end = -INF;
+  Index size = 0;
+
+  bool before(Index k, Index other) const {
+    return at[k] < at[other] || (at[k] == at[other] && k < other);
+  }
+  void sink(Index p) {
+    const std::int32_t k = heap[p];
+    for (Index c = 2 * p + 1; c < size; c = 2 * p + 1) {
+      if (c + 1 < size && before(heap[c + 1], heap[c])) ++c;
+      if (!before(heap[c], k)) break;
+      heap[p] = heap[c];
+      p = c;
+    }
+    heap[p] = k;
+  }
+  bool counts(Index k) const { return wide(at[k]) <= end && wide(at[k]) < INF; }
+  void fill(Index count, double until) {
+    end = until;
+    size = 0;
+    for (Index k = 0; k < count; ++k) {
+      if (counts(k)) heap[size++] = static_cast<std::int32_t>(k);
+    }
+    for (Index p = size / 2 - 1; p >= 0; --p) sink(p);
+  }
+  Index first() const { return size > 0 ? heap[0] : -1; }
+  void renew() {  // the parameter of the first event changed
+    if (!counts(heap[0])) heap[0] = heap[--size];
+    if (size > 0) sink(0);
+  }
+};
+
 template <class H_, class A_>
 struct Line {
   using T = typename A_::Entry;
