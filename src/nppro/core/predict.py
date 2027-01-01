@@ -186,7 +186,7 @@ def _products(
     ``path.state_views`` has the list of the variables.
     """
     perm, pos, rpos = w.perm, w.pos, w.rpos
-    _, source, kept = path.state_views(w)
+    _, source, kept, _ = path.state_views(w)
     P = w.W[1:]
     m = active.shape[0]
     count = EMPTY
@@ -399,7 +399,7 @@ def _search(
     x, perm = w.x, w.perm
     n1 = n_vars(w)
     dp, hp = w.d, w.vslack[:n1]  # by position
-    st, log, _ = path.state_views(w)
+    st, log, _, order = path.state_views(w)
     walk = line.Line(dp, hp, tx, st, log)
     moving = EMPTY
     for r in range(nF):
@@ -407,7 +407,7 @@ def _search(
         hp[r] = hd[perm[r]]
         if dp[r] != 0.0:
             moving += 1
-    springs = line.Springs(sig, shift, side, ty, col)
+    springs = line.Springs(sig, shift, side, ty, order, col)
     slope, curv = line.start(w, q, walk, nF)
     slope, curv, crossed = line.start_springs(w, springs, slope, curv)
     a_cur = 0.0

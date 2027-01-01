@@ -322,6 +322,7 @@ struct Pass {
   T* side;     // (m,) which formula the cost of a row follows: next_bound()
   T* col;      // (m,) scratch
   T *tx, *ty;  // (n1,) and (m,) the path parameter of the next event of a variable, of a row
+  std::int32_t* order;  // (m,) the rows by their next event
 };
 
 // How a search ended: without a minimum, after an event, or with the Newton step of one piece.
@@ -335,6 +336,8 @@ struct Springs {
   const Workspace<A_>& w;
   const Pass<T>& v;
   line::Line<H_, A_>& l;
+  line::Queue<T> events{v.ty, v.order};
+  double a_y = 0.0;      // the path parameter of w.y: it follows when it is needed
   bool crossed = false;  // the rows that count are not those of the Newton matrix
 
   double force(Index j) const {
@@ -360,19 +363,25 @@ struct Springs {
     next(j, wide(z));
   }
 
-  line::Event nearest(line::Event e) const {
-    for (Index j = 0; j < w.m; ++j) {
-      if (wide(v.ty[j]) - l.a_cur < e.t) e = {wide(v.ty[j]) - l.a_cur, w.n1 + j};
-    }
+  line::Event nearest(line::Event e) {
+    // the walk ends at the next stop or at the minimizer of this piece; later events wait
+    const double end = l.a_cur + std::min(e.t, l.curv > 0.0 ? -l.slope / l.curv : INF);
+    if (end > events.end) events.fill(w.m, events.end == -INF ? end : INF);
+    const Index j = events.first();
+    if (j >= 0 && wide(v.ty[j]) - l.a_cur < e.t) e = {wide(v.ty[j]) - l.a_cur, w.n1 + j};
     return e;
   }
-  void advance(double t) const {
+  void advance(double) const {}
+  void settle() {
+    const double t = l.a_cur - a_y;
+    if (t == 0.0) return;
     for (Index j = 0; j < w.m; ++j) {
       w.y[j] = static_cast<T>(wide(w.y[j]) + t * wide(w.dy[j]));
     }
+    a_y = l.a_cur;
   }
   bool ends_at(Index) const { return false; }
-  void cross(Index j) const {  // the row starts or stops to count, or reaches its limit
+  void cross(Index j) {  // the row starts or stops to count, or reaches its limit
     const double c = wide(v.sig[j] * w.dy[j] * w.dy[j]);
     const T old = v.side[j];
     const T now = v.side[j] = w.dy[j] > T(0) ? old + T(1) : old - T(1);
@@ -382,10 +391,11 @@ struct Springs {
     if (std::max(std::abs(old), std::abs(now)) == T(2)) {
       b += (below ? -1.0 : 1.0) * reach_of(w.cap[j], v.sig[j]);
     }
-    w.y[j] = static_cast<T>(b - wide(v.shift[j]));
     next(j, b);
+    events.renew();
   }
-  void lose(Index i, T di) const {  // a variable stopped: so do its terms in the rows
+  void lose(Index i, T di) {  // a variable stopped: so do its terms in the rows
+    settle();
     double ge = 0.0, he = 0.0, hee = 0.0;
     data::column(w.A, i, v.col);
     for (Index j = 0; j < w.m; ++j) {
@@ -399,6 +409,7 @@ struct Springs {
       w.dy[j] -= di * a;
       next(j, wide(w.y[j] + v.shift[j]));
     }
+    events.end = -INF;  // all of them changed
     l.slope -= wide(di) * ge;
     l.curv += wide(di) * (wide(di) * hee - 2.0 * he);
   }
@@ -423,6 +434,7 @@ Step search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename
   Springs<H_, A_> springs{w, v, l};
   for (Index j = 0; j < w.m; ++j) springs.start(j);
   if (l.slope < 0.0 && l.moving > 0) l.follow(springs, false);
+  springs.settle();
   if (l.endless) return Step::UNBOUNDED;
   for (Index i = 0; i < w.n1; ++i) q[i] = static_cast<T>(wide(q[i]) + l.a_cur * wide(hd[i]));
   for (Index r = 0; r < nF; ++r) {
@@ -643,7 +655,7 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
   T* lam = w.lam_A;
   const auto scratch = path::views(w);
   T *x0 = scratch.pa, *x_pass = scratch.pb;
-  const Pass<T> v{w.r, w.mu + n1, w.vside + n1, w.vslack + n1, w.w, scratch.col};
+  const Pass<T> v{w.r, w.mu + n1, w.vside + n1, w.vslack + n1, w.w, scratch.col, scratch.order};
   const double eps = rules::eps_of(w);
   const bool warm = has_multipliers(w);
   std::copy(w.x, w.x + n1, x0);

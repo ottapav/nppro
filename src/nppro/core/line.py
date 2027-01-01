@@ -12,8 +12,11 @@ stops. What a row does depends on its kind:
 
 While only variables stop, neither ``x`` nor the gradient has to follow. Breakpoints stay
 parameters of the path, and a variable ``i`` that stops takes its terms ``(H̃d)_i`` and ``g_i`` out
-of the slope and the curvature. They are sums over the variables stopped before it, so an event
-costs ``O(#stopped + n_F + m)`` and no product with ``H``.
+of the slope and the curvature. They are sums over the variables stopped before it, so a stop
+costs ``O(#stopped + n_F + m)`` and no product with ``H``. A spring that is passed changes the next
+event of no other, and the values ``y`` follow only when they are needed: it costs ``O(n_F)`` and a
+step in a heap. The heap holds the events up to the minimizer of the present piece or the next
+stop, where most walks end. If the end moves beyond, because springs stopped to count, it takes all.
 
 :func:`follow` is given one kind of rows, the other is ``None``: numba leaves out the branches of
 the kind that is not there.
@@ -27,11 +30,13 @@ import numpy as np
 
 from nppro.core import data, metric
 from nppro.core.arrays import FloatArray, Int32Array
-from nppro.core.jit import jit
+from nppro.core.jit import jit, plain_int
 from nppro.core.metric import Metric
 from nppro.core.rules import breakpoint_of
 from nppro.core.settings import INF
 from nppro.core.workspace import FREE, LOWER, UPPER, K, Workspace, n_vars
+
+EMPTY = plain_int(0)  # a count, not a literal (jit)
 
 # State of a position: still moving (else LOWER or UPPER, the bound it stopped at).
 MOVING: int = FREE
@@ -61,6 +66,7 @@ class Springs(NamedTuple):
     shift: FloatArray  # (m,)
     side: FloatArray  # (m,) 0 in its range, ±1 outside (quadratic), ±2 beyond its limit (linear)
     ty: FloatArray  # (m,) the parameter of its next event
+    order: Int32Array  # (m,) a heap of the rows by ``ty``, as far as the walk may go
     col: FloatArray  # (m,) scratch: a column of A
 
 
@@ -145,6 +151,49 @@ def next_bound(w: Workspace, j: int, z: float, side: float, sig: float) -> float
 
 
 @jit
+def _before(at: FloatArray, k: int, other: int) -> bool:
+    """Whether event ``k`` comes before ``other``: the smaller index of two at the same place."""
+    return bool(at[k] < at[other] or (at[k] == at[other] and k < other))
+
+
+@jit
+def _sink(at: FloatArray, heap: Int32Array, size: int, p: int) -> None:
+    """Move the event at place ``p`` of the heap down to where it belongs."""
+    k = heap[p]
+    while 2 * p + 1 < size:
+        c = 2 * p + 1
+        if c + 1 < size and _before(at, heap[c + 1], heap[c]):
+            c += 1
+        if not _before(at, heap[c], k):
+            break
+        heap[p] = heap[c]
+        p = c
+    heap[p] = k
+
+
+@jit
+def _collect(at: FloatArray, heap: Int32Array, end: float) -> int:
+    """Make a heap of the events that come up to ``end``. Returns their number."""
+    size = EMPTY
+    for k in range(at.shape[0]):
+        if at[k] <= end and at[k] < INF:
+            heap[size] = k
+            size += 1
+    for p in range(size // 2 - 1, -1, -1):
+        _sink(at, heap, size, p)
+    return size
+
+
+@jit
+def _settle(y: FloatArray, dy: FloatArray, t: float) -> None:
+    """Bring the values of the springs forward by ``t``."""
+    if t == 0.0:
+        return
+    for j in range(y.shape[0]):
+        y[j] += t * dy[j]
+
+
+@jit
 def start_springs(w: Workspace, s: Springs, slope: float, curv: float) -> tuple[float, float, bool]:
     """Set the side and the next event of every spring at the start of a walk.
 
@@ -188,7 +237,6 @@ def _cross(w: Workspace, s: Springs, j: int, a_cur: float, curv: float) -> float
     # where the cost turns linear, or a bound
     far = reach(cap[j], sig[j]) if max(abs(old), abs(side[j])) == 2.0 else 0.0
     b = w.lbA[j] - far if old + side[j] < 0.0 else w.ubA[j] + far
-    w.y[j] = b - s.shift[j]
     s.ty[j] = a_cur + next_bound(w, j, np.float64(b), side[j], sig[j])
     return curv
 
@@ -275,6 +323,9 @@ def follow(
     (``w.cnt[K] > 0``) any event is one for the caller.
     """
     d, hd, stop, st, log = line
+    size = EMPTY  # of the heap of the springs, which reaches up to `end`
+    end = -INF
+    a_y = 0.0  # the parameter of y, with springs
     perm, y, dy = w.perm, w.y, w.dy
     n1 = n_vars(w)
     m = y.shape[0]
@@ -297,23 +348,25 @@ def follow(
             if held is not None:
                 t_next, ev = row_breakpoint(dy, held.thr, y, w.lbA, w.ubA, t_next, int(ev), n1)
             if springs is not None:
-                ty = springs.ty
-                for j in range(m):
-                    if ty[j] - a_cur < t_next:
-                        t_next = ty[j] - a_cur
-                        ev = n1 + j
+                ty, order = springs.ty, springs.order
+                until = a_cur + min(t_next, -slope / curv if curv > 0.0 else INF)
+                if until > end:
+                    end = until if end == -INF else INF  # the second time all of them
+                    size = _collect(ty, order, end)
+                if size > 0 and ty[order[0]] - a_cur < t_next:
+                    t_next = ty[order[0]] - a_cur
+                    ev = n1 + order[0]
         if springs is not None and t_next == INF and not newton and not curv > 0.0:
+            _settle(y, dy, a_cur - a_y)
             return -2, a_cur, stopped, moving, events, decrease
         t_next, ev, change = segment(t_next, int(ev), newton, slope, curv)  # (not the constant -1)
         decrease -= change
         a_cur += t_next
-        if m > 0:
-            if held is not None:
-                advance_rows(dy, held.thr, y, t_next)
-            if springs is not None:
-                for j in range(m):
-                    y[j] += t_next * dy[j]
+        if m > 0 and held is not None:
+            advance_rows(dy, held.thr, y, t_next)
         if ev < 0:
+            if springs is not None:
+                _settle(y, dy, a_cur - a_y)
             return -1, a_cur, stopped, moving, events, decrease
         newton = False
         events += 1
@@ -322,6 +375,12 @@ def follow(
         slope += t_next * curv  # at the breakpoint
         if springs is not None and ev >= n1:
             curv = _cross(w, springs, ev - n1, a_cur, curv)
+            ty, order = springs.ty, springs.order
+            if not (ty[order[0]] <= end and ty[order[0]] < INF):
+                size -= 1
+                order[0] = order[size]
+            if size > 0:
+                _sink(ty, order, size, EMPTY)
             continue
         # position r stops: the slope and the curvature lose the terms of its variable
         r = ev
@@ -352,6 +411,9 @@ def follow(
                     if thr[j] >= 0.0:
                         dy[j] -= di * col[j]
             if springs is not None:
+                _settle(y, dy, a_cur - a_y)
+                a_y = a_cur
                 slope, curv = _lose(w, springs, i, di, a_cur, slope, curv)
+                end = -INF  # all events changed
         if slope >= 0.0 or moving == 0:
             return -1, a_cur, stopped, moving, events, decrease

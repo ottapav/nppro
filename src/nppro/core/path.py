@@ -150,17 +150,19 @@ def views(w: Workspace) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]
 
 
 @jit
-def state_views(w: Workspace) -> tuple[Int32Array, Int32Array, Int32Array]:
-    """Carve ``st``, ``log`` and ``kept`` from the tail of ``ibuf`` (``workspace.path_ints``).
+def state_views(w: Workspace) -> tuple[Int32Array, Int32Array, Int32Array, Int32Array]:
+    """Carve ``st``, ``log``, ``kept`` and ``order`` from the tail of ``ibuf``.
 
     ``st`` is the state of each position: ``MOVING``, or the bound it froze at; ``log`` the
-    variables frozen in the lazy state, in order. ``kept`` belongs to the prediction: the
-    variables of its products, and in the last entry their number (``predict._products``).
+    variables frozen in the lazy state, in order. The other two belong to the prediction: ``kept``
+    lists the variables of its products, in the last entry their number (``predict._products``),
+    ``order`` the rows by their next event (``line.Springs``). Size: ``workspace.path_ints``.
     """
-    n1 = n_vars(w)
-    o = w.ibuf.shape[0] - row_capacity(w) - 3 * n1
+    n1, m = n_vars(w), w.dy.shape[0]
+    o = w.ibuf.shape[0] - row_capacity(w) - m - 3 * n1
     f = w.ibuf
-    return f[o : o + n1], f[o + n1 : o + 2 * n1], f[o + 2 * n1 : o + 3 * n1]
+    log, kept, order = o + n1, o + 2 * n1, o + 3 * n1
+    return f[o:log], f[log:kept], f[kept:order], f[order : order + m]
 
 
 @jit
@@ -608,7 +610,7 @@ def search(
     dy = w.dy
     gs = w.w  # lazy: breakpoint of each position as a path parameter; explicit: gradient on S
     thr, col, pa, pb = views(w)
-    st, log, _ = state_views(w)
+    st, log, _, _ = state_views(w)
     obj = objective(w)
     for i in range(n1):
         dv[i] = 0.0
