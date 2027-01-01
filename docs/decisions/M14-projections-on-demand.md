@@ -71,7 +71,7 @@ The review before the release found that the check above was inconsistent with i
 away no more than rounding of `D⁻¹y`, the direction is accepted; if a later one stops there, it was compared with the
 length of `d̃` only. Between rows that are 1e-7 apart `d̃` can be as short as 1e-9 of `D⁻¹y`, and then rounding of `D⁻¹y`
 counted as a broken factor. Every factor built from the data had the same rounding, so all attempts ended the same way:
-without the prediction, 12 of 18 000 solves gave up after a few steps with `NUMERICAL_ERROR`, outside their rows by
+without the prediction, 12 of 9000 solves gave up after a few steps with `NUMERICAL_ERROR`, outside their rows by
 2.6 to 11. 2.1.0 and `main` before this record's second half (#142) solve all 12.
 
 Now **both exits have one rule**: what the last projection takes away is rounding of `D⁻¹y`, or of a projection of `d̃`
