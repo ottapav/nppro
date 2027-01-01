@@ -9,6 +9,7 @@ rounding in ``test_cpp_library.py``, on the same C++ code. That the functions of
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import sys
@@ -290,9 +291,10 @@ def test_ctrl_c() -> None:
         solver = NativeSolver(_long(), SLOW)
         whole = solver.solve().copy()
         solver = NativeSolver(_long(), SLOW)
-        try:
+        r = None
+        with contextlib.suppress(KeyboardInterrupt):  # the signal came after the solve
             r = _stopped_by(signal.SIGINT, solver, whole.solve_time / 4)
-        except KeyboardInterrupt:
+        if r is None:
             pytest.skip("the solve finished before the signal")
         assert r.status is Status.INTERRUPTED and r.message.startswith("interrupted (Ctrl-C)")
         assert r.solve_time < whole.solve_time

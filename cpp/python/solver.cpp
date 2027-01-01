@@ -94,7 +94,7 @@ class Solver {
     o.context = watch_.get();
     watch_->limited = o.time_limit > 0.0;
     bytes_ = solver::size<T>(&p, &o);
-    memory_ = std::make_unique<std::int64_t[]>(bytes_ / sizeof(std::int64_t) + 1);
+    memory_.reset(new std::int64_t[bytes_ / sizeof(std::int64_t) + 1]);  // (setup clears it)
     // (the solver is at the beginning of the memory, also one that is refused)
     solver_ = reinterpret_cast<Base*>(memory_.get());
     Base* made = nullptr;

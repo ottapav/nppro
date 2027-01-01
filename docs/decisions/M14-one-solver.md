@@ -46,8 +46,8 @@ refuse they refuse with the same words (`tests/test_native_solver.py`). Two diff
 | 2 x 1 | 71 | 13 | 89 | 18 | 17 | 10 |
 | 5 x 5 | 71 | 13 | 91 | 20 | 17 | 10 |
 | 20 x 40 | 89 | 25 | 166 | 57 | 27 | 15 |
-| 50 x 100 | 146 | 95 | 455 | 347 | 87 | 71 |
-| 200 x 200 | 1050 | 1180 | 4310 | 4480 | 561 | 532 |
+| 50 x 100 | 146 | 90 | 479 | 361 | 93 | 75 |
+| 200 x 200 | 1070 | 1090 | 4570 | 4420 | 545 | 608 |
 
 The memory is 10 to 25 % larger: the plan of the sparse Newton systems and the scratch of the setup are inside. For the time being the
 modules are 0.7 MB larger, as they hold both.
