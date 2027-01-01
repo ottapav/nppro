@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+### Changed
+- The prediction keeps the products of its rows from one Newton matrix to the next and changes only what the
+  rows and variables that come or go contribute. Cold dense QPs take 0.83 to 0.89 of the time from 200 variables and 100
+  rows on, dense LPs 0.9 to 0.97, with the same results.
+
 ## [2.2.0] - 2027-01-01
 
 `OPTIMAL` now means that the bounds hold as well, within the tolerance that was set; what misses it is `SUBOPTIMAL`, and the

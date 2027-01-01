@@ -68,7 +68,7 @@ import numpy as np
 from nppro.core import certificate, data, face, kernels, ldl, line, metric, path, rules, wset
 from nppro.core.arrays import FloatArray
 from nppro.core.data import Matrix
-from nppro.core.jit import FALSE, TRACE, clock, jit, jit_inline, plain_int
+from nppro.core.jit import FALSE, TRACE, TRUE, clock, jit, plain_int
 from nppro.core.metric import Metric
 from nppro.core.settings import (
     INF,
@@ -106,82 +106,166 @@ UNBOUNDED, CROSSED, FULL_STEP = 0, 1, 2
 
 # --------------------------------------------------------------------------- the Newton matrix
 @jit
-def _add_block(W: FloatArray, Z: FloatArray, b: int, nF: int) -> None:
-    """``W[:nF,:nF] += ZᵀZ`` (upper triangle) for the ``b`` rows of ``Z``, eight at a time."""
+def _add_block(P: FloatArray, Z: FloatArray, b: int, first: int, last: int, join: bool) -> None:
+    """``P += ZᵀZ`` for the ``b`` rows of ``Z``, or ``-=`` if they do not ``join``.
+
+    Only the rows ``first ≤ r < last`` of the lower triangle, eight rows of ``Z`` at a time.
+    """
     q = 0
     while q + 7 < b:
-        z0, z1, z2, z3 = Z[q, :nF], Z[q + 1, :nF], Z[q + 2, :nF], Z[q + 3, :nF]
-        z4, z5, z6, z7 = Z[q + 4, :nF], Z[q + 5, :nF], Z[q + 6, :nF], Z[q + 7, :nF]
-        for r in range(nF):
+        z0, z1, z2, z3 = Z[q], Z[q + 1], Z[q + 2], Z[q + 3]
+        z4, z5, z6, z7 = Z[q + 4], Z[q + 5], Z[q + 6], Z[q + 7]
+        for r in range(first, last):
             a0, a1, a2, a3 = z0[r], z1[r], z2[r], z3[r]
             a4, a5, a6, a7 = z4[r], z5[r], z6[r], z7[r]
-            row = W[r, r:nF]
-            t0, t1, t2, t3 = z0[r:], z1[r:], z2[r:], z3[r:]
-            t4, t5, t6, t7 = z4[r:], z5[r:], z6[r:], z7[r:]
-            for c in range(row.shape[0]):
+            if not join:
+                a0, a1, a2, a3 = -a0, -a1, -a2, -a3
+                a4, a5, a6, a7 = -a4, -a5, -a6, -a7
+            row = P[r]
+            for c in range(r + 1):
                 row[c] += (
-                    a0 * t0[c] + a1 * t1[c] + a2 * t2[c] + a3 * t3[c]
-                    + a4 * t4[c] + a5 * t5[c] + a6 * t6[c] + a7 * t7[c]
+                    a0 * z0[c] + a1 * z1[c] + a2 * z2[c] + a3 * z3[c]
+                    + a4 * z4[c] + a5 * z5[c] + a6 * z6[c] + a7 * z7[c]
                 )  # fmt: skip
         q += 8
     for q1 in range(q, b):
-        z = Z[q1, :nF]
-        for r in range(nF):
-            a = z[r]
+        z = Z[q1]
+        for r in range(first, last):
+            a = z[r] if join else -z[r]
             if a != 0.0:
-                row = W[r, r:nF]
-                t = z[r:]
-                for c in range(row.shape[0]):
-                    row[c] += a * t[c]
+                row = P[r]
+                for c in range(r + 1):
+                    row[c] += a * z[c]
 
 
-@jit_inline
-def _enter(
-    W: FloatArray, Z: FloatArray, weights: FloatArray, b: int, nF: int, rotate: bool
-) -> None:
-    """Add the ``b`` rows of ``Z`` with their weights to the factor ``W``, or to the matrix."""
-    if rotate:
-        kernels.dyadic_add_rows(W, nF, Z, weights, b, nF, kernels.FULL_ROWS)
+#: What a build does with a row of the products (``w.rpos``): it is absent, leaves, stays or joins.
+LEAVES, ABSENT, STAYS, JOINS = plain_int(-2), plain_int(-1), plain_int(0), plain_int(1)
+
+
+@jit
+def _add_rows(
+    A: Matrix, w: Workspace, P: FloatArray, penalty: float, sig: FloatArray, lo: int, hi: int,
+    first: int, last: int, join: bool,
+) -> None:  # fmt: skip
+    """Add the rows with a mark from ``lo`` to ``hi`` to the rows ``first ≤ r < last`` of ``P``.
+
+    Or subtract them, if they do not ``join``.
+    """
+    if first == last:
         return
-    for q in range(b):
-        s = np.sqrt(weights[q])
-        z = Z[q]
-        for r in range(nF):
+    Z, weights = w.zb.reshape((ROW_BLOCK, w.W.shape[0])), w.sb[0]
+    b = EMPTY
+    for j in range(sig.shape[0]):
+        if w.rpos[j] < lo or w.rpos[j] > hi:
+            continue
+        z = Z[b]
+        data.row_gather(A, np.int64(j), w.perm, last, z)
+        weights[b] = sig[j] / penalty
+        s = np.sqrt(weights[b])
+        for r in range(last):
             z[r] *= s
-    _add_block(W, Z, b, nF)
+        b += 1
+        if b == ROW_BLOCK:
+            _add_block(P, Z, b, first, last, join)
+            b = EMPTY
+    _add_block(P, Z, b, first, last, join)
+
+
+@jit
+def _products(
+    A: Matrix, w: Workspace, penalty: float, sig: FloatArray, active: FloatArray, nF: int
+) -> FloatArray:
+    """Return ``P = Σ (σ_j/penalty)·a_j a_jᵀ`` over the rows with ``active ≠ 0``.
+
+    For the variables ``perm[:nF]``, lower triangle. Between two builds the penalty changes for all
+    rows alike, and few rows and variables change. So ``P`` is kept, below the diagonal of ``W``,
+    where the factor has nothing: the variables that stay come first in ``perm``, the rows that
+    changed enter or leave their part, and the variables that join are new rows of ``P``. If as
+    many rows changed as there are, no variable stays. That is never more work than to form ``P``
+    anew. ``w.rpos`` marks the rows in ``P`` (``face.invalidate`` forgets them),
+    ``path.state_views`` has the list of the variables.
+    """
+    perm, pos, rpos = w.perm, w.pos, w.rpos
+    _, source, kept = path.state_views(w)
+    P = w.W[1:]
+    m = active.shape[0]
+    count = EMPTY
+    changes = EMPTY
+    for j in range(m):
+        inside = rpos[j] != ABSENT
+        if active[j] != 0.0:
+            count += 1
+            rpos[j] = STAYS if inside else JOINS
+        elif inside:
+            rpos[j] = LEAVES
+        if (active[j] != 0.0) != inside:
+            changes += 1
+    before = int(kept[-1]) if changes < count else 0  # the variables of P
+    stay = EMPTY
+    for a in range(before):
+        i = kept[a]
+        if pos[i] < 0:
+            continue
+        pos[i] = -1
+        source[stay] = a
+        for c in range(stay + 1):
+            P[stay, c] = P[a, source[c]]
+        kept[stay] = i
+        stay += 1
+    k = stay
+    for r in range(nF):
+        if pos[perm[r]] >= 0:
+            kept[k] = perm[r]
+            k += 1
+    for r in range(nF):
+        perm[r] = kept[r]
+        pos[perm[r]] = r
+    kept[-1] = nF
+    _add_rows(A, w, P, penalty, sig, JOINS, JOINS, EMPTY, stay, TRUE)
+    _add_rows(A, w, P, penalty, sig, LEAVES, LEAVES, EMPTY, stay, FALSE)
+    for r in range(stay, nF):
+        P[r, : r + 1] = 0.0
+    _add_rows(A, w, P, penalty, sig, STAYS, JOINS, stay, nF, TRUE)
+    for j in range(m):
+        rpos[j] = STAYS if active[j] != 0.0 else ABSENT
+    return P
 
 
 @jit
 def _build(
-    H: Metric, A: Matrix, w: Workspace, rho: float, sig: FloatArray, active: FloatArray, nF: int
-) -> bool:
+    H: Metric, A: Matrix, w: Workspace, rho: float, penalty: float, sig: FloatArray,
+    active: FloatArray, nF: int,
+) -> bool:  # fmt: skip
     """Factor ``H_F + ρI + Σ σ_j a_j a_jᵀ`` over the rows with ``active ≠ 0`` into ``W``.
 
-    ``F = perm[:nF]``. For least squares the rows are rotated into the factor of ``H`` (no
-    product ``CᵀC``); else the matrix is formed in blocks of rows and eliminated.
+    ``F = perm[:nF]``, a set: the order can change. ``penalty`` is ``σ_j‖a_j‖²``, the same for
+    every row. For least squares the rows are rotated into the factor of ``H`` (no product
+    ``CᵀC``); else the matrix is formed with the kept products of the rows (:func:`_products`) and
+    eliminated.
     """
     W, perm = w.W, w.perm
-    Z, weights = w.zb.reshape((ROW_BLOCK, W.shape[0])), w.sb[0]
-    rotate = metric.refines_by_step(H)
-    if rotate:
+    if metric.refines_by_step(H):
         if metric.ldl_inplace(H, perm, nF, rho, W) != 0:
             return False
-    else:
-        metric.gather(H, perm, nF, rho, W)
-    b = EMPTY
-    for j in range(active.shape[0]):
-        if active[j] == 0.0:
-            continue
-        z = Z[b]
-        data.row_gather(A, np.int64(j), perm, nF, z)
-        weights[b] = sig[j]
-        b += 1
-        if b == ROW_BLOCK:
-            _enter(W, Z, weights, b, nF, rotate)
-            b = EMPTY
-    _enter(W, Z, weights, b, nF, rotate)
-    if rotate:
+        Z, weights = w.zb.reshape((ROW_BLOCK, W.shape[0])), w.sb[0]
+        b = EMPTY
+        for j in range(active.shape[0]):
+            if active[j] == 0.0:
+                continue
+            data.row_gather(A, np.int64(j), perm, nF, Z[b])
+            weights[b] = sig[j]
+            b += 1
+            if b == ROW_BLOCK:
+                kernels.dyadic_add_rows(W, nF, Z, weights, b, nF, kernels.FULL_ROWS)
+                b = EMPTY
+        kernels.dyadic_add_rows(W, nF, Z, weights, b, nF, kernels.FULL_ROWS)
         return True
+    P = _products(A, w, penalty, sig, active, nF)
+    metric.gather(H, perm, nF, rho, W)
+    for c in range(nF):
+        row = P[c]
+        for r in range(c + 1):
+            W[r, c] += penalty * row[r]
     return bool(metric.eliminate(H, perm, nF, rho, W) == 0)
 
 
@@ -255,7 +339,6 @@ def _update(
             return -1
         for r in range(nF):
             W[r, nF] = v[r] / W[r, r]
-            W[nF, r] = 0.0
         W[nF, nF] = g
         perm[nF] = i
         pos[i] = nF
@@ -265,8 +348,8 @@ def _update(
 
 @jit
 def _dense_newton(
-    H: Metric, A: Matrix, w: Workspace, rho: float, sig: FloatArray, active: FloatArray,
-    held: FloatArray, g: FloatArray, d: FloatArray, nF: int, t: FloatArray,
+    H: Metric, A: Matrix, w: Workspace, rho: float, penalty: float, sig: FloatArray,
+    active: FloatArray, held: FloatArray, g: FloatArray, d: FloatArray, nF: int, t: FloatArray,
 ) -> int:  # fmt: skip
     """Take the Newton step with the dense matrix in ``W``; arguments as :func:`ldl.newton`.
 
@@ -284,7 +367,7 @@ def _dense_newton(
                 pos[i] = nF
                 nF += 1
         w.cnt[EV_FACTORIZATIONS] += 1
-        if not _build(H, A, w, rho, sig, active, nF):
+        if not _build(H, A, w, rho, penalty, sig, active, nF):
             return -1
         for j in range(active.shape[0]):
             held[j] = 1.0 if active[j] != 0.0 else 0.0
@@ -316,7 +399,7 @@ def _search(
     x, perm = w.x, w.perm
     n1 = n_vars(w)
     dp, hp = w.d, w.vslack[:n1]  # by position
-    st, log = path.state_views(w)
+    st, log, _ = path.state_views(w)
     walk = line.Line(dp, hp, tx, st, log)
     moving = EMPTY
     for r in range(nF):
@@ -354,10 +437,12 @@ def _search(
 # --------------------------------------------------------------------------- one pass
 @jit
 def _minimize_pass(
-    H: Metric, w: Workspace, rho: float, p: Params, sig: FloatArray, shift: FloatArray,
-    side: FloatArray, col: FloatArray, tol: float, tol_min: float, budget: int,
+    H: Metric, w: Workspace, rho: float, penalty: float, p: Params, sig: FloatArray,
+    shift: FloatArray, side: FloatArray, col: FloatArray, tol: float, tol_min: float, budget: int,
 ) -> int:  # fmt: skip
     """Minimize one pass over the box from ``w.x`` to the residual ``tol``.
+
+    ``penalty`` is ``σ_j‖a_j‖²``, the same for every row.
 
     A pass is also solved after a full Newton step that leaves no bound to release: what is left
     of the gradient is rounding. That holds for a matrix just built. After a step with an updated
@@ -439,7 +524,7 @@ def _minimize_pass(
             if nF >= 0:
                 nF = _update(H, A, w, rho, sig, side, held, d, nF, work)
             updated = nF >= 0
-            nF = _dense_newton(H, A, w, rho, sig, side, held, g, d, nF, tx)
+            nF = _dense_newton(H, A, w, rho, penalty, sig, side, held, g, d, nF, tx)
             if nF < 0:
                 return -1
         clipped = False
@@ -565,6 +650,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
     warm = has_multipliers(w)
     for i in range(n1):
         x0[i] = w.x[i]
+    face.invalidate(w)  # and no row is in the products
     proximal = rho > 0.0 or nh == 0
     fnorm = rules.linear_norm(H, w.f, n1)
     size = fnorm
@@ -592,7 +678,6 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
     if p.max_solves < NO_LIMIT:  # leave the engine a share of the limit
         budget = min(budget, int(PREDICT_SHARE * (p.max_solves - w.cnt[EV_SOLVES])))
         if budget < 1:
-            face.invalidate(w)
             return False
     for number in range(PREDICT_MAX_PASSES):
         for i in range(n1):
@@ -602,7 +687,9 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
             shift[j] = lam[j] / sig[j] if sig[j] > 0.0 else 0.0
         before = w.cnt[EV_PREDICTION]
         limit = min(budget, n1 - 1 + m)
-        solves = _minimize_pass(H, w, weight, p, sig, shift, side, col, tol, p.tol_dual, limit)
+        solves = _minimize_pass(
+            H, w, weight, penalty, p, sig, shift, side, col, tol, p.tol_dual, limit
+        )
         budget -= int(w.cnt[EV_PREDICTION] - before)
         if solves < 0 or solves == limit or budget <= 0:  # broken down or not finished
             for i in range(n1):
@@ -656,6 +743,7 @@ def working_set(H: Metric, w: Workspace, rho: float, p: Params, max_iter: int) -
                 break
         for i in range(n1):
             w.x[i] = w.xk[i]
+        face.invalidate(w)  # its rows are not those of the products
     for kk in range(w.vside.shape[0]):  # no constraint is tied (rules.enter_virtual)
         w.vside[kk] = 0.0
     for i in range(n1):

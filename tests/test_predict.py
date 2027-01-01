@@ -145,7 +145,7 @@ def test_a_pass_with_limited_multipliers_is_exact(seed: int) -> None:
     w.cap[:] = limit
     sig, shift = np.ones(m), np.zeros(m)
     solves = predict._minimize_pass(
-        e.H, w, 0.0, e.params, sig, shift, np.zeros(m), np.zeros(m), 1e-10, 1e-10, 100
+        e.H, w, 0.0, 1.0, e.params, sig, shift, np.zeros(m), np.zeros(m), 1e-10, 1e-10, 100
     )
     x = w.x[:n]
     np.testing.assert_allclose(w.y, A @ x, atol=1e-12)
@@ -295,7 +295,7 @@ def test_a_pass_ends_where_a_full_newton_step_ends(seed: int) -> None:
     w.fk[:] = w.f
     sig = 1e-3 * np.ones(m)
     solves = predict._minimize_pass(
-        e.H, w, 0.0, e.params, sig, np.zeros(m), np.zeros(m), np.zeros(m), 1e-300, 1e-300, 1000
+        e.H, w, 0.0, 1.0, e.params, sig, np.zeros(m), np.zeros(m), np.zeros(m), 1e-300, 1e-300, 1000
     )
     assert 0 < solves < 30
     x = w.x[:n]
@@ -317,7 +317,7 @@ def test_a_row_that_rounding_puts_on_its_bound_counts() -> None:
     w.x[:] = 0.0
     w.fk[:] = w.f
     solves = predict._minimize_pass(
-        e.H, w, 0.0, e.params, np.array([1e17]), np.zeros(1), np.zeros(1), np.zeros(1),
+        e.H, w, 0.0, 1.0, e.params, np.array([1e17]), np.zeros(1), np.zeros(1), np.zeros(1),
         1e-9, 1e-9, 50,
     )  # fmt: skip
     assert solves < 5
@@ -379,8 +379,8 @@ def _passes(monkeypatch: pytest.MonkeyPatch, problem: Problem, stop: int = 1000)
     seen: list[Any] = []
     solve = predict._minimize_pass
 
-    def observed(H: Any, w: Any, rho: float, p: Any, sig: Any, *rest: Any) -> int:
-        solves = -1 if len(seen) == stop else int(solve(H, w, rho, p, sig, *rest))
+    def observed(H: Any, w: Any, rho: float, pen: float, p: Any, sig: Any, *rest: Any) -> int:
+        solves = -1 if len(seen) == stop else int(solve(H, w, rho, pen, p, sig, *rest))
         seen.append((rho, sig.copy(), rest[3], w.x.copy()))
         if solves < 0:
             w.x[:] = np.nan
@@ -490,7 +490,7 @@ def test_updates_of_the_newton_matrix_match_a_rebuild() -> None:
         return int(f.size)
 
     nF = fill()
-    assert predict._build(h, w.A, w, 0.1, sig, active, nF)
+    assert predict._build(h, w.A, w, 0.1, 1.0, sig, active, nF)
     updated = 0
     for _ in range(30):
         for flags, size in ((active, m), (free, n)):
@@ -499,7 +499,7 @@ def test_updates_of_the_newton_matrix_match_a_rebuild() -> None:
         nF = predict._update(h, w.A, w, 0.1, sig, active, held, free, nF, work)
         if nF < 0:
             nF = fill()
-            assert predict._build(h, w.A, w, 0.1, sig, active, nF)
+            assert predict._build(h, w.A, w, 0.1, 1.0, sig, active, nF)
             held[:] = active
             continue
         updated += 1
@@ -507,6 +507,66 @@ def test_updates_of_the_newton_matrix_match_a_rebuild() -> None:
         want = (h + 0.1 * np.eye(n) + (a.T * (sig * active)) @ a) * np.outer(free[:n], free[:n])
         np.testing.assert_allclose(_held(w, nF)[:n, :n], want, atol=1e-10 * np.abs(want).max())
     assert updated > 20
+
+
+@pytest.mark.parametrize("m", [12, 90])  # fewer rows than variables, and several blocks of rows
+def test_kept_products_follow_rows_variables_and_penalty(m: int) -> None:
+    n = 30
+    w, h, sig = _workspace(n, m, 0)
+    rng = np.random.default_rng(1)
+    active = (rng.random(m) < 0.5).astype(float)
+    free = rng.random(n) < 0.7
+    a = w.A_dense[:, :n]
+    penalty, kept = 1.0, 0
+    # rows and variables that change: none, few, and as many as there are
+    for rows, variables in [(0, 0), (1, 0), (0, 3), (2, 5), (m, n), (1, 1), (m // 2, 0), (1, 2)]:
+        flip = rng.choice(m, rows, replace=False)
+        active[flip] = 1.0 - active[flip]
+        flip = rng.choice(n, variables, replace=False)
+        free[flip] = ~free[flip]
+        f = np.flatnonzero(free)
+        w.pos[:] = -1
+        w.perm[: f.size], w.pos[f] = f, np.arange(f.size)
+        assert predict._build(h, w.A, w, 0.1, penalty, penalty * sig, active, f.size)
+        want = h + 0.1 * np.eye(n) + (a.T * (penalty * sig * active)) @ a
+        want *= np.outer(free, free)
+        np.testing.assert_allclose(_held(w, f.size)[:n, :n], want, atol=1e-12 * abs(want).max())
+        np.testing.assert_array_equal(np.sort(w.perm[: f.size]), f)
+        np.testing.assert_array_equal(w.pos[w.perm[: f.size]], np.arange(f.size))
+        np.testing.assert_array_equal(w.rpos >= 0, active != 0.0)
+        kept += not np.array_equal(w.perm[: f.size], f)  # variables that stayed come first
+        penalty *= 10.0
+    assert kept > 0
+
+
+@python_only
+def test_products_are_formed_anew_after_a_face_in_vain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A face marks its own rows, so after one that is given up no row is in the products."""
+    products, reset = predict._products, face.reset
+    log = []
+
+    def checked(
+        A: np.ndarray, w: Workspace, penalty: float, sig: np.ndarray, active: np.ndarray, nF: int
+    ) -> np.ndarray:
+        P = products(A, w, penalty, sig, active, nF)
+        a = A[:, w.perm[:nF]]
+        want = np.tril((a.T * (sig / penalty * (active != 0.0))) @ a)
+        np.testing.assert_allclose(np.tril(P[:nF, :nF]), want, atol=1e-12 * max(1.0, a.size))
+        log.append("products")
+        return P
+
+    def watched(*args: Any) -> int:
+        log.append("face")
+        return int(reset(*args))
+
+    monkeypatch.setattr(predict, "_products", checked)
+    monkeypatch.setattr(face, "reset", watched)
+    after = 0
+    for seed in range(40):
+        log.clear()
+        assert Solver(_dense_qp(12, 36, seed)).solve().status is Status.OPTIMAL
+        after += "face products" in " ".join(log)
+    assert after > 0
 
 
 def test_a_row_of_large_penalty_leaves_the_newton_matrix_without_a_rebuild() -> None:
@@ -518,7 +578,7 @@ def test_a_row_of_large_penalty_leaves_the_newton_matrix_without_a_rebuild() -> 
     held, work = active.copy(), np.zeros(2 * (n + 1))
     w.perm[:n] = w.pos[:n] = np.arange(n)
     w.pos[n] = -1
-    assert predict._build(h, w.A, w, 0.1, sig, active, n)
+    assert predict._build(h, w.A, w, 0.1, 1.0, sig, active, n)
     active[1] = 0.0
     assert predict._update(h, w.A, w, 0.1, sig, active, held, free, n, work) == n
     a = w.A_dense[:, :n]
@@ -560,7 +620,7 @@ def test_a_step_that_was_not_exact_does_not_end_the_pass(monkeypatch: pytest.Mon
         sig = 10.0 * np.ones(m)
         log.clear()
         solves = predict._minimize_pass(
-            e.H, w, 0.0, e.params, sig, np.zeros(m), np.zeros(m), np.zeros(m), 1e-9, 1e-9, 1000
+            e.H, w, 0.0, 1.0, e.params, sig, np.zeros(m), np.zeros(m), np.zeros(m), 1e-9, 1e-9, 1000
         )
         assert solves > 0
         x = w.x[:n]

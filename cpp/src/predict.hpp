@@ -29,18 +29,18 @@ constexpr Index NO_FACTOR = -1;  // in place of a number of variables
 
 // ---------------------------------------------------------------------------- the Newton matrix
 
-// W[:nF,:nF] += Z'Z (upper triangle) for b rows of Z, eight at a time.
+// P += sign Z'Z for b rows of Z, eight at a time: the rows first <= r < last of the lower triangle.
 template <class T>
-void add_block(Matrix<T> W, Matrix<const T> Z, Index b, Index nF) {
+void add_block(Matrix<T> P, Matrix<const T> Z, Index b, Index first, Index last, T sign) {
   Index q = 0;
   for (; q + 7 < b; q += 8) {
     const T *z0 = Z[q], *z1 = Z[q + 1], *z2 = Z[q + 2], *z3 = Z[q + 3];
     const T *z4 = Z[q + 4], *z5 = Z[q + 5], *z6 = Z[q + 6], *z7 = Z[q + 7];
-    for (Index r = 0; r < nF; ++r) {
-      const T a0 = z0[r], a1 = z1[r], a2 = z2[r], a3 = z3[r];
-      const T a4 = z4[r], a5 = z5[r], a6 = z6[r], a7 = z7[r];
-      T* NPPRO_RESTRICT row = W[r];
-      for (Index c = r; c < nF; ++c) {
+    for (Index r = first; r < last; ++r) {
+      const T a0 = sign * z0[r], a1 = sign * z1[r], a2 = sign * z2[r], a3 = sign * z3[r];
+      const T a4 = sign * z4[r], a5 = sign * z5[r], a6 = sign * z6[r], a7 = sign * z7[r];
+      T* NPPRO_RESTRICT row = P[r];
+      for (Index c = 0; c <= r; ++c) {
         row[c] += a0 * z0[c] + a1 * z1[c] + a2 * z2[c] + a3 * z3[c] + a4 * z4[c] + a5 * z5[c] +
                   a6 * z6[c] + a7 * z7[c];
       }
@@ -48,54 +48,126 @@ void add_block(Matrix<T> W, Matrix<const T> Z, Index b, Index nF) {
   }
   for (; q < b; ++q) {
     const T* z = Z[q];
-    for (Index r = 0; r < nF; ++r) {
-      const T a = z[r];
+    for (Index r = first; r < last; ++r) {
+      const T a = sign * z[r];
       if (a == T(0)) continue;
-      T* NPPRO_RESTRICT row = W[r];
-      for (Index c = r; c < nF; ++c) row[c] += a * z[c];
+      T* NPPRO_RESTRICT row = P[r];
+      for (Index c = 0; c <= r; ++c) row[c] += a * z[c];
     }
   }
 }
 
-// Add b rows of Z with their weights to the factor W (rotate), or to the matrix.
-template <class T>
-void enter(Matrix<T> W, Matrix<T> Z, const T* weights, Index b, Index nF, bool rotate) {
-  if (rotate) {
-    kernels::dyadic_add_rows(W, nF, Z, weights, b, nF, kernels::FULL_ROWS);
-    return;
-  }
-  for (Index q = 0; q < b; ++q) {
-    const T s = std::sqrt(weights[q]);
-    for (Index r = 0; r < nF; ++r) Z[q][r] *= s;
-  }
-  add_block(W, read_only(Z), b, nF);
-}
+// What a build does with a row of the products (w.rpos): it is absent, leaves, stays or joins.
+constexpr std::int32_t LEAVES = -2, ABSENT = -1, STAYS = 0, JOINS = 1;
 
-// Factor H_F + rho I + sum sig_j a_j a_j' over the rows with active != 0 into W, F = perm[:nF].
-template <class H_, class A_>
-bool build(const H_& H, const Workspace<A_>& w, double rho, const typename A_::Entry* sig,
-           const typename A_::Entry* active, Index nF) {
+// Add the rows with a mark from lo to hi, or subtract them (sign), in first <= r < last.
+template <class A_>
+void add_rows(const Workspace<A_>& w, Matrix<typename A_::Entry> P, double penalty,
+              const typename A_::Entry* sig, std::int32_t lo, std::int32_t hi, Index first,
+              Index last, typename A_::Entry sign) {
   using T = typename A_::Entry;
+  if (first == last) return;
   const Matrix<T> Z{w.zb.data, ROW_BLOCK, w.n1, w.n1};
   T* weights = w.sb[0];
-  const bool rotate = metric::refines_by_step(H);  // no product C'C for least squares
-  if (rotate) {
-    if (metric::ldl_inplace(H, w.perm, nF, rho, w.W) != 0) return false;
-  } else {
-    metric::gather(H, w.perm, nF, rho, w.W);
-  }
   Index b = 0;
   for (Index j = 0; j < w.m; ++j) {
-    if (active[j] == T(0)) continue;
-    data::row_gather(w.A, j, w.perm, nF, Z[b]);
-    weights[b++] = sig[j];
-    if (b == ROW_BLOCK) {
-      enter(w.W, Z, weights, b, nF, rotate);
+    if (w.rpos[j] < lo || w.rpos[j] > hi) continue;
+    T* z = Z[b];
+    data::row_gather(w.A, j, w.perm, last, z);
+    weights[b] = static_cast<T>(wide(sig[j]) / penalty);
+    const T scale = std::sqrt(weights[b]);
+    for (Index r = 0; r < last; ++r) z[r] *= scale;
+    if (++b == ROW_BLOCK) {
+      add_block(P, read_only(Z), b, first, last, sign);
       b = 0;
     }
   }
-  enter(w.W, Z, weights, b, nF, rotate);
-  return rotate || metric::eliminate(H, w.perm, nF, rho, w.W) == 0;
+  add_block(P, read_only(Z), b, first, last, sign);
+}
+
+// The products P = sum sig_j / penalty a_j a_j' over the rows with active != 0, for the variables
+// perm[:nF] (lower triangle). Between two builds the penalty changes for all rows alike, and few
+// rows and variables change. So P is kept, below the diagonal of W, where the factor has nothing:
+// the variables that stay come first in perm, the rows that changed enter or leave their part,
+// and the variables that join are new rows of P. If as many rows changed as there are, no variable
+// stays. That is never more work than to form P anew. w.rpos marks the rows in P (face::invalidate
+// forgets them), v.kept lists the variables.
+template <class A_>
+Matrix<const typename A_::Entry> products(const Workspace<A_>& w, double penalty,
+                                          const typename A_::Entry* sig,
+                                          const typename A_::Entry* active, Index nF) {
+  using T = typename A_::Entry;
+  const auto scratch = path::views(w);
+  std::int32_t *kept = scratch.kept, *from = scratch.log, *perm = w.perm, *pos = w.pos;
+  const Matrix<T> P{w.W[1], nF, nF, w.W.ld};
+  Index count = 0;
+  Index changes = 0;
+  for (Index j = 0; j < w.m; ++j) {
+    const bool in = w.rpos[j] != ABSENT;
+    if (active[j] != T(0)) ++count;
+    if ((active[j] != T(0)) != in) ++changes;
+    w.rpos[j] = active[j] != T(0) ? (in ? STAYS : JOINS) : in ? LEAVES : ABSENT;
+  }
+  const Index before = changes < count ? kept[w.n1 - 1] : 0;  // the variables of P
+  Index stay = 0;
+  for (Index a = 0; a < before; ++a) {
+    const std::int32_t i = kept[a];
+    if (pos[i] < 0) continue;
+    pos[i] = -1;
+    from[stay] = static_cast<std::int32_t>(a);
+    for (Index c = 0; c <= stay; ++c) P[stay][c] = P[a][from[c]];
+    kept[stay++] = i;
+  }
+  Index next = stay;
+  for (Index r = 0; r < nF; ++r) {
+    if (pos[perm[r]] >= 0) kept[next++] = perm[r];
+  }
+  for (Index r = 0; r < nF; ++r) {
+    perm[r] = kept[r];
+    pos[perm[r]] = static_cast<std::int32_t>(r);
+  }
+  kept[w.n1 - 1] = static_cast<std::int32_t>(nF);
+  add_rows(w, P, penalty, sig, JOINS, JOINS, 0, stay, T(1));
+  add_rows(w, P, penalty, sig, LEAVES, LEAVES, 0, stay, T(-1));
+  for (Index r = stay; r < nF; ++r) std::fill(P[r], P[r] + r + 1, T(0));
+  add_rows(w, P, penalty, sig, STAYS, JOINS, stay, nF, T(1));
+  for (Index j = 0; j < w.m; ++j) w.rpos[j] = active[j] != T(0) ? STAYS : ABSENT;
+  return read_only(P);
+}
+
+// Factor H_F + rho I + sum sig_j a_j a_j' over the rows with active != 0 into W. F = perm[:nF],
+// a set: the order can change. penalty: sig_j |a_j|^2 of every row.
+template <class H_, class A_>
+bool build(const H_& H, const Workspace<A_>& w, double rho, double penalty,
+           const typename A_::Entry* sig, const typename A_::Entry* active, Index nF) {
+  using T = typename A_::Entry;
+  const std::int32_t* perm = w.perm;
+  if (metric::refines_by_step(H)) {  // least squares: no product C'C, the rows are rotated in
+    if (metric::ldl_inplace(H, perm, nF, rho, w.W) != 0) return false;
+    const Matrix<T> Z{w.zb.data, ROW_BLOCK, w.n1, w.n1};
+    T* weights = w.sb[0];
+    Index b = 0;
+    for (Index j = 0; j < w.m; ++j) {
+      if (active[j] == T(0)) continue;
+      data::row_gather(w.A, j, perm, nF, Z[b]);
+      weights[b++] = sig[j];
+      if (b == ROW_BLOCK) {
+        kernels::dyadic_add_rows(w.W, nF, Z, weights, b, nF, kernels::FULL_ROWS);
+        b = 0;
+      }
+    }
+    kernels::dyadic_add_rows(w.W, nF, Z, weights, b, nF, kernels::FULL_ROWS);
+    return true;
+  }
+  const Matrix<const T> P = products(w, penalty, sig, active, nF);
+  metric::gather(H, perm, nF, rho, w.W);
+  for (Index c = 0; c < nF; ++c) {
+    const T* row = P[c];
+    for (Index r = 0; r <= c; ++r) {
+      w.W[r][c] = static_cast<T>(wide(w.W[r][c]) + penalty * wide(row[r]));
+    }
+  }
+  return metric::eliminate(H, perm, nF, rho, w.W) == 0;
 }
 
 // Bring the factor to the rows active and the variables free (flags); held: the rows it holds.
@@ -163,10 +235,7 @@ Index update(const H_& H, const Workspace<A_>& w, double rho, const typename A_:
     double g = dd;
     for (Index r = 0; r < nF; ++r) g -= wide(v[r] * v[r] / W[r][r]);
     if (!(g > 0.0)) return NO_FACTOR;
-    for (Index r = 0; r < nF; ++r) {
-      W[r][nF] = v[r] / W[r][r];
-      W[nF][r] = T(0);
-    }
+    for (Index r = 0; r < nF; ++r) W[r][nF] = v[r] / W[r][r];
     W[nF][nF] = static_cast<T>(g);
     perm[nF] = static_cast<std::int32_t>(i);
     pos[i] = static_cast<std::int32_t>(nF);
@@ -178,10 +247,10 @@ Index update(const H_& H, const Workspace<A_>& w, double rho, const typename A_:
 // The Newton step d (on entry: flags of the free variables) with the dense matrix in w.W. nF: its
 // variables if update() brought it here, or NO_FACTOR: it is built. NO_FACTOR if that breaks down.
 template <class H_, class A_>
-Index dense_newton(const H_& H, const Workspace<A_>& w, double rho, const typename A_::Entry* sig,
-                   const typename A_::Entry* active, typename A_::Entry* held,
-                   const typename A_::Entry* g, typename A_::Entry* d, Index nF,
-                   typename A_::Entry* t) {
+Index dense_newton(const H_& H, const Workspace<A_>& w, double rho, double penalty,
+                   const typename A_::Entry* sig, const typename A_::Entry* active,
+                   typename A_::Entry* held, const typename A_::Entry* g, typename A_::Entry* d,
+                   Index nF, typename A_::Entry* t) {
   using T = typename A_::Entry;
   if (nF < 0) {
     nF = 0;
@@ -193,7 +262,7 @@ Index dense_newton(const H_& H, const Workspace<A_>& w, double rho, const typena
       ++nF;
     }
     w.cnt[workspace::EV_FACTORIZATIONS] += 1;
-    if (!build(H, w, rho, sig, active, nF)) return NO_FACTOR;
+    if (!build(H, w, rho, penalty, sig, active, nF)) return NO_FACTOR;
     for (Index j = 0; j < w.m; ++j) held[j] = active[j] != T(0) ? T(1) : T(0);
   }
   for (Index r = 0; r < nF; ++r) t[r] = -g[w.perm[r]];
@@ -375,10 +444,11 @@ Step search(const H_& H, const Workspace<A_>& w, double rho, const Pass<typename
 
 // Minimize one pass over the box from x to the residual tol, or until a full Newton step leaves no
 // bound to release: that is the minimizer, up to rounding. Returns the Newton solves, or -1 if it
-// stopped without a minimizer. y = Ax on return.
+// stopped without a minimizer. y = Ax on return. penalty: sig_j |a_j|^2 of every row.
 template <class H_, class A_>
-Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
-                    const Pass<typename A_::Entry>& v, double tol, double tol_min, Index budget) {
+Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, double penalty,
+                    const Params& p, const Pass<typename A_::Entry>& v, double tol, double tol_min,
+                    Index budget) {
   using T = typename A_::Entry;
   const Index n1 = w.n1;
   const Index n = n1 - 1;
@@ -452,7 +522,7 @@ Index minimize_pass(const H_& H, const Workspace<A_>& w, double rho, const Param
         nF = update(H, w, rho, sig, side, held, static_cast<const T*>(d), nF, w.rb.data);
       }
       updated = nF >= 0;
-      nF = dense_newton(H, w, rho, sig, side, held, g, d, nF, v.tx);
+      nF = dense_newton(H, w, rho, penalty, sig, side, held, g, d, nF, v.tx);
       if (nF < 0) return -1;
     }
     bool clipped = false;
@@ -577,6 +647,7 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
   const double eps = rules::eps_of(w);
   const bool warm = has_multipliers(w);
   std::copy(w.x, w.x + n1, x0);
+  face::invalidate(w);  // and no row is in the products
   const bool proximal = rho > 0.0 || nh == 0;
   const double fnorm = rules::linear_norm(H, w.f, n1);
   const double size = fnorm == 0.0 ? 1.0 : fnorm;
@@ -610,10 +681,7 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
   if (p.max_solves < workspace::NO_LIMIT) {  // leave the engine a share of the limit
     const auto left = static_cast<double>(p.max_solves - w.cnt[workspace::EV_SOLVES]);
     budget = std::min(budget, static_cast<Index>(settings::PREDICT_SHARE * left));
-    if (budget < 1) {
-      face::invalidate(w);
-      return false;
-    }
+    if (budget < 1) return false;
   }
   for (Index number = 0; number < settings::PREDICT_MAX_PASSES; ++number) {
     for (Index i = 0; i < n1; ++i) {
@@ -623,7 +691,7 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
     for (Index j = 0; j < m; ++j) v.shift[j] = v.sig[j] > T(0) ? lam[j] / v.sig[j] : T(0);
     const auto before = w.cnt[workspace::EV_PREDICTION];
     const Index limit = std::min(budget, n1 - 1 + m);
-    const Index solves = minimize_pass(H, w, weight, p, v, tol, p.tol_dual, limit);
+    const Index solves = minimize_pass(H, w, weight, penalty, p, v, tol, p.tol_dual, limit);
     budget -= static_cast<Index>(w.cnt[workspace::EV_PREDICTION] - before);
     if (solves < 0 || solves == limit || budget <= 0) {  // broken down or not finished
       std::copy(w.xk, w.xk + n1, w.x);  // the point and the working set of the pass before
@@ -672,6 +740,7 @@ bool working_set(const H_& H, const Workspace<A_>& w, double rho, const Params& 
       }
     }
     std::copy(w.xk, w.xk + n1, w.x);
+    face::invalidate(w);  // its rows are not those of the products
   }
   rules::leave_virtual(w);  // its arrays were scratch: no constraint is tied
   std::copy(w.f, w.f + n1, w.fk);

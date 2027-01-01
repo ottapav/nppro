@@ -61,6 +61,7 @@ struct Views {
   T* pb;         // (n1,) a product with H
   Matrix<T> pv;  // (4, c): the correction, a column of Abar, two vectors of a downdate
   std::int32_t *st, *log;  // (n1,) the state of each position; the variables frozen, in order
+  std::int32_t* kept;      // (n1,) the prediction: the variables of its products, last their number
   std::int32_t* prow;      // (c,) the rows of the projection
 };
 
@@ -81,6 +82,7 @@ Views<typename A_::Entry> views(const Workspace<A_>& w) {
   out.pv = at.take(4, c);
   out.st = index.take(w.n1);
   out.log = index.take(w.n1);
+  out.kept = index.take(w.n1);
   out.prow = index.take(c);
   return out;
 }

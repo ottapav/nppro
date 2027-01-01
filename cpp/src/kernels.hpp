@@ -272,7 +272,6 @@ double dyadic_delete(Matrix<T> M, Index p, Index n, Matrix<T> X, Index xc0, Inde
     const Rotation<T> rot = rotation(top[r], g, d);
     g = rot.g;
     top[r] = rot.d;
-    bot[r] = T(0);
     pass_down(top + r + 1, bot + r + 1, n - 2 - r, rot);
     pass_down(X[r] + xc0, X[r + 1] + xc0, xc1 - xc0, rot);
     settle(X[r + 1] + xc0, xc1 - xc0, g);
