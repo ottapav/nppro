@@ -263,14 +263,15 @@ def release_one(w: Workspace, tol: float) -> int:
 
 # first constraint index of the variables (not a literal: numba would compile a copy per call)
 VARS = plain_int(0)
+EMPTY = plain_int(0)  # a count, not a literal
 
 
 @jit
 def release_constraints(
     w: Workspace, p: Params, thresh: float, phi: float, phi_ok: bool, beta_x: float,
     beta_a: float, degenerate: bool, early: bool,
-) -> bool:  # fmt: skip
-    """Release constraints from the working set if the rule says so; return whether it did.
+) -> int:  # fmt: skip
+    """Release constraints from the working set if the rule says so; return their number.
 
     ``phi`` is the free residual, ``phi_ok`` whether the face is minimized, ``beta_x`` and
     ``beta_a`` the largest wrong-sign multiplier of the variables and of the rows, ``early``
@@ -294,21 +295,21 @@ def release_constraints(
     release_x = beta_x > thresh and (phi_ok or (proportion and GAMMA * phi < beta_x))
     release_a = beta_a > thresh and (phi_ok or (proportion and GAMMA * phi < beta_a))
     if not (release_x or release_a):
-        return False
+        return EMPTY
     single = degenerate or any_tied(w, p.tol_primal)
     if single and not phi_ok:
-        return False
+        return EMPTY
     if TRACE:
         print("  release", release_x, release_a, "single", single)
     if single:
-        release_one(w, thresh)
-    else:
-        n1 = n_vars(w)
-        if release_x:
-            release(w, VARS, n1, thresh)
-        if release_a:
-            release(w, n1, w.ws.shape[0], thresh)
-    return True
+        return release_one(w, thresh)
+    n1 = n_vars(w)
+    count = EMPTY
+    if release_x:
+        count += release(w, VARS, n1, thresh)
+    if release_a:
+        count += release(w, n1, w.ws.shape[0], thresh)
+    return count
 
 
 @jit

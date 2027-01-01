@@ -553,6 +553,8 @@ smaller fixed limit (3 to 10) costs up to 16 % more iterations without the predi
   rule, see the end of this section).** At the first step that does not lower the objective
   (`N_VIRTUAL = 1`; a zero-length step, or one of rounding length: the stall counter counts
   steps without progress, `rules.made_progress`), the engine treats the point as degenerate.
+  One step is no stall: the one that returns constraints that were released together in vain
+  (2027-01-01, [the record](docs/decisions/M14-released-in-vain.md)).
   `rules.enter_virtual` gives every constraint tied at it a *virtual slack*, distinct and in
   `[1, 2)`, and records its side. Tied are the inactive constraints at a bound (within
   `tol_primal`) and the dependent active rows, which leave the working set: a working set that

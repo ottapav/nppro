@@ -243,24 +243,23 @@ bool any_tied(const Workspace<A_>& w, double tol) {
 
 // Release constraints if the rule says so: proportioning by family, or at a degenerate point (some
 // constraint is tied there) one at a time at a face minimizer. degenerate: known to be one. early:
-// a release before the face is minimized is allowed.
+// a release before the face is minimized is allowed. Returns their number.
 template <class A_>
-bool release_constraints(const Workspace<A_>& w, const Params& p, const Residuals& at,
-                         bool degenerate, bool early) {
+Index release_constraints(const Workspace<A_>& w, const Params& p, const Residuals& at,
+                          bool degenerate, bool early) {
   const bool proportion = early && !degenerate;
   const bool x =
       at.beta_x > at.thresh && (at.phi_ok || (proportion && settings::GAMMA * at.phi < at.beta_x));
   const bool a =
       at.beta_a > at.thresh && (at.phi_ok || (proportion && settings::GAMMA * at.phi < at.beta_a));
-  if (!x && !a) return false;
+  if (!x && !a) return 0;
   if (degenerate || any_tied(w, p.tol_primal)) {
-    if (!at.phi_ok) return false;
-    release_one(w, at.thresh);
-    return true;
+    return at.phi_ok ? release_one(w, at.thresh) : 0;
   }
-  if (x) release(w, 0, w.n1, at.thresh);
-  if (a) release(w, w.n1, w.n1 + w.m, at.thresh);
-  return true;
+  Index count = 0;
+  if (x) count += release(w, 0, w.n1, at.thresh);
+  if (a) count += release(w, w.n1, w.n1 + w.m, at.thresh);
+  return count;
 }
 
 // ----------------------------------------------------------------------- values and activities

@@ -18,18 +18,18 @@
     "ws": "ws.bin"
   },
   "status": "OPTIMAL",
-  "objective": -7.33259098644496,
-  "iterations": 36,
+  "objective": -7.332590986444959,
+  "iterations": 33,
   "phase1_iterations": 10,
   "updates": 48,
   "refactorizations": 6,
   "stats": {
     "releases": 7,
-    "zero_steps": 7,
-    "degenerate_points": 4,
-    "virtual_steps": 4,
+    "zero_steps": 4,
+    "degenerate_points": 0,
+    "virtual_steps": 0,
     "prediction_solves": 0,
-    "newton_solves": 46,
+    "newton_solves": 43,
     "factorizations": 6
   }
 }

@@ -122,7 +122,7 @@ def test_release_one_ignores_violations_below_tolerance() -> None:
     assert rules.release_one(w, 1e-9) == 0
 
 
-def _release(w: Workspace, phi: float, phi_ok: bool) -> bool:
+def _release(w: Workspace, phi: float, phi_ok: bool) -> int:
     p = Solver(Problem(None, [1.0], lb=0.0))._eng.params
     beta = rules.chopped_residual(w, 0, 3)
     return rules.release_constraints(w, p, 1e-9, phi, phi_ok, beta, 0.0, False, True)
@@ -137,7 +137,7 @@ def test_proportioning_releases_all_unless_a_constraint_is_tied() -> None:
             w.mu[:3] = [5.0, 7.0, -1.0]  # wrong, more wrong, right
             assert rules.any_tied(w, 1e-9) == tied
             released = _release(w, 0.0 if phi_ok else 1.0, phi_ok)
-            assert released == (phi_ok or not tied)
+            assert released == (2 if not tied else 1 if phi_ok else 0)
             expected = [FREE, FREE] if not tied else [LOWER, FREE if phi_ok else LOWER]
             assert w.ws[:3].tolist() == [*expected, LOWER]
 

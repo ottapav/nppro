@@ -218,6 +218,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   bool g_exact = true;
   bool at_min = false;      // x is the minimizer on the current face: no solve needed
   bool last_zero = false;   // the previous step was blocked at length zero
+  bool freed = false;       // several constraints were released; no progress since
   bool restored = false;    // the active rows were put back onto their bounds since the last step
   bool is_virtual = false;  // the tied constraints block by virtual slacks
   Index restores = 0;
@@ -335,15 +336,16 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       status = OPTIMAL;  // for the face: whether the rows held is measured at the end of the solve
       break;
     }
-    const bool released = rules::release_constraints(w, p, {thresh, phi, phi_ok, beta_x, beta_a},
-                                                     is_virtual, !last_zero && early < n1 + m);
+    const Index released = rules::release_constraints(w, p, {thresh, phi, phi_ok, beta_x, beta_a},
+                                                      is_virtual, !last_zero && early < n1 + m);
     if (phi_ok) {
       early = 0;
-    } else if (released) {
+    } else if (released > 0) {
       early += 1;
     }
-    if (released) {
+    if (released > 0) {
       w.cnt[workspace::EV_RELEASES] += 1;
+      freed = released > 1 && !freed;  // twice without progress: a stall counts
       last_refine = INF;
       same_face = 0;
       at_min = false;
@@ -385,7 +387,8 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
     }
     g_exact = lp;
     restored = false;
-    w.cnt[STALL] = s.progress ? 0 : w.cnt[STALL] + 1;
+    freed = freed && s.blocked && !s.progress;  // those released in vain are back: no stall
+    w.cnt[STALL] = s.progress || freed ? 0 : w.cnt[STALL] + 1;
     at_min = !s.blocked;
     last_zero = s.blocked && s.length == 0.0;
     if (last_zero) w.cnt[workspace::EV_ZERO_STEPS] += 1;
