@@ -56,7 +56,8 @@ that replaces a compiled-in constant, or needs a compiled variant of its own, is
 CI does the same. The job `test` runs the package on Linux with Python 3.12 to 3.15 and on Windows
 with 3.12 and 3.15; `fast` runs `ruff`, `mypy --strict` and the reference as plain Python, with
 coverage; `reference` and `compile-check` compile it when that passes; and `cpp` compares the C++
-code with it function by function, also with sanitizers. macOS has a workflow of its own
+code with it function by function, also with sanitizers. `qpsolvers` runs the tests of that package
+with its interface to this one: if it fails, a release would break its users. macOS has a workflow of its own
 (`macos.yml`), because its runners are often not available. The test sets of the
 [benchmarks](benchmarks.md#test-sets) are regression tests as well.
 
