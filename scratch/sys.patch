@@ -1,5 +1,5 @@
 diff --git a/cpp/src/predict.hpp b/cpp/src/predict.hpp
-index 0c641a5..7117805 100644
+index 0c641a5..6e2fb30 100644
 --- a/cpp/src/predict.hpp
 +++ b/cpp/src/predict.hpp
 @@ -98,7 +98,8 @@ bool build(const H_& H, const Workspace<A_>& w, double rho, const typename A_::E
@@ -76,9 +76,9 @@ index 0c641a5..7117805 100644
 -        (full && beta <= phi)) {
 -      return solves;
 +    if (residual <= std::max(tol, settings::ROUNDING * rules::eps_of(w) * noise)) return solves;
-+    if (full && beta <= phi) {  // the minimizer, if the step was exact: an updated matrix shows it
-+      if (!updated || residual < before / settings::REFINE_GAIN) return solves;
-+      nF = NO_FACTOR;
++    if (full && beta <= phi) {
++      if (!updated) return solves;  // the minimizer, up to rounding
++      if (!(residual < before / settings::REFINE_GAIN)) nF = NO_FACTOR;  // updates lost it
      }
 +    before = residual;
      if (engine::asked_to_stop(w, p) != engine::CONTINUE) return -1;
