@@ -42,11 +42,12 @@ struct Queue {
   Index size = 0;
 
   bool before(Index k, Index other) const {
-    return at[k] < at[other] || (at[k] == at[other] && k < other);
+    return at[k] != at[other] ? at[k] < at[other] : k < other;
   }
   void sink(Index p) {
     const std::int32_t k = heap[p];
-    for (Index c = 2 * p + 1; c < size; c = 2 * p + 1) {
+    while (2 * p + 1 < size) {
+      Index c = 2 * p + 1;
       if (c + 1 < size && before(heap[c + 1], heap[c])) ++c;
       if (!before(heap[c], k)) break;
       heap[p] = heap[c];
