@@ -68,14 +68,16 @@ void add_rows(const Workspace<A_>& w, Matrix<typename A_::Entry> P, double penal
   using T = typename A_::Entry;
   if (first == last) return;
   const Matrix<T> Z{w.zb.data, ROW_BLOCK, w.n1, w.n1};
+  T* weights = w.sb[0];
   Index b = 0;
   for (Index j = 0; j < w.m; ++j) {
     if (w.rpos[j] < lo || w.rpos[j] > hi) continue;
-    T* z = Z[b++];
+    T* z = Z[b];
     data::row_gather(w.A, j, w.perm, last, z);
-    const T scale = std::sqrt(static_cast<T>(wide(sig[j]) / penalty));
+    weights[b] = static_cast<T>(wide(sig[j]) / penalty);
+    const T scale = std::sqrt(weights[b]);
     for (Index r = 0; r < last; ++r) z[r] *= scale;
-    if (b == ROW_BLOCK) {
+    if (++b == ROW_BLOCK) {
       add_block(P, read_only(Z), b, first, last, sign);
       b = 0;
     }

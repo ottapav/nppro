@@ -68,7 +68,7 @@ import numpy as np
 from nppro.core import certificate, data, face, kernels, ldl, line, metric, path, rules, wset
 from nppro.core.arrays import FloatArray
 from nppro.core.data import Matrix
-from nppro.core.jit import FALSE, TRACE, clock, jit, plain_int
+from nppro.core.jit import FALSE, TRACE, TRUE, clock, jit, plain_int
 from nppro.core.metric import Metric
 from nppro.core.settings import (
     INF,
@@ -139,7 +139,7 @@ def _add_block(P: FloatArray, Z: FloatArray, b: int, first: int, last: int, join
 
 
 #: What a build does with a row of the products (``w.rpos``): it is absent, leaves, stays or joins.
-LEAVES, ABSENT, STAYS, JOINS = -2, -1, 0, 1
+LEAVES, ABSENT, STAYS, JOINS = plain_int(-2), plain_int(-1), plain_int(0), plain_int(1)
 
 
 @jit
@@ -221,11 +221,11 @@ def _products(
         perm[r] = kept[r]
         pos[perm[r]] = r
     kept[-1] = nF
-    _add_rows(A, w, P, penalty, sig, JOINS, JOINS, 0, stay, True)
-    _add_rows(A, w, P, penalty, sig, LEAVES, LEAVES, 0, stay, False)
+    _add_rows(A, w, P, penalty, sig, JOINS, JOINS, EMPTY, stay, TRUE)
+    _add_rows(A, w, P, penalty, sig, LEAVES, LEAVES, EMPTY, stay, FALSE)
     for r in range(stay, nF):
         P[r, : r + 1] = 0.0
-    _add_rows(A, w, P, penalty, sig, STAYS, JOINS, stay, nF, True)
+    _add_rows(A, w, P, penalty, sig, STAYS, JOINS, stay, nF, TRUE)
     for j in range(m):
         rpos[j] = STAYS if active[j] != 0.0 else ABSENT
     return P
