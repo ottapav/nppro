@@ -82,12 +82,13 @@ with "cycling"). `Result.events` counts the degenerate points met and the zero-l
 | `outer_iterations` | proximal passes: 1 when `H` is solved directly, and for an LP |
 | `phase1_iterations` | iterations of the Phase I run that found a feasible start |
 | `restarts`, `restart_iterations` | restarts after a numerical failure, and the iterations they discarded |
-| `updates`, `refactorizations` | factor updates and rebuilds from scratch of the active-set iterations, over every run of the solve (not those of the prediction) |
+| `updates`, `refactorizations` | factor updates and rebuilds from scratch of the active-set iterations, over every run of the solve (not those of the prediction, see `events`) |
 | `primal_residual`, `dual_residual`, `duality_gap` | at `x`, unscaled, as benchmarks measure them |
 | `working_set` | final codes: 0 free, -1 lower, +1 upper, 2 equality, 3 dependent row |
-| `events` (a dict; `stats` has the same numbers as an array) | `releases` (iterations that released constraints), `zero_steps`, `degenerate_points`, `virtual_steps` (zero-length steps blocked by a virtual slack), `prediction_solves` (Newton solves before the first iteration, `Options.predict`), `newton_solves` (all of them: what `Options.max_iter` limits) |
+| `events` (a dict; `stats` has the same numbers as an array) | `releases` (iterations that released constraints), `zero_steps`, `degenerate_points`, `virtual_steps` (zero-length steps blocked by a virtual slack), `prediction_solves` (Newton solves before the first iteration, `Options.predict`), `newton_solves` (all of them: what `Options.max_iter` limits), `factorizations` (factors built from the data, those of the prediction included) |
 
-The work of a solve is `events["newton_solves"]`. The counters only describe the path; the solver
+The work of a solve is `events["newton_solves"]` and `events["factorizations"]`; on dense problems one factorization
+costs as much as many Newton solves. The counters only describe the path; the solver
 reads none of them but that one, for the limit.
 
 ## Options

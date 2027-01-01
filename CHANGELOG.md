@@ -6,6 +6,18 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 ## [Unreleased]
 
 ### Changed
+- The prediction keeps the products of its rows from one Newton matrix to the next and changes only what the
+  rows and variables that come or go contribute. Cold dense QPs take 0.83 to 0.89 of the time from 200 variables and 100
+  rows on, dense LPs 0.9 to 0.97, with the same results.
+
+## [2.2.0] - 2027-01-01
+
+`OPTIMAL` now means that the bounds hold as well, within the tolerance that was set; what misses it is `SUBOPTIMAL`, and the
+message says by how much. Problems with nearly dependent rows rarely end in a numerical error any more, and real linear
+programs from 400 variables on take about half of the time. Four options that never helped have no effect
+any more.
+
+### Changed
 - `OPTIMAL` now also means that the bounds hold: a result that violates one by more than `tol_primal` (relative to
   `max(1, |bound|)`) is `SUBOPTIMAL`, like one that misses `tol_dual`, and the message says by how much. Before, the
   solver accepted 100 times its tolerance, and more where rounding hid it, and called the result `OPTIMAL`. With
@@ -44,9 +56,10 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   the rounding of the direction with a threshold. Two thresholds less; in 105 000 solves the results are as good as before.
 - The prediction no longer factors its matrix anew because a pivot is small. It measures whether a step with the
   updated matrix was exact instead. LPs with many rows of large penalties (`roll3000`) take three quarters of the time.
-- The prediction keeps the products of its rows from one Newton matrix to the next and changes only what the
-  rows and variables that come or go contribute. Cold dense QPs take 0.83 to 0.89 of the time from 200 variables and 100
-  rows on, dense LPs 0.9 to 0.97, with the same results.
+
+### Added
+- `Result.events["factorizations"]` (the last entry of `Result.stats`): all factors built from the data in a solve, those
+  of the prediction included. `refactorizations` counts the active-set iterations only.
 
 ### Deprecated
 - The options `prox_rho`, `gamma_x`, `gamma_y` and `refactor_every` have no effect any more. In 3 800 test problems no

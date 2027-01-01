@@ -59,24 +59,24 @@ convex solver. They show how far NPPro reaches, and where it does not (`benchmar
 
 | Instances | In the library | Attempted | Solved |
 |---|---:|---:|---:|
-| Convex, linear constraints, continuous: solved as stated | 19 | 9 | 4 |
+| Convex, linear constraints, continuous: solved as stated | 19 | 9 | 5 |
 | The same with integer variables: only the relaxation is solved | 17 | 13 | 13 |
 | Nonconvex, or with quadratic constraints: not a problem for NPPro | 417 | 0 | 0 |
 
-QPLIB does not say which instances are open; it gives the objective of the best point it knows. On the 4 continuous instances solved, NPPro's objective differs from it by at most 4e-10 (relative).
+QPLIB does not say which instances are open; it gives the objective of the best point it knows. On the 5 continuous instances solved, NPPro's objective differs from it by at most 4e-10 (relative).
 
 **MIPLIB 2017** (benchmark set, by the status that MIPLIB gives an instance)
 
 | Status | In the library | Relaxation attempted | Relaxation solved | With integrality attempted | Solved to the known optimum |
 |---|---:|---:|---:|---:|---:|
-| easy | 234 | 51 | 51 | 26 | 1 |
+| easy | 234 | 51 | 51 | 26 | 2 |
 | hard | 5 | 1 | 1 | 1 | 0 |
 | open | 1 | 0 | 0 | 0 | 0 |
-| **Total** | 240 | 52 | 52 | 27 | 1 |
+| **Total** | 240 | 52 | 52 | 27 | 2 |
 
-- QPLIB, relaxations included: 17 of 22 attempted solved, 3.4 times the time of HiGHS on the 14 both solve. Not solved: time limit: 9002, 8938, 8559, 8567, 8785; too large: 14. Time limit 180 s; 2026-12-29 at `3adb9d8` (nppro 2.0.0).
-- MIPLIB relaxations: 52 of 52 attempted solved, 5.5 times the time of HiGHS on the 52 both solve. Not solved: none. Time limit 60 s; 2026-12-29 at `3adb9d8` (nppro 2.0.0).
-- MIPLIB with integrality: 1 of 27 attempted solved. Not solved: error: gen-ip054, gen-ip002, enlight_hard, neos-3046615-murg; time limit: 22; too large: 25. Time limit 60 s; 2026-12-29 at `3adb9d8` (nppro 2.0.0).
+- QPLIB, relaxations included: 18 of 22 attempted solved, 0.95 times the time of HiGHS on the 14 both solve. Not solved: time limit: 9002, 8938, 8559, 8567; too large: 14. Time limit 180 s; 2027-01-01 at `5ce7497` (nppro 2.1.0).
+- MIPLIB relaxations: 52 of 52 attempted solved, 4.4 times the time of HiGHS on the 52 both solve. Not solved: none. Time limit 60 s; 2027-01-01 at `5ce7497` (nppro 2.1.0).
+- MIPLIB with integrality: 2 of 27 attempted solved. Not solved: error: gen-ip054, gen-ip002, enlight_hard, neos-3046615-murg; time limit: 21; too large: 25. Time limit 60 s; 2027-01-01 at `5ce7497` (nppro 2.1.0).
 <!-- libraries:end -->
 
 ## Many active rows

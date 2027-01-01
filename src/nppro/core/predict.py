@@ -85,6 +85,7 @@ from nppro.core.settings import (
     ROUNDING,
 )
 from nppro.core.workspace import (
+    EV_FACTORIZATIONS,
     EV_PREDICTION,
     EV_SOLVES,
     INTERRUPT,
@@ -365,6 +366,7 @@ def _dense_newton(
                 perm[nF] = i
                 pos[i] = nF
                 nF += 1
+        w.cnt[EV_FACTORIZATIONS] += 1
         if not _build(H, A, w, rho, penalty, sig, active, nF):
             return -1
         for j in range(active.shape[0]):
@@ -510,6 +512,7 @@ def _minimize_pass(
                 free = bool(g[i] < 0.0) if x[i] <= lb[i] else bool(g[i] > 0.0)
             d[i] = 1.0 if free else 0.0
         if w.plan.shape[0] > 0:
+            w.cnt[EV_FACTORIZATIONS] += 1
             if not ldl.newton(H, A, w.W, w.plan, rho, sig, side, g, d):
                 return -1
             nF = EMPTY
