@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import pickle
 import signal
 import sys
 import threading
@@ -122,18 +123,24 @@ def _step(rng: np.random.Generator, p: Problem) -> tuple[str, tuple[Any, ...], d
         steps += [("update", (), h) for h in new]
         if isinstance(p.H, np.ndarray):
             steps.append(("update_hessian", (small(n), 0.5), {}))
+    elif p.C is None:
+        steps.append(("update", (), {"wA": np.full(m, 0.3)}))  # the first weights
     if p.C is not None:
         C: FloatArray = np.asarray(p.C) + 0.1 * small(p.C.shape)
-        steps.append(("update", (), {"C": C}))
+        mc = int(rng.integers(1, 2 * n + 4))  # another number of rows
+        D, e = small((mc, n)) * np.max(np.abs(C), axis=0), small(mc)
         if p.lbC is not None and p.ubC is not None:
-            steps.append(("update", (), {"lbC": p.lbC - 0.1, "ubC": p.ubC + 0.1}))
+            steps.append(("update", (), {"C": C}))
+            steps.append(("update", (), {"lbC": p.lbC - 0.1}))
             steps.append(("update", (), {"wC": np.full(len(C), 0.3)}))
+            steps.append(("update", (), {"C": D, "lbC": e, "ubC": e + 0.1}))
+            steps.append(("update", (), {"C": D, "lbC": e, "ubC": e + 0.1, "wC": np.full(mc, 0.2)}))
         elif p.d is not None:
-            steps.append(("update", (), {"C": C, "d": p.d + 0.1}))
-            if len(C) < n:
-                steps.append(("update", (), {"d": p.d + 0.1}))
-    if p.is_penalized:
-        steps.append(("update", (), {"wx": np.full(n, 0.7), "wA": np.full(m, INF)}))
+            steps.append(("update", (), {"C": C}))
+            steps += 2 * [("update", (), {"C": D, "d": e})]
+            steps += 2 * [("add_rows", (D[0], e[0]), {})]
+    some = rng.choice(n, 2, replace=False)
+    steps.append(("set_bounds", (some,), {"lb": p.lb[some] - 0.1, "ub": p.ub[some] - 0.1}))
     name, args, data = steps[rng.integers(len(steps))]
     to = p.dtype
     data = {k: np.asarray(v, dtype=to) for k, v in data.items()}
@@ -141,7 +148,30 @@ def _step(rng: np.random.Generator, p: Problem) -> tuple[str, tuple[Any, ...], d
         data["A"] = type(p.A).from_dense(data["A"], to)
     if "H" in data and not isinstance(p.H, np.ndarray):
         data["H"] = type(p.H).from_dense(data["H"], to)  # type: ignore[union-attr]
-    return name, tuple(np.asarray(a, dtype=to) for a in args), data
+    return name, tuple(a if a is some else np.asarray(a, dtype=to) for a in args), data
+
+
+def _twins(rng: np.random.Generator, solvers: list[Any], states: list[Any]) -> list[Any]:
+    """Leave, save or copy the state of both solvers; return those that go on."""
+    what = rng.integers(7)
+    if what == 0:
+        states[:] = [s.snapshot() for s in solvers]
+        assert states[0].x.tobytes() == states[1].x.tobytes()
+        assert states[0].ws.tobytes() == states[1].ws.tobytes()
+    elif what == 1 and states:
+        for s, state in zip(solvers, states, strict=True):
+            s.restore(state)
+    elif what == 2:
+        for s in solvers:
+            s.checkpoint(0)
+    elif what == 3:
+        why = [_refusal(s, "rollback", 0) for s in solvers]
+        assert why[0] == why[1]
+    elif what == 4:
+        return [s.fork().reserve_checkpoints(1) for s in solvers]
+    elif what == 5:
+        return [pickle.loads(pickle.dumps(s)).reserve_checkpoints(1) for s in solvers]
+    return solvers
 
 
 @BOTH
@@ -154,8 +184,12 @@ def test_random_sequences_give_the_same_results(dtype: DType) -> None:
             problem = _sparse(dense) if (seed + k) % 2 else dense
             options = Options(predict=seed % 4 != 3, scaling=seed % 3 != 2)
             ours, theirs = NativeSolver(problem, options), Solver(problem, options)
+            for s in (ours, theirs):
+                s.reserve_checkpoints(1).checkpoint(0)
             _same(ours.solve(), theirs.solve())
-            for _ in range(8):
+            states: list[Any] = []
+            for _ in range(12):
+                ours, theirs = _twins(rng, [ours, theirs], states)
                 name, args, data = _step(rng, problem)
                 if name == "solve":
                     a, b = ours.solve(*args), theirs.solve(*args)
@@ -187,7 +221,54 @@ def test_rows_that_come_and_go(dtype: DType) -> None:
             solver.remove_rows(100.0 * C[:8], d[:8])
         with pytest.raises(ValueError, match="the rows are not kept"):
             solver.update(d=d[:20])
+        with pytest.raises(ValueError, match="needs its target d"):
+            solver.update(C=C[:20])
     _same(ours.update(C=C[:20], d=d[:20]).solve(), theirs.update(C=C[:20], d=d[:20]).solve())
+
+
+@BOTH
+@pytest.mark.parametrize("count", [0, 1, 5, 8])
+def test_rows_that_come_to_a_fit_of_few(count: int, dtype: DType) -> None:
+    """Up to ``n`` rows are held as they are; the first change makes a triangle of them."""
+    rng = np.random.default_rng(count)
+    C: FloatArray = rng.standard_normal((40, 8)).astype(dtype)
+    d: FloatArray = rng.standard_normal(40).astype(dtype)
+    fit = Problem(None, np.zeros(8), C=C[:count], d=d[:count], lb=-0.2, ub=0.2, dtype=dtype)
+    ours, theirs = NativeSolver(fit), Solver(fit)
+    _same(ours.solve(), theirs.solve())
+    for k in range(count, count + 12):
+        forget = 0.9 if k % 3 == 0 else 1.0
+        for solver in (ours, theirs):
+            solver.add_rows(C[k], d[k], forget=forget)
+        _same(ours.solve(), theirs.solve())
+    for solver in (ours, theirs):
+        solver.remove_rows(C[count + 11], d[count + 11])
+    _same(ours.solve(), theirs.solve())
+    few = {"C": C[:3], "d": d[:3]}  # held as they are again
+    _same(ours.update(**few).solve(), theirs.update(**few).solve())
+    _same(ours.add_rows(C[9], d[9]).solve(), theirs.add_rows(C[9], d[9]).solve())
+
+
+def test_old_results_outlive_a_move() -> None:
+    rng = np.random.default_rng(0)
+    C, d = rng.standard_normal((30, 6)), rng.standard_normal(30)
+    solver = NativeSolver(Problem(None, np.zeros(6), C=C[:10], d=d[:10]))
+    before, held = solver.solve(), solver.memory_footprint
+    kept = before.copy()
+    after = solver.update(C=C, d=d).solve()
+    assert solver.memory_footprint > held
+    assert after.x is not before.x
+    del solver, after
+    assert before.x.tobytes() == kept.x.tobytes()
+
+
+def test_a_solver_of_another_version_is_not_loaded() -> None:
+    solver = NativeSolver(random_qp(5, 3, seed=0)[0])
+    state = solver.__getstate__()
+    core: Any = state["_core"]
+    for bad in (("1.0.0", *core[1:]), (*core[:-1], core[-1][:-8])):
+        with pytest.raises(ValueError, match="another version"):
+            object.__new__(NativeSolver).__setstate__(state | {"_core": bad})
 
 
 @pytest.mark.parametrize(

@@ -17,7 +17,8 @@ foreach(isa ${ISAS})
   nanobind_add_module(_cpp_${isa} STABLE_ABI NB_STATIC NOMINSIZE NB_DOMAIN nppro_${isa}
                       module.cpp solver.cpp)
   target_link_libraries(_cpp_${isa} PRIVATE nppro_core)
-  target_compile_definitions(_cpp_${isa} PRIVATE NPPRO_MODULE=_cpp_${isa})
+  target_compile_definitions(_cpp_${isa} PRIVATE NPPRO_MODULE=_cpp_${isa}
+                             NPPRO_VERSION="${PROJECT_VERSION}")
   install(TARGETS _cpp_${isa} DESTINATION nppro/core)
 endforeach()
 

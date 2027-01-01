@@ -54,7 +54,9 @@ struct Account {
   const measure::Output<T>* out;      // the arrays of the results
   refinement::Report report;          // of the last solve
   refinement::Tolerances tolerances;  // that its residuals have to meet
-  double floor;  // of the eigenvalues of H, where NPPRO_NOT_CONVEX was the answer
+  // Why data were refused.
+  double floor;          // NPPRO_NOT_CONVEX: H has an eigenvalue below it
+  const char* inverted;  // the range that must not be: of "lbC", "wx" or "wA"; NULL: none
 };
 }  // namespace nppro::solver
 
@@ -119,17 +121,37 @@ using Problem = typename Interface<T>::Problem;
 
 // ------------------------------------------------------------------------------- the memory
 
+// Where the arrays of a solver are: the same array has the same number in every shape.
+struct Places {
+  struct Place {
+    std::size_t at, bytes;
+  };
+  static constexpr int GROUPS = 9, MOST = 32;  // of arrays that are there together, and in each
+  Place place[GROUPS][MOST];
+};
+
 // Gives out parts of the memory, one after the other. Without memory it only counts them.
 class Arena {
  public:
-  explicit Arena(void* memory) : memory_(static_cast<char*>(memory)) {}
+  explicit Arena(void* memory, Places* places = nullptr)
+      : memory_(static_cast<char*>(memory)), places_(places) {}
+
+  // The next arrays are those of this group.
+  void group(int number) {
+    group_ = number;
+    next_ = 0;
+  }
+  // The next arrays are scratch.
+  void scratch() { places_ = nullptr; }
 
   template <class E>
   E* take(Index count) {
     static_assert(alignof(E) <= ALIGNMENT);
     used_ = (used_ + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT;
     void* out = memory_ == nullptr ? nullptr : memory_ + used_;
-    used_ += static_cast<std::size_t>(count) * sizeof(E);
+    const std::size_t bytes = static_cast<std::size_t>(count) * sizeof(E);
+    if (places_ != nullptr) places_->place[group_][next_++] = {used_, bytes};
+    used_ += bytes;
     most_ = std::max(most_, used_);
     return static_cast<E*>(out);
   }
@@ -147,6 +169,8 @@ class Arena {
 
  private:
   char* memory_;
+  Places* places_;
+  int group_ = 0, next_ = 0;
   std::size_t used_ = 0, most_ = 0;
 };
 
@@ -158,9 +182,12 @@ struct Shape {
   bool fit, soft;      // a fit; its rows have ranges or limits
   bool penalized;
   bool predict;
+  bool rows_change;  // a fit of few rows to which others were added
 
   // Whether the metric of the fit is a triangle, made of a row factor.
-  bool tri() const { return soft || mc > n; }
+  bool tri() const { return soft || rows_change || mc > n; }
+  // How many rows a triangle has memory for; rows that are added go through it.
+  Index room() const { return rows_change ? std::max(mc, settings::FIT_BLOCK) : mc; }
 };
 
 // The arrays of a solver for the metric H_ and the rows A_.
@@ -266,48 +293,57 @@ Memory<H_, A_> lay_out(Arena& a, const Shape& shape) {
   to.buffers.i = {a.take<std::int32_t>(counts.ints), counts.ints};
   to.buffers.b = {a.take<std::int8_t>(counts.bytes), counts.bytes};
   to.buffers.cnt = a.take<std::int64_t>(workspace::N_COUNTERS);
+  to.D = a.take<T>(n);
+  to.E = a.take<T>(m);
+  to.out.x = a.take<T>(n);
+  to.out.lam_x = a.take<T>(n);
+  to.out.lam_A = a.take<T>(m);
+  to.out.cert = a.take<T>(N);
+  to.out.ws = {a.take<std::int8_t>(N), N};
+  a.group(1);
   if constexpr (SPARSE_A) to.A = take_csr<T>(a, m, n + 1, shape.nnz_a + m);
+  a.group(2);
   if constexpr (std::is_same_v<H_, Csr<T>>) to.H = take_csr<T>(a, n, n, shape.nnz_h);
   if constexpr (std::is_same_v<H_, Matrix<T>>) {
     if (shape.has_h) to.dense = a.take<T>(n, n);
   }
-  to.D = a.take<T>(n);
-  to.E = a.take<T>(m);
   if (shape.fit) {
+    a.group(3);
     to.factor = take_factor<T>(a, n, shape.tri() ? n : mc, shape.tri());
     if (shape.tri()) {
-      to.C = a.take<double>(mc * n);
+      a.group(4);
+      to.C = a.take<double>(shape.room() * n);
       to.scale = a.take<double>(n);
       const Matrix<const double> C{to.C, mc, n, n};
       if (shape.soft) {
+        a.group(5);
         to.soft = take_soft(a, C, to.scale, n);
       } else {
+        a.group(6);
         to.fit.C = C;
-        to.fit.d = a.take<double>(mc);
+        to.fit.d = a.take<double>(shape.room());
         to.fit.R = take_row_factor(a, to.scale, n);
-        to.fit.tree = take_tree(a, mc, n);
-        to.fit.all = a.take<std::int64_t>(mc);
-        to.fit.r = a.take<double>(mc);
+        to.fit.tree = take_tree(a, shape.room(), n);
+        to.fit.all = a.take<std::int64_t>(shape.room());
+        to.fit.r = a.take<double>(std::max(mc, n + 1));
         for (double** v : {&to.fit.e, &to.fit.de, &to.fit.x}) *v = a.take<double>(n);
       }
     }
   }
   if (shape.penalized) {
+    a.group(7);
     to.weights = a.take<T>(all);
     to.penalized = a.take<std::int64_t>(all);
     to.side = a.take<std::int8_t>(all);
     for (T** v : {&to.lo, &to.hi, &to.force}) *v = a.take<T>(all);
     to.f = a.take<T>(n + 1);
   }
-  to.out.x = a.take<T>(n);
-  to.out.lam_x = a.take<T>(n);
-  to.out.lam_A = a.take<T>(m);
-  to.out.cert = a.take<T>(N);
-  to.out.ws = {a.take<std::int8_t>(N), N};
 
   const bool plan = shape.predict && !shape.fit && m > 0;
   const ldl::PlanSize size = ldl::plan_size(shape.has_h ? n : 0, n, m, shape.nnz_h, shape.nnz_a);
+  a.group(8);
   if (plan) to.buffers.plan.data = a.take<std::int32_t>(size.plan);
+  a.scratch();
   const std::size_t scratch = a.used();
   to.D_wide = {a.take<double>(n), n};
   to.E_wide = {a.take<double>(m), m};
@@ -439,8 +475,13 @@ inline bool options_ok(const nppro_options& o) {
 // ------------------------------------------------------------------------------- the solver
 
 template <class H_, class A_>
+struct Nodes;
+
+template <class H_, class A_>
 class Solver : public Interface<typename A_::Entry>::Solver {
  public:
+  using Metric = H_;
+  using Rows = A_;
   using T = typename A_::Entry;
   using Base = typename Interface<T>::Solver;
 
@@ -487,12 +528,16 @@ class Solver : public Interface<typename A_::Entry>::Solver {
   bool optimal_ = false;       // to_.out is the solution of the present data
   bool rows_changed_ = false;  // the rows of the fit are those in to_.fit.R, not C and d
 
+  // How often H, or the rows of a fit, and A changed: a saved state can be too old for them.
+  std::int64_t changes_of_h_ = 0, changes_of_a_ = 0;
+
+  void connect();
   nppro_error init(const Problem<T>& p);
   double scale(const Problem<T>& p);
   void set_options();
   T held(const Given& H, Index i, Index k, Index p) const;
   nppro_error matrices_ok(const Problem<T>& p) const;
-  bool ranges_ok(const Problem<T>& p) const;
+  const char* inverted(const Problem<T>& p) const;
   template <class M>
   bool choose_weights(const M& H, bool definite = false);
   void take_hessian(const Given& given);
@@ -516,10 +561,17 @@ class Solver : public Interface<typename A_::Entry>::Solver {
   double row_entry(Index q, Index i) const;
   void take_forces(const derivative::Forces& F) const;
   void put_rows_in(Index count, const T* C, const T* d);
+
+  // nodes.hpp
+  friend struct Nodes<H_, A_>;
+  void begin_rows(const Solver& old);
 };
 
+// Set all pointers of this solver from those in to_. The numbers beside them (how many bounds may
+// be violated, whether H is 0, the size of a plan, c) stay.
 template <class H_, class A_>
-nppro_error Solver<H_, A_>::init(const Problem<T>& p) {
+void Solver<H_, A_>::connect() {
+  const Index n = shape_.n, m = shape_.m;
   this->update = &Solver::change;
   this->solve = &Solver::run;
   this->low_rank = &Solver::change_hessian;
@@ -529,17 +581,37 @@ nppro_error Solver<H_, A_>::init(const Problem<T>& p) {
   Arena counted(nullptr);
   lay_out_derivative<T>(counted, shape_);
   this->derivative_bytes = counted.most();
-  const Index n = shape_.n, m = shape_.m;
-  std::fill_n(to_.D, n, T(1));
-  scaling_ = {to_.D, to_.E, 1.0};  // until it is found
-  if (!vectors_ok<T>(p, shape_) || matrices_ok(p) != NPPRO_OK) return NPPRO_BAD_ARGUMENT;
-  w_ = workspace::carve<A_>(n, m, to_.buffers, &w_.A);  // a sparse A is not there yet
+  const Index plan = w_.buffers.plan.size;
+  if constexpr (SPARSE_A) w_.A = data::held_rows(to_.A, m, n + 1);
+  w_ = workspace::carve<A_>(n, m, to_.buffers, &w_.A);
+  w_.buffers.plan.size = plan;
   this->account.counters = w_.cnt;
   this->account.out = &to_.out;
-  take_rows(p.A);
+  scaling_ = {to_.D, to_.E, scaling_.c};
+  const Index rows_h = metric::rows(H_metric_);
   if constexpr (FIT) {
     H_metric_ = to_.factor;
   } else {
+    if constexpr (SPARSE_H) {
+      H_metric_ = data::held_rows(to_.H, n, n);
+    } else {
+      H_metric_ = to_.dense;
+    }
+    H_metric_.rows = rows_h;
+  }
+  const Index soft = penalties_.soft.size;
+  penalties_ = {to_.weights, {to_.penalized, soft}, to_.side, to_.lo, to_.hi, to_.f, to_.force};
+}
+
+template <class H_, class A_>
+nppro_error Solver<H_, A_>::init(const Problem<T>& p) {
+  const Index n = shape_.n, m = shape_.m;
+  scaling_.c = 1.0;  // until it is found
+  connect();
+  std::fill_n(to_.D, n, T(1));
+  if (!vectors_ok<T>(p, shape_) || matrices_ok(p) != NPPRO_OK) return NPPRO_BAD_ARGUMENT;
+  take_rows(p.A);
+  if constexpr (!FIT) {
     if (shape_.has_h) take_hessian(p.H);
   }
   std::fill(w_.cap, w_.cap + m, static_cast<T>(INF));
@@ -575,7 +647,8 @@ nppro_error Solver<H_, A_>::init(const Problem<T>& p) {
     take_fit(p.C, p.d);
     vectors.d = nullptr;
   }
-  if (!ranges_ok(p)) return NPPRO_BAD_ARGUMENT;
+  this->account.inverted = inverted(p);
+  if (this->account.inverted != nullptr) return NPPRO_BAD_ARGUMENT;
   set_vectors(vectors);
   set_options();
   if (!shape_.soft && !choose_weights(H_metric_)) return NPPRO_NOT_CONVEX;
@@ -784,32 +857,32 @@ void Solver<H_, A_>::set_options() {
 
 // ------------------------------------------------------------------------------- the vectors
 
-// With the new vectors no range is inverted that must not be: of a soft row, or of a bound that may
-// be violated. (A hard one makes the problem infeasible.)
+// Which range is inverted with the new vectors and must not be: of a soft row, or of a bound that
+// may be violated; NULL: none. (A hard one makes the problem infeasible.)
 template <class H_, class A_>
-bool Solver<H_, A_>::ranges_ok(const Problem<T>& p) const {
+const char* Solver<H_, A_>::inverted(const Problem<T>& p) const {
   const auto now = [](const T* given, Index k, double held) {
     return given == nullptr ? held : wide(given[k]);
   };
   for (Index q = 0; q < shape_.mc && shape_.soft; ++q) {
-    if (now(p.lbC, q, to_.soft.lo[q]) > now(p.ubC, q, to_.soft.hi[q])) return false;
+    if (now(p.lbC, q, to_.soft.lo[q]) > now(p.ubC, q, to_.soft.hi[q])) return "lbC";
   }
-  if (!shape_.penalized) return true;
+  if (!shape_.penalized) return nullptr;
   for (Index i = 0; i < shape_.n; ++i) {
     const double D = wide(scaling_.D[i]);
     if (std::isfinite(now(p.wx, i, wide(to_.weights[i]))) &&
         now(p.lb, i, wide(w_.lb[i]) * D) > now(p.ub, i, wide(w_.ub[i]) * D)) {
-      return false;
+      return "wx";
     }
   }
   for (Index j = 0; j < shape_.m; ++j) {
     const double E = wide(scaling_.E[j]);
     if (std::isfinite(now(p.wA, j, wide(to_.weights[w_.n1 + j]))) &&
         now(p.lbA, j, wide(w_.lbA[j]) / E) > now(p.ubA, j, wide(w_.ubA[j]) / E)) {
-      return false;
+      return "wA";
     }
   }
-  return true;
+  return nullptr;
 }
 
 // Take the vectors that are given, all but wx and wA.
@@ -866,14 +939,18 @@ nppro_error Solver<H_, A_>::change(Base* solver, const Problem<T>* changes) {
   const bool ranges = p.lbC != nullptr || p.ubC != nullptr;
   const bool weights = any_finite(p.wx, shape.n) || any_finite(p.wA, shape.m);
   if ((p.d != nullptr && (!shape.fit || ranges)) || ((ranges || p.wC != nullptr) && !shape.soft) ||
-      (weights && !shape.penalized) || !vectors_ok<T>(p, shape) || !self.ranges_ok(p)) {
+      (weights && !shape.penalized) || !vectors_ok<T>(p, shape)) {
     return NPPRO_BAD_ARGUMENT;
   }
+  self.account.inverted = self.inverted(p);
+  if (self.account.inverted != nullptr) return NPPRO_BAD_ARGUMENT;
   if (self.rows_changed_ && (p.d != nullptr) != (p.C != nullptr)) return NPPRO_BAD_ARGUMENT;
   const nppro_error error = self.matrices_ok(p);
   if (error != NPPRO_OK) return error;
   self.optimal_ = false;
   const bool new_h = !is_absent(p.H), new_a = !is_absent(p.A);
+  if (new_h || p.C != nullptr) ++self.changes_of_h_;
+  if (new_a) ++self.changes_of_a_;
   if (new_h || new_a || (p.C != nullptr && !shape.soft)) face::invalidate(self.w_);
   if constexpr (!FIT) {
     if (new_h) {
@@ -949,6 +1026,7 @@ nppro_error Solver<H_, A_>::change_hessian(Base* solver, std::int64_t count, con
       if (!self.choose_weights(computed(n, w.tmp, value))) return NPPRO_NOT_CONVEX;
     }
     self.optimal_ = false;
+    ++self.changes_of_h_;
     for (Index i = 0; i < n; ++i) {
       for (Index k = i; k < n; ++k) H[i][k] = H[k][i] = value(i, k);
     }
@@ -990,6 +1068,7 @@ nppro_error Solver<H_, A_>::change_rows(Base* solver, std::int64_t count, const 
     }
     self.rows_changed_ = true;
     self.optimal_ = false;
+    ++self.changes_of_h_;
     metric::load_triangle(self.H_metric_, read_only(R.W));
     face::invalidate(self.w_);
     self.choose_weights(self.H_metric_);
@@ -1001,8 +1080,8 @@ nppro_error Solver<H_, A_>::change_rows(Base* solver, std::int64_t count, const 
 template <class H_, class A_>
 void Solver<H_, A_>::put_rows_in(Index count, const T* C, const T* d) {
   const setup::Fit& fit = to_.fit;
-  const Index n = shape_.n, mc = shape_.mc, block = settings::FIT_BLOCK;
-  const Index most = mc < block ? mc : mc / block * block;
+  const Index n = shape_.n, room = shape_.room(), block = settings::FIT_BLOCK;
+  const Index most = room < block ? room : room / block * block;
   for (Index begin = 0; begin < count; begin += most) {
     const Index size = std::min(most, count - begin);
     for (Index k = 0; k < size * n; ++k) to_.C[k] = wide(C[begin * n + k]);
@@ -1034,7 +1113,7 @@ bool Solver<H_, A_>::take_rows_out(Index count, const T* C, const T* d) {
     for (Index i = 0; i < n; ++i) fit.e[i] = R[i][i];
     fit.de[0] = R[n][n];
   }
-  double* row = fit.r;  // it has mc > n entries
+  double* row = fit.r;  // it has more than n entries
   for (Index q = 0; q < count; ++q) {
     for (Index i = 0; i < n; ++i) row[i] = wide(C[q * n + i]);
     row[n] = wide(d[q]);
@@ -1184,6 +1263,7 @@ nppro_status Solver<H_, A_>::run(Base* solver, typename Interface<T>::Result* re
     report = found.report;
     shift = found.shift;
   } else if (s.shape_.soft) {
+    ++s.changes_of_h_;  // (every solve loads its rows)
     if constexpr (FIT) {
       const soft::Solution found =
           soft::minimize(s.H_metric_, s.w_, s.to_.soft, s.policy_, s.params_, s.scaling_, s.to_.out,

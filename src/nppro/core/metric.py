@@ -154,6 +154,11 @@ def triangle(H: Factor) -> tuple[FloatArray, FloatArray] | None:
     return (H.Ct.T, H.g) if H.tri else None
 
 
+def held_rows(H: Factor) -> tuple[FloatArray, FloatArray]:
+    """Return the scaled rows ``C`` and target ``d`` of a fit that is no triangle."""
+    return np.ascontiguousarray(H.Ct.T, dtype=np.float64), H.d
+
+
 def set_target(H: Factor, d: FloatArray, rest: float) -> None:
     """Replace the target: scaled, and rotated as the rows of a tall fit are (``rest`` is left)."""
     H.d[:] = d

@@ -121,13 +121,12 @@ class EngineRun:
         new.w, new.H = self.w.fork(), metric.fork(self.H)
         if self.rows is not None:
             new.rows = self.rows.copy()
-        new.x_out = np.zeros_like(self.x_out)
-        new.ws_out = np.zeros_like(self.ws_out)
-        new.cert_out = np.zeros_like(self.cert_out)
-        new.lam_x_out = np.zeros_like(self.lam_x_out)
-        new.lam_A_out = np.zeros_like(self.lam_A_out)
+        new.x_out = self.x_out.copy()
+        new.ws_out = self.ws_out.copy()
+        new.cert_out = self.cert_out.copy()
+        new.lam_x_out = self.lam_x_out.copy()
+        new.lam_A_out = self.lam_A_out.copy()
         new._make_raw(self.raw.cert is not self.cert_out)
-        new.clear()
         new.run_params = self.params
         return new
 

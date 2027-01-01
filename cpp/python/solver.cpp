@@ -1,17 +1,20 @@
 // The complete solver (solver.hpp) as a class of the Python module: Solver32 and Solver64. Python
 // checks what the user gives (nppro/convex/_native.py); here it has the type and shape needed.
-#include "solver.hpp"
-
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/string_view.h>
 
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
+#include <string_view>
+#include <utility>
 
 #include "module.hpp"
+#include "nodes.hpp"
 
 namespace nb = nanobind;
 
@@ -26,6 +29,16 @@ const E* elements(nb::handle array, std::int64_t size) {
   nb::ndarray<const E, nb::c_contig, nb::device::cpu> out;
   constexpr bool CONVERT = false;  // that would be a copy
   if (!nb::try_cast(array, out, CONVERT)) throw nb::type_error("an array of another type");
+  if (static_cast<std::int64_t>(out.size()) != size)
+    throw nb::value_error("an array of other size");
+  static const E none{};
+  return size > 0 ? out.data() : &none;  // (NULL would be: not given)
+}
+template <class E>
+E* writeable(nb::handle array, std::int64_t size) {
+  nb::ndarray<E, nb::c_contig, nb::device::cpu> out;
+  constexpr bool CONVERT = false;
+  if (!nb::try_cast(array, out, CONVERT)) throw nb::type_error("no writeable array of this type");
   if (static_cast<std::int64_t>(out.size()) != size)
     throw nb::value_error("an array of other size");
   return out.data();
@@ -69,19 +82,18 @@ class Solver {
   using Interface = solver::Interface<T>;
   using Given = typename Interface::Matrix;
   using Problem = typename Interface::Problem;
+  using Base = typename Interface::Solver;
 
  public:
   // data: the matrices H, C, A and the vectors in the order of read(); None: absent.
   Solver(const nb::tuple& data, const nb::tuple& options) {
-    watch_ = std::make_unique<Watch>();
     const nb::object f = data[3], A = data[2], C = data[1];
     n_ = length(f);
     m_ = A.is_none() ? 0 : length(A);
-    mc_ = C.is_none() ? 0 : length(C);
-    Problem p = read(data);
+    Problem p = read(data, C.is_none() ? 0 : length(C));
     p.n = n_;
     p.m = m_;
-    p.mc = mc_;
+    p.mc = C.is_none() ? 0 : length(C);
     nppro_options o{};
     o.max_iter = nb::cast<std::int64_t>(options[0]);
     o.tol_primal = nb::cast<double>(options[1]);
@@ -93,34 +105,65 @@ class Solver {
     o.clock = clock;
     o.context = watch_.get();
     watch_->limited = o.time_limit > 0.0;
-    bytes_ = solver::size<T>(&p, &o);
-    memory_.reset(new std::int64_t[bytes_ / sizeof(std::int64_t) + 1]);  // (setup clears it)
+    kind_ = {p.C != nullptr, solver::is_sparse(p.H), solver::is_sparse(p.A)};
+    operations_ = solver::operations<T>(p);
+    block_ = Block(solver::size<T>(&p, &o));
     // (the solver is at the beginning of the memory, also one that is refused)
-    solver_ = reinterpret_cast<Base*>(memory_.get());
+    solver_ = static_cast<Base*>(block_.data());
     Base* made = nullptr;
-    check(solver::setup<T>(memory_.get(), bytes_, &p, &o, &made));
-    watch_->interrupt = &solver_->account.counters[nppro::workspace::INTERRUPT];
+    check(solver::setup<T>(block_.data(), block_.bytes, &p, &o, &made), solver_);
+    watch();
   }
 
-  void update(const nb::tuple& data) {
-    const Problem p = read(data);
-    check(solver_->update(solver_, &p));
+  // Take new data. True if they needed other memory: arrays() are other ones then.
+  bool update(const nb::tuple& data) {
+    const nb::object C = data[1];
+    const solver::Shape now = operations_->shape(solver_);
+    const std::int64_t mc = C.is_none() ? now.mc : length(C);
+    const Problem p = read(data, mc);
+    solver::Shape wanted = now;
+    bool moves = false;
+    if (p.C != nullptr && (mc != now.mc || now.rows_change)) {
+      wanted.mc = static_cast<Index>(mc);
+      wanted.rows_change = false;
+      moves = true;
+    }
+    if (solver::is_sparse(p.H) && p.H.row_start[n_] > now.nnz_h) {
+      wanted.nnz_h = static_cast<Index>(p.H.row_start[n_]);
+      moves = true;
+    }
+    if (solver::is_sparse(p.A) && p.A.row_start[m_] > now.nnz_a) {
+      wanted.nnz_a = static_cast<Index>(p.A.row_start[m_]);
+      moves = true;
+    }
+    if (!now.penalized && (solver::any_finite(p.wx, now.n) || solver::any_finite(p.wA, now.m))) {
+      wanted.penalized = true;
+      moves = true;
+    }
+    return change(moves, wanted, [&p](Base* s) { return s->update(s, &p); });
   }
 
   void update_hessian(nb::handle V, nb::handle g) {
     const std::int64_t count = length(V);
-    check(solver_->low_rank(solver_, count, elements<T>(V, count * n_), elements<T>(g, count)));
+    check(solver_->low_rank(solver_, count, elements<T>(V, count * n_), elements<T>(g, count)),
+          solver_);
   }
 
-  // forget = 0: remove the rows
-  void change_rows(nb::handle C, nb::handle d, double forget) {
+  // forget = 0: remove the rows. True as for update().
+  bool change_rows(nb::handle C, nb::handle d, double forget) {
     const std::int64_t count = length(C);
-    const nppro_error error =
-        solver_->rows(solver_, count, elements<T>(C, count * n_), elements<T>(d, count), forget);
-    if (error == NPPRO_NOT_CONVEX) {
-      throw nb::value_error("without these rows C would be rank deficient; nothing was removed");
-    }
-    check(error);
+    const T* rows = elements<T>(C, count * n_);
+    const T* target = elements<T>(d, count);
+    solver::Shape wanted = operations_->shape(solver_);
+    const bool moves = !wanted.tri();
+    wanted.rows_change = wanted.rows_change || moves;
+    return change(moves, wanted, [&](Base* s) {
+      const nppro_error error = s->rows(s, count, rows, target, forget);
+      if (error == NPPRO_NOT_CONVEX) {
+        throw nb::value_error("without these rows C would be rank deficient; nothing was removed");
+      }
+      return error;
+    });
   }
 
   // Solve, and return the fields of refinement.Report with the objective of the problem.
@@ -141,13 +184,69 @@ class Solver {
         has_cert, nb::make_tuple(n.iterations, n.passes, n.phase1, n.discarded, n.restarts));
   }
 
+  // ---------------------------------------------------------------- the nodes of a tree
+  void set_bounds(nb::handle index, nb::handle lb, nb::handle ub) {
+    const std::int64_t count = length(index);
+    const T* lower = lb.is_none() ? nullptr : elements<T>(lb, count);
+    const T* upper = ub.is_none() ? nullptr : elements<T>(ub, count);
+    check(
+        operations_->set_bounds(solver_, count, elements<std::int64_t>(index, count), lower, upper),
+        solver_);
+  }
+  void snapshot(nb::handle x, nb::handle ws) const {
+    operations_->snapshot(solver_, writeable<T>(x, n_), writeable<std::int8_t>(ws, n_ + 1 + m_));
+  }
+  std::size_t state_bytes() const { return operations_->state_bytes(solver_); }
+  void save(nb::handle state) const {
+    operations_->save(solver_, writeable<std::int64_t>(state, state_size()));
+  }
+  bool restore(nb::handle state) {
+    return operations_->restore(solver_, elements<std::int64_t>(state, state_size()));
+  }
+
+  // A solver of its own with the same data and state.
+  Solver copy() const {
+    Solver out(*this, solver_, operations_->shape(solver_));
+    return out;
+  }
+
+  // What load() makes a solver of, in another process too, but of the same version.
+  nb::tuple dump() const {
+    return nb::make_tuple(VERSION, n_, m_, watch_->limited,
+                          nb::make_tuple(kind_.fit, kind_.sparse_h, kind_.sparse_a),
+                          nb::bytes(static_cast<const char*>(block_.data()), block_.bytes));
+  }
+  static Solver load(const nb::tuple& from) {
+    if (nb::cast<std::string_view>(from[0]) != VERSION) other_version();
+    const auto bytes = nb::cast<nb::bytes>(from[5]);
+    Solver out;
+    out.n_ = nb::cast<std::int64_t>(from[1]);
+    out.m_ = nb::cast<std::int64_t>(from[2]);
+    out.watch_->limited = nb::cast<bool>(from[3]);
+    const auto kind = nb::cast<nb::tuple>(from[4]);
+    out.kind_ = {nb::cast<bool>(kind[0]), nb::cast<bool>(kind[1]), nb::cast<bool>(kind[2])};
+    // a problem with matrices like these
+    const T value{};
+    const std::int64_t place = 0;
+    Problem p{};
+    if (out.kind_.fit) p.C = &value;
+    if (out.kind_.sparse_h) p.H.row_start = &place;
+    if (out.kind_.sparse_a) p.A.row_start = &place;
+    out.operations_ = solver::operations<T>(p);
+    Block saved(bytes.size());  // (a copy that is aligned)
+    std::memcpy(saved.data(), bytes.data(), bytes.size());
+    const auto* old = static_cast<const Base*>(saved.data());
+    const solver::Shape shape = out.operations_->shape(old);
+    if (out.operations_->size(shape) != bytes.size()) other_version();
+    return Solver(out, old, shape);
+  }
+
   // x, lam_x, lam_A, the working set, the certificate and the counters: what every solve writes to.
-  nb::tuple arrays(nb::handle self) const {
+  nb::tuple arrays() const {
     const auto& out = *solver_->account.out;
-    return nb::make_tuple(view(self, out.x, n_), view(self, out.lam_x, n_),
-                          view(self, out.lam_A, m_), view(self, out.ws.data, n_ + m_),
-                          view(self, out.cert, n_ + m_),
-                          view(self, solver_->account.counters, nppro::workspace::N_COUNTERS));
+    return nb::make_tuple(view(out.x, n_), view(out.lam_x, n_), view(out.lam_A, m_),
+                          view(out.ws.data, n_ + m_), view(out.cert, n_ + m_),
+                          view(solver_->account.counters, nppro::workspace::N_COUNTERS));
   }
 
   nb::tuple tolerances() const {
@@ -155,16 +254,69 @@ class Solver {
     return nb::make_tuple(t.primal, t.dual, t.rel);
   }
 
-  std::size_t bytes() const { return bytes_; }
+  std::size_t bytes() const { return block_.bytes; }
 
  private:
-  using Base = typename Interface::Solver;
+  static constexpr const char* VERSION = NPPRO_VERSION;
 
-  std::int64_t n_ = 0, m_ = 0, mc_ = 0;
-  std::size_t bytes_ = 0;
-  std::unique_ptr<std::int64_t[]> memory_;  // (every array of a solver is aligned to 8 bytes)
-  std::unique_ptr<Watch> watch_;            // its place does not change
+  // Memory that lives as long as the solver or a view of it. (Every array is aligned to 8 bytes.)
+  struct Block {
+    nb::capsule owner;
+    std::size_t bytes = 0;
+    Block() = default;
+    explicit Block(std::size_t size)
+        : owner(new std::int64_t[size / sizeof(std::int64_t) + 1],
+                [](void* at) noexcept { delete[] static_cast<std::int64_t*>(at); }),
+          bytes(size) {}
+    void* data() const { return owner.data(); }
+  };
+  struct Kind {
+    bool fit = false, sparse_h = false, sparse_a = false;
+  };
+
+  std::int64_t n_ = 0, m_ = 0;
+  Kind kind_;
+  const solver::Operations<T>* operations_ = nullptr;
+  Block block_;
+  std::unique_ptr<Watch> watch_ = std::make_unique<Watch>();  // its place does not change
   Base* solver_ = nullptr;
+
+  Solver() = default;
+
+  // The solver at from in memory of its own.
+  Solver(const Solver& like, const Base* from, const solver::Shape& shape)
+      : n_(like.n_), m_(like.m_), kind_(like.kind_), operations_(like.operations_) {
+    watch_->limited = like.watch_->limited;
+    block_ = Block(operations_->size(shape));
+    solver_ = operations_->copy(from, block_.data(), shape, watch_.get());
+    watch();
+  }
+
+  [[noreturn]] static void other_version() {
+    throw nb::value_error("this solver was saved by another version of nppro");
+  }
+
+  void watch() { watch_->interrupt = &solver_->account.counters[nppro::workspace::INTERRUPT]; }
+
+  // Apply f to the solver, or to a copy with the wanted shape that replaces it if f succeeds.
+  template <class F>
+  bool change(bool moves, const solver::Shape& wanted, const F& f) {
+    if (!moves) {
+      check(f(solver_), solver_);
+      return false;
+    }
+    Block block(operations_->size(wanted));
+    Base* moved = operations_->copy(solver_, block.data(), wanted, watch_.get());
+    check(f(moved), moved);
+    block_ = std::move(block);
+    solver_ = moved;
+    watch();
+    return true;
+  }
+
+  std::int64_t state_size() const {
+    return static_cast<std::int64_t>(state_bytes() / sizeof(std::int64_t) + 1);
+  }
 
   static Given matrix(nb::handle M, std::int64_t rows, std::int64_t cols) {
     if (M.is_none()) return {};
@@ -174,7 +326,7 @@ class Solver {
             elements<std::int64_t>(M.attr("indices"), length(values))};
   }
 
-  Problem read(const nb::tuple& data) const {
+  Problem read(const nb::tuple& data, std::int64_t mc) const {
     Problem p{};
     if (data.size() != 15) throw nb::type_error("3 matrices and 12 vectors are needed");
     p.H = matrix(data[0], n_, n_);
@@ -183,36 +335,43 @@ class Solver {
       const nb::object value = data[at];
       return value.is_none() ? nullptr : elements<T>(value, size);
     };
-    p.C = take(1, mc_ * n_);
+    p.C = take(1, mc * n_);
     std::size_t at = 3;
     for (const T** v : {&p.f, &p.lb, &p.ub}) *v = take(at++, n_);
     for (const T** v : {&p.lbA, &p.ubA}) *v = take(at++, m_);
-    for (const T** v : {&p.d, &p.lbC, &p.ubC, &p.wC}) *v = take(at++, mc_);
+    for (const T** v : {&p.d, &p.lbC, &p.ubC, &p.wC}) *v = take(at++, mc);
     p.wx = take(at++, n_);
     p.wA = take(at++, m_);
     p.x0 = take(at++, n_);
     return p;
   }
 
-  void check(nppro_error error) const {
+  static void check(nppro_error error, const Base* solver) {
     if (error == NPPRO_OK) return;
-    if (error == NPPRO_BAD_MEMORY) {
-      throw nb::value_error("a sparse matrix with more entries than at the setup");
+    const char* range = solver->account.inverted;
+    if (error != NPPRO_NOT_CONVEX && range == nullptr) {
+      throw nb::value_error("the core refused the data");
     }
-    if (error != NPPRO_NOT_CONVEX) throw nb::value_error("the core refused the data");
+    if (error != NPPRO_NOT_CONVEX && std::string_view(range) == "lbC") {
+      throw nb::value_error("lbC must not exceed ubC");
+    }
     std::array<char, 240> text{};
-    const double floor = solver_->account.floor;
+    if (error != NPPRO_NOT_CONVEX) {
+      std::snprintf(text.data(), text.size(),
+                    "%s: a bound that may be violated must have lower <= upper", range);
+      throw nb::value_error(text.data());
+    }
     std::snprintf(text.data(), text.size(),
                   "H is not positive semidefinite: it has an eigenvalue below %.3g (%.0e times its "
                   "largest entry, the tolerance of this test); only convex problems are supported",
-                  floor, nppro::settings::PROX_WEIGHTS<T>[1]);
+                  solver->account.floor, nppro::settings::PROX_WEIGHTS<T>[1]);
     throw nb::value_error(text.data());
   }
 
   template <class E>
-  static nb::object view(nb::handle owner, const E* data, std::int64_t size) {
+  nb::object view(const E* data, std::int64_t size) const {
     return nb::cast(nb::ndarray<nb::numpy, const E, nb::ndim<1>>(
-        data, {static_cast<std::size_t>(size)}, owner));
+        data, {static_cast<std::size_t>(size)}, block_.owner));
   }
 };
 
@@ -224,7 +383,15 @@ void define(const nb::module_& m, const char* name) {
       .def("update_hessian", &Solver<T>::update_hessian)
       .def("change_rows", &Solver<T>::change_rows)
       .def("solve", &Solver<T>::solve)
-      .def("arrays", [](nb::handle self) { return nb::cast<Solver<T>&>(self).arrays(self); })
+      .def("arrays", &Solver<T>::arrays)
+      .def("set_bounds", &Solver<T>::set_bounds, nb::arg(), nb::arg().none(), nb::arg().none())
+      .def("snapshot", &Solver<T>::snapshot)
+      .def("save", &Solver<T>::save)
+      .def("restore", &Solver<T>::restore)
+      .def("copy", &Solver<T>::copy)
+      .def("dump", &Solver<T>::dump)
+      .def_static("load", &Solver<T>::load)
+      .def_prop_ro("state_bytes", &Solver<T>::state_bytes)
       .def_prop_ro("tolerances", &Solver<T>::tolerances)
       .def_prop_ro("bytes", &Solver<T>::bytes);
 }

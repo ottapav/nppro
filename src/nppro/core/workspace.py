@@ -254,6 +254,7 @@ class Workspace(NamedTuple):
             np.zeros(2 * N_PARTS), dense_a,
         )  # fmt: skip
         w.cap[:] = INF
+        w.pos[:] = w.rpos[:] = -1  # no variable and no row is in the factor
         return w
 
     @classmethod
@@ -286,8 +287,6 @@ class Workspace(NamedTuple):
         val, lo, hi, dv = z(n1 + m), z(n1 + m), z(n1 + m), z(n1 + m)
         perm, pos, rows, rpos, order = i32(n1), i32(n1), i32(p), i32(m), i32(p)
         block = i32(2, ROW_BLOCK)
-        pos[:] = -1
-        rpos[:] = -1
         return cls(
             f=z(n1), lb=lo[:n1], ub=hi[:n1], lbA=lo[n1:], ubA=hi[n1:], A=z(m if dense_a else 0, n1),
             val=val, lo=lo, hi=hi, dv=dv, mu=z(n1 + m), vslack=z(n1 + m), vside=z(n1 + m),
@@ -318,9 +317,7 @@ class Workspace(NamedTuple):
         cnt: Int64Array, prof: FloatArray, A: Matrix | None, plan: Int32Array,
     ) -> Self:  # fmt: skip
         """Undo :meth:`__reduce__`."""
-        saved = ibuf.copy()  # _carve initialises the position maps
         w = cls._carve(n, m, fbuf, ibuf, bbuf, cnt, prof, A is None, plan)
-        ibuf[:] = saved
         return w if A is None else w._replace(A=A)
 
     @staticmethod
@@ -341,26 +338,13 @@ class Workspace(NamedTuple):
         return sum(int(a.nbytes) for a in buffers)
 
     def fork(self) -> Self:
-        """Return a workspace of its own for the same data and iterate, with a cold factor."""
-        dense_a = isinstance(self.A, np.ndarray)
-        w = type(self).allocate(
-            self.x.shape[0] - 1, self.y.shape[0], self.f.dtype.type, dense_a=dense_a
-        )
-        for dst, src in ((w.f, self.f), (w.lo, self.lo), (w.hi, self.hi), (w.x, self.x)):
-            np.copyto(dst, src)
-        if isinstance(self.A, np.ndarray):
-            np.copyto(w.A_dense, self.A)
-        else:
-            w = w._replace(A=data.fork(self.A))
-        return w._replace(plan=self.plan.copy())  # it holds scratch too
-
-    def copy(self) -> Self:
-        """Return an independent copy with the same views (used by tests)."""
-        n1, m = self.x.shape[0], self.y.shape[0]
-        return self._carve(
-            n1 - 1, m, self.fbuf.copy(), self.ibuf.copy(), self.bbuf.copy(),
-            self.cnt.copy(), self.prof.copy(), self.A.shape[0] == m, self.plan.copy(),
+        """Return a workspace of its own with the same data, iterate and factor."""
+        w = self._carve(
+            self.x.shape[0] - 1, self.y.shape[0], self.fbuf.copy(), self.ibuf.copy(),
+            self.bbuf.copy(), self.cnt.copy(), self.prof.copy(), isinstance(self.A, np.ndarray),
+            self.plan.copy(),
         )  # fmt: skip
+        return w if isinstance(self.A, np.ndarray) else w._replace(A=data.fork(self.A))
 
 
 # What the core needs to know of the factor arrays without reading them.
