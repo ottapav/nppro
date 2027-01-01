@@ -122,9 +122,9 @@ The library contains a solver for every storage and both precisions. A controlle
 
 | Contents (x86-64, g++ 13) | Fast (`Release`) | `-O2` | Small (`MinSizeRel`) |
 |---|---|---|---|
-| everything | 2010 kB | 1270 kB | 920 kB |
-| dense, double precision | 234 kB | 149 kB | 115 kB |
-| dense, single precision | 261 kB | 152 kB | 117 kB |
+| everything | 2100 kB | 1330 kB | 960 kB |
+| dense, double precision | 252 kB | 159 kB | 123 kB |
+| dense, single precision | 278 kB | 161 kB | 124 kB |
 | A warm solve in double precision, 20 variables, 10 rows | 4.8 µs | 6.4 µs | 11 µs |
 
 `-O2` is a good choice for a controller: a third smaller, and 1 to 34 % slower on five QPs with 4 to 100
@@ -142,7 +142,7 @@ build and test such libraries.
 ## Microcontrollers
 
 The library runs on a bare Cortex-M: it needs no operating system, no heap and no files, and it works with 32-bit
-addresses (`n + m` up to about 5000). The code for dense problems, g++ 13:
+addresses (`n + m` up to about 5000). The code for dense problems, g++ 13, version 2.1.0:
 
 | | `-O2` | Small (`-Os`) |
 |---|---|---|
