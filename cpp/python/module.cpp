@@ -1,6 +1,8 @@
 // The Python module around the core (nppro/core/backend.py loads it): the functions that Python
 // calls (nppro.core.jit.jit_entry), each in a submodule with the name of its module. They take the
 // arguments of the reference and work in their memory: nothing is copied.
+#include "module.hpp"
+
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
@@ -574,4 +576,5 @@ NB_MODULE(NPPRO_MODULE, m) {  // NOLINT: what the macro expands to
   define_fits(m.def_submodule("metric"), m.def_submodule("rows"));
   define_face(m.def_submodule("face"), m.def_submodule("prox"), m.def_submodule("sensitivity"));
   define_presolve_map(m.def_submodule("presolve_map"));
+  define_solver(m.def_submodule("solver"));
 }

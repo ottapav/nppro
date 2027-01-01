@@ -1,0 +1,53 @@
+# One solver for Python and C (begun 2027-01-01)
+
+**Question.** A 5 x 5 QP took about 120 us from Python and 9 us from C. Two thirds of it is the set-up in Python, a second
+implementation of what `cpp/src/solver.hpp` does (`MASTER_PLAN.md` §0.3, step 6). How does Python come to use the
+solver of the C library?
+
+**Decision.** `nppro.Solver` becomes a thin class around it. The set-up in Python stays as the reference that the tests
+compare with, like the rest of `nppro.core` (owner, 2027-01-01). No fast path for some problems beside the
+general way, and no release with two ways: `nppro.Solver` changes in one step, when the new class can do everything.
+
+| Step | |
+|---|---|
+| 1. The complete solver as a class of the Python module, for plain problems | **done** |
+| 2. Its memory can move: another number of rows `C`, more entries of a sparse matrix, the first weights; `fork`, pickling, checkpoints, `set_bounds`; then `nppro.discrete` | open |
+| 3. Presolved problems, derivatives | open |
+| 4. The checks of `Problem` in C++, which take longer than the rest by then | open |
+| 5. `nppro.Solver` is the new class; the functions that only the set-up in Python called leave the module | open |
+
+## Step 1
+
+* `cpp/python/solver.cpp` holds one solver in one block of memory: setup, new data, solve. The checks of what the user gives and
+  the `Result` are in Python (`convex/_native.py`, `convex/_outcome.py`; the second serves both classes).
+* **What `nppro_result` lacks.** The counters, the reasons of a failure and the measures against their tolerances are in
+  `solver::Account`, a part of the solver that the C interface does not show: its structs cannot grow before 3.0.
+* **Ctrl-C.** No handler is installed and taken back any more. The clock, asked every 16 iterations, lets Python run the
+  pending handlers. If that is Python's own for Ctrl-C, the solve ends as `INTERRUPTED`; any other exception is passed
+  on. So small problems can be interrupted too, and a Ctrl-C that comes too late for the solve is an ordinary
+  `KeyboardInterrupt` after it, where the flag swallowed it. Outside the main thread the clock does not take the GIL,
+  also with a time limit: it reads the clock of C++.
+* **Two modules** (plain and AVX2) are loaded in one process, so each has its own nanobind domain.
+
+**Checked.** Random sequences of 19 kinds of problems, dense and sparse, in both precisions, with every change of data: each
+field of each result has the same bits as `nppro.Solver`, counters, certificate and message included. What both
+refuse they refuse with the same words (`tests/test_native_solver.py`). Two differences are left:
+
+| | |
+|---|---|
+| A new target `d` of a fit with more rows than columns, several terms of `update_hessian` at once, and rows added as a block | another order of the sums: equal to rounding. The reference multiplies with NumPy there, which has no fixed order; it has to follow the C++ code |
+| After a refused `H` the factor is built again | the test of `H` needs its memory, and the C++ solver allocates nothing |
+
+**Measured**, median us on a cloud VM, random QPs (`Problem` comes on top: 29 to 41 us up to 50 x 100):
+
+| n x m | setup | | setup and solve | | `update(f)` and solve | |
+|---|---|---|---|---|---|---|
+| | today | new | today | new | today | new |
+| 2 x 1 | 71 | 13 | 89 | 18 | 17 | 10 |
+| 5 x 5 | 71 | 13 | 91 | 20 | 17 | 10 |
+| 20 x 40 | 89 | 25 | 166 | 57 | 27 | 15 |
+| 50 x 100 | 146 | 90 | 479 | 361 | 93 | 75 |
+| 200 x 200 | 1070 | 1090 | 4570 | 4420 | 545 | 608 |
+
+The memory is 10 to 25 % larger: the plan of the sparse Newton systems and the scratch of the setup are inside. For the time being the
+modules are 0.7 MB larger, as they hold both.

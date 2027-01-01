@@ -12,6 +12,7 @@ import math
 
 import numpy as np
 
+from nppro.convex._outcome import NO_RESULT
 from nppro.convex.options import Options
 from nppro.convex.problem import Matrix, to_dense
 from nppro.core import (
@@ -32,9 +33,6 @@ from nppro.core import (
 from nppro.core.arrays import FloatArray
 from nppro.core.rows import RowFactor
 from nppro.core.workspace import Params, Workspace
-
-#: The measures of a solver that has no result.
-NO_RESULT = measure.Measures(math.inf, math.inf, math.inf, math.inf, 0.0, 0.0, math.inf)
 
 
 class EngineRun:
@@ -256,19 +254,3 @@ class EngineRun:
         code, self.quality, self.has_cert, self.counts = report
         self.obj = self.quality.objective + shift
         return code
-
-    def describe_miss(self) -> str:
-        """Return the message of ``Status.SUBOPTIMAL``: every term that misses, and by how much."""
-        q, t = self.quality, self.wanted
-        texts = (
-            f"a bound is violated by {q.violation:.2e} (relative to max(1, |bound|)) against the "
-            f"tolerance {t.primal:.2e}",
-            f"the dual residual (stationarity) is {q.dual:.2e} against the "
-            f"tolerance {t.dual + t.rel * q.dual_scale:.2e}",
-            f"the duality gap is {q.gap:.2e} against the "
-            f"tolerance {t.dual + t.rel * q.gap_scale:.2e}",
-        )
-        missed = [
-            text for text, miss in zip(texts, refinement.misses(q, t), strict=True) if miss > 1.0
-        ]
-        return f"no better point found in the working precision: {'; '.join(missed)}"

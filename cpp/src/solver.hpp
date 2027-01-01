@@ -32,6 +32,32 @@
 #include "soft.hpp"
 #include "workspace.hpp"
 
+// What the library contains (the options of CMake with these names): all, unless told otherwise.
+#ifndef NPPRO_DOUBLE
+#define NPPRO_DOUBLE 1
+#endif
+#ifndef NPPRO_SINGLE
+#define NPPRO_SINGLE 1
+#endif
+#ifndef NPPRO_SPARSE
+#define NPPRO_SPARSE 1
+#endif
+#ifndef NPPRO_LEAST_SQUARES
+#define NPPRO_LEAST_SQUARES 1
+#endif
+
+namespace nppro::solver {
+// The account of a solve: what nppro_result does not hold, for a caller in C++ (cpp/python).
+template <class T>
+struct Account {
+  std::int64_t* counters;             // of the workspace; INTERRUPT is for the clock to set
+  const measure::Output<T>* out;      // the arrays of the results
+  refinement::Report report;          // of the last solve
+  refinement::Tolerances tolerances;  // that its residuals have to meet
+  double floor;  // of the eigenvalues of H, where NPPRO_NOT_CONVEX was the answer
+};
+}  // namespace nppro::solver
+
 // What every solver begins with. (No virtual functions: a C program links without a C++ library.)
 struct nppro_solver {
   nppro_error (*update)(nppro_solver*, const nppro_problem*);
@@ -41,6 +67,7 @@ struct nppro_solver {
   std::size_t derivative_bytes;
   nppro_error (*derivative)(nppro_solver*, void*, const nppro_problem*, nppro_derivative_result*);
   nppro_error (*gradient)(nppro_solver*, void*, const double*, nppro_gradient_result*);
+  nppro::solver::Account<double> account;
 };
 struct nppro_solver_f32 {
   nppro_error (*update)(nppro_solver_f32*, const nppro_problem_f32*);
@@ -51,6 +78,7 @@ struct nppro_solver_f32 {
   nppro_error (*derivative)(nppro_solver_f32*, void*, const nppro_problem_f32*,
                             nppro_derivative_result_f32*);
   nppro_error (*gradient)(nppro_solver_f32*, void*, const float*, nppro_gradient_result_f32*);
+  nppro::solver::Account<float> account;
 };
 
 namespace nppro::solver {
@@ -453,7 +481,6 @@ class Solver : public Interface<typename A_::Entry>::Solver {
   prox::Policy policy_{};
   prox::Weights weights_{};
   double unit_ = 1.0;  // of the proximal weights: max|H|
-  refinement::Tolerances wanted_{};
   Index max_iter_ = 0;
   penalty::Penalties<T> penalties_{};
   bool started_ = false;       // w.x is a solution, or a start that was given
@@ -507,6 +534,8 @@ nppro_error Solver<H_, A_>::init(const Problem<T>& p) {
   scaling_ = {to_.D, to_.E, 1.0};  // until it is found
   if (!vectors_ok<T>(p, shape_) || matrices_ok(p) != NPPRO_OK) return NPPRO_BAD_ARGUMENT;
   w_ = workspace::carve<A_>(n, m, to_.buffers, &w_.A);  // a sparse A is not there yet
+  this->account.counters = w_.cnt;
+  this->account.out = &to_.out;
   take_rows(p.A);
   if constexpr (FIT) {
     H_metric_ = to_.factor;
@@ -564,7 +593,10 @@ bool Solver<H_, A_>::choose_weights(const M& H, bool definite) {
     weights_ = {0.0, 0.0, 0.0};
   } else {
     const prox::Choice choice = prox::choose_weights(H, policy_, unit_, definite, w_.perm, w_.W);
-    if (!choice.convex) return false;
+    if (!choice.convex) {
+      this->account.floor = -choice.weights.retry;
+      return false;
+    }
     weights_ = choice.weights;
     unit_ = choice.unit;
   }
@@ -731,7 +763,7 @@ void Solver<H_, A_>::set_options() {
   const double tol_rel = o.tol_rel < 0.0 ? 0.0 : given(o.tol_rel, tol_dual);
   // a scaled residual is c D_i times that of the problem: the largest factor is on the safe side
   const double smallest = wide(*std::min_element(scaling_.D, scaling_.D + n));
-  wanted_ = {tol_primal, tol_dual, tol_rel};
+  this->account.tolerances = {tol_primal, tol_dual, tol_rel};
   params_.tol_primal = std::min(tol_primal, settings::TOLERANCE<T>);
   params_.tol_dual = tol_dual * std::min(1.0, scaling_.c * smallest);
   params_.tol_rel = tol_rel;
@@ -1133,6 +1165,7 @@ template <class H_, class A_>
 nppro_status Solver<H_, A_>::run(Base* solver, typename Interface<T>::Result* result) {
   auto& s = *static_cast<Solver*>(solver);
   std::int64_t* cnt = s.w_.cnt;
+  cnt[workspace::INTERRUPT] = 0;
   cnt[workspace::TOTAL_UPDATES] = 0;
   cnt[workspace::TOTAL_REFACTS] = 0;
   std::fill_n(cnt + workspace::EV_RELEASES, workspace::N_EVENTS, 0);
@@ -1147,21 +1180,22 @@ nppro_status Solver<H_, A_>::run(Base* solver, typename Interface<T>::Result* re
   if (s.penalties_.soft.size > 0) {
     const penalty::Solution found =
         penalty::minimize(s.H_metric_, s.w_, s.penalties_, s.weights_, s.params_, s.max_iter_,
-                          s.scaling_, s.to_.out, s.wanted_);
+                          s.scaling_, s.to_.out, s.account.tolerances);
     report = found.report;
     shift = found.shift;
   } else if (s.shape_.soft) {
     if constexpr (FIT) {
       const soft::Solution found =
           soft::minimize(s.H_metric_, s.w_, s.to_.soft, s.policy_, s.params_, s.scaling_, s.to_.out,
-                         s.wanted_, s.started_);
+                         s.account.tolerances, s.started_);
       report = found.report;
       s.weights_ = found.weights;
     }
   } else {
     report = refinement::minimize_refined(s.H_metric_, s.w_, s.weights_, s.params_, s.max_iter_,
-                                          s.scaling_, s.to_.out, s.wanted_);
+                                          s.scaling_, s.to_.out, s.account.tolerances);
   }
+  s.account.report = report;
   const auto status = static_cast<nppro_status>(report.code);
   s.started_ = !(s.shape_.soft && status == NPPRO_UNBOUNDED);
   s.optimal_ = status == NPPRO_OPTIMAL || status == NPPRO_SUBOPTIMAL;
@@ -1184,6 +1218,64 @@ nppro_status Solver<H_, A_>::run(Base* solver, typename Interface<T>::Result* re
   r.iterations = report.counts.iterations;
   r.newton_solves = cnt[workspace::EV_SOLVES];
   return status;
+}
+
+// ------------------------------------------------------------------- the choice of the solver
+
+template <class S>
+struct Type {
+  using type = S;
+};
+
+// f(Type<Solver<H, A>>) for the storage of the problem; absent if the library has no such solver.
+template <class T, class R, class F>
+R with_solver(const Problem<T>& p, R absent, const F& f) {
+  const auto with_rows = [&](auto metric) -> R {
+    using H = typename decltype(metric)::type;
+    if (is_sparse(p.A)) {
+      if constexpr (NPPRO_SPARSE) return f(Type<Solver<H, Csr<T>>>{});
+      return absent;
+    }
+    return f(Type<Solver<H, Matrix<T>>>{});
+  };
+  if (p.C != nullptr) {
+    if constexpr (NPPRO_LEAST_SQUARES) return with_rows(Type<Factor<T>>{});
+    return absent;
+  }
+  if (is_sparse(p.H)) {
+    if constexpr (NPPRO_SPARSE) return with_rows(Type<Csr<T>>{});
+    return absent;
+  }
+  return with_rows(Type<Matrix<T>>{});
+}
+
+inline constexpr nppro_options DEFAULTS{};
+
+template <class T>
+std::size_t size(const Problem<T>* p, const nppro_options* options) {
+  const nppro_options& o = options == nullptr ? DEFAULTS : *options;
+  Shape shape{};
+  if (p == nullptr || !options_ok(o) || !examine<T>(*p, o, shape)) return 0;
+  return with_solver<T>(*p, std::size_t{0},
+                        [&](auto type) { return decltype(type)::type::size(shape); });
+}
+
+template <class T>
+nppro_error setup(void* memory, std::size_t bytes, const Problem<T>* p,
+                  const nppro_options* options, typename Interface<T>::Solver** out) {
+  const nppro_options& o = options == nullptr ? DEFAULTS : *options;
+  Shape shape{};
+  if (p == nullptr || out == nullptr || !options_ok(o) || !examine<T>(*p, o, shape)) {
+    return NPPRO_BAD_ARGUMENT;
+  }
+  return with_solver<T>(*p, NPPRO_NOT_BUILT, [&](auto type) {
+    using Made = typename decltype(type)::type;
+    if (memory == nullptr || bytes < Made::size(shape) ||
+        reinterpret_cast<std::uintptr_t>(memory) % Arena::ALIGNMENT != 0) {
+      return NPPRO_BAD_MEMORY;
+    }
+    return Made::create(memory, shape, *p, o, out);
+  });
 }
 
 }  // namespace nppro::solver
