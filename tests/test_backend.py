@@ -235,15 +235,26 @@ def test_an_exception_during_a_solve_stops_it_and_is_passed_on() -> None:
     args = (e.H, e.H0, e.w, e.weights, p, e.max_iter, e.scaling, e.raw, e.wanted)
     start = time.perf_counter()
     module.refinement.minimize_refined(*args)
-    duration = time.perf_counter() - start
-    e.w.x[:] = 0.0
-    face.invalidate(e.w)
+    delay = (time.perf_counter() - start) / 4
     previous = signal.signal(signal.SIGALRM, handler)
     try:
-        signal.setitimer(signal.ITIMER_REAL, duration / 4)
-        with pytest.raises(RuntimeError, match="from the handler"):
-            module.refinement.minimize_refined(*args)
+        # the first solve is the slower one: where the next ends before the timer, set it sooner
+        for _ in range(8):
+            e.w.x[:] = 0.0
+            e.w.cnt[INTERRUPT] = 0
+            face.invalidate(e.w)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, delay)
+                module.refinement.minimize_refined(*args)
+            except RuntimeError as raised:
+                message = str(raised)
+                break
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0.0)
+            delay /= 2
+        else:
+            pytest.fail("no solve was stopped")
+        assert message == "from the handler"
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0.0)
         signal.signal(signal.SIGALRM, previous)
     assert e.w.cnt[INTERRUPT] == 1  # it was the solve that ran the handler, and it ended there
