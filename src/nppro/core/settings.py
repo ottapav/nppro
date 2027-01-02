@@ -43,9 +43,6 @@ PROX_FLOOR = {"float64": 1e-4, "float32": 1.0}
 #: ``FACTOR_DIRECT_MARGIN``.
 DIRECT_MARGIN = {"float64": 1e-11, "float32": 1e-5}
 
-#: ``PresolveOptions.parallel_tol`` in units of eps.
-PARALLEL_ROWS = 64.0
-
 # ---------------------------------------------------------------- the solve in the user's units
 #: A re-solve because the unscaled residuals miss (``refinement.py``) divides the dual tolerances by
 #: this times the miss.
@@ -64,10 +61,9 @@ REFINE_GAIN = 2.0
 ROUNDING: float = 16.0
 
 #: A dyadic weight below ``SMALL_WEIGHT`` is moved into the entries of its row, and a rotation is
-#: skipped if ``g a²`` is not above ``SMALL_SQUARE``: together no weight underflows
-#: (``kernels._settle``). Both are zero in float32, which has no room for them.
+#: skipped if ``g a²`` is not above its square: together no weight underflows
+#: (``kernels._settle``). Both limits are zero in float32, which has no room for them.
 SMALL_WEIGHT: float = 1e-100
-SMALL_SQUARE: float = 1e-200
 
 # ---------------------------------------------------------------- the data (convex/problem.py)
 SYMMETRY_RTOL: float = 1e-6  # H may be asymmetric by this times max(1, max|H|): rounding
@@ -75,8 +71,9 @@ SYMMETRY_RTOL: float = 1e-6  # H may be asymmetric by this times max(1, max|H|):
 # ---------------------------------------------------------------- scaling (scaling.py)
 RUIZ_ITERATIONS = 15
 RUIZ_TOL = 0.1  # stop when every row/column norm of the KKT matrix is within 10 % of one
-COST_LIMITS = (2.0**-20, 2.0**20)  # range of the cost scaling c (powers of two: exact)
-SCALE_LIMITS = (2.0**-40, 2.0**40)  # range of the entries of D and E
+#: The entries of D and E stay within this factor of one, and the cost scaling c within its square
+#: root. An even power of two: both are exact.
+SCALE_LIMIT = 2.0**40
 
 # ---------------------------------------------------------------- active-set loop (engine.py)
 #: The proportioning parameters ``Γx = Γy`` of the paper (``rules.release_constraints``): before a
@@ -99,7 +96,6 @@ ENGINE_N_RESTORE: int = 2  # restorations of the active rows per run (each is th
 # ---------------------------------------------------------------- cycle detection (cycle.py)
 CYCLE_START: int = 32  # iterations of a run before the detector starts looking
 CYCLE_CONFIRM: int = 2  # returns to the snapshot that make a cycle
-CYCLE_STALL_CAP: int = 64  # stall counts above this are one state
 
 # ---------------------------------------------------------------- degenerate points (rules.py)
 VIRTUAL_LEVEL: float = 1e-6  # a tie inside the virtual problem: slacks below the smallest one
@@ -130,8 +126,9 @@ FACTOR_RANK: float = 100.0
 PATH_ROW_SHARE: int = 8
 
 # ---------------------------------------------------------------- proximal loop (prox.py)
-PROX_SLOW: float = 0.1  # a pass that leaves more of the last residual ρ‖x − x_k‖ is slow
-PROX_SHRINK: float = 0.1  # of the weight after a slow pass
+#: A pass that leaves more of the last residual ``ρ‖x − x_k‖`` than this is slow, and the weight
+#: shrinks to this part of itself.
+PROX_SLOW: float = 0.1
 #: The weight that finishes a fit on a face with dependent columns, in units of ``ε·‖|C|ᵀ|C|‖∞``.
 #: Singular values above about ``√(this·ε)·‖C‖`` are resolved; rounding moves ``x`` along the
 #: dependent directions by up to ``1/this`` of the residual. ``1`` leaves ``κ = 10⁸`` unresolved,
@@ -174,11 +171,6 @@ FIT_LEAF: int = 4
 #: Rows of a fit gathered before they are rotated in together (:func:`kernels.dyadic_add_rows`): any
 #: number gives the same factor, a multiple of four is fastest, and more only takes more cache.
 FIT_BLOCK: int = 4
-#: A new target of a tall fit is computed without rotating the rows again if that leaves an error of
-#: at most this many eps of its norm (:func:`setup.compressed_target`). Measured on 3940 fits with
-#: ``κ(C)`` from 10 to 1e9: up to 20 the error of ``x`` is within 2.3 of its bound for a backward
-#: stable method, from 50 on it can be far beyond.
-TARGET_ERROR: float = 20.0
 
 # ---------------------------------------------------------------- derivatives (sensitivity.py)
 SENSITIVITY_REFINEMENTS: int = 20  # refinement steps, at most

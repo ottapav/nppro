@@ -306,7 +306,7 @@ Status minimize_proximal(const H_& H, const Workspace<A_>& w, double rho, const 
       continue;
     }
     if (slow && rho > rho_floor) {
-      rho = std::max(settings::PROX_SHRINK * rho, rho_floor);
+      rho = std::max(settings::PROX_SLOW * rho, rho_floor);
       reweight(w, rho);
       fresh = true;
       last = INF;

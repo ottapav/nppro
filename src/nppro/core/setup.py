@@ -148,7 +148,7 @@ def compressed_target(
     error of about ``κ(C)·ε``. The correction ``δe`` from the residual ``r`` of the fit
     ``x = U⁻¹e`` shows it, ``|δe|/|e|``, and has the same relative error itself (Björck): what is
     left is about ``|δe|/|e|·|r|``. A factor of ``[C̃ | d̃]`` makes an error of ``ε·|d̃|``, whatever
-    the conditioning. Where more than ``TARGET_ERROR`` times that is left, the result is ``None``,
+    the conditioning. Where more than ``ROUNDING`` times that is left, the result is ``None``,
     and the caller takes ``e`` from the row factor, as at setup. With active bounds the solution is
     that of fewer columns, which may be far better conditioned than ``C``: there the error of ``e``
     would show.
@@ -177,7 +177,7 @@ def compressed_target(
         size = _sum(zero, (g * e * e)[:, None])[0]
         rest = _sum(zero, (r * r)[:, None])[0]
         total = _sum(zero, ((s * d) * (s * d))[:, None])[0]
-        limit = settings.TARGET_ERROR * float(np.finfo(dt).eps)
+        limit = settings.ROUNDING * float(np.finfo(dt).eps)
         if math.sqrt(correction) * math.sqrt(rest) <= limit * math.sqrt(total) * math.sqrt(size):
             return e + de, 0.5 * max(rest - correction, 0.0)
     return None

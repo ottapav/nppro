@@ -116,7 +116,7 @@ bool compressed_target(const Fit& fit, const Factor<T>& H) {
     total += (s * fit.d[q]) * (s * fit.d[q]);
   }
   const double left = std::sqrt(correction) * std::sqrt(rest);
-  const double limit = settings::TARGET_ERROR * wide(std::numeric_limits<T>::epsilon());
+  const double limit = settings::ROUNDING * wide(std::numeric_limits<T>::epsilon());
   if (!(left <= limit * std::sqrt(total) * std::sqrt(size))) return false;  // or NaN
   for (Index i = 0; i < n; ++i) H.d[i] = static_cast<T>(e[i] + de[i]);
   H.rest[0] = static_cast<T>(0.5 * std::max(rest - correction, 0.0));

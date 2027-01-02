@@ -33,6 +33,14 @@ _TOP = """\
 
 #include "arrays.hpp"
 
+// In the build of benchmarks/sweep.py (CMake: NPPRO_SWEEP) the settings are variables.
+#ifdef NPPRO_SWEEP
+#include <cstring>
+#define NPPRO_SETTING inline
+#else
+#define NPPRO_SETTING inline constexpr
+#endif
+
 namespace nppro::settings {
 
 """
@@ -56,7 +64,7 @@ def _declare(name: str, values: Any, table: bool) -> str:
         texts = [f"std::is_same_v<T, float> ? {t}" for t in texts]
     value = "{" + ", ".join(texts) + "}" if size else texts[0]
     template = "template <class T>\n" if table else ""
-    return f"{template}inline constexpr {kind} {name}{size} = {value};\n"
+    return f"{template}NPPRO_SETTING {kind} {name}{size} = {value};\n"
 
 
 def header() -> str:
@@ -67,7 +75,39 @@ def header() -> str:
             continue
         table = isinstance(v, dict)
         lines.append(_declare(name, (v["float32"], v["float64"]) if table else v, table))
-    return _TOP + "".join(lines) + "\n}  // namespace nppro::settings\n"
+    return _TOP + "".join(lines) + _scale() + "\n}  // namespace nppro::settings\n"
+
+
+def _scale() -> str:
+    """Write ``scale(name, factor)`` of the sweep build: multiply a setting by a factor."""
+    cases = []
+    for name, v in vars(settings).items():
+        if not name.isupper() or name == "INF":
+            continue
+        table = isinstance(v, dict)
+        targets = [f"{name}<{t}>" for t in ("float", "double")] if table else [name]
+        first = v["float64"] if table else v
+        if isinstance(first, tuple):
+            targets = [f"{t}[{i}]" for t in targets for i in range(len(first))]
+        body = " ".join(f"scale_one({t}, by);" for t in targets)
+        cases.append(f'  if (std::strcmp(name, "{name}") == 0) {{ {body} return true; }}\n')
+    return _SCALE + "".join(cases) + "  return false;\n}\n#endif\n"
+
+
+_SCALE = """
+#ifdef NPPRO_SWEEP
+inline void scale_one(double& x, double by) { x *= by; }
+
+// A count stays one: rounded, and moved by at least one where the factor is not 1.
+inline void scale_one(Index& x, double by) {
+  auto out = static_cast<Index>(static_cast<double>(x) * by + 0.5);
+  if (out == x && by != 1.0) out += by > 1.0 ? 1 : -1;
+  x = out < 0 ? 0 : out;
+}
+
+// Multiply the setting of this name; false if there is none.
+inline bool scale(const char* name, double by) {
+"""
 
 
 def main() -> int:

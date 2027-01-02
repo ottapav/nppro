@@ -1301,7 +1301,7 @@ Every division in `core` is safe by an invariant, checked where the invariant is
 |---|---|---|
 | weights `D`, `D_S` (diagonals of `W`, `R_S`) | > 0 | pivot tests of `ldl_inplace`, `free_var`, `_add_rows`; dyadic rotations keep them positive (`h_i = g_i a² + g_j` with `g_j > 0`, `h_j = g_i g_j / h_i`) |
 | `dyadic_remove_row` `σ_k`, `σ_{k+1}` | > 0 | sums of positive terms from `α²/g > 0`, the singularity test before them |
-| scaling `D`, `E`, `c` | powers of two in `[2⁻⁴⁰, 2⁴⁰]` (`SCALE_LIMITS`) and `[2⁻²⁰, 2²⁰]` (`COST_LIMITS`) | `scaling._pow2` (argument > 0: zero norms keep factor 1) |
+| scaling `D`, `E`, `c` | powers of two in `[2⁻⁴⁰, 2⁴⁰]` (`SCALE_LIMIT`), `c` in `[2⁻²⁰, 2²⁰]` (its square root) | `scaling._pow2` (argument > 0: zero norms keep factor 1) |
 | ratio-test slopes `dv_k` (`d_i`, `A_j d`) | ≠ 0 (`|A_j d|` above the noise level) | `rules.directions`, `rules.ratio_test` |
 | tolerances in `refinement.misses` | > 0 | `Options.__post_init__` |
 | `gamma(k, eps)` | `k·eps < 1` | holds for k < 4.5e15 (float64), 8.4e6 (float32): any dense problem that fits in memory |

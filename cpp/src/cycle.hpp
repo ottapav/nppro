@@ -18,7 +18,8 @@ using workspace::CYCLED;
 
 // The discrete state of the engine in one integer: stall count, virtual mode.
 constexpr std::int64_t state_key(std::int64_t stall, bool is_virtual) {
-  return std::min<std::int64_t>(stall, settings::CYCLE_STALL_CAP) * 2 + (is_virtual ? 1 : 0);
+  const std::int64_t cap = 2 * settings::CYCLE_START;  // stall counts above this are one state
+  return std::min(stall, cap) * 2 + (is_virtual ? 1 : 0);
 }
 
 // Hash of the state of the active rows: in the factor, or their dep (31 bits).

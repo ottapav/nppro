@@ -25,7 +25,7 @@ import numpy as np
 from nppro.core.jit import jit
 from nppro.core.settings import (
     CYCLE_CONFIRM,
-    CYCLE_STALL_CAP,
+    CYCLE_START,
 )
 from nppro.core.workspace import (
     CYC_HITS,
@@ -42,7 +42,8 @@ from nppro.core.workspace import (
 @jit
 def state_key(stall: int, virtual: bool | np.bool_) -> int:
     """Encode the discrete state of the engine in one integer: stall count, virtual mode."""
-    s = stall if stall < CYCLE_STALL_CAP else CYCLE_STALL_CAP
+    cap = 2 * CYCLE_START  # stall counts above this are one state
+    s = stall if stall < cap else cap
     return int(s * 2 + (1 if virtual else 0))
 
 

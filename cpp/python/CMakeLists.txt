@@ -10,6 +10,9 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)  # Windows: no C++ runtime to inst
 # package needs none of them: wheels are built without (pyproject.toml).
 option(NPPRO_REFERENCE "put the functions that the reference in Python calls into the module" ON)
 
+# The settings as variables that benchmarks/sweep.py can change. Never for a release.
+option(NPPRO_SWEEP "make the settings changeable at run time" OFF)
+
 set(ISAS base)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
   list(APPEND ISAS avx2)
@@ -24,6 +27,9 @@ foreach(isa ${ISAS})
   target_compile_definitions(_cpp_${isa} PRIVATE NPPRO_MODULE=_cpp_${isa}
                              NPPRO_VERSION="${PROJECT_VERSION}"
                              NPPRO_REFERENCE=$<BOOL:${NPPRO_REFERENCE}>)
+  if(NPPRO_SWEEP)
+    target_compile_definitions(_cpp_${isa} PRIVATE NPPRO_SWEEP)
+  endif()
   install(TARGETS _cpp_${isa} DESTINATION nppro/core)
 endforeach()
 

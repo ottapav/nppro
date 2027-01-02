@@ -60,7 +60,7 @@ void forget_measured(const Workspace<A_>& w) {
 }
 
 // ---------------------------------------------------------- projections on the rows of the factor
-constexpr double GAIN2 = settings::REFINE_GAIN * settings::REFINE_GAIN;
+inline double gain2() { return settings::REFINE_GAIN * settings::REFINE_GAIN; }
 
 // The relative length below which a row of the face is rounding.
 template <class T>
@@ -112,7 +112,7 @@ double clean(const Workspace<A_>& w, typename A_::Entry* x, typename A_::Entry* 
   while (kk > 0) {
     const double taken = take_out(w, x, s, kk, hm);
     left = norm2(W, x, nF, hm);
-    if (left <= least || !(taken < last / GAIN2)) break;
+    if (left <= least || !(taken < last / gain2())) break;
     const double rest = last == settings::INF ? taken : taken * (taken / last);
     if (rest <= eps * eps * left) break;
     last = taken;
@@ -937,7 +937,7 @@ bool solve_multipliers(const Workspace<A_>& w, bool hm) {
   project(W, ww, lam, w.d, t, nF, kk, hm);
   double taken = kernels::ldl_solve(RS, kk, t);  // the second projection
   for (Index q = 0; q < kk; ++q) lam[q] += t[q];
-  while (taken < last / GAIN2 && taken * (taken / last) > noise2 * eps * whole &&
+  while (taken < last / gain2() && taken * (taken / last) > noise2 * eps * whole &&
          taken * (taken / last) > noise2 * norm2(W, w.d, nF, hm)) {
     project(W, w.d, t, w.d, ww, nF, kk, hm);
     last = taken;
@@ -947,7 +947,7 @@ bool solve_multipliers(const Workspace<A_>& w, bool hm) {
       lam[q] += t[q];
     }
   }
-  if (taken < last / GAIN2) return true;
+  if (taken < last / gain2()) return true;
   // the repetitions stopped to help: at rounding of D^-1 y, or with half of the digits of d right?
   return taken <= std::max(noise2 * whole, kernels::half_digits(eps) * norm2(W, w.d, nF, hm));
 }
@@ -1029,7 +1029,7 @@ Onto correction(const H_& H, const Workspace<A_>& w) {
     }
     const double last = taken;
     taken = kernels::ldl_solve(RS, kk, lam);
-    if (!(taken < last / GAIN2)) return MISFIT;
+    if (!(taken < last / gain2())) return MISFIT;
     if (taken <= eps * whole) return STEP;
   }
 }

@@ -572,6 +572,9 @@ const void* nothing() {
 
 NB_MODULE(NPPRO_MODULE, m) {  // NOLINT: what the macro expands to
   m.def("has_avx2", &has_avx2);
+#ifdef NPPRO_SWEEP
+  m.def("scale_setting", &nppro::settings::scale);  // benchmarks/sweep.py
+#endif
   define_presolve_map(m.def_submodule("presolve_map"));
   nb::module_ checks = m.def_submodule("checks");
   define_checks(checks);

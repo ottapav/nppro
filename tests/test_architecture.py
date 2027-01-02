@@ -125,7 +125,7 @@ def _has_float(node: ast.AST) -> bool:
 def test_the_number_of_settings_only_falls() -> None:
     """MASTER_PLAN §0.2, rule 2. Fewer: lower the number here. More: remove one first."""
     names = [name for name in vars(settings) if name.isupper()]
-    assert len(names) == 49, sorted(names)
+    assert len(names) == 43, sorted(names)
 
 
 def test_thresholds_live_in_settings() -> None:
