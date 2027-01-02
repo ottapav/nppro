@@ -120,7 +120,7 @@ def _record_check(w: Workspace, code: int, q: Measures) -> None:
     """Write the ``check`` line of the journal; without a point, nothing was measured."""
     point = code != engine.INFEASIBLE and code != engine.UNBOUNDED
     primal, dual, gap = (q.primal, q.dual, q.gap) if point else (INF, INF, INF)
-    journal.stage(w, journal.CHECK, code, 0, primal, dual, gap)
+    journal.stage(w, journal.CHECK, code, journal.NONE, primal, dual, gap)
 
 
 @jit_entry
@@ -160,7 +160,7 @@ def minimize_refined(
         )
         if last < INF and code != engine.OPTIMAL and not (undone or stopped):
             undone = True  # solve with the original tolerances, then judge that result
-            journal.rescue(w, journal.UNDO, 0, 0.0)
+            journal.rescue(w, journal.UNDO, journal.NONE, 0.0)
             now = going_on(p, 1.0)
             continue
         has_cert = measure.write_outputs(w, scaling, code == engine.UNBOUNDED, out)
@@ -184,7 +184,7 @@ def minimize_refined(
         missed = max(dual, gap)
         # the scaled thresholds that would meet the unscaled ones, with a margin
         factor = 1.0 / (REFINE_MARGIN * missed) if missed > 1.0 else 1.0
-        journal.rescue(w, journal.REFINE, 0, factor)
+        journal.rescue(w, journal.REFINE, journal.NONE, factor)
         now = going_on(now, factor)
         last = miss
     return Report(code, quality, has_cert, counts)

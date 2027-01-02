@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from nppro.core.jit import jit
+from nppro.core.jit import jit, plain_int
 from nppro.core.workspace import (
     EV_FACTORIZATIONS,
     EV_SOLVES,
@@ -64,6 +64,9 @@ PULL_BACK: int = 11  # a stopped or failed run: x went back towards the last fea
 KEEP_BETTER: int = 12  # the last restart was worse than the point before it
 RAY_CHECK: int = 13  # unbounded without a known feasible point: look for one
 REWEIGHT: int = 14  # the proximal weight had shrunk too far; value: the weight now
+
+# a count or outcome of none, and of one: typed, as a literal would compile a copy of its own
+NONE, ONCE = plain_int(0), plain_int(1)
 
 #: Names of the stages, by code.
 STAGES = (
@@ -132,6 +135,6 @@ def rescue(w: Workspace, code: int, outcome: int, a: float) -> None:
             _write(w, last, code, outcome, w.cnt[last + COUNT] + 1, a, 0.0, 0.0)
             return
     at = _append(w)
-    _write(w, at, code, outcome, 1, a, 0.0, 0.0)
+    _write(w, at, code, outcome, ONCE, a, 0.0, 0.0)
     w.cnt[at + NEWTON] = 0
     w.cnt[at + FACTORS] = 0

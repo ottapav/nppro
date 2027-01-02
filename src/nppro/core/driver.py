@@ -87,7 +87,7 @@ def _phase1(H0: FloatArray, w: Workspace, p: Params, max_iter: int) -> int:
                 w.cert[i] = w.safe[i]
             for j in range(m):
                 w.cert[n1 + j] = w.dy[j]
-    journal.stage(w, journal.PHASE1, status, 0, left, 0.0, 0.0)
+    journal.stage(w, journal.PHASE1, status, journal.NONE, left, 0.0, 0.0)
     start.phase1_restore(w)
     face.invalidate(w)  # it holds the identity metric: also if the solve ends here, or the
     return status  # next one would start from it
@@ -119,7 +119,7 @@ def _attempt(
         return engine.INFEASIBLE
     rows = start.row_start(w, tol_primal)
     timer_stop(w, P_START, t0)
-    journal.stage(w, journal.START, rows, 0, rules.row_violation(w, w.y), 0.0, 0.0)
+    journal.stage(w, journal.START, rows, journal.NONE, rules.row_violation(w, w.y), 0.0, 0.0)
     if rows == start.ROWS_INCONSISTENT:
         return engine.INFEASIBLE
     kept = False  # w.best holds a feasible start
@@ -144,7 +144,9 @@ def _attempt(
         else:
             rows = settle(H, w, rho, p, found)
         proposed = 1 if found else 0
-        journal.stage(w, journal.PREDICT, proposed, 0, rules.row_violation(w, w.y), 0.0, 0.0)
+        journal.stage(
+            w, journal.PREDICT, proposed, journal.NONE, rules.row_violation(w, w.y), 0.0, 0.0
+        )
         timer_stop(w, P_PREDICT, t0)
     if rows == start.ROWS_VIOLATED:
         status = _phase1(H0, w, p, max_iter)
@@ -153,7 +155,7 @@ def _attempt(
         if status == engine.OPTIMAL and (not kept or rules.feasible(w, p.tol_primal)):
             rows = start.ROWS_OK  # a feasible start is worth more than a point that is not
     if kept and (rows != start.ROWS_OK or not rules.lowers(H, w, w.best)):
-        journal.rescue(w, journal.DROP_PREDICTION, 0, 0.0)
+        journal.rescue(w, journal.DROP_PREDICTION, journal.NONE, 0.0)
         for i in range(n_vars(w)):
             w.x[i] = w.best[i]
         settle(H, w, rho, p, FALSE)
@@ -165,7 +167,7 @@ def _attempt(
     stopped = status in (engine.MAX_ITER, engine.TIME_LIMIT, engine.INTERRUPTED)
     if (stopped or status == engine.NUMERICAL_ERROR) and rules.pull_back(w, tol_primal):
         # (no Newton solve: the limit holds)
-        journal.rescue(w, journal.PULL_BACK, 0, 0.0)
+        journal.rescue(w, journal.PULL_BACK, journal.NONE, 0.0)
         engine.finalize(H, w, 0.0, FALSE)
     if status == engine.OPTIMAL and not certificate.is_zero(w):
         certificate.repair(w)
@@ -188,7 +190,7 @@ def _feasible_ray(
         w.best[i] = w.cert[i]
         w.x[i] = min(max(0.0, w.lb[i]), w.ub[i])
     status = engine.OPTIMAL
-    journal.rescue(w, journal.RAY_CHECK, 0, 0.0)
+    journal.rescue(w, journal.RAY_CHECK, journal.NONE, 0.0)
     if settle(H, w, rho, p, TRUE) == start.ROWS_VIOLATED:
         status = _phase1(H0, w, p, max_iter)
         w.cnt[PHASE1_ITER] += before
@@ -269,7 +271,7 @@ def minimize_with_restart(
     ):  # fmt: skip
         for i in range(n_vars(w)):
             w.x[i] = w.best[i]
-        journal.rescue(w, journal.KEEP_BETTER, 0, 0.0)
+        journal.rescue(w, journal.KEEP_BETTER, journal.NONE, 0.0)
         settle(H, w, weights.first, p, FALSE)
         engine.finalize(H, w, 0.0, FALSE)
     if status == engine.UNBOUNDED and not _known_feasible(w, p.tol_primal):

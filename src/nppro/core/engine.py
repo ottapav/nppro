@@ -283,7 +283,7 @@ def correct(H: Metric, w: Workspace, rho: float, room: float) -> int:
         return UNMOVED
     unfit = found == face.MISFIT
     if unfit:
-        journal.rescue(w, journal.REBUILD, 0, 0.0)
+        journal.rescue(w, journal.REBUILD, journal.NONE, 0.0)
     if unfit and (face.reset(H, w.A, w, rho) != face.OK or face.correction(H, w.A, w) != face.STEP):
         for r in range(w.cnt[NF]):
             w.d[r] = 0.0  # no step is better than a wrong one
@@ -442,7 +442,7 @@ def iterate(
             face.reduced_gradient(w.A, w)
         elif not face.newton_direction(H, w.A, w):
             # the solve found that the factor does not fit its rows any more: from the data again
-            journal.rescue(w, journal.REBUILD, 0, 0.0)
+            journal.rescue(w, journal.REBUILD, journal.NONE, 0.0)
             if face.reset(H, w.A, w, rho) != face.OK:
                 status = NUMERICAL_ERROR
                 break

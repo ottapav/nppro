@@ -117,7 +117,7 @@ def solve(family: str, seed: int) -> list[Any]:
             g = solver.gradient(np.ones(n))
             first[1] += float(np.sum(g.f))
         except ValueError:
-            pass
+            pass  # no derivative at this point: the answers alone are compared
     if family == "rows":  # warm: a large change of f, then of the bounds
         solver.update(f=-3.0 * f)
         second = _answer(solver.solve())

@@ -196,7 +196,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
         if rho < rho_first:
             status = _with_rows(w, p, status)
         if status == engine.NUMERICAL_ERROR and rho < rho_first:  # shrunk too far
-            journal.rescue(w, journal.REWEIGHT, 0, rho_first)
+            journal.rescue(w, journal.REWEIGHT, journal.NONE, rho_first)
             rho = rho_first
             rho_floor = rho
             _reweight(w, rho)
