@@ -13,7 +13,7 @@ from nppro.convex.kkt import KKTResiduals, kkt_residuals
 from nppro.convex.options import Options
 from nppro.convex.presolve import PresolvedProblem, PresolveOptions, PresolveStats, presolve
 from nppro.convex.problem import Problem, SparseInputWarning
-from nppro.convex.result import NodeState, Result, Status
+from nppro.convex.result import LogLine, NodeState, Result, Status
 from nppro.convex.sparse import CsrMatrix
 
 __all__ = [
@@ -22,6 +22,7 @@ __all__ = [
     "Derivative",
     "Gradient",
     "KKTResiduals",
+    "LogLine",
     "NodeState",
     "Options",
     "PresolveOptions",

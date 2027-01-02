@@ -56,7 +56,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from nppro.core import certificate, data, engine, face, kernels, metric, rules, wset
+from nppro.core import certificate, data, engine, face, journal, kernels, metric, rules, wset
 from nppro.core.arrays import FloatArray, Int32Array
 from nppro.core.jit import FALSE, TRACE, TRUE, jit, jit_entry, jit_inline
 from nppro.core.metric import Metric
@@ -197,6 +197,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
         if rho < rho_first:
             status = _with_rows(w, p, status)
         if status == engine.NUMERICAL_ERROR and rho < rho_first:  # shrunk too far
+            journal.rescue(w, journal.REWEIGHT, 0, rho_first)
             rho = rho_first
             rho_floor = rho
             _reweight(w, rho)

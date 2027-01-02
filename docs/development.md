@@ -106,6 +106,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     face.py          The dyadic face factor W = [U | X] with R_S and its operations
     invariants.py    Invariants of the working set, checked at every iteration under NPPRO_CHECK=1
     jit.py           What compiles the functions of the core: numba, or nothing where the C++ port runs
+    journal.py       The journal of a solve: one line for each stage that ran and for each rescue it needed
     kernels.py       In-place kernels for the face factor
     ldl.py           Sparse Newton system of the prediction: a quasi-definite LDLᵀ with a fixed ordering
     line.py          The exact search along the projected path of a direction, for rows of both kinds

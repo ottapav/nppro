@@ -250,9 +250,9 @@ void phase1_setup(const Workspace<A_>& w, double tol) {
   w.fk[n] = T(1);
 }
 
-// Whether the optimum of Phase I leaves the rows feasible within the tolerance.
+// The violation that the Phase I slack still stands for, relative to the bound.
 template <class A_>
-bool phase1_feasible(const Workspace<A_>& w, double tol) {
+double phase1_violation(const Workspace<A_>& w) {
   using T = typename A_::Entry;
   const T kappa = w.x[w.n1 - 1];
   double worst = 0.0;
@@ -263,7 +263,13 @@ bool phase1_feasible(const Workspace<A_>& w, double tol) {
     const double v = wide(kappa * std::abs(r)) / std::max(1.0, wide(std::abs(bound)));
     worst = std::max(worst, v);
   }
-  return worst <= tol;
+  return worst;
+}
+
+// Whether the optimum of Phase I leaves the rows feasible within the tolerance.
+template <class A_>
+bool phase1_feasible(const Workspace<A_>& w, double tol) {
+  return phase1_violation(w) <= tol;
 }
 
 // Undo phase1_setup.

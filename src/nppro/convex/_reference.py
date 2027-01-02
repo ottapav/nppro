@@ -28,6 +28,7 @@ from nppro.core import (
     data,
     engine,
     face,
+    journal,
     metric,
     presolve_map,
     refinement,
@@ -585,6 +586,7 @@ class ReferenceSolver:
         w.cnt[workspace.TOTAL_UPDATES] = 0
         w.cnt[workspace.TOTAL_REFACTS] = 0
         w.cnt[_outcome.EVENTS] = 0
+        journal.reset(w)
         with sigint_flag(w.cnt) as interruptible:
             params = params._replace(interruptible=interruptible)
             self._eng.run_params = params

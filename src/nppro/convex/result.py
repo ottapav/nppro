@@ -6,9 +6,11 @@ from typing import NamedTuple, Self
 
 import numpy as np
 
+from nppro.core import engine, journal
 from nppro.core.arrays import FloatArray, Int8Array, Int64Array
+from nppro.core.workspace import JOURNAL_HEAD, JOURNAL_WIDTH
 
-__all__ = ["STAT_NAMES", "NodeState", "Result", "Status"]
+__all__ = ["STAT_NAMES", "LogLine", "NodeState", "Result", "Status"]
 
 # order of Result.stats (the counters EV_* of nppro.core.workspace)
 STAT_NAMES = ("releases", "zero_steps", "degenerate_points", "virtual_steps", "prediction_solves",
@@ -43,6 +45,93 @@ class Status(enum.Enum):
     INTERRUPTED = "interrupted"
     """The solve was stopped by Ctrl-C (SIGINT) in the main thread; ``Result.x`` as for
     ``MAX_ITER``. The interrupt is consumed: the process is not interrupted again."""
+
+
+class LogLine(NamedTuple):
+    """One line of :attr:`Result.log`: a stage that ran, or a rescue.
+
+    The stages are ``start``, ``predict``, ``phase1``, ``run`` (the active-set loop, with its
+    proximal passes) and ``check``; every other name is a rescue (:mod:`nppro.core.journal`).
+    """
+
+    stage: str
+    """The name of the stage or rescue."""
+    outcome: str
+    """How it ended; empty for most rescues."""
+    times: int
+    """Proximal passes of a ``run``; how often a rescue happened in a row."""
+    newton_solves: int
+    """Newton solves of this stage. Their sum over the lines is ``events["newton_solves"]``."""
+    factorizations: int
+    """Factors built from the data in this stage (the same for ``events["factorizations"]``)."""
+    violation: float | None = None
+    """``start``, ``predict``, ``phase1``, ``run``: the largest violation of a row when the
+    stage ended, relative to its bound, in the scaled problem the core works on."""
+    primal: float | None = None
+    """``check``: the residuals in the units of the problem, as in :class:`Result`."""
+    dual: float | None = None
+    gap: float | None = None
+    factor: float | None = None
+    """``refine``: of the dual tolerances. ``restart``, ``reweight``: the proximal weight."""
+
+
+_ROWS = ("rows hold", "rows violated", "inconsistent", "infeasible")
+_CORRECTIONS = ("", "moved", "outside", "blocked")
+_WITH_VIOLATION = ("start", "predict", "phase1", "run")
+
+
+_STATUSES = {
+    engine.OPTIMAL: Status.OPTIMAL,
+    engine.SUBOPTIMAL: Status.SUBOPTIMAL,
+    engine.MAX_ITER: Status.MAX_ITER,
+    engine.NUMERICAL_ERROR: Status.NUMERICAL_ERROR,
+    engine.INFEASIBLE: Status.INFEASIBLE,
+    engine.UNBOUNDED: Status.UNBOUNDED,
+    engine.TIME_LIMIT: Status.TIME_LIMIT,
+    engine.INTERRUPTED: Status.INTERRUPTED,
+}
+
+
+def _outcome_name(stage: str, code: int) -> str:
+    if stage == "start":
+        return _ROWS[code]
+    if stage == "predict":
+        return "point proposed" if code else "no point"
+    if stage in ("phase1", "run", "check"):
+        return _STATUSES[code].name
+    if stage == "restart":
+        return f"attempt {code + 1}"
+    if stage == "restore":
+        return _CORRECTIONS[code]
+    return ""
+
+
+def _log_lines(words: Int64Array) -> tuple[LogLine, ...]:
+    """Decode the journal of a workspace (:mod:`nppro.core.journal`), head first."""
+    lines = []
+    for i in range(int(words[journal.LINES])):
+        at = JOURNAL_HEAD + i * JOURNAL_WIDTH
+        line = words[at : at + JOURNAL_WIDTH]
+        stage = journal.STAGES[int(line[journal.STAGE])]
+        values = [float(v) for v in line[journal.VALUE : journal.VALUE + 3].view(np.float64)]
+        named: dict[str, float] = {}
+        if stage in _WITH_VIOLATION:
+            named = {"violation": values[0]}
+        elif stage == "check":
+            named = {"primal": values[0], "dual": values[1], "gap": values[2]}
+        elif stage in ("restart", "refine", "reweight"):
+            named = {"factor": values[0]}
+        lines.append(
+            LogLine(
+                stage,
+                _outcome_name(stage, int(line[journal.OUTCOME])),
+                int(line[journal.COUNT]),
+                int(line[journal.NEWTON]),
+                int(line[journal.FACTORS]),
+                **named,
+            )
+        )
+    return tuple(lines)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -107,6 +196,8 @@ class Result:
         the largest bound violation, ``‖H x + f + lam_x + Aᵀ lam_A‖∞`` and
         ``|xᵀHx + fᵀx + Σ bound·multiplier|``, as benchmarks measure them. ``inf`` for
         ``INFEASIBLE`` and ``UNBOUNDED``.
+    journal : ndarray of int64, or None
+        The record behind :attr:`log`, as the core wrote it.
     solve_time : float
         Wall-clock time in seconds.
     message : str
@@ -143,6 +234,7 @@ class Result:
     duality_gap: float = float("inf")
     solve_time: float = 0.0
     message: str = ""
+    journal: Int64Array | None = None
 
     def copy(self) -> Self:
         """Return a result that owns copies of all its arrays."""
@@ -158,6 +250,43 @@ class Result:
         if self.stats is None:
             return {}
         return {k: int(v) for k, v in zip(STAT_NAMES, self.stats, strict=True)}
+
+    @property
+    def log(self) -> tuple[LogLine, ...]:
+        """How the solve went: one :class:`LogLine` for each stage and rescue, in order.
+
+        Empty where the core did not run (inconsistent bounds of a presolved problem). The log
+        holds at most 24 lines; if a solve has more, the last line is kept and
+        :attr:`log_omitted` counts those left out before it.
+        """
+        return () if self.journal is None else _log_lines(self.journal)
+
+    @property
+    def log_omitted(self) -> int:
+        """How many lines of the log did not fit (0 for all but very long solves)."""
+        return 0 if self.journal is None else int(self.journal[journal.OMITTED])
+
+    def explain(self) -> str:
+        """Return :attr:`log` as a table, one line for each stage and rescue."""
+        rows = [f"{'stage':<16}{'outcome':<16}{'times':>6}{'solves':>8}{'factors':>8}  residuals"]
+        lines = self.log
+        for k, line in enumerate(lines):
+            if line.violation is not None:
+                tail = f"violation {line.violation:.1e}"
+            elif line.primal is not None:
+                tail = f"{line.primal:.1e} / {line.dual:.1e} / {line.gap:.1e}"
+            elif line.factor is not None:
+                tail = f"factor {line.factor:.1e}"
+            else:
+                tail = ""
+            if k == len(lines) - 1 and self.log_omitted:
+                rows.append(f"... {self.log_omitted} lines left out ...")
+            times = str(line.times) if line.times else ""
+            rows.append(
+                f"{line.stage:<16}{line.outcome:<16}{times:>6}{line.newton_solves:>8}"
+                f"{line.factorizations:>8}  {tail}".rstrip()
+            )
+        return "\n".join(rows)
 
     @property
     def ok(self) -> bool:

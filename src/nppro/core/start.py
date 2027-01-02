@@ -278,6 +278,12 @@ def phase1_setup(w: Workspace, tol: float) -> None:
 @jit
 def phase1_feasible(w: Workspace, tol: float) -> bool:
     """Return True if the Phase I optimum ``κ*`` leaves the rows feasible within tolerance."""
+    return phase1_violation(w) <= tol
+
+
+@jit
+def phase1_violation(w: Workspace) -> float:
+    """Return the violation that the Phase I slack still stands for, relative to the bound."""
     n = n_vars(w) - 1
     kappa = w.x[n]
     worst = 0.0
@@ -289,7 +295,7 @@ def phase1_feasible(w: Workspace, tol: float) -> bool:
         v = kappa * abs(r) / max(1.0, abs(bound))
         if v > worst:
             worst = v
-    return worst <= tol
+    return worst
 
 
 @jit

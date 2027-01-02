@@ -55,7 +55,12 @@ constexpr Index EV_SOLVES = 23;
 constexpr Index EV_FACTORIZATIONS = 24;
 constexpr Index N_EVENTS = 7;
 constexpr Index STOPPED_INFEASIBLE = 25;
-constexpr Index N_COUNTERS = 26;
+// The journal of the solve (journal.hpp): a head, then lines of fixed width.
+constexpr Index JOURNAL = 26;
+constexpr Index JOURNAL_HEAD = 4;
+constexpr Index JOURNAL_LINES = 24;
+constexpr Index JOURNAL_WIDTH = 8;
+constexpr Index N_COUNTERS = JOURNAL + JOURNAL_HEAD + JOURNAL_LINES * JOURNAL_WIDTH;
 
 constexpr std::int64_t NO_LIMIT = 4611686018427387904;  // 2^62: never reached
 

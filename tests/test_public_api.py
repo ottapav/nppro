@@ -15,8 +15,8 @@ import nppro
 import nppro.testing
 
 PROBLEM = "f A lb ub lbA ubA"
-NAMES = """CertificateResiduals CsrMatrix Derivative Gradient KKTResiduals NodeState NonlinearFit
-Options PresolveOptions PresolveStats PresolvedProblem Problem Result Solver
+NAMES = """CertificateResiduals CsrMatrix Derivative Gradient KKTResiduals LogLine NodeState
+NonlinearFit Options PresolveOptions PresolveStats PresolvedProblem Problem Result Solver
 SparseInputWarning Status certificate_residuals compile kkt_residuals presolve solve_lp
 solve_ls solve_nls solve_qp solve_svm"""
 
@@ -71,7 +71,7 @@ def test_fields_and_statuses() -> None:
     assert [f.name for f in dataclasses.fields(nppro.Options)] == options.split()
     result = """status x lam_x lam_A objective iterations outer_iterations updates
     refactorizations phase1_iterations restart_iterations restarts working_set stats
-    certificate primal_residual dual_residual duality_gap solve_time message"""
+    certificate primal_residual dual_residual duality_gap solve_time message journal"""
     assert [f.name for f in dataclasses.fields(nppro.Result)] == result.split()
     fit = """status x residual jacobian lam_x lam_A objective optimality iterations evaluations
     message"""

@@ -46,6 +46,7 @@ class Views(NamedTuple):
     certificate: FloatArray
     counters: Int64Array  # of the workspace
     stats: Int64Array  # the events among them
+    journal: Int64Array  # and the journal
 
     @classmethod
     def of(
@@ -54,8 +55,9 @@ class Views(NamedTuple):
     ) -> Self:  # fmt: skip
         """Return the views of these arrays."""
         own = _readonly
+        log = own(counters[workspace.JOURNAL :])
         return cls(own(x), own(lam_x), own(lam_A), own(working_set), own(certificate),
-                   own(counters), own(counters[EVENTS]))  # fmt: skip
+                   own(counters), own(counters[EVENTS]), log)  # fmt: skip
 
 
 def _readonly[T: np.ndarray](a: T) -> T:
@@ -129,6 +131,7 @@ def result(
         restarts=counts.restarts,
         working_set=views.working_set,
         stats=views.stats,
+        journal=views.journal,
         certificate=views.certificate if certified else None,
         primal_residual=quality.primal,
         dual_residual=quality.dual,

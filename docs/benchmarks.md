@@ -19,6 +19,13 @@ request that changes the solver runs this check too.
   <img src="assets/maros_meszaros_time.svg" alt="Setup and solve time of every Maros–Mészáros problem at absolute tolerance 1e-9, against problem size">
 </picture>
 
+The same at 1e-6, where most problems that miss 1e-9 are solved:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/maros_meszaros_time_1e-6-dark.svg">
+  <img src="assets/maros_meszaros_time_1e-6.svg" alt="Setup and solve time of every Maros–Mészáros problem at absolute tolerance 1e-6, against problem size">
+</picture>
+
 ## Comparison with other solvers
 
 The Maros–Mészáros problems at 1e-9 with 15 other solvers (Clarabel, CVXOPT, DAQP, ECOS, HiGHS, jaxopt

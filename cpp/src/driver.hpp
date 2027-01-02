@@ -8,6 +8,7 @@
 #include "certificate.hpp"
 #include "engine.hpp"
 #include "face.hpp"
+#include "journal.hpp"
 #include "predict.hpp"
 #include "prox.hpp"
 #include "rules.hpp"
@@ -49,6 +50,7 @@ Status phase1(const Workspace<A_>& w, const Params& p, Index max_iter) {
   face::invalidate(w);
   const Matrix<typename A_::Entry> identity{};  // the metric without rows
   Status status = engine::iterate(identity, w, 0.0, p, max_iter, true, true, false);
+  const double left = start::phase1_violation(w);  // before phase1_restore takes the slack away
   w.cnt[workspace::PHASE1_ITER] = w.cnt[workspace::ITER];
   w.cnt[workspace::ITER] = 0;  // those of the main run, which may not follow
   if (status == engine::OPTIMAL && !start::phase1_feasible(w, p.tol_primal)) {
@@ -64,6 +66,7 @@ Status phase1(const Workspace<A_>& w, const Params& p, Index max_iter) {
       std::copy(w.dy, w.dy + w.m, w.cert + w.n1);
     }
   }
+  journal::stage(w, journal::PHASE1, status, 0, left);
   start::phase1_restore(w);
   face::invalidate(w);  // it holds the identity metric
   return status;
@@ -81,6 +84,7 @@ Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
   for (Index i = 0; i < w.n1; ++i) w.fk[i] = w.f[i];
   if (!start::box_start(w, tol)) return engine::INFEASIBLE;
   start::Rows rows = start::row_start(w, tol);
+  journal::stage(w, journal::START, rows, 0, rules::row_violation(w, w.y));
   if (rows == start::ROWS_INCONSISTENT) return engine::INFEASIBLE;
   if (rows == start::ROWS_INFEASIBLE) return infeasible(w, tol);
   bool kept = false;  // best holds a feasible start: what the prediction proposes has to beat it
@@ -100,6 +104,7 @@ Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
     } else {
       rows = settle(H, w, rho, p, found);
     }
+    journal::stage(w, journal::PREDICT, found ? 1 : 0, 0, rules::row_violation(w, w.y));
   }
   if (rows == start::ROWS_VIOLATED) {
     const Status status = phase1(w, p, max_iter);
@@ -108,13 +113,19 @@ Status attempt(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
     if (status == engine::OPTIMAL && (!kept || rules::feasible(w, tol))) rows = start::ROWS_OK;
   }
   if (kept && (rows != start::ROWS_OK || !rules::lowers(H, w, w.best))) {
+    journal::rescue(w, journal::DROP_PREDICTION);
     std::copy(w.best, w.best + w.n1, w.x);
     settle(H, w, rho, p, false);
   }
   for (Index i = 0; i < w.n1; ++i) w.safe[i] = w.x[i];
   const Status status = prox::minimize_proximal(H, w, rho, p, max_iter);
+  journal::stage(w, journal::RUN, status, w.cnt[workspace::OUTER_ITER],
+                 rules::row_violation(w, w.y));
   const bool ended = engine::stopped(status) || status == engine::NUMERICAL_ERROR;
-  if (ended && rules::pull_back(w, tol)) engine::finalize(H, w, 0.0, false);
+  if (ended && rules::pull_back(w, tol)) {
+    journal::rescue(w, journal::PULL_BACK);
+    engine::finalize(H, w, 0.0, false);
+  }
   if (status == engine::OPTIMAL && !certificate::is_zero(w)) certificate::repair(w);
   return status;
 }
@@ -140,6 +151,7 @@ Status feasible_ray(const H_& H, const Workspace<A_>& w, double rho, const Param
     w.x[i] = std::min(std::max(typename A_::Entry(0), w.lb[i]), w.ub[i]);
   }
   Status status = engine::OPTIMAL;
+  journal::rescue(w, journal::RAY_CHECK);
   if (settle(H, w, rho, p, true) == start::ROWS_VIOLATED) {
     status = phase1(w, p, max_iter);
     w.cnt[workspace::PHASE1_ITER] += before;
@@ -168,7 +180,10 @@ Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::We
   w.cnt[workspace::RESTART_ITER] = 0;
   w.cnt[workspace::ATTEMPTS] = 1;
   Status status = attempt(H, w, weights.first, p, max_iter, true);
-  const auto restart = [&](double rho) { status = attempt(H, w, rho, p, max_iter, false); };
+  const auto restart = [&](double rho) {
+    journal::rescue(w, journal::RESTART, w.cnt[workspace::ATTEMPTS] - 1, rho);
+    status = attempt(H, w, rho, p, max_iter, false);
+  };
   if (status == engine::NUMERICAL_ERROR) {
     discard(w);
     restart(weights.retry);
@@ -187,6 +202,7 @@ Status minimize_with_restart(const H_& H, const Workspace<A_>& w, const prox::We
         !(rules::feasible(w, p.tol_primal) &&
           rules::lowers(H, w, w.best))) {  // the better of the two
       std::copy(w.best, w.best + w.n1, w.x);
+      journal::rescue(w, journal::KEEP_BETTER);
       settle(H, w, weights.first, p, false);
       engine::finalize(H, w, 0.0, false);
     }

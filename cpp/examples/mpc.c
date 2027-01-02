@@ -55,6 +55,13 @@ int main(void) {
     position += DT * speed + 0.5 * DT * DT * r.x[0];
     speed += DT * r.x[0];
   }
+  /* how the last solve went, one line for each stage */
+  nppro_log_line lines[NPPRO_LOG_LINES];
+  const int64_t count = nppro_log(solver, lines, NPPRO_LOG_LINES, NULL);
+  for (int64_t i = 0; i < count; ++i) {
+    printf("stage %d  outcome %d  Newton solves %d\n", (int)lines[i].stage, (int)lines[i].outcome,
+           (int)lines[i].newton_solves);
+  }
   free(memory);
   printf("position %6.3f  speed %6.3f\n", position, speed);
   return fabs(position) < 0.02 && fabs(speed) < 0.02 ? 0 : 1;
