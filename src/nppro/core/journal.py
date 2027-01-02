@@ -54,7 +54,7 @@ PHASE1: int = 2  # outcome: engine status; value: violation that is left
 RUN: int = 3  # outcome: engine status; count: proximal passes; value: violation
 CHECK: int = 4  # outcome: status of the solve; values: primal, dual, gap in the user's units
 # rescues
-RESTART: int = 5  # after a numerical error; outcome: the attempt; value: proximal weight
+RESTART: int = 5  # after a numerical error; outcome: which restart, from 1; value: proximal weight
 REFINE: int = 6  # solve on with tighter dual tolerances; value: their factor
 UNDO: int = 7  # a refinement did not end optimal: solve with the caller's tolerances again
 RESTORE: int = 8  # the active rows were put back onto their bounds

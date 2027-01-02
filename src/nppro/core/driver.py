@@ -257,7 +257,7 @@ def minimize_with_restart(
         elif attempt == 2:
             rho = weights.last
         if attempt > 0:
-            journal.rescue(w, journal.RESTART, attempt, rho)
+            journal.rescue(w, journal.RESTART, w.cnt[ATTEMPTS] - 1, rho)  # the restarts made
         status = _attempt(H, H0, w, rho, p, max_iter, attempt == 0)
         if TRACE:
             print("attempt", attempt, "status", status)
