@@ -1,8 +1,8 @@
 """Settings that no other test would notice (MASTER_PLAN §0.3, step 4).
 
 ``benchmarks/sweep.py --tests`` changes each setting by a factor of ten and looks for a test that
-fails; the ones here were written for those that had none. The two cases with random problems
-allow some slack, as their counts depend on the BLAS that builds the data.
+fails; the ones here were written for those that had none. Their data are exact in binary, so they
+are the same on every machine, and with them the solve.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from inside import engine_run
 from nppro import Options, Problem, Solver, Status, solve_ls, solve_qp
@@ -38,54 +39,61 @@ def test_factor_direct_margin(part: float, direct: bool) -> None:
     assert (result.outer_iterations == 1) is direct
 
 
+def _hadamard(n: int) -> NDArray[np.float64]:
+    """The orthogonal matrix of ±1 of size ``n``, a power of two (``H Hᵀ = n I``)."""
+    h = np.ones((1, 1))
+    while h.shape[0] < n:
+        h = np.block([[h, h], [h, -h]])
+    return h
+
+
 def _dependent_fit(seed: int) -> Problem:
-    """A fit of lower rank than columns, ill-conditioned on the rest."""
+    """A fit of lower rank than columns, ill-conditioned on the rest; every number is exact."""
     rng = np.random.default_rng(seed)
-    n = int(rng.integers(3, 12))
+    n = int(rng.choice([4, 8]))
     k = int(rng.integers(1, n))
-    u, _, vt = np.linalg.svd(rng.standard_normal((3 * n, n)), full_matrices=False)
-    s = np.r_[np.logspace(0, -rng.uniform(6, 10), k), np.zeros(n - k)]
-    wide = 1e9 * np.ones(n)
-    return Problem(
-        None, np.zeros(n), None, -wide, wide, C=(u * s) @ vt, d=rng.standard_normal(3 * n)
-    )
+    sizes = 2.0 ** -np.r_[0, rng.integers(20, 34, k - 1)].astype(float)
+    U = _hadamard(32)[:, rng.permutation(32)[:k]]
+    V = _hadamard(n)[:, rng.permutation(n)[:k]]
+    d = rng.integers(-8, 9, 32).astype(float)
+    wide = 2.0**30 * np.ones(n)
+    return Problem(None, np.zeros(n), None, -wide, wide, C=(U * sizes) @ V.T, d=d)
 
 
-@pytest.mark.parametrize("seed", [446, 578])
-def test_prox_finish(seed: int) -> None:
+def test_prox_finish() -> None:
     # the weight that finishes such a fit: ten times more or less of it does not get there
-    assert Solver(_dependent_fit(seed)).solve().status is Status.OPTIMAL
+    assert Solver(_dependent_fit(394)).solve().status is Status.OPTIMAL
 
 
 def test_prox_floor() -> None:
-    # eigenvalues from 1 down to 1e-14 and 0: 13 passes, 17 with a floor ten times higher
-    rng = np.random.default_rng(1200)
-    n = int(rng.integers(2, 8))
-    Q = np.linalg.qr(rng.standard_normal((n, n)))[0]
-    eigenvalues = 10.0 ** rng.uniform(-14, -8, n)
+    # eigenvalues 1, two tiny ones and 0: 23 passes, 27 with a floor ten times higher
+    rng = np.random.default_rng(15598)
+    Q = _hadamard(4) / 2.0
+    eigenvalues = 2.0 ** -rng.integers(26, 46, 4).astype(float)
     eigenvalues[0], eigenvalues[-1] = 1.0, 0.0
-    H = (Q * eigenvalues) @ Q.T
-    f = rng.standard_normal(n) * 10.0 ** rng.uniform(-10, 0)
-    problem = Problem((H + H.T) / 2, f, lb=-10 * np.ones(n), ub=10 * np.ones(n))
+    f = rng.integers(-64, 65, 4) * 2.0 ** -float(rng.integers(6, 36))
+    problem = Problem((Q * eigenvalues) @ Q.T, f, lb=-10 * np.ones(4), ub=10 * np.ones(4))
     result = Solver(problem, Options(scaling=False, max_iter=100000)).solve()
     assert result.status is Status.OPTIMAL
-    assert result.outer_iterations <= 15
+    assert result.outer_iterations <= 25
 
 
 def _random_lp(seed: int) -> Problem:
+    """An LP of eighths and sixteenths: the products that give its bounds are exact."""
     rng = np.random.default_rng(seed)
     n, m = int(rng.integers(20, 80)), int(rng.integers(20, 120))
-    A = rng.standard_normal((m, n))
-    y = A @ rng.uniform(-1, 1, n)
-    w = rng.uniform(0, 1, m)
-    return Problem(None, rng.standard_normal(n), A, -2 * np.ones(n), 2 * np.ones(n), y - w, y + w)
+    A = rng.integers(-16, 17, (m, n)) / 8.0
+    y = A @ (rng.integers(-8, 9, n) / 8.0)
+    w = rng.integers(0, 9, m) / 8.0
+    f = rng.integers(-16, 17, n) / 8.0
+    return Problem(None, f, A, -2 * np.ones(n), 2 * np.ones(n), y - w, y + w)
 
 
 def test_predict_shrink() -> None:
     # the weight of the prediction falls by a hundred after every pass: by ten, more solves
-    seeds = (1152, 1792, 2463, 2119, 1674, 2247)  # 446 Newton solves together, 499 with ten
+    seeds = (2567, 2419, 1786, 1049, 1261, 1369)  # 364 Newton solves together, 424 with ten
     solves = sum(Solver(_random_lp(seed)).solve().events["newton_solves"] for seed in seeds)
-    assert solves <= 470
+    assert solves <= 394
 
 
 @pytest.mark.parametrize(("asymmetry", "accepted"), [(5e-7, True), (5e-6, False)])
