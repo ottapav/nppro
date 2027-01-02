@@ -129,6 +129,45 @@ typedef struct nppro_result {
   int64_t newton_solves;
 } nppro_result;
 
+/* The log of a solve has one line for each stage that ran and for each rescue it needed, in the
+   order in which they ended. */
+typedef enum nppro_stage {
+  /* the stages */
+  NPPRO_STAGE_START = 0,   /* outcome: 0 rows hold, 1 violated, 2 inconsistent, 3 infeasible.
+                              values[0]: the largest violation of a row, relative to its bound */
+  NPPRO_STAGE_PREDICT = 1, /* outcome: 1 if it proposed a point. values[0]: violation */
+  NPPRO_STAGE_PHASE1 = 2,  /* outcome: nppro_status (6: interrupted). values[0]: violation left */
+  NPPRO_STAGE_RUN = 3,     /* the active-set loop; outcome: nppro_status; count: proximal passes.
+                              values[0]: violation */
+  NPPRO_STAGE_CHECK = 4,   /* outcome: nppro_status. values: primal, dual and gap residual in the
+                              units of the problem, INFINITY without a point */
+  /* the rescues */
+  NPPRO_STAGE_RESTART = 5,  /* after a numerical error; outcome: 1, 2 or 3 for the second to the
+                               fourth attempt. values[0]: its proximal weight */
+  NPPRO_STAGE_REFINE = 6,   /* on with tighter dual tolerances; values[0]: their factor */
+  NPPRO_STAGE_UNDO = 7,     /* a refinement failed: again with the tolerances given */
+  NPPRO_STAGE_RESTORE = 8,  /* the active rows were put back onto their bounds; outcome: 1 moved,
+                               2 outside, 3 up to a blocking constraint */
+  NPPRO_STAGE_REBUILD = 9,  /* the factor did not fit its rows and was built from the data */
+  NPPRO_STAGE_DROP_PREDICTION = 10, /* the predicted point was worse than the start */
+  NPPRO_STAGE_PULL_BACK = 11,       /* x went back towards the last feasible point */
+  NPPRO_STAGE_KEEP_BETTER = 12,     /* the point before the last restart was the better one */
+  NPPRO_STAGE_RAY_CHECK = 13,       /* unbounded: looking for a feasible point first */
+  NPPRO_STAGE_REWEIGHT = 14         /* the proximal weight had shrunk too far; values[0]: it now */
+} nppro_stage;
+
+#define NPPRO_LOG_LINES 24 /* the most lines that a log holds */
+
+typedef struct nppro_log_line {
+  nppro_stage stage;
+  int32_t outcome; /* see nppro_stage; 0 where it says nothing */
+  int64_t count;   /* proximal passes of a run, repetitions of a rescue */
+  /* of this stage; the sums over the lines are those of the solve. A rescue has 0: its work is in
+     the stage it is part of */
+  int64_t newton_solves, factorizations;
+  double values[3];
+} nppro_log_line;
+
 /* A solver. It lies in the memory given to nppro_setup, which must not be moved. All that it knows
    is there: a copy of the nppro_size() bytes is a checkpoint. Copied back to the same place, it
    makes the solver go on from that moment, with the same bits. */
@@ -179,6 +218,13 @@ nppro_error nppro_remove_rows(nppro_solver* solver, int64_t count, const double*
 /* Solve, from the last solution and working set if there is one (x0 replaces the point). No memory
    is allocated. One solver is for one thread at a time; different ones are independent. */
 nppro_status nppro_solve(nppro_solver* solver, nppro_result* result);
+
+/* The log of the last nppro_solve (none before the first). Writes the first of its lines to lines,
+   at most capacity of them (lines may be NULL with capacity 0), and returns how many the log has,
+   at most NPPRO_LOG_LINES. A log that ran full keeps its last line up to date: omitted, if not
+   NULL, gets the number of lines left out before it. */
+int64_t nppro_log(const nppro_solver* solver, nppro_log_line* lines, int64_t capacity,
+                  int64_t* omitted);
 
 /* Derivatives of the solution of the last nppro_solve, which was optimal, with respect to the data.
    They are those of the final working set. Where an active constraint has a zero multiplier (or a
@@ -270,6 +316,9 @@ nppro_error nppro_remove_rows_f32(nppro_solver_f32* solver, int64_t count, const
                                   const float* d);
 
 nppro_status nppro_solve_f32(nppro_solver_f32* solver, nppro_result_f32* result);
+
+int64_t nppro_log_f32(const nppro_solver_f32* solver, nppro_log_line* lines, int64_t capacity,
+                      int64_t* omitted);
 
 size_t nppro_derivative_size_f32(const nppro_solver_f32* solver);
 

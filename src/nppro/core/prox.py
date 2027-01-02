@@ -56,7 +56,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from nppro.core import certificate, data, engine, face, kernels, metric, rules, wset
+from nppro.core import certificate, data, engine, face, journal, kernels, metric, rules, wset
 from nppro.core.arrays import FloatArray, Int32Array
 from nppro.core.jit import FALSE, TRACE, TRUE, jit, jit_entry, jit_inline
 from nppro.core.metric import Metric
@@ -64,7 +64,6 @@ from nppro.core.profile import P_FINALIZE, P_OUTER, timer_start, timer_stop
 from nppro.core.settings import (
     INF,
     PROX_FINISH,
-    PROX_SHRINK,
     PROX_SLOW,
     REFINE_GAIN,
 )
@@ -197,6 +196,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
         if rho < rho_first:
             status = _with_rows(w, p, status)
         if status == engine.NUMERICAL_ERROR and rho < rho_first:  # shrunk too far
+            journal.rescue(w, journal.REWEIGHT, journal.NONE, rho_first)
             rho = rho_first
             rho_floor = rho
             _reweight(w, rho)
@@ -271,7 +271,7 @@ def minimize_proximal(H: Metric, w: Workspace, rho: float, p: Params, max_iter: 
             status = engine.MAX_ITER
             continue
         if slow and rho > rho_floor:
-            rho = max(PROX_SHRINK * rho, rho_floor)
+            rho = max(PROX_SLOW * rho, rho_floor)
             _reweight(w, rho)
             fresh = TRUE
             last = INF

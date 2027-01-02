@@ -272,7 +272,8 @@ struct Rotation {
 template <class T>
 Rotation<T> rotation(T a, T g, T d) {
   const T t = g * a * a;
-  if (!(t > static_cast<T>(settings::SMALL_SQUARE))) return {T(0), T(1), T(0), g, d};
+  if (!(t > static_cast<T>(settings::SMALL_WEIGHT * settings::SMALL_WEIGHT)))
+    return {T(0), T(1), T(0), g, d};
   const T h = t + d;
   const T c = d / h;
   return {a, c, a * g / h, g * c, h};

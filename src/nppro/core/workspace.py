@@ -98,7 +98,12 @@ N_EVENTS: int = 7
 # beyond the tolerance: before Phase I found a feasible point, or after rounding drift
 # (driver.minimize_with_restart)
 STOPPED_INFEASIBLE: int = 25
-N_COUNTERS: int = 26
+# The journal of the solve (journal.py): a head, then lines of fixed width.
+JOURNAL: int = 26
+JOURNAL_HEAD: int = 4
+JOURNAL_LINES: int = 24
+JOURNAL_WIDTH: int = 8
+N_COUNTERS: int = JOURNAL + JOURNAL_HEAD + JOURNAL_LINES * JOURNAL_WIDTH
 
 NO_LIMIT: int = 2**62  # an integer limit that is never reached
 

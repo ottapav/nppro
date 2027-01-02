@@ -25,7 +25,7 @@ import numpy as np
 
 from nppro.core.arrays import FloatArray
 from nppro.core.jit import jit, jit_entry, jit_inline, plain_int
-from nppro.core.settings import ROUNDING, SMALL_SQUARE, SMALL_WEIGHT
+from nppro.core.settings import ROUNDING, SMALL_WEIGHT
 
 _EPS64 = float(np.finfo(np.float64).eps)
 _EPS32 = float(np.finfo(np.float32).eps)
@@ -284,7 +284,7 @@ def _rotation(a: float, g: float, d: float) -> tuple[float, float, float, float,
     """
     number = type(a)  # the constants in the precision of the entries
     t = g * a * a
-    if not t > number(SMALL_SQUARE):
+    if not t > number(SMALL_WEIGHT * SMALL_WEIGHT):
         return number(0.0), number(1.0), number(0.0), g, d
     h = t + d
     c = d / h

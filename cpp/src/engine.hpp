@@ -10,6 +10,7 @@
 #include "cycle.hpp"
 #include "data.hpp"
 #include "face.hpp"
+#include "journal.hpp"
 #include "metric.hpp"
 #include "path.hpp"
 #include "rules.hpp"
@@ -158,6 +159,7 @@ template <class H_, class A_>
 Correction correct(const H_& H, const Workspace<A_>& w, double rho, double room) {
   const face::Onto found = face::correction(H, w);
   if (found == face::ON_ROWS) return Correction::UNMOVED;
+  if (found == face::MISFIT) journal::rescue(w, journal::REBUILD);
   if (found == face::MISFIT &&
       (face::reset(H, w, rho) != face::OK || face::correction(H, w) != face::STEP)) {
     std::fill(w.d, w.d + w.cnt[NF], typename A_::Entry(0));  // no step is better than a wrong one
@@ -256,6 +258,7 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
       face::reduced_gradient(w);
     } else if (!face::newton_direction(H, w)) {
       // the solve found that the factor does not fit its rows any more: from the data again
+      journal::rescue(w, journal::REBUILD);
       if (face::reset(H, w, rho) != face::OK) {
         status = NUMERICAL_ERROR;
         break;
@@ -298,7 +301,10 @@ Status iterate(const H_& H, const Workspace<A_>& w, double rho, const Params& p,
         const Correction how = restore(H, w, rho, p.tol_primal);
         restored = how != Correction::BLOCKED;  // on the new face there may be more to correct
         if (how == Correction::MOVED) ++restores;
-        if (how != Correction::UNMOVED) g_exact = false;
+        if (how != Correction::UNMOVED) {
+          journal::rescue(w, journal::RESTORE, static_cast<Index>(how));
+          g_exact = false;
+        }
       }
       if (!g_exact) {  // verify with a fresh gradient before the exit
         refresh(H, w, rho);

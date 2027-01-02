@@ -86,6 +86,12 @@ nppro_error nppro_remove_rows(nppro_solver* solver, int64_t count, const double*
 nppro_status nppro_solve(nppro_solver* solver, nppro_result* result) {
   return solver->solve(solver, result);
 }
+int64_t nppro_log(const nppro_solver* solver, nppro_log_line* lines, int64_t capacity,
+                  int64_t* omitted) {
+  return solver == nullptr
+             ? 0
+             : nppro::journal::read(solver->account.counters, lines, capacity, omitted);
+}
 size_t nppro_derivative_size(const nppro_solver* solver) {
   return solver == nullptr ? 0 : solver->derivative_bytes;
 }
@@ -124,6 +130,12 @@ nppro_error nppro_remove_rows_f32(nppro_solver_f32* solver, int64_t count, const
 }
 nppro_status nppro_solve_f32(nppro_solver_f32* solver, nppro_result_f32* result) {
   return solver->solve(solver, result);
+}
+int64_t nppro_log_f32(const nppro_solver_f32* solver, nppro_log_line* lines, int64_t capacity,
+                      int64_t* omitted) {
+  return solver == nullptr
+             ? 0
+             : nppro::journal::read(solver->account.counters, lines, capacity, omitted);
 }
 size_t nppro_derivative_size_f32(const nppro_solver_f32* solver) {
   return solver == nullptr ? 0 : solver->derivative_bytes;

@@ -66,8 +66,9 @@ double compute(const H_& H, const A_& A, Vector<const typename A_::Entry> f, Vec
       if (row[j] > 0.0) E[j] /= std::sqrt(row[j]);
     }
   }
-  for (Index k = 0; k < n; ++k) D[k] = pow2(D[k], settings::SCALE_LIMITS);
-  for (Index j = 0; j < m; ++j) E[j] = pow2(E[j], settings::SCALE_LIMITS);
+  const double range[2] = {1.0 / settings::SCALE_LIMIT, settings::SCALE_LIMIT};
+  for (Index k = 0; k < n; ++k) D[k] = pow2(D[k], range);
+  for (Index j = 0; j < m; ++j) E[j] = pow2(E[j], range);
   // cost: the larger of the mean column norm of D H D and |D f| becomes about one
   double size = 0.0;
   for (Index k = 0; k < n; ++k) size = std::max(size, wide(std::abs(f[k])) * D[k]);
@@ -83,7 +84,10 @@ double compute(const H_& H, const A_& A, Vector<const typename A_::Entry> f, Vec
     }
     size = std::max(size, sum / static_cast<double>(nh));
   }
-  return size == 0.0 ? 1.0 : pow2(1.0 / size, settings::COST_LIMITS);
+  // c stays within the square root of the range of D and E
+  const double root = std::sqrt(settings::SCALE_LIMIT);
+  const double narrow[2] = {1.0 / root, root};
+  return size == 0.0 ? 1.0 : pow2(1.0 / size, narrow);
 }
 
 // lb /= D, ub /= D, lbA *= E, ubA *= E

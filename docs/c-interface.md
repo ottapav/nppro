@@ -159,6 +159,8 @@ A model predictive controller with as many rows as variables, warm-started in a 
 | 20 × 20 | 68 kB | 146 000 | 643 000 | 40 kB | 962 000 | 3 853 000 |
 | 40 × 40 | 165 kB | 500 000 | 2 572 000 | 95 kB | 3 508 000 | 17 168 000 |
 
+The memory in the table is that of 2.1.0; the log of a solve adds 1.6 kB since 2.4.0.
+
 These are instructions counted by an emulator, **not times**: a real board has not been measured. The Cortex-M4
 needs five to seven times as many, because the solver adds up in double precision also when the data are single,
 and this processor computes that in software. So prefer a processor with a double-precision unit.

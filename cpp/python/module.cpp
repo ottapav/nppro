@@ -572,6 +572,14 @@ const void* nothing() {
 
 NB_MODULE(NPPRO_MODULE, m) {  // NOLINT: what the macro expands to
   m.def("has_avx2", &has_avx2);
+#ifdef NPPRO_SWEEP
+  m.def("scale_setting", &nppro::settings::scale);  // benchmarks/sweep.py
+#endif
+  define_presolve_map(m.def_submodule("presolve_map"));
+  nb::module_ checks = m.def_submodule("checks");
+  define_checks(checks);
+  define_solver(m.def_submodule("solver"));
+#if NPPRO_REFERENCE
   m.def_submodule("refinement").def("minimize_refined", &minimize_refined);
   m.def_submodule("penalty").def("minimize", &minimize_penalized);
   m.def_submodule("soft").def("minimize", &minimize_soft);
@@ -580,8 +588,5 @@ NB_MODULE(NPPRO_MODULE, m) {  // NOLINT: what the macro expands to
   define_ldl(m.def_submodule("ldl"));
   define_fits(m.def_submodule("metric"), m.def_submodule("rows"));
   define_face(m.def_submodule("face"), m.def_submodule("prox"), m.def_submodule("sensitivity"));
-  define_presolve_map(m.def_submodule("presolve_map"));
-  nb::module_ checks = m.def_submodule("checks");
-  define_checks(checks);
-  define_solver(m.def_submodule("solver"));
+#endif
 }

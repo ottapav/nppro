@@ -13,6 +13,7 @@ from nppro.convex import (
     Derivative,
     Gradient,
     KKTResiduals,
+    LogLine,
     NodeState,
     Options,
     PresolvedProblem,
@@ -40,6 +41,7 @@ __all__ = [
     "Derivative",
     "Gradient",
     "KKTResiduals",
+    "LogLine",
     "NodeState",
     "NonlinearFit",
     "Options",
@@ -61,4 +63,4 @@ __all__ = [
     "solve_qp",
     "solve_svm",
 ]
-__version__ = "2.3.0"
+__version__ = "2.4.0"

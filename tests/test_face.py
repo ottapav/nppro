@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule
 
 from nppro.core import face, wset
+from nppro.core.backend import cpp
 from nppro.core.workspace import (
     DEP_NONE,
     FIXED,
@@ -421,7 +422,10 @@ FaceMachine.TestCase.settings = settings(
     deadline=None,
     suppress_health_check=[HealthCheck.too_slow],
 )
-TestFaceMachine = FaceMachine.TestCase
+# (a unittest case: what its steps raise does not reach the hook of conftest.py)
+TestFaceMachine = pytest.mark.skipif(
+    cpp is not None and not hasattr(cpp, "face"), reason="built without the reference's functions"
+)(FaceMachine.TestCase)
 
 
 def test_a_dependent_row_rejoins_the_factor_when_the_face_grows() -> None:

@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from nppro.core import driver, engine, face, measure
+from nppro.core import driver, engine, face, journal, measure
 from nppro.core.arrays import FloatArray
 from nppro.core.jit import jit, jit_entry
 from nppro.core.measure import Measures, Output
@@ -115,6 +115,14 @@ def misses(q: Measures, t: Tolerances) -> tuple[float, float, float]:
     return q.violation / t.primal, dual, q.gap / (t.dual + t.rel * q.gap_scale)
 
 
+@jit
+def _record_check(w: Workspace, code: int, q: Measures) -> None:
+    """Write the ``check`` line of the journal; without a point, nothing was measured."""
+    point = code != engine.INFEASIBLE and code != engine.UNBOUNDED
+    primal, dual, gap = (q.primal, q.dual, q.gap) if point else (INF, INF, INF)
+    journal.stage(w, journal.CHECK, code, journal.NONE, primal, dual, gap)
+
+
 @jit_entry
 def minimize_refined(
     H: Metric, H0: FloatArray, w: Workspace, weights: Weights, p: Params, max_iter: int,
@@ -152,25 +160,31 @@ def minimize_refined(
         )
         if last < INF and code != engine.OPTIMAL and not (undone or stopped):
             undone = True  # solve with the original tolerances, then judge that result
+            journal.rescue(w, journal.UNDO, journal.NONE, 0.0)
             now = going_on(p, 1.0)
             continue
         has_cert = measure.write_outputs(w, scaling, code == engine.UNBOUNDED, out)
         quality = measure.residuals(H, w, scaling)
         if code != engine.OPTIMAL:  # also the user's stop: no other solve may hide it
+            _record_check(w, code, quality)
             break
         primal, dual, gap = misses(quality, wanted)
         miss = max(primal, dual, gap)
         if not (primal < INF and dual < INF and gap < INF):  # NaN or an overflow: no digit is left
             code = engine.NUMERICAL_ERROR
             face.invalidate(w)
+            _record_check(w, code, quality)
             break
-        if miss <= 1.0:
-            break
-        if undone or miss > last / REFINE_GAIN:
+        stuck = undone or miss > last / REFINE_GAIN
+        if miss > 1.0 and stuck:
             code = engine.SUBOPTIMAL  # the last one did not help: the rounding floor
+        _record_check(w, code, quality)
+        if miss <= 1.0 or stuck:
             break
         missed = max(dual, gap)
         # the scaled thresholds that would meet the unscaled ones, with a margin
-        now = going_on(now, 1.0 / (REFINE_MARGIN * missed) if missed > 1.0 else 1.0)
+        factor = 1.0 / (REFINE_MARGIN * missed) if missed > 1.0 else 1.0
+        journal.rescue(w, journal.REFINE, journal.NONE, factor)
+        now = going_on(now, factor)
         last = miss
     return Report(code, quality, has_cert, counts)

@@ -29,10 +29,9 @@ from nppro.core import data
 from nppro.core.arrays import DType, FloatArray
 from nppro.core.jit import jit, jit_entry
 from nppro.core.settings import (
-    COST_LIMITS,
     RUIZ_ITERATIONS,
     RUIZ_TOL,
-    SCALE_LIMITS,
+    SCALE_LIMIT,
 )
 
 
@@ -114,7 +113,7 @@ def _compute(
         for j in range(m):
             if row[j] > 0.0:
                 E[j] /= np.sqrt(row[j])
-    lo, hi = SCALE_LIMITS
+    lo, hi = 1.0 / SCALE_LIMIT, SCALE_LIMIT
     for k in range(n):
         D[k] = _pow2(D[k], lo, hi)
     for j in range(m):
@@ -134,7 +133,8 @@ def _compute(
         size = max(size, mean / nh)
     if size == 0.0:
         return 1.0
-    return _pow2(1.0 / size, COST_LIMITS[0], COST_LIMITS[1])
+    root = np.sqrt(SCALE_LIMIT)  # c stays within the square root of the range of D and E
+    return _pow2(1.0 / size, 1.0 / root, root)
 
 
 def compute(H: data.Matrix | None, A: data.Matrix, f: FloatArray) -> Scaling:

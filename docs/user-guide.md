@@ -91,6 +91,58 @@ The work of a solve is `events["newton_solves"]` and `events["factorizations"]`;
 costs as much as many Newton solves. The counters only describe the path; the solver
 reads none of them but that one, for the limit.
 
+## The log of a solve
+
+`Result.log` says how a result was reached: one line for each stage that ran and for each rescue it needed, in the
+order in which they ended. `Result.explain()` prints it as a table, and C has `nppro_log()`. The same two-variable
+problem, solved cold and then warm with a new `f`:
+
+```python
+import numpy as np
+import nppro
+
+solver = nppro.Solver(nppro.Problem(np.eye(2), [-2.0, -2.0], [[1.0, 1.0]], ubA=[1.0]))
+print(solver.solve().explain())
+solver.update(f=[-2.0, 1.0])
+print(solver.solve().explain())
+```
+
+```text
+stage           outcome          times  solves factors  residuals
+start           rows hold                    0       0  violation 0.0e+00
+predict         point proposed               3       4  violation 0.0e+00
+run             OPTIMAL              1       1       0  violation 0.0e+00
+check           OPTIMAL                      0       0  1.1e-16 / 2.2e-16 / 1.1e-16
+
+stage           outcome          times  solves factors  residuals
+start           rows hold                    0       0  violation 0.0e+00
+run             OPTIMAL              1       3       0  violation 0.0e+00
+check           OPTIMAL                      0       0  0.0e+00 / 0.0e+00 / 0.0e+00
+```
+
+Cold, the prediction proposed a working set in 3 Newton solves and the active-set loop confirmed it with one. Warm,
+there is a point and its working set, so there is nothing to predict: the loop starts at once.
+
+The stages:
+
+| `stage` | What ran | `residuals` |
+|---|---|---|
+| `start` | the point and its working set; `rows violated` means a feasible point has to be found | largest violation of a row |
+| `predict` | the passes of the [prediction](#the-prediction-predict) | the same, at the proposed point |
+| `phase1` | the Phase I run that finds a feasible point | the violation that is left |
+| `run` | the active-set loop; `times` is its proximal passes | violation of a row |
+| `check` | the residuals in the units of the problem: they alone decide the status | primal, dual, gap |
+
+Violations of the first four are relative to the bound, in the scaled problem the core works on.
+
+The rescues: `restart` (after a numerical error), `refine` (solve on with tighter tolerances), `undo` (a refinement
+failed), `restore` (active rows put back onto their bounds), `rebuild` (a factor built anew from the data),
+`drop_prediction`, `pull_back`, `keep_better`, `ray_check` and `reweight`
+(`nppro.core.journal` says what each does). A rescue that repeats is one line, and `times` counts it.
+
+`newton_solves` and `factorizations` of the lines add up to those of `events`. A log holds 24 lines; a longer one,
+as a penalized problem may have, keeps its last line up to date, and `Result.log_omitted` counts the lines left out.
+
 ## Options
 
 `tol_primal`, `tol_dual`, `tol_rel` (default `1e-9` for float64, `1e-4` for float32;

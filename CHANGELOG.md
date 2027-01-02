@@ -5,6 +5,27 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 
 ## [Unreleased]
 
+## [2.4.0] - 2027-01-02
+
+A result can now tell how its solve went: which stages ran, what each cost and which rescue was needed. The settings were
+put on trial: six less, and a test notices a change of every one that decides a result.
+
+### Added
+- `Result.log` and `Result.explain()`: one line for each stage of a solve (start, prediction, Phase I, engine runs, the
+  final check) and for each rescue (restart, refinement, restoration), with its Newton solves, factorizations and
+  residuals. The user guide explains them in "The log of a solve".
+- C library: `nppro_log` and `nppro_log_f32` give the same lines, and `cpp/examples/mpc.c` prints them.
+- `benchmarks/sweep.py` tries every setting: on its own problems and on Maros–Mészáros, or against the test suite
+  (`--tests`). It needs a build with `NPPRO_SWEEP=ON`.
+
+### Changed
+- 43 settings instead of 49. Each of the six was the same as another one or can be computed from one: `PARALLEL_ROWS`,
+  `SMALL_SQUARE`, `COST_LIMITS`, `CYCLE_STALL_CAP`, `PROX_SHRINK` and `TARGET_ERROR`. Only the last changes a number (16
+  instead of 20 rounding units): a tall fit with a new target may rotate its rows again where it did not.
+- The released wheels are 0.66 MB smaller: they leave out the functions that only the reference in Python calls. A build
+  from the source has them. Their tests are skipped where they are missing.
+- Each solver holds 1.6 kB more, for its log.
+
 ## [2.3.0] - 2027-01-02
 
 Python runs the same C++ solver as C now, so small problems take a third to a half of the time. Warm solves after a large change

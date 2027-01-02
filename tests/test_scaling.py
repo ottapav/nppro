@@ -134,8 +134,9 @@ def test_options_validate_tol_rel_and_cap_the_internal_primal_tolerance() -> Non
 def test_scaling_limits_are_powers_of_two() -> None:
     # _pow2 clips to the limits, so a limit that is not a power of two would make the
     # scaling inexact exactly when it binds (a cost of 1e14, ICULS1)
-    for limit in (*settings.COST_LIMITS, *settings.SCALE_LIMITS):
-        mantissa, _ = np.frexp(limit)
-        assert mantissa == 0.5, limit
+    limit = settings.SCALE_LIMIT
+    for value in (limit, np.sqrt(limit)):
+        mantissa, _ = np.frexp(value)
+        assert mantissa == 0.5, value
     _, _, c = scaling.compute(None, np.zeros((0, 1)), np.array([1e14]))
-    assert c == settings.COST_LIMITS[0]
+    assert c == 1.0 / np.sqrt(limit)

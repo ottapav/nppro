@@ -273,11 +273,12 @@ def test_nearly_linear_problems_end_near_the_solution() -> None:
 @compiled_only
 def test_a_degenerate_real_problem_is_predicted() -> None:
     """QSCAGR7 (Maros–Mészáros), nearly linear: 365 iterations before the weights adapted."""
-    d = np.load(Path(__file__).parent / "data" / "benchmarks" / "QSCAGR7.npz")
-    problem = Problem(d["H"], d["f"], d["A"], d["lb"], d["ub"], d["lbA"], d["ubA"])
+    with np.load(Path(__file__).parent / "data" / "benchmarks" / "QSCAGR7.npz") as d:
+        problem = Problem(d["H"], d["f"], d["A"], d["lb"], d["ub"], d["lbA"], d["ubA"])
+        objective = float(d["obj"])
     r = Solver(problem, Options(tol_primal=1e-6, tol_dual=1e-6, tol_rel=0.0)).solve()
     assert r.status is Status.OPTIMAL
-    assert r.objective == pytest.approx(float(d["obj"]), rel=1e-7)
+    assert r.objective == pytest.approx(objective, rel=1e-7)
     assert r.phase1_iterations == 0 and r.iterations < 60
 
 
@@ -331,8 +332,8 @@ def test_a_row_that_rounding_puts_on_its_bound_counts() -> None:
 
 @pytest.mark.parametrize("limit", [20, 60, 200])
 def test_the_prediction_leaves_the_engine_its_share_of_the_limit(limit: int) -> None:
-    d = np.load(Path(__file__).parent / "data" / "benchmarks" / "QSCAGR7.npz")
-    problem = Problem(d["H"], d["f"], d["A"], d["lb"], d["ub"], d["lbA"], d["ubA"])
+    with np.load(Path(__file__).parent / "data" / "benchmarks" / "QSCAGR7.npz") as d:
+        problem = Problem(d["H"], d["f"], d["A"], d["lb"], d["ub"], d["lbA"], d["ubA"])
     r = ReferenceSolver(problem, Options(max_iter=limit)).solve()
     assert r.events["prediction_solves"] <= settings.PREDICT_SHARE * limit
     assert r.events["newton_solves"] <= limit

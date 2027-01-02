@@ -9,6 +9,7 @@
 #include "data.hpp"
 #include "engine.hpp"
 #include "face.hpp"
+#include "journal.hpp"
 #include "kernels.hpp"
 #include "metric.hpp"
 #include "rules.hpp"
@@ -234,6 +235,7 @@ Status minimize_proximal(const H_& H, const Workspace<A_>& w, double rho, const 
     iters += w.cnt[ITER];
     if (rho < rho_first) status = with_rows(w, p, status);
     if (status == engine::NUMERICAL_ERROR && rho < rho_first) {  // shrunk too far
+      journal::rescue(w, journal::REWEIGHT, 0, rho_first);
       rho = rho_first;
       rho_floor = rho;
       reweight(w, rho);
@@ -304,7 +306,7 @@ Status minimize_proximal(const H_& H, const Workspace<A_>& w, double rho, const 
       continue;
     }
     if (slow && rho > rho_floor) {
-      rho = std::max(settings::PROX_SHRINK * rho, rho_floor);
+      rho = std::max(settings::PROX_SLOW * rho, rho_floor);
       reweight(w, rho);
       fresh = true;
       last = INF;

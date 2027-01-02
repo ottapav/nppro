@@ -8,6 +8,7 @@
 #include "driver.hpp"
 #include "engine.hpp"
 #include "face.hpp"
+#include "journal.hpp"
 #include "measure.hpp"
 #include "prox.hpp"
 #include "scaling.hpp"
@@ -107,27 +108,42 @@ Report minimize_refined(const H_& H, const Workspace<A_>& w, const prox::Weights
         (report.code == engine::MAX_ITER && w.cnt[workspace::EV_SOLVES] >= p.max_solves);
     if (last < INF && report.code != engine::OPTIMAL && !undone && !limit) {
       undone = true;  // solve with the original tolerances, then judge that result
+      journal::rescue(w, journal::UNDO);
       now = going_on(p, 1.0);
       continue;
     }
     report.has_cert = measure::write_outputs(w, scaling, report.code == engine::UNBOUNDED, out);
     report.measures = measure::residuals(H, w, scaling);
-    if (report.code != engine::OPTIMAL) return report;
+    const auto checked = [&] {
+      const measure::Measures& q = report.measures;
+      // without a point there is nothing that was measured
+      const bool point = report.code != engine::INFEASIBLE && report.code != engine::UNBOUNDED;
+      journal::stage(w, journal::CHECK, report.code, 0, point ? q.primal : INF,
+                     point ? q.dual : INF, point ? q.gap : INF);
+    };
+    if (report.code != engine::OPTIMAL) {
+      checked();
+      return report;
+    }
     const auto [primal, dual, gap] = misses(report.measures, wanted);
     const double miss = std::max({primal, dual, gap});
     if (!(primal < INF && dual < INF && gap < INF)) {  // NaN or an overflow: no digit is left
       report.code = engine::NUMERICAL_ERROR;
       face::invalidate(w);
+      checked();
       return report;
     }
-    if (miss <= 1.0) return report;
-    if (undone || miss > last / settings::REFINE_GAIN) {
+    const bool stuck = undone || miss > last / settings::REFINE_GAIN;
+    if (miss > 1.0 && stuck) {
       report.code = engine::SUBOPTIMAL;  // the last one did not help: the rounding floor
-      return report;
     }
+    checked();
+    if (miss <= 1.0 || stuck) return report;
     const double missed = std::max(dual, gap);
     // the scaled thresholds that would meet the unscaled ones, with a margin
-    now = going_on(now, missed > 1.0 ? 1.0 / (settings::REFINE_MARGIN * missed) : 1.0);
+    const double factor = missed > 1.0 ? 1.0 / (settings::REFINE_MARGIN * missed) : 1.0;
+    journal::rescue(w, journal::REFINE, 0, factor);
+    now = going_on(now, factor);
     last = miss;
   }
 }

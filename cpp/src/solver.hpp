@@ -1286,6 +1286,7 @@ nppro_status Solver<H_, A_>::run(Base* solver, typename Interface<T>::Result* re
   cnt[workspace::TOTAL_UPDATES] = 0;
   cnt[workspace::TOTAL_REFACTS] = 0;
   std::fill_n(cnt + workspace::EV_RELEASES, workspace::N_EVENTS, 0);
+  journal::reset(cnt);
   if (s.options_.clock != nullptr) {
     // without a limit the clock can still stop the solve: infinity is later than any number
     s.params_.deadline = s.options_.time_limit > 0.0

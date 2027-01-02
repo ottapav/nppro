@@ -85,7 +85,7 @@ class PresolveOptions:
         """Return the effective ``parallel_tol`` for ``dtype``."""
         if self.parallel_tol is not None:
             return self.parallel_tol
-        return settings.PARALLEL_ROWS * float(np.finfo(dtype).eps)
+        return 4.0 * settings.ROUNDING * float(np.finfo(dtype).eps)
 
 
 @dataclass(frozen=True, slots=True)

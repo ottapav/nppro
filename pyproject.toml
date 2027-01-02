@@ -94,6 +94,8 @@ input = "src/nppro/__init__.py"
 build = "cp312-*"
 skip = "*-musllinux_*"
 archs = "auto64"
+# without the functions that only the tests of the reference call: 0.7 MB less
+config-settings = { "cmake.define.NPPRO_REFERENCE" = "OFF" }
 test-groups = ["test"]
 # not the test of numba's compiler, nor those that use nppro.discrete, which is not in the wheel
 test-command = """pytest -o pythonpath= {project}/tests --ignore={project}/tests/test_compile.py \
