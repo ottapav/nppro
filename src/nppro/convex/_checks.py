@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 
 from nppro.core.arrays import DType, FloatArray
 
@@ -97,6 +97,18 @@ def ranges(lo: FloatArray, hi: FloatArray) -> None:
     """Raise if a soft row has an inverted range."""
     if np.any(lo > hi):
         raise ValueError("lbC must not exceed ubC")
+
+
+def indices(value: ArrayLike, n: int) -> NDArray[np.integer[Any]]:
+    """Return ``value`` as a vector of indices of ``n`` variables; one may be given as a number."""
+    ix = np.atleast_1d(np.asarray(value))
+    if ix.size == 0:
+        ix = ix.astype(np.intp)
+    if ix.ndim != 1 or ix.dtype.kind not in "iu":
+        raise ValueError("idx must be an integer index or a 1-d array of integer indices")
+    if ix.size and (int(ix.min()) < 0 or int(ix.max()) >= n):
+        raise ValueError(f"idx out of range for {n} variables")
+    return ix
 
 
 def rows(value: ArrayLike, name: str, n: int) -> FloatArray:

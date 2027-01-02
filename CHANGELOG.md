@@ -13,6 +13,11 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   solve, as at a degenerate point. Warm solves after a large change of `f` need 15 to 40 % fewer Newton solves.
 - The line search of the prediction no longer looks at every row at each of its events. Cold solves with many rows and few
   variables take less time: 0.6 at 20 variables and 5000 rows, 0.7 to 0.75 at 50 and 2000.
+- `Solver.fork` copies the factor and the result too, so the copy goes on from where the solver is. It had to build its
+  factor again.
+
+### Fixed
+- `Solver.rollback` to a slot in which nothing was saved is refused. It gave the solver whatever the memory held.
 
 ## [2.2.0] - 2027-01-01
 

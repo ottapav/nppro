@@ -11,7 +11,7 @@ general way, and no release with two ways: `nppro.Solver` changes in one step, w
 | Step | |
 |---|---|
 | 1. The complete solver as a class of the Python module, for plain problems | **done** |
-| 2. Its memory can move: another number of rows `C`, more entries of a sparse matrix, the first weights; `fork`, pickling, checkpoints, `set_bounds`; then `nppro.discrete` | open |
+| 2. Its memory can move: another number of rows `C`, more entries of a sparse matrix, the first weights; `fork`, pickling, checkpoints, `set_bounds` | **done** |
 | 3. Presolved problems, derivatives | open |
 | 4. The checks of `Problem` in C++, which take longer than the rest by then | open |
 | 5. `nppro.Solver` is the new class; the functions that only the set-up in Python called leave the module | open |
@@ -36,9 +36,28 @@ refuse they refuse with the same words (`tests/test_native_solver.py`). Two diff
 | | |
 |---|---|
 | A new target `d` of a fit with more rows than columns, several terms of `update_hessian` at once, and rows added as a block | another order of the sums: equal to rounding. The reference multiplies with NumPy there, which has no fixed order; it has to follow the C++ code |
-| After a refused `H` the factor is built again | the test of `H` needs its memory, and the C++ solver allocates nothing |
+| After a refused `H`, or refused rows to remove, the factor is built again | the test needs its memory, and the C++ solver allocates nothing |
 
-**Measured**, median us on a cloud VM, random QPs (`Problem` comes on top: 29 to 41 us up to 50 x 100):
+## Step 2
+
+* **One operation, `copy` (`cpp/src/nodes.hpp`), serves everything that needs other memory.** A solver is one block that holds
+  pointers into itself. A copy has the same arrays at other places, so its pointers are set again from the layout,
+  which has one function (`lay_out`). Where the two shapes differ, an array of another size stays empty and the update
+  that asked for the shape fills it. So: a fork is a copy; a pickle is the block, copied when it is loaded; more rows `C`, more
+  entries of a sparse matrix, the first weights, and rows that come to a fit of few are a copy with another shape. If the new
+  data are refused the copy is dropped, and the old solver is as it was.
+* A checkpoint is the part of the block that the workspace takes: one `memcpy` each way.
+* Results are views of the block and keep it alive, also after the solver moved.
+* A pickle is of one version of nppro; another one refuses it.
+* The C interface has none of this. It needs no code of it, so the library is as small as before.
+
+**Changed in the reference, for the same bits.** `fork` keeps the factor, where the copy began cold. Rows that come
+to a fit of at most `n` rows begin from the scaled rows that are held. An empty checkpoint is refused; it gave back
+whatever was in the memory.
+
+## Measurements
+
+Step 1, median us on a cloud VM, random QPs (`Problem` comes on top: 29 to 41 us up to 50 x 100):
 
 | n x m | setup | | setup and solve | | `update(f)` and solve | |
 |---|---|---|---|---|---|---|

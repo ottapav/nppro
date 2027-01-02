@@ -576,6 +576,9 @@ class Solver:
         if eng.rows is not None:
             return eng.rows
         assert eng.ls is not None
+        assert isinstance(eng.H, metric.Factor)
+        if not eng.H.tri:
+            return setup.begin_rows(eng.H, eng.D, eng.c)
         C, d = eng.ls
         return setup.row_factor(to_dense(C, "C"), d, eng.D, eng.c)
 
@@ -590,14 +593,7 @@ class Solver:
         re-applied). The solution and factor are kept, so the next :meth:`solve` is a warm
         start. A variable with ``lb > ub`` makes the next solve ``INFEASIBLE``.
         """
-        n = self._n
-        ix = np.atleast_1d(np.asarray(idx))
-        if ix.size == 0:
-            ix = ix.astype(np.intp)
-        if ix.ndim != 1 or ix.dtype.kind not in "iu":
-            raise ValueError("idx must be an integer index or a 1-d array of integer indices")
-        if ix.size and (int(ix.min()) < 0 or int(ix.max()) >= n):
-            raise ValueError(f"idx out of range for {n} variables")
+        ix = _checks.indices(idx, self._n)
         w, presolved = self._eng.w, self._pm is not None
         held = self._data[:2] if presolved else (w.lb, w.ub)
         scale = 1.0 if presolved else self._eng.D[ix]  # (powers of two: exact)
@@ -636,18 +632,15 @@ class Solver:
         return self
 
     def fork(self) -> Solver:
-        """Return an independent solver for the same problem data, for one more worker.
+        """Return an independent copy of this solver, for one more worker.
 
-        The copy has its own workspace, outputs and bounds (a copy of the current data and
-        iterate) and a cold factor. It shares what is immutable: the scaled ``H``, the
-        scalings and the presolve map. The scaled ``A`` is copied (of a sparse one only the
-        values), not shared, because the Phase I slot writes into its last column
-        (``start.phase1_setup``); sharing it needs that column in a buffer of its own.
+        The copy has its own data, iterate, factor and result: it goes on from where this solver is.
+        It shares what never changes (the scaled matrices, the scalings, the presolve map) and has
+        no checkpoints.
         """
         new = object.__new__(Solver)
         new.__dict__.update(self.__dict__)
         new._eng = self._eng.fork()
-        w = new._eng.w
         if self._soft is not None:  # its solves write the metric: an own one
             new._soft = self._soft.copy()
             new._eng.H = setup.triangular_metric(new._soft.R, self._dtype)
@@ -655,10 +648,9 @@ class Solver:
             new._penalties = self._penalties.copy()
         new._make_views()
         new._checkpoints, new._checkpoint_metric = [], []
-        new._optimal = False
         if self._pm is not None:
             new._data = tuple(a.copy() for a in self._data)  # type: ignore[assignment]
-            new._state = presolve_map.MapState.allocate(self._n, w.lbA.size)
+            new._state = presolve_map.MapState.allocate(self._n, new._eng.w.lbA.size)
             new._remap()
         return new
 
@@ -672,7 +664,7 @@ class Solver:
             raise ValueError("slots must be non-negative")
         self._checkpoints = [tuple(np.empty_like(a) for a in self._state_arrays())
                              for _ in range(slots)]  # fmt: skip
-        self._checkpoint_metric = [(-1, self._rows_version)] * slots
+        self._checkpoint_metric = [(-1, -1)] * slots  # empty
         return self
 
     def checkpoint(self, slot: int) -> None:
@@ -696,6 +688,8 @@ class Solver:
         checkpoint made before ``A`` changed is lost (``ValueError``).
         """
         buffers = self._checkpoint_slot(slot)
+        if self._checkpoint_metric[slot][1] < 0:
+            raise ValueError(f"checkpoint slot {slot} is empty")
         if self._checkpoint_metric[slot][1] != self._rows_version:
             raise ValueError("A changed after this checkpoint")
         self._optimal = False

@@ -65,6 +65,14 @@ def row_factor(C: FloatArray, d: FloatArray, D: FloatArray, c: float) -> RowFact
     return R
 
 
+def begin_rows(fit: metric.Factor, D: FloatArray, c: float) -> RowFactor:
+    """Return the row factor of the rows of ``fit``: of few rows, which it holds as they are."""
+    n = D.size
+    R = RowFactor.allocate(np.ones(n), 1.0)  # they are scaled
+    insert(R, *metric.held_rows(fit))
+    return R._replace(scale=D.astype(np.float64), s=math.sqrt(c))
+
+
 def insert(R: RowFactor, C: FloatArray, d: FloatArray) -> None:
     """Rotate all rows of ``[C | d]``, in the units of the problem, into ``R``."""
     count, n = C.shape

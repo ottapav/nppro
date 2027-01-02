@@ -473,7 +473,7 @@ def test_the_correction_moves_x_back_onto_the_active_rows() -> None:
 # =========================================================================== canonical row choice
 def _clone(h: Harness) -> Harness:
     """A harness on a copy of the workspace (same factor, same working set)."""
-    w = h.w.copy()
+    w = h.w.fork()
     return Harness(w, h.H, w.A_dense, h.rho, h.hmetric)
 
 

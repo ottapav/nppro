@@ -55,6 +55,12 @@ struct CsrArrays {
   T* row;                            // (cols,)
 };
 
+// The Csr in these arrays.
+template <class T>
+Csr<T> held_rows(const CsrArrays<T>& in, Index rows, Index cols) {
+  return {in.indptr, in.indices, in.values, in.cptr, in.crow, in.cpos, in.row, rows, cols};
+}
+
 // The Csr of the rows start, column, values (columns ascending). kappa: every row gets a zero slot
 // for kappa at its end (column ncols), for the A of the workspace; H has none.
 template <class T>
@@ -88,7 +94,7 @@ Csr<T> from_rows(const std::int64_t* start, const std::int64_t* column, const T*
     }
   }
   for (Index i = 0; i < cols; ++i) to.row[i] = T(0);
-  return {to.indptr, to.indices, to.values, to.cptr, to.crow, to.cpos, to.row, rows, cols};
+  return held_rows(to, rows, cols);
 }
 
 // ------------------------------------------------------------------------ the accessors, dense
