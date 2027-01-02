@@ -88,6 +88,7 @@ src/nppro/           NPPro – Newton Projection with Proportioning for convex Q
     _native.py       The complete solver in C++ (cpp/src/solver.hpp) with the interface of nppro.Solver
     options.py       Solver options
     _outcome.py      The Result of a solve, from the report of the core and the arrays it wrote
+    _postsolve.py    A presolved problem in front of its solver: original bounds in, original multipliers out
     presolve.py      Presolve as a separate, explicit step
     problem.py       Problem data for NPPro
     result.py        Solver result and status

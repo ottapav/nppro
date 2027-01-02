@@ -12,7 +12,7 @@ general way, and no release with two ways: `nppro.Solver` changes in one step, w
 |---|---|
 | 1. The complete solver as a class of the Python module, for plain problems | **done** |
 | 2. Its memory can move: another number of rows `C`, more entries of a sparse matrix, the first weights; `fork`, pickling, checkpoints, `set_bounds` | **done** |
-| 3. Presolved problems, derivatives | open |
+| 3. Presolved problems, derivatives | **done** |
 | 4. The checks of `Problem` in C++, which take longer than the rest by then | open |
 | 5. `nppro.Solver` is the new class; the functions that only the set-up in Python called leave the module | open |
 
@@ -54,6 +54,14 @@ refuse they refuse with the same words (`tests/test_native_solver.py`). Two diff
 **Changed in the reference, for the same bits.** `fork` keeps the factor, where the copy began cold. Rows that come
 to a fit of at most `n` rows begin from the scaled rows that are held. An empty checkpoint is refused; it gave back
 whatever was in the memory.
+
+## Step 3
+
+* **A presolved problem** is a layer in front of the core (`convex/_postsolve.py`): it holds the original bounds, maps them to
+  those of the reduced problem, and maps multipliers, working set and certificate back with the functions there
+  were. The core sees an ordinary problem.
+* **Derivatives** are those of the C library. Gradients with respect to `H`, `A` and `C` have rank two and are formed
+  when they are read, as before.
 
 ## Measurements
 
