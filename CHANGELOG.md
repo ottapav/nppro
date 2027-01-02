@@ -14,8 +14,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
 - The line search of the prediction no longer looks at every row at each of its events. Cold solves with many rows and few
   variables take less time: 0.6 at 20 variables and 5000 rows, 0.7 to 0.75 at 50 and 2000.
 - **Python runs the complete solver of the C library.** The set-up, new data and the result were a second implementation in
-  Python. A small QP (5 variables, 5 rows) takes a quarter of the time from set-up to solution, 21 instead of 87 µs; a warm
-  solve with a new `f` 11 instead of 16 µs. Large problems take the same. Results, statuses and messages are the same,
+  Python. `solve_qp` for 5 variables and 5 rows takes 43 instead of 151 µs, a warm solve with a new `f` 9 instead of 16 µs,
+  and 20 variables with 40 rows 84 instead of 216 µs. Large problems take the same. Results, statuses and messages are the same,
   to the last bit in 28 920 solves. What differs:
   - Small problems can be interrupted by Ctrl-C too, and one that comes too late for a solve raises `KeyboardInterrupt`
     after it, where it was lost.

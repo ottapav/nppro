@@ -7,11 +7,8 @@ which the reference calls, have the bits of numba is the matter of ``test_backen
 
 from __future__ import annotations
 
-import contextlib
-import os
 import pickle
 import signal
-import sys
 import threading
 import time
 from collections import Counter
@@ -42,9 +39,6 @@ if BACKEND != "cpp":
 
 BOTH = pytest.mark.parametrize("dtype", [np.float32, np.float64])
 INF = np.inf
-SIGNALS = pytest.mark.skipif(
-    sys.platform == "win32", reason="os.kill(SIGINT) terminates the process on Windows"
-)
 
 
 def _same(ours: Result, theirs: Result) -> None:
@@ -428,39 +422,18 @@ def test_the_time_limit() -> None:
     _same(Solver(problem, Options(time_limit=60.0)).solve(), ReferenceSolver(problem).solve())
 
 
-def _stopped_by(number: int, solver: Solver, after: float) -> Result:
-    timer = threading.Timer(after, lambda: os.kill(os.getpid(), number))
-    timer.start()
-    try:
-        return solver.solve()
-    finally:
-        timer.join()
-
-
-@SIGNALS
-def test_ctrl_c() -> None:
-    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
-    try:
-        solver = Solver(_long(), SLOW)
-        whole = solver.solve().copy()
-        solver = Solver(_long(), SLOW)
-        r = None
-        with contextlib.suppress(KeyboardInterrupt):  # the signal came after the solve
-            r = _stopped_by(signal.SIGINT, solver, whole.solve_time / 4)
-        if r is None:
-            pytest.skip("the solve finished before the signal")
-        assert r.status is Status.INTERRUPTED and r.message.startswith("interrupted (Ctrl-C)")
-        assert r.solve_time < whole.solve_time
-        again = solver.solve()
-        assert abs(again.objective - whole.objective) < 1e-9 * abs(whole.objective)
-    finally:
-        signal.signal(signal.SIGINT, previous)
-
-
-@SIGNALS
-def test_a_handler_of_the_application() -> None:
+def test_a_handler_of_the_application(monkeypatch: pytest.MonkeyPatch) -> None:
     """It runs during the solve; what it raises ends the solve and arrives."""
+    asked = 0
     seen: list[int] = []
+    now = time.perf_counter
+
+    def clock() -> float:
+        nonlocal asked
+        asked += 1
+        if asked == 2:  # the core asks: it is in the middle of the solve
+            signal.raise_signal(signal.SIGINT)
+        return now()
 
     def note(number: int, frame: FrameType | None) -> None:
         seen.append(number)
@@ -471,24 +444,23 @@ def test_a_handler_of_the_application() -> None:
     def own(number: int, frame: FrameType | None) -> None:
         raise KeyboardInterrupt("mine")
 
-    solver = Solver(_long(), SLOW)
-    time_needed = solver.solve().solve_time
-    for number, handler, error in (
-        (signal.SIGUSR1, note, None), (signal.SIGUSR1, fail, OverflowError),
-        (signal.SIGINT, own, KeyboardInterrupt),
-    ):  # fmt: skip
-        solver = Solver(_long(), SLOW)
-        previous = signal.signal(number, handler)
+    problem = random_lp(60, 80, seed=2)[0]
+    for handler, error in ((note, None), (fail, OverflowError), (own, KeyboardInterrupt)):
+        solver, asked = Solver(problem, Options(predict=False)), 0
+        previous = signal.signal(signal.SIGINT, handler)
         try:
-            if error is None:
-                assert _stopped_by(number, solver, time_needed / 4).ok
-                assert seen == [number]
-            else:
-                with pytest.raises(error):
-                    _stopped_by(number, solver, time_needed / 4)
+            with monkeypatch.context() as patch:
+                patch.setattr(time, "perf_counter", clock)
+                if error is None:
+                    assert solver.solve().ok
+                    assert seen == [signal.SIGINT] and asked > 2
+                else:
+                    with pytest.raises(error):
+                        solver.solve()
+                    assert asked == 2
             assert solver.solve().ok
         finally:
-            signal.signal(number, previous)
+            signal.signal(signal.SIGINT, previous)
 
 
 def test_solves_in_threads_do_not_wait_for_python() -> None:

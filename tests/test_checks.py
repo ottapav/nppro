@@ -1,5 +1,7 @@
 """The checks of what a caller passes in (:mod:`nppro.convex._checks`)."""
 
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -48,3 +50,34 @@ def test_every_update_uses_the_same_rule() -> None:
         fit.update(d=[1.0])
     np.testing.assert_allclose(qp.solve().x, 1.0)  # nothing has changed
     np.testing.assert_allclose(fit.solve().x, 1.0)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_what_an_array_contains(dtype: Any) -> None:
+    """In one pass in C++, and for arrays with gaps in NumPy."""
+    some = np.finfo(dtype)
+    values = [0.0, -0.0, 1.0, -2.5, some.tiny / 4, some.max, -some.max, np.inf, -np.inf, np.nan]
+    bits = {np.inf: 2 + 8, -np.inf: 4 + 8}
+    for value in values:
+        want = 1 + 8 if np.isnan(value) else bits.get(value, 8 if value else 0)
+        for shape in ((1,), (37,), (5, 7)):
+            arr = np.zeros(shape, dtype)
+            arr.flat[arr.size // 2] = value
+            assert _checks._contents(arr) == want
+            assert _checks._contents(arr.T) == want
+            wide = np.zeros((*shape, 2), dtype)
+            wide[..., 0] = arr
+            assert _checks._contents(wide[..., 0]) == want
+    assert _checks._contents(np.zeros(0, dtype)) == 0
+    assert _checks._contents(np.array([np.nan, np.inf, -np.inf], dtype)) == 15
+
+
+@pytest.mark.parametrize("n", [0, 1, 5, 16, 50])
+def test_how_far_a_matrix_is_from_symmetric(n: int) -> None:
+    M = np.random.default_rng(n).standard_normal((n, n))
+    H = M + M.T
+    assert _checks.asymmetry(H)[0] == 0.0
+    for A in (M, M.T, np.asfortranarray(M)):
+        gap, size = _checks.asymmetry(A)
+        assert gap == np.max(np.abs(M - M.T), initial=0.0)
+        assert size == np.max(np.abs(M), initial=0.0) or n < 2

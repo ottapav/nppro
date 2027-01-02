@@ -68,13 +68,30 @@ void for_entries(const M& A, Index rows, Index cols, F f) {
   }
 }
 
+// Call f(i, k, p, q) for the entries (i, k) of a square A; p is their position and q that of (k,
+// i), or -1. A dense one by tiles, so that both are read by short rows.
+template <class M, class F>
+void for_pairs(const M& A, Index n, F f) {
+  if (is_sparse(A)) {
+    for_entries(A, n, n, [&](Index i, Index k, Index p) { f(i, k, p, find(A, n, k, i)); });
+    return;
+  }
+  constexpr Index TILE = 16;
+  for (Index top = 0; top < n; top += TILE) {
+    for (Index left = 0; left < n; left += TILE) {
+      for (Index i = top; i < std::min(top + TILE, n); ++i) {
+        for (Index k = left; k < std::min(left + TILE, n); ++k) f(i, k, i * n + k, k * n + i);
+      }
+    }
+  }
+}
+
 // H is symmetric to rounding, and its pattern symmetric.
 template <class M>
 bool is_symmetric(const M& H, Index n) {
   double largest = 0.0, difference = 0.0;
   bool pattern = true;
-  for_entries(H, n, n, [&](Index i, Index k, Index p) {
-    const Index q = find(H, n, k, i);
+  for_pairs(H, n, [&](Index, Index, Index p, Index q) {
     if (q < 0) {
       pattern = false;
       return;

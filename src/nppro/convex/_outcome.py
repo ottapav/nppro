@@ -53,14 +53,17 @@ class Views(NamedTuple):
         certificate: FloatArray, counters: Int64Array,
     ) -> Self:  # fmt: skip
         """Return the views of these arrays."""
+        own = _readonly
+        return cls(own(x), own(lam_x), own(lam_A), own(working_set), own(certificate),
+                   own(counters), own(counters[EVENTS]))  # fmt: skip
 
-        def view[T: np.ndarray](a: T) -> T:
-            out = a.view()
-            out.flags.writeable = False
-            return out
 
-        return cls(view(x), view(lam_x), view(lam_A), view(working_set), view(certificate),
-                   view(counters), view(counters[EVENTS]))  # fmt: skip
+def _readonly[T: np.ndarray](a: T) -> T:
+    if not a.flags.writeable:
+        return a
+    view = a.view()
+    view.setflags(write=False)
+    return view
 
 
 def _describe_miss(q: measure.Measures, t: refinement.Tolerances) -> str:
