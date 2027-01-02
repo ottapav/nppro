@@ -74,9 +74,9 @@ QPLIB does not say which instances are open; it gives the objective of the best 
 | open | 1 | 0 | 0 | 0 | 0 |
 | **Total** | 240 | 52 | 52 | 27 | 2 |
 
-- QPLIB, relaxations included: 18 of 22 attempted solved, 0.95 times the time of HiGHS on the 14 both solve. Not solved: time limit: 9002, 8938, 8559, 8567; too large: 14. Time limit 180 s; 2027-01-01 at `5ce7497` (nppro 2.1.0).
-- MIPLIB relaxations: 52 of 52 attempted solved, 4.4 times the time of HiGHS on the 52 both solve. Not solved: none. Time limit 60 s; 2027-01-01 at `5ce7497` (nppro 2.1.0).
-- MIPLIB with integrality: 2 of 27 attempted solved. Not solved: error: gen-ip054, gen-ip002, enlight_hard, neos-3046615-murg; time limit: 21; too large: 25. Time limit 60 s; 2027-01-01 at `5ce7497` (nppro 2.1.0).
+- QPLIB, relaxations included: 18 of 22 attempted solved, 1 times the time of HiGHS on the 14 both solve. Not solved: time limit: 9002, 8938, 8559, 8567; too large: 14. Time limit 180 s; 2027-01-02 at `7386561` (nppro 2.2.0).
+- MIPLIB relaxations: 52 of 52 attempted solved, 4.3 times the time of HiGHS on the 52 both solve. Not solved: none. Time limit 60 s; 2027-01-02 at `7386561` (nppro 2.2.0).
+- MIPLIB with integrality: 2 of 27 attempted solved. Not solved: error: gen-ip054, gen-ip002, enlight_hard, neos-3046615-murg; time limit: 21; too large: 25. Time limit 60 s; 2027-01-02 at `7386561` (nppro 2.2.0).
 <!-- libraries:end -->
 
 ## Many active rows
