@@ -50,7 +50,10 @@ def _module(name: str) -> Any:
         pytest.skip("built for one instruction set only")
     if name == "_cpp_avx2" and not _module("_cpp_base").has_avx2():
         pytest.skip("this processor has no AVX2")
-    return importlib.import_module(f"nppro.core.{name}")
+    module = importlib.import_module(f"nppro.core.{name}")
+    if not hasattr(module, "refinement"):
+        pytest.skip("built without the functions of the reference")
+    return module
 
 
 def _python(code: str, **env: str) -> subprocess.CompletedProcess[str]:

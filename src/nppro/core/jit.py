@@ -93,8 +93,25 @@ def jit_entry[F: Callable[..., Any]](fn: F) -> F:
     """:func:`jit` for a function that Python calls: the C++ core has one of the same name."""
     if cpp is None:
         return jit(fn)
-    module = getattr(cpp, fn.__module__.rsplit(".", 1)[1])
-    return cast("F", getattr(module, fn.__name__))
+    module = getattr(cpp, fn.__module__.rsplit(".", 1)[1], None)
+    found = getattr(module, fn.__name__, None)
+    if found is None:  # a build without NPPRO_REFERENCE: a released wheel
+        return cast("F", _left_out(fn.__name__))
+    return cast("F", found)
+
+
+class LeftOutError(ImportError):
+    """A function of the reference was called that this build of the C++ core leaves out."""
+
+
+def _left_out(name: str) -> Callable[..., Any]:
+    def missing(*args: Any) -> Any:
+        raise LeftOutError(
+            f"this build of nppro has no compiled {name}: only the tests of the reference call it; "
+            "build with -C cmake.define.NPPRO_REFERENCE=ON"
+        )
+
+    return missing
 
 
 def jit_inline[F: Callable[..., Any]](fn: F) -> F:

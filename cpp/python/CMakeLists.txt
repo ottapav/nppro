@@ -6,6 +6,10 @@ find_package(nanobind CONFIG REQUIRED)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)  # Windows: no C++ runtime to install
 
+# The functions of single modules of the core, which only the tests of the reference call. The
+# package needs none of them: wheels are built without (pyproject.toml).
+option(NPPRO_REFERENCE "put the functions that the reference in Python calls into the module" ON)
+
 set(ISAS base)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
   list(APPEND ISAS avx2)
@@ -18,7 +22,8 @@ foreach(isa ${ISAS})
                       checks.cpp module.cpp solver.cpp)
   target_link_libraries(_cpp_${isa} PRIVATE nppro_core)
   target_compile_definitions(_cpp_${isa} PRIVATE NPPRO_MODULE=_cpp_${isa}
-                             NPPRO_VERSION="${PROJECT_VERSION}")
+                             NPPRO_VERSION="${PROJECT_VERSION}"
+                             NPPRO_REFERENCE=$<BOOL:${NPPRO_REFERENCE}>)
   install(TARGETS _cpp_${isa} DESTINATION nppro/core)
 endforeach()
 
