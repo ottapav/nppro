@@ -69,14 +69,14 @@ QPLIB does not say which instances are open; it gives the objective of the best 
 
 | Status | In the library | Relaxation attempted | Relaxation solved | With integrality attempted | Solved to the known optimum |
 |---|---:|---:|---:|---:|---:|
-| easy | 234 | 51 | 51 | 26 | 2 |
+| easy | 234 | 51 | 51 | 26 | 1 |
 | hard | 5 | 1 | 1 | 1 | 0 |
 | open | 1 | 0 | 0 | 0 | 0 |
-| **Total** | 240 | 52 | 52 | 27 | 2 |
+| **Total** | 240 | 52 | 52 | 27 | 1 |
 
-- QPLIB, relaxations included: 18 of 22 attempted solved, 1 times the time of HiGHS on the 14 both solve. Not solved: time limit: 9002, 8938, 8559, 8567; too large: 14. Time limit 180 s; 2027-01-02 at `7386561` (nppro 2.2.0).
-- MIPLIB relaxations: 52 of 52 attempted solved, 4.3 times the time of HiGHS on the 52 both solve. Not solved: none. Time limit 60 s; 2027-01-02 at `7386561` (nppro 2.2.0).
-- MIPLIB with integrality: 2 of 27 attempted solved. Not solved: error: gen-ip054, gen-ip002, enlight_hard, neos-3046615-murg; time limit: 21; too large: 25. Time limit 60 s; 2027-01-02 at `7386561` (nppro 2.2.0).
+- QPLIB, relaxations included: 18 of 22 attempted solved, 1.2 times the time of HiGHS on the 14 both solve. Not solved: time limit: 9002, 8938, 8559, 8567; too large: 14. Time limit 180 s; 2027-01-02 at `4962e2a` (nppro 2.3.0).
+- MIPLIB relaxations: 52 of 52 attempted solved, 3.5 times the time of HiGHS on the 52 both solve. Not solved: none. Time limit 60 s; 2027-01-02 at `4962e2a` (nppro 2.3.0).
+- MIPLIB with integrality: 1 of 27 attempted solved. Not solved: error: gen-ip054, gen-ip002, enlight_hard, neos-3046615-murg; time limit: 22; too large: 25. Time limit 60 s; 2027-01-02 at `4962e2a` (nppro 2.3.0).
 <!-- libraries:end -->
 
 ## Many active rows
