@@ -40,7 +40,7 @@ ELSEWHERE = {
         "csr_row_end", "csr_entry", "csr_load", "csr_unload", "csr_mul", "csr_mul_t_add",
     },  # the versions for CSR of accessors that are compared
     "metric": {
-        "fork", "triangle", "set_target",  # setup, in Python
+        "fork", "triangle", "held_rows", "set_target",  # setup, in Python
         "entries",  # returns its argument
         "fit_target",  # test_the_arrays_that_are_returned
     },
