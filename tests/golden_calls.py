@@ -262,6 +262,7 @@ def kernel_calls(dtype: DType) -> list[Call]:
         ("dyadic_add_rows", gap, n, draw(5, n + p), weights, 5, n + p, 0),
         ("dyadic_add_rows", W.copy(), n, np.triu(draw(4, n), 2), np.exp(draw(4)), 4, n, 2),
         ("dyadic_delete", whole, 2, n, whole, n, n + p),  # as the solver calls it: [U | X] is one
+        ("gemv_sub", draw(p, n), draw(n), n, draw(p)),
     ]
     return [
         record(f"{name}_{k}", kernels, name, *(_c_order(a) for a in args))

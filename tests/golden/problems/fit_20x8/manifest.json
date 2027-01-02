@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "fit_20x8",
-  "nppro": "2.1.0",
+  "nppro": "2.2.0",
   "n": 8,
   "m": 4,
   "dtype": "float64",

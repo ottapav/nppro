@@ -935,10 +935,11 @@ All arrays are views, all sizes are passed in, and nothing is allocated.
 
 | Kernel | Effect | Used by |
 |---|---|---|
-| `trsv_unit(M, n, b)` | `b ← U⁻¹ b` (dot form, along rows; unit diagonal, `D` not read) | the face solve, `free_var`, row insertion |
+| `trsv_unit(M, n, b)` | `b ← U⁻¹ b` (dot form, four rows at a time ([decision](docs/decisions/M14-four-rows-everywhere.md)); unit diagonal, `D` not read) | the face solve, `free_var`, row insertion |
 | `trsv_unit_t(M, n, b)` | `b ← U⁻ᵀ b` (axpy form: after `b_i` is final, subtract `M[i, i+1:]·b_i` from the rest, so it also streams along rows) | same |
 | `ldl_solve(M, n, b) → bᵀ(UᵀDU)⁻¹b` | `b ← (UᵀDU)⁻¹ b`; the value is the squared length that a projection takes away | `R_S` solves |
 | `gemv_xt(W, nF, K, w, out)`, `gemv_x(W, nF, K, lam, out)` | `out = Xᵀw`, `out = Xλ` | the face solve, row insertion, `free_var` |
+| `gemv_sub(M, x, ncols, out)` | `out −= M x` | the face solve |
 | `dyadic_add_row(W, n, v, g) → g'` | a row of weight `g ≥ 0` enters: `+ g vᵀv` (destroys `v`); columns beyond `n` are carried along, `v[n:]` and `g'` are what is left in them | `free_var`, `change_metric`, the prediction |
 | `dyadic_add_rows(W, n, V, g, rows, nc, first)` | any number of rows enters, four at a time ([decision](docs/decisions/M14-rows-at-once.md)) | fits, the prediction |
 | `dyadic_remove_row(W, n, v, g, q, σ, tol²) → α²` | a row leaves: `− g vᵀv` (method C2 of Gill, Golub, Murray and Saunders, the dyadic form of LINPACK `dchdd`); `0` and no change if `α² = 1 − g v(UᵀDU)⁻¹vᵀ ≤ tol²` | `fix_var`, `change_metric`, the path, the prediction, `remove_rows` of a fit |

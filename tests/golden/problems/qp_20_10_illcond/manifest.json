@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_20_10_illcond",
-  "nppro": "2.1.0",
+  "nppro": "2.2.0",
   "n": 20,
   "m": 10,
   "dtype": "float64",

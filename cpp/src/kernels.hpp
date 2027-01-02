@@ -75,37 +75,72 @@ void add_four_rows(const T* r0, const T* r1, const T* r2, const T* r3, const T* 
   }
 }
 
-// out += sum_q M[row_of(q)] y[q] over the entries of y that are not zero.
-template <class T, class F>
-void add_scaled_rows(Matrix<const T> M, const F& row_of, const T* y, Index count, Index ncols,
+// s[q] += the sum of r_q[i] x[i], for four rows side by side: each sum keeps its order.
+template <class T>
+void add_four_sums(const T* r0, const T* r1, const T* r2, const T* r3, const T* x, Index n,
+                   double* NPPRO_RESTRICT s) {
+  for (Index i = 0; i < n; ++i) {
+    const T xi = x[i];
+    s[0] += wide(r0[i] * xi);
+    s[1] += wide(r1[i] * xi);
+    s[2] += wide(r2[i] * xi);
+    s[3] += wide(r3[i] * xi);
+  }
+}
+
+// out += sum_q factor(q) M[row_of(q)] over the factors that are not zero.
+template <class T, class R, class F>
+void add_scaled_rows(Matrix<const T> M, const R& row_of, const F& factor, Index count, Index ncols,
                      T* NPPRO_RESTRICT out) {
   const T* rows[4];
-  T factor[4];
+  T y[4];
   Index held = 0;
   for (Index q = 0; q < count; ++q) {
-    if (y[q] == T(0)) continue;
+    const T f = factor(q);
+    if (f == T(0)) continue;
     rows[held] = M[row_of(q)];
-    factor[held] = y[q];
+    y[held] = f;
     if (++held < 4) continue;
-    add_four_rows(rows[0], rows[1], rows[2], rows[3], factor, ncols, out);
+    add_four_rows(rows[0], rows[1], rows[2], rows[3], y, ncols, out);
     held = 0;
   }
   for (Index c = 0; c < held; ++c) {
     const T* NPPRO_RESTRICT row = rows[c];
-    for (Index i = 0; i < ncols; ++i) out[i] += row[i] * factor[c];
+    for (Index i = 0; i < ncols; ++i) out[i] += row[i] * y[c];
   }
 }
 
 // ------------------------------------------------------------------------- triangular solves
 
+// The rows i to i + 3 of trsv_unit: the columns behind them first, then the four among themselves.
+template <class T>
+void substitute_four_back(Matrix<const T> M, Index i, Index n, T* b) {
+  const T *r0 = M[i], *r1 = M[i + 1], *r2 = M[i + 2], *r3 = M[i + 3];
+  const T* known = b + i + 4;
+  const Index c = i + 4;
+  double s[4] = {0.0, 0.0, 0.0, 0.0};
+  add_four_sums(r0 + c, r1 + c, r2 + c, r3 + c, known, n - c, s);
+  T* x = b + i;
+  x[3] = static_cast<T>(wide(x[3]) - s[3]);
+  s[2] = s[2] + wide(r2[i + 3] * x[3]);
+  x[2] = static_cast<T>(wide(x[2]) - s[2]);
+  s[1] = s[1] + wide(r1[i + 3] * x[3]) + wide(r1[i + 2] * x[2]);
+  x[1] = static_cast<T>(wide(x[1]) - s[1]);
+  s[0] = s[0] + wide(r0[i + 3] * x[3]) + wide(r0[i + 2] * x[2]) + wide(r0[i + 1] * x[1]);
+  x[0] = static_cast<T>(wide(x[0]) - s[0]);
+}
+
+// From the last row back; the rows left over come first, where they are short.
 template <class T>
 void trsv_unit(Matrix<const T> M, Index n, T* b) {
-  for (Index i = n - 1; i >= 0; --i) {
+  Index i = n - 1;
+  for (; i >= n - n % 4; --i) {
     const T* row = M[i];
-    T s = b[i];
-    for (Index j = i + 1; j < n; ++j) s -= row[j] * b[j];
-    b[i] = s;
+    double s = 0.0;
+    for (Index j = i + 1; j < n; ++j) s += wide(row[j] * b[j]);
+    b[i] = static_cast<T>(wide(b[i]) - s);
   }
+  for (i -= 3; i >= 0; i -= 4) substitute_four_back(M, i, n, b);
 }
 
 // The rows i to i + 3 of trsv_unit_t.
@@ -159,15 +194,8 @@ template <class T>
 void gemv(Matrix<const T> M, const T* NPPRO_RESTRICT x, Index ncols, T* NPPRO_RESTRICT out) {
   Index j = 0;
   for (; j + 3 < M.rows; j += 4) {
-    const T *r0 = M[j], *r1 = M[j + 1], *r2 = M[j + 2], *r3 = M[j + 3];
     double s[4] = {0.0, 0.0, 0.0, 0.0};
-    for (Index i = 0; i < ncols; ++i) {
-      const T xi = x[i];
-      s[0] += wide(r0[i] * xi);
-      s[1] += wide(r1[i] * xi);
-      s[2] += wide(r2[i] * xi);
-      s[3] += wide(r3[i] * xi);
-    }
+    add_four_sums(M[j], M[j + 1], M[j + 2], M[j + 3], x, ncols, s);
     for (Index q = 0; q < 4; ++q) out[j + q] = static_cast<T>(s[q]);
   }
   for (; j < M.rows; ++j) {
@@ -178,9 +206,26 @@ void gemv(Matrix<const T> M, const T* NPPRO_RESTRICT x, Index ncols, T* NPPRO_RE
   }
 }
 
+// out -= M x, row by row as gemv.
+template <class T>
+void gemv_sub(Matrix<const T> M, const T* NPPRO_RESTRICT x, Index ncols, T* NPPRO_RESTRICT out) {
+  Index j = 0;
+  for (; j + 3 < M.rows; j += 4) {
+    double s[4] = {0.0, 0.0, 0.0, 0.0};
+    add_four_sums(M[j], M[j + 1], M[j + 2], M[j + 3], x, ncols, s);
+    for (Index q = 0; q < 4; ++q) out[j + q] = static_cast<T>(wide(out[j + q]) - s[q]);
+  }
+  for (; j < M.rows; ++j) {
+    const T* row = M[j];
+    double s = 0.0;
+    for (Index i = 0; i < ncols; ++i) s += wide(row[i] * x[i]);
+    out[j] = static_cast<T>(wide(out[j]) - s);
+  }
+}
+
 template <class T>
 void gemv_t_add(Matrix<const T> M, const T* y, Index ncols, T* NPPRO_RESTRICT out) {
-  add_scaled_rows(M, [](Index j) { return j; }, y, M.rows, ncols, out);
+  add_scaled_rows(M, [](Index j) { return j; }, [y](Index j) { return y[j]; }, M.rows, ncols, out);
 }
 
 template <class T>
@@ -311,13 +356,21 @@ void trmv_unit(Matrix<const T> L, const T* NPPRO_RESTRICT x, T* NPPRO_RESTRICT o
   }
 }
 
+// Four rows at a time: what they share, then the triangle between them.
 template <class T>
 void trmv_unit_t_add(Matrix<const T> L, const T* y, T* NPPRO_RESTRICT out) {
-  for (Index q = 0; q < L.rows; ++q) {
-    const T yq = y[q];
-    if (yq == T(0)) continue;
-    out[q] += yq;
+  Index q = 0;
+  for (; q + 3 < L.rows; q += 4) {
+    add_four_rows(L[q], L[q + 1], L[q + 2], L[q + 3], y + q, q, out);
+    for (Index r = q; r < q + 4; ++r) {
+      out[r] += y[r];
+      for (Index i = q; i < r; ++i) out[i] += L[r][i] * y[r];
+    }
+  }
+  for (; q < L.rows; ++q) {
     const T* NPPRO_RESTRICT row = L[q];
+    const T yq = y[q];
+    out[q] += yq;
     for (Index i = 0; i < q; ++i) out[i] += row[i] * yq;
   }
 }
