@@ -106,15 +106,33 @@ def _metric(Ct: FloatArray, g: FloatArray, d: FloatArray, tri: bool) -> metric.F
     )  # fmt: skip
 
 
+def _sum(first: FloatArray, terms: FloatArray) -> FloatArray:
+    """Return ``first + terms[0] + terms[1] + …`` in this order, as a loop adds (NumPy does not)."""
+    out: FloatArray = np.add.accumulate(np.concatenate([first[None], terms]), axis=0)[-1]
+    return out
+
+
+def add_terms(M: FloatArray, V: FloatArray, g: FloatArray) -> FloatArray:
+    """Return ``M + Σ g_q v_q v_qᵀ`` for the rows ``v_q`` of ``V``, symmetric to the bit."""
+    wide = V.astype(np.float64)
+    above = np.zeros(M.shape)
+    for v, weight in zip(wide, g, strict=True):
+        above += np.outer(v * weight, v)
+    dt = M.dtype
+    out: FloatArray = 0.5 * ((M + above.astype(dt)) + (M + above.T.astype(dt)))
+    return out
+
+
 def set_target(H: metric.Factor, C: Any, d: FloatArray, D: FloatArray, c: float) -> None:
     """Replace the target ``d`` of the metric that :func:`factor_metric` made of ``C``."""
     held = metric.triangle(H)
     if held is None:
-        metric.set_target(H, np.sqrt(c) * d, 0.0)
+        metric.set_target(H, np.sqrt(c) * d.astype(np.float64), 0.0)
         return
-    target = compressed_target(*held, C, d, D, c)  # the metric holds the QR of a tall C
+    rows = C if isinstance(C, np.ndarray) else C.toarray()
+    target = compressed_target(*held, rows, d, D, c)  # the metric holds the QR of a tall C
     if target is None:  # C near rank deficient: the row factor of [C̃ | d̃], as at setup
-        W = row_factor(C if isinstance(C, np.ndarray) else C.toarray(), d, D, c).W
+        W = row_factor(rows, d, D, c).W
         target = W[:-1, -1], 0.5 * W[-1, -1]
     metric.set_target(H, *target)
 
@@ -134,30 +152,32 @@ def compressed_target(
     and the caller takes ``e`` from the row factor, as at setup. With active bounds the solution is
     that of fewer columns, which may be far better conditioned than ``C``: there the error of ``e``
     would show.
-    ``C`` is the data matrix of the problem, dense or sparse (``@``, ``.T``, ``astype``).
+    Every sum has the order of ``setup.hpp``.
     """
-    scale, n = np.sqrt(c), U.shape[0]
-    D = D.astype(np.float64)
-    C = C.astype(np.float64)
-    target = scale * d
-    Ud = np.ascontiguousarray(U, dtype=np.float64)  # one compiled kernel per dtype
+    s, n, dt = math.sqrt(c), U.shape[0], U.dtype
+    D, C, d = D.astype(np.float64), C.astype(np.float64), d.astype(np.float64)
+    U, g = U.astype(np.float64), g.astype(np.float64)
+    zero = np.zeros(1)
 
     def solve_t(v: FloatArray) -> FloatArray:  # (UᵀG)⁻¹ C̃ᵀ v
-        out: FloatArray = scale * D * (C.T @ v)
-        kernels.trsv_unit_t(Ud, n, out)
-        out /= g
-        return out
+        out = s * D * _sum(np.zeros(n), C * v[:, None])
+        for i in range(1, n):
+            out[i] = _sum(out[i : i + 1], -(U[:i, i] * out[:i])[:, None])[0]
+        return out / g
 
-    if np.all(g > 0.0):
-        e = solve_t(target)
+    with np.errstate(all="ignore"):  # a singular C: the test below fails then
+        e = solve_t(s * d)
         x = e.copy()
-        kernels.trsv_unit(Ud, n, x)
-        r = target - scale * (C @ (D * x))
+        for i in range(n - 2, -1, -1):  # U⁻¹e
+            x[i] = _sum(x[i : i + 1], -(U[i, i + 1 :] * x[i + 1 :])[:, None])[0]
+        x *= D
+        r = s * (d - _sum(np.zeros(d.size), (C * x).T))
         de = solve_t(r)
-        root = np.sqrt(g.astype(np.float64))
-        step = root * de  # orthogonal to the residual of the fit
-        left = np.linalg.norm(step) * np.linalg.norm(r)
-        limit = settings.TARGET_ERROR * np.finfo(U.dtype).eps * np.linalg.norm(target)
-        if left <= limit * np.linalg.norm(root * e):
-            return e + de, 0.5 * max(float(r @ r) - float(step @ step), 0.0)
+        correction = _sum(zero, (g * de * de)[:, None])[0]
+        size = _sum(zero, (g * e * e)[:, None])[0]
+        rest = _sum(zero, (r * r)[:, None])[0]
+        total = _sum(zero, ((s * d) * (s * d))[:, None])[0]
+        limit = settings.TARGET_ERROR * float(np.finfo(dt).eps)
+        if math.sqrt(correction) * math.sqrt(rest) <= limit * math.sqrt(total) * math.sqrt(size):
+            return e + de, 0.5 * max(rest - correction, 0.0)
     return None

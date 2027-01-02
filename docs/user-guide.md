@@ -137,8 +137,8 @@ r = solver.update_hessian([y, H @ s], [1 / (y @ s), -1 / (s @ H @ s)]).solve()  
 `update` changes `f`, `lb`, `ub`, `lbA`, `ubA` and, for least squares, the target `d` or the
 ranges `lbC`, `ubC` (for `C` and its rows see [Least squares](#least-squares)). A solve starts
 from the previous solution and working set; an infeasible start triggers a prediction of the
-working set, or Phase I if that fails. Nothing is allocated after construction (checked by the
-test suite).
+working set, or Phase I if that fails. No solve allocates memory (checked by the test suite), and
+new vectors do not either.
 
 New `H` and `A` keep the start and the scaling, and the factor is built again. If `H` changes by
 a few terms `g·vvᵀ`, `update_hessian` changes the factor too, `O(n²)` per term. Measured for 200

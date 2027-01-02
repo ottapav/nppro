@@ -14,6 +14,7 @@ import pytest
 
 from inside import engine_run
 from nppro import Options, Problem, Result, Solver, Status, solve_ls, solve_svm
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import metric, prox
 from nppro.core.setup import factor_metric
 
@@ -229,7 +230,7 @@ def test_the_iteration_limit_covers_the_finish() -> None:
 
 def test_a_failed_finish_leaves_the_point_and_the_working_set() -> None:
     C, d, kw = fit("box", 1e10, 2)
-    s = Solver(Problem(None, np.zeros(N), C=C, d=d, **kw))
+    s = ReferenceSolver(Problem(None, np.zeros(N), C=C, d=d, **kw))
     s.solve()
     e = engine_run(s)
     x, ws = e.w.x.copy(), e.w.ws.copy()

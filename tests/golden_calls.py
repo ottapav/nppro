@@ -31,7 +31,7 @@ from typing import Any
 
 import numpy as np
 
-from nppro.convex.api import Solver
+from nppro.convex._reference import ReferenceSolver as Solver
 from nppro.convex.options import Options
 from nppro.convex.problem import Problem
 from nppro.convex.sparse import CsrMatrix

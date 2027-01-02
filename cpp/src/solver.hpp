@@ -432,7 +432,7 @@ inline bool addressable(Index n, Index m, Index mc) {
 // The shape of a problem; false if its sizes and what is given do not go together.
 template <class T>
 bool examine(const Problem<T>& p, const nppro_options& o, Shape& shape) {
-  if (p.n < 1 || p.m < 0 || p.mc < 0 || std::max({p.n, p.m, p.mc}) > LARGEST) return false;
+  if (p.n < 0 || p.m < 0 || p.mc < 0 || std::max({p.n, p.m, p.mc}) > LARGEST) return false;
   const auto n = static_cast<Index>(p.n), m = static_cast<Index>(p.m);
   const auto mc = static_cast<Index>(p.mc);
   if (!addressable(n, m, mc)) return false;
@@ -527,6 +527,10 @@ class Solver : public Interface<typename A_::Entry>::Solver {
   bool started_ = false;       // w.x is a solution, or a start that was given
   bool optimal_ = false;       // to_.out is the solution of the present data
   bool rows_changed_ = false;  // the rows of the fit are those in to_.fit.R, not C and d
+  // Memory lent for a call (nodes.hpp; (n + 1)(n + 2) numbers), or NULL. The tests of a new H and
+  // of rows to remove use it. Without it they take the memory of the face factor, which is lost
+  // then.
+  double* spare_ = nullptr;
 
   // How often H, or the rows of a fit, and A changed: a saved state can be too old for them.
   std::int64_t changes_of_h_ = 0, changes_of_a_ = 0;
@@ -565,6 +569,10 @@ class Solver : public Interface<typename A_::Entry>::Solver {
   // nodes.hpp
   friend struct Nodes<H_, A_>;
   void begin_rows(const Solver& old);
+  void drop_face() {
+    face::invalidate(w_);
+    optimal_ = false;
+  }
 };
 
 // Set all pointers of this solver from those in to_. The numbers beside them (how many bounds may
@@ -658,14 +666,22 @@ nppro_error Solver<H_, A_>::init(const Problem<T>& p) {
 }
 
 // Choose the proximal weights and the limit of iterations for H; false, and no change, if it is not
-// convex. The face factor must be empty: its memory is scratch. definite: H is known to be so.
+// convex. If no memory is lent the face factor must be empty: its memory is scratch. definite: H is
+// known to be so.
 template <class H_, class A_>
 template <class M>
 bool Solver<H_, A_>::choose_weights(const M& H, bool definite) {
   if (metric::rows(H) == 0) {
     weights_ = {0.0, 0.0, 0.0};
   } else {
-    const prox::Choice choice = prox::choose_weights(H, policy_, unit_, definite, w_.perm, w_.W);
+    std::int32_t* perm = w_.perm;
+    Matrix<T> W = w_.W;
+    if (spare_ != nullptr) {
+      const Index n1 = w_.n1;
+      W = {reinterpret_cast<T*>(spare_), n1, n1, n1};
+      perm = reinterpret_cast<std::int32_t*>(spare_ + n1 * n1);
+    }
+    const prox::Choice choice = prox::choose_weights(H, policy_, unit_, definite, perm, W);
     if (!choice.convex) {
       this->account.floor = -choice.weights.retry;
       return false;
@@ -835,7 +851,7 @@ void Solver<H_, A_>::set_options() {
   const double tol_dual = given(o.tol_dual, settings::TOLERANCE<T>);
   const double tol_rel = o.tol_rel < 0.0 ? 0.0 : given(o.tol_rel, tol_dual);
   // a scaled residual is c D_i times that of the problem: the largest factor is on the safe side
-  const double smallest = wide(*std::min_element(scaling_.D, scaling_.D + n));
+  const double smallest = n > 0 ? wide(*std::min_element(scaling_.D, scaling_.D + n)) : 1.0;
   this->account.tolerances = {tol_primal, tol_dual, tol_rel};
   params_.tol_primal = std::min(tol_primal, settings::TOLERANCE<T>);
   params_.tol_dual = tol_dual * std::min(1.0, scaling_.c * smallest);
@@ -947,11 +963,8 @@ nppro_error Solver<H_, A_>::change(Base* solver, const Problem<T>* changes) {
   if (self.rows_changed_ && (p.d != nullptr) != (p.C != nullptr)) return NPPRO_BAD_ARGUMENT;
   const nppro_error error = self.matrices_ok(p);
   if (error != NPPRO_OK) return error;
-  self.optimal_ = false;
   const bool new_h = !is_absent(p.H), new_a = !is_absent(p.A);
-  if (new_h || p.C != nullptr) ++self.changes_of_h_;
-  if (new_a) ++self.changes_of_a_;
-  if (new_h || new_a || (p.C != nullptr && !shape.soft)) face::invalidate(self.w_);
+  if (new_h && self.spare_ == nullptr) self.drop_face();
   if constexpr (!FIT) {
     if (new_h) {
       auto H = computed(shape.n, self.w_.tmp, [&](Index i, Index k) {
@@ -963,6 +976,10 @@ nppro_error Solver<H_, A_>::change(Base* solver, const Problem<T>* changes) {
       self.take_hessian(p.H);
     }
   }
+  self.optimal_ = false;
+  if (new_h || p.C != nullptr) ++self.changes_of_h_;
+  if (new_a) ++self.changes_of_a_;
+  if (new_h || new_a || (p.C != nullptr && !shape.soft)) face::invalidate(self.w_);
   if (new_a) {
     for (Index i = 0; i < shape.n; ++i) self.to_.D_wide[i] = wide(self.scaling_.D[i]);
     for (Index j = 0; j < shape.m; ++j) self.to_.E_wide[j] = wide(self.scaling_.E[j]);
@@ -987,8 +1004,9 @@ nppro_error Solver<H_, A_>::change(Base* solver, const Problem<T>* changes) {
 // ------------------------------------------------------------------------------- changes of low
 // rank
 
-// Add the terms g vv' to a dense H, v from the rows of V. If H is positive definite and no term is
-// negative, the factor of the face follows; else its memory is needed for the check of H.
+// Add the terms g vv' to a dense H, v from the rows of V. The factor of the face follows while its
+// proximal weight stays. A term that is negative, or a semidefinite H, needs a check of H, and that
+// needs the memory of the factor if none is lent.
 template <class H_, class A_>
 nppro_error Solver<H_, A_>::change_hessian(Base* solver, std::int64_t count, const T* V,
                                            const T* g) {
@@ -1019,11 +1037,14 @@ nppro_error Solver<H_, A_>::change_hessian(Base* solver, std::int64_t count, con
       return T(0.5) * ((H[i][k] + static_cast<T>(above)) + (H[i][k] + static_cast<T>(below)));
     };
     const auto positive = [](T x) { return x >= T(0); };
-    const bool follow =
-        metric::rows(self.H_metric_) > 0 && self.weights_.first == 0.0 && each(g, terms, positive);
-    if (!follow) {
-      face::invalidate(w);
+    const bool linear = metric::rows(self.H_metric_) == 0;
+    const double before = self.weights_.first;
+    const bool definite = !linear && before == 0.0 && each(g, terms, positive);
+    bool follow = definite;
+    if (!definite) {
+      if (self.spare_ == nullptr) self.drop_face();
       if (!self.choose_weights(computed(n, w.tmp, value))) return NPPRO_NOT_CONVEX;
+      follow = !linear && self.weights_.first == before;
     }
     self.optimal_ = false;
     ++self.changes_of_h_;
@@ -1032,13 +1053,14 @@ nppro_error Solver<H_, A_>::change_hessian(Base* solver, std::int64_t count, con
     }
     self.H_metric_ = H;
     self.plan();
-    if (follow) self.choose_weights(self.H_metric_, true);
+    if (definite) self.choose_weights(self.H_metric_, true);
+    if (!follow) face::invalidate(w);
     w.tmp[n] = T(0);
-    for (Index q = 0; q < terms && follow && w.cnt[workspace::NF] > 0; ++q) {
-      if (weight(q) == 0.0) continue;
-      for (Index i = 0; i < n; ++i) w.tmp[i] = v(q, i);
-      if (face::change_metric(w, w.tmp, weight(q)) != face::OK) {
-        face::invalidate(w);
+    for (const double sign : {1.0, -1.0}) {  // what is added comes first
+      for (Index q = 0; q < terms && w.cnt[workspace::NF] > 0; ++q) {
+        if (!(sign * weight(q) > 0.0)) continue;
+        for (Index i = 0; i < n; ++i) w.tmp[i] = v(q, i);
+        if (face::change_metric(w, w.tmp, weight(q)) != face::OK) face::invalidate(w);
       }
     }
   }
@@ -1096,9 +1118,10 @@ bool Solver<H_, A_>::take_rows_out(Index count, const T* C, const T* d) {
   const setup::Fit& fit = to_.fit;
   const Matrix<double> R = fit.R.W;
   const Index n = shape_.n;
-  // a copy of R, if it cannot be made from C and d: above the diagonal in the memory of the face
-  // factor, which is dropped in any case; the diagonal in scratch of the fit
+  // a copy of R, if it cannot be made from C and d: above the diagonal in memory that is lent or
+  // that of the face factor; the diagonal in scratch of the fit
   auto* copy = reinterpret_cast<char*>(w_.W.data);
+  if (spare_ != nullptr) copy = reinterpret_cast<char*>(spare_);
   const auto each_row = [&](const auto& f) {
     std::size_t at = 0;
     for (Index i = 0; i < n; ++i) {
@@ -1108,7 +1131,7 @@ bool Solver<H_, A_>::take_rows_out(Index count, const T* C, const T* d) {
     }
   };
   if (rows_changed_) {
-    face::invalidate(w_);
+    if (spare_ == nullptr) drop_face();
     each_row([](double* row, char* to, std::size_t bytes) { std::memcpy(to, row, bytes); });
     for (Index i = 0; i < n; ++i) fit.e[i] = R[i][i];
     fit.de[0] = R[n][n];

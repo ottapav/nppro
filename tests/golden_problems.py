@@ -22,8 +22,7 @@ from typing import Any
 
 import numpy as np
 
-from nppro import __version__
-from nppro.convex.api import Solver
+from nppro import Solver, __version__
 from nppro.convex.options import Options
 from nppro.convex.problem import Problem
 from nppro.convex.result import STAT_NAMES, Result, Status

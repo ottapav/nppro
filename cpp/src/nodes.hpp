@@ -38,6 +38,9 @@ struct Operations {
   std::size_t (*state_bytes)(const Base*);
   void (*save)(const Base*, void* state);
   bool (*restore)(Base*, const void* state);  // false, and no change: A is another one now
+  // Lend (n + 1)(n + 2) numbers of memory for the next calls; NULL: take it back. What is refused
+  // then leaves the face factor and the solution as they are.
+  void (*lend)(Base*, double* memory);
   // For a presolved problem: how far the point is from its bounds, and the codes of the workspace.
   measure::Violation (*violation)(const Base*, const presolve_map::PresolveMap<T>&,
                                   const presolve_map::Bounds<const T>&);
@@ -170,6 +173,9 @@ struct Nodes {
     return true;
   }
 
+  // NOLINTNEXTLINE(readability-non-const-parameter)
+  static void lend(Base* solver, double* memory) { of(solver).spare_ = memory; }
+
   static measure::Violation violation(const Base* solver, const presolve_map::PresolveMap<T>& map,
                                       const presolve_map::Bounds<const T>& bounds) {
     const Made& s = of(solver);
@@ -179,9 +185,9 @@ struct Nodes {
   static Codes codes(const Base* solver) { return {of(solver).w_.ws, of(solver).w_.dep}; }
   static bool optimal(const Base* solver) { return of(solver).optimal_; }
 
-  static constexpr Operations<T> OPERATIONS{&Made::size, &shape,       &copy,   &set_bounds,
-                                            &snapshot,   &state_bytes, &save,   &restore,
-                                            &violation,  &codes,       &optimal};
+  static constexpr Operations<T> OPERATIONS{&Made::size, &shape,       &copy,  &set_bounds,
+                                            &snapshot,   &state_bytes, &save,  &restore,
+                                            &lend,       &violation,   &codes, &optimal};
 
  private:
   static Made& of(Base* solver) { return *static_cast<Made*>(solver); }

@@ -1,10 +1,9 @@
-"""The complete solver in C++ (``cpp/src/solver.hpp``) with the interface of :class:`nppro.Solver`.
+"""``nppro.Solver``: the C++ solver (``cpp/src/solver.hpp``) for Python.
 
-Step 6 of ``MASTER_PLAN.md`` §0.3: :class:`NativeSolver` will become ``nppro.Solver``, and the
-set-up in Python (``api.py``, ``_engine_run.py``, ``core/setup.py``) the reference that the tests
-compare it with. Until then only the tests use it.
-
-This module checks what the user gives; the core takes the arrays as they are.
+The core holds the data and the state of a solver in one block of memory. This module checks what
+the user gives, hands it over, and makes the result of what the core reports. What it does is
+described in ``docs/decisions/M14-one-solver.md``; :mod:`nppro.convex._reference` is the same solver
+in Python, for the tests.
 """
 
 from __future__ import annotations
@@ -18,19 +17,18 @@ from numpy.typing import ArrayLike
 
 from nppro.convex import _checks, _outcome
 from nppro.convex._postsolve import BOUNDS, Original
-from nppro.convex.api import NodeState
 from nppro.convex.derivative import Derivative, Gradient
 from nppro.convex.options import Options
 from nppro.convex.presolve import PresolvedProblem
 from nppro.convex.problem import Matrix, MatrixLike, Problem, to_dense
-from nppro.convex.result import Result
+from nppro.convex.result import NodeState, Result
 from nppro.convex.sparse import CsrMatrix
 from nppro.core import presolve_map, refinement
 from nppro.core.arrays import DType, FloatArray, Int64Array
 from nppro.core.backend import cpp
 from nppro.core.measure import Measures
 
-__all__ = ["NativeSolver"]
+__all__ = ["Solver"]
 
 #: The data of a problem, in the order in which the core reads them.
 _DATA = ("H", "C", "A", "f", "lb", "ub", "lbA", "ubA", "d", "lbC", "ubC", "wC", "wx", "wA", "x0")
@@ -46,8 +44,44 @@ def _core_class(dtype: DType) -> Any:
     return cpp.solver.Solver64 if dtype is np.float64 else cpp.solver.Solver32
 
 
-class NativeSolver:
-    """A solver whose data and state are in the memory of the core (see :class:`nppro.Solver`)."""
+class Solver:
+    """Solver for ``min ½xᵀHx + fᵀx  s.t.  lb ≤ x ≤ ub,  lbA ≤ A x ≤ ubA``.
+
+    The memory is one block, allocated once from the sizes of the problem, so the
+    footprint is known beforehand (:attr:`memory_footprint`).
+    :meth:`update` changes the data in place, and :meth:`solve`
+    starts from the previous solution and factor (a warm start).
+
+    Parameters
+    ----------
+    problem : Problem or PresolvedProblem
+        The problem. ``H`` must be positive semidefinite (or absent: a linear
+        program). A positive definite ``H`` is solved directly, a semidefinite
+        (or nearly singular) one by a proximal loop around the same engine.
+        The data are copied into the solver (:meth:`update` changes them). For a
+        :class:`~nppro.PresolvedProblem`
+        the workspace has the size of the reduced problem; data, solution,
+        multipliers and certificates stay those of the original one.
+    options : Options, optional
+        Solver settings.
+
+    Raises
+    ------
+    ValueError
+        If ``H`` is not convex: it has an eigenvalue below ``−ρ``, where ``ρ``
+        is the proximal weight: ``1e-4`` (float32: ``1e-2``) times the largest entry of the
+        scaled ``H``.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from nppro import Problem, Solver
+    >>> solver = Solver(Problem(np.eye(2), [-2.0, -2.0], ub=1.0))
+    >>> solver.solve().x.tolist()
+    [1.0, 1.0]
+    >>> solver.update(ub=[0.5, 2.0]).solve().x.tolist()
+    [0.5, 2.0]
+    """
 
     def __init__(self, problem: Problem | PresolvedProblem, options: Options | None = None) -> None:
         self._opts = o = options or Options()
@@ -95,20 +129,84 @@ class NativeSolver:
         self._core = _core_class(self._dtype).load(state["_core"])
         self._make_views()
 
+    @staticmethod
+    def estimate_footprint(
+        n: int, m: int, dtype: DType = np.float64, *, qp: bool = True, m_reduced: int | None = None
+    ) -> int:
+        """Bytes of a solver for ``n`` variables and ``m`` rows, all dense.
+
+        ``qp`` counts the scaled copy of ``H``; ``m_reduced`` is the number of rows after
+        :func:`~nppro.presolve` (the arrays for the original problem are then included).
+        """
+        if m_reduced is None:
+            return int(_core_class(dtype).footprint(n, m, qp))
+        return int(_core_class(dtype).footprint(n, m_reduced, qp)) + Original.size(
+            n, m, m_reduced, dtype
+        )
+
     @property
     def memory_footprint(self) -> int:
-        """Bytes of the solver, all of them allocated at the setup."""
-        original = 0 if self._original is None else self._original.nbytes()
-        return int(self._core.bytes) + original
+        """Bytes held by the solver's arrays (known before solving: :meth:`estimate_footprint`).
+
+        For a presolved problem this includes the buffers of the data map; the
+        :class:`~nppro.PresolvedProblem` itself is shared and not counted.
+        """
+        own = int(self._core.bytes)
+        if self._original is not None:
+            own += Original.size(self._n, self._m, self._core.codes()[1].size, self._dtype)
+        return own
 
     # ------------------------------------------------------------------ new data
-    def update(self, **data: Any) -> NativeSolver:
-        """Replace data of the problem (:meth:`nppro.Solver.update`)."""
+    def update(
+        self,
+        *,
+        f: ArrayLike | None = None,
+        lb: ArrayLike | None = None,
+        ub: ArrayLike | None = None,
+        lbA: ArrayLike | None = None,
+        ubA: ArrayLike | None = None,
+        C: MatrixLike | None = None,
+        d: ArrayLike | None = None,
+        lbC: ArrayLike | None = None,
+        ubC: ArrayLike | None = None,
+        wC: ArrayLike | None = None,
+        H: MatrixLike | None = None,
+        A: MatrixLike | None = None,
+        wx: ArrayLike | None = None,
+        wA: ArrayLike | None = None,
+    ) -> Solver:
+        """Replace problem data in place.
+
+        The previous solution and factor are kept, so the next :meth:`solve`
+        is a warm start. If a value is refused (``ValueError``), nothing has changed. Data
+        that need more memory than those of the setup (more rows ``C``, a sparse matrix with more
+        entries, the first weights ``wx`` and ``wA``) move the solver into a larger block.
+
+        New matrices ``H`` and ``A`` (sequential quadratic programming, a linear
+        time-varying model) keep the solution, the multipliers and the working set as the
+        start, the sizes and the storage (dense or sparse), and the scaling chosen at
+        setup; the factor is built again. For a change of ``H`` of low rank see
+        :meth:`update_hessian`. ``H = 0`` makes the problem an LP. Not for a presolved problem.
+
+        ``d`` is the target of a least-squares problem, ``½‖Cx − d‖²``. For a ``C`` with
+        more rows than columns the compressed target is
+        recomputed from ``C`` and its triangular factor in ``O(mc·n + n²)``; if ``C``
+        is near rank deficient, by a QR factorization of ``[C | d]`` as at setup.
+        ``lbC`` and ``ubC`` are the ranges of soft least squares, ``wC`` the largest forces of
+        its rows (``inf`` takes a limit away), ``wx`` and ``wA`` the weights of penalized bounds.
+
+        A new ``C`` (Gauss-Newton: the Jacobian of the next step) keeps the solution, the
+        working set and the scaling, as a new ``H`` does, and is factored as at setup. It may
+        have another number of rows; ``d``, or ``lbC``, ``ubC`` and ``wC``, are then needed, and
+        otherwise keep their values. It replaces all rows, those of :meth:`add_rows` too. To add
+        or remove some rows use :meth:`add_rows` and :meth:`remove_rows`.
+        """
         n, m, dt = self._n, self._m, self._dtype
-        given = {name: value for name, value in data.items() if value is not None}
-        unknown = given.keys() - set(_DATA[:-1])
-        if unknown:
-            raise TypeError(f"update() got an unexpected keyword argument {min(unknown)!r}")
+        data = {
+            "f": f, "lb": lb, "ub": ub, "lbA": lbA, "ubA": ubA, "C": C, "d": d, "lbC": lbC,
+            "ubC": ubC, "wC": wC, "H": H, "A": A, "wx": wx, "wA": wA,
+        }  # fmt: skip
+        given: dict[str, Any] = {name: value for name, value in data.items() if value is not None}
         new: dict[str, Any] = self._new_fit(given) if "C" in given else self._new_ranges(given)
         for name, value in given.items():
             if name == "f":
@@ -214,8 +312,37 @@ class NativeSolver:
                 raise ValueError(f"{name} must stay dense or sparse, as at the setup")
         return new
 
-    def update_hessian(self, V: ArrayLike, g: ArrayLike = 1.0) -> NativeSolver:
-        """Add ``Σ g_k v_k v_kᵀ`` to ``H`` (:meth:`nppro.Solver.update_hessian`)."""
+    def update_hessian(self, V: ArrayLike, g: ArrayLike = 1.0) -> Solver:
+        """Add ``Σ g_k v_k v_kᵀ`` to ``H`` and to the factor of the last solve.
+
+        For Hessians that change by low rank: quasi-Newton updates (BFGS: two terms), a new
+        measurement, a term switched on or off. The factor follows by dyadic rotations,
+        ``O(n²)`` per term, so the next :meth:`solve` starts warm, factor included. Terms with
+        ``g_k < 0`` need a check that ``H`` stays convex, one factorization of ``H``.
+
+        Parameters
+        ----------
+        V : array_like of shape (k, n) or (n,)
+            The vectors, one per row.
+        g : float or array_like of shape (k,)
+            Their weights, of either sign.
+
+        Raises
+        ------
+        ValueError
+            If ``H`` would not be convex (nothing has changed then), or the solver has no
+            dense ``H``: for least squares use :meth:`add_rows`.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from nppro import Problem, Solver
+        >>> solver = Solver(Problem(np.eye(2), [-2.0, -2.0], ub=3.0))
+        >>> solver.solve().x.tolist()
+        [2.0, 2.0]
+        >>> solver.update_hessian([1.0, 0.0], 3.0).solve().x.tolist()  # H = diag(4, 1)
+        [0.5, 2.0]
+        """
         if not self._has_h or self._sparse[0]:
             raise ValueError("update_hessian needs a dense H (least squares: use add_rows)")
         vectors = _checks.rows(V, "V", self._n).astype(self._dtype)
@@ -224,17 +351,51 @@ class NativeSolver:
         )
         return self
 
-    def add_rows(self, C: ArrayLike, d: ArrayLike, *, forget: float = 1.0) -> NativeSolver:
-        """Add rows to a least-squares problem (:meth:`nppro.Solver.add_rows`)."""
+    def add_rows(self, C: ArrayLike, d: ArrayLike, *, forget: float = 1.0) -> Solver:
+        """Add rows to a least-squares problem: recursive least squares, under the constraints.
+
+        The objective becomes ``forget·½‖Cx − d‖²`` of the rows so far plus ``½‖C_new x −
+        d_new‖²``; ``f`` and the constraints stay. A row costs ``O(n²)`` whatever the number
+        of rows before it, and rows are not stored: the solver keeps the triangular factor of
+        ``[C | d]`` (:mod:`nppro.core.rows`). The next :meth:`solve` is a warm start.
+
+        Parameters
+        ----------
+        C : array_like of shape (k, n) or (n,)
+            The new rows. A row of weight ``g`` is ``√g`` times the row and its target.
+        d : array_like of shape (k,) or scalar
+            Their targets.
+        forget : float
+            Weight of the old rows, in ``(0, 1]``, applied once per call.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from nppro import Problem, Solver
+        >>> s = Solver(Problem(None, np.zeros(1), C=[[1.0], [1.0]], d=[1.0, 3.0], ub=2.5))
+        >>> s.solve().x.tolist(), s.add_rows([[1.0]], 8.0).solve().x.tolist()
+        ([2.0], [2.5])
+        """
         if not 0.0 < forget <= 1.0:
             raise ValueError(f"forget must be in (0, 1], got {forget}")
         return self._change_rows(C, d, forget)
 
-    def remove_rows(self, C: ArrayLike, d: ArrayLike) -> NativeSolver:
-        """Remove rows from a least-squares problem (:meth:`nppro.Solver.remove_rows`)."""
+    def remove_rows(self, C: ArrayLike, d: ArrayLike) -> Solver:
+        """Remove rows from a least-squares problem, e.g. the oldest of a sliding window.
+
+        ``C`` and ``d`` are the rows and targets as they were added (after ``k`` calls of
+        :meth:`add_rows` with ``forget``, times ``√(forget^k)``): the solver does not store
+        rows and cannot check that they are in the fit. ``O(n²)`` per row.
+
+        Raises
+        ------
+        ValueError
+            If the rows left would be linearly dependent to working precision; the
+            problem is then unchanged.
+        """
         return self._change_rows(C, d, 0.0)
 
-    def _change_rows(self, C: ArrayLike, d: ArrayLike, forget: float) -> NativeSolver:
+    def _change_rows(self, C: ArrayLike, d: ArrayLike, forget: float) -> Solver:
         if self._soft:
             raise ValueError("rows cannot be added to or removed from soft least squares")
         if not self._fit:
@@ -249,8 +410,14 @@ class NativeSolver:
     # ------------------------------------------------------------------ the nodes of a tree
     def set_bounds(
         self, idx: ArrayLike, lb: ArrayLike | None = None, ub: ArrayLike | None = None
-    ) -> NativeSolver:
-        """Change the bounds of the variables ``idx`` (:meth:`nppro.Solver.set_bounds`)."""
+    ) -> Solver:
+        """Change the bounds of the variables ``idx`` in place: one branching decision.
+
+        ``lb`` and ``ub`` are scalars or arrays of the length of ``idx``, in the units of the
+        problem. Cost ``O(len(idx))`` (``O(n + m)`` for a presolved problem, whose data map is
+        re-applied). The solution and factor are kept, so the next :meth:`solve` is a warm
+        start. A variable with ``lb > ub`` makes the next solve ``INFEASIBLE``.
+        """
         ix = _checks.indices(idx, self._n).astype(np.int64)
         bounds = [
             None if value is None else _checks.bound(value, name, ix.size, self._dtype)
@@ -269,20 +436,30 @@ class NativeSolver:
         return self
 
     def snapshot(self) -> NodeState:
-        """Return the iterate and the working set (:meth:`nppro.Solver.snapshot`)."""
+        """Return the current iterate and working set (copies; ``O(n + m)``, no factor)."""
         x, ws = np.empty(self._n, self._dtype), np.empty_like(self._core.codes()[0])
         self._core.snapshot(x, ws)
         return NodeState(x, ws)
 
-    def restore(self, state: NodeState) -> NativeSolver:
-        """Start the next solve from ``state`` (:meth:`nppro.Solver.restore`)."""
+    def restore(self, state: NodeState) -> Solver:
+        """Make ``state`` the starting point of the next :meth:`solve`.
+
+        The factor is not part of a node: the solve reaches the node's face from the factor
+        the solver holds now, by updates when the face is near and by a rebuild when it is
+        not (``face.transition``). Use :meth:`checkpoint` and :meth:`rollback` to also restore
+        the factor.
+        """
         x = _checks.vector(state.x, "state.x", self._n, self._dtype, finite=True)
         self._core.update(_data(x0=x))
         return self
 
-    def fork(self) -> NativeSolver:
-        """Return an independent copy, without the checkpoints (:meth:`nppro.Solver.fork`)."""
-        new = object.__new__(NativeSolver)
+    def fork(self) -> Solver:
+        """Return an independent copy of this solver, for one more worker.
+
+        The copy has its own data, iterate, factor and result: it goes on from where this solver is.
+        It has no checkpoints.
+        """
+        new = object.__new__(Solver)
         new.__dict__.update(self.__dict__)
         new._core = self._core.copy()
         new._checkpoints = []
@@ -291,8 +468,12 @@ class NativeSolver:
         new._make_views()
         return new
 
-    def reserve_checkpoints(self, slots: int) -> NativeSolver:
-        """Allocate ``slots`` checkpoints (:meth:`nppro.Solver.reserve_checkpoints`)."""
+    def reserve_checkpoints(self, slots: int) -> Solver:
+        """Allocate ``slots`` checkpoint slots now, so that :meth:`checkpoint` never allocates.
+
+        Each slot has room for the state of the solver, most of it the factor. Calling it again
+        replaces the pool.
+        """
         if slots < 0:
             raise ValueError("slots must be non-negative")
         size = self._core.state_bytes // 8 + 1
@@ -304,7 +485,11 @@ class NativeSolver:
         return self
 
     def checkpoint(self, slot: int) -> None:
-        """Save the state in ``slot`` (:meth:`nppro.Solver.checkpoint`)."""
+        """Copy the state of the solver into ``slot``: iterate, working set, factor, ``f``, bounds.
+
+        A copy of the workspace buffers, no update and no allocation; :meth:`rollback`
+        returns to this state. See :meth:`reserve_checkpoints`.
+        """
         state, bounds = self._slot(slot)
         self._core.save(state)
         for name, a in bounds.items():
@@ -312,7 +497,14 @@ class NativeSolver:
             a[:] = self._original.bounds[name]
 
     def rollback(self, slot: int) -> None:
-        """Return to the state saved in ``slot`` (:meth:`nppro.Solver.rollback`)."""
+        """Restore the state saved by :meth:`checkpoint` into ``slot`` (a copy, no rebuild).
+
+        ``f`` and the bounds are those of the checkpoint. All other data are not part of it, and
+        what was changed since stays: ``H``, the rows of a least-squares problem with their target,
+        ranges and limits (``C``, ``d``, ``lbC``, ``ubC``, ``wC``, :meth:`add_rows`), and the
+        weights ``wx`` and ``wA``. After a new ``H`` or new rows the factor is rebuilt. A
+        checkpoint made before ``A`` changed is lost (``ValueError``).
+        """
         state, bounds = self._slot(slot)
         if state[0] < 0:
             raise ValueError(f"checkpoint slot {slot} is empty")
@@ -331,10 +523,16 @@ class NativeSolver:
 
     # ------------------------------------------------------------------ the solve
     def solve(self, x0: ArrayLike | None = None) -> Result:
-        """Solve from ``x0`` or the previous solution (:meth:`nppro.Solver.solve`).
+        """Solve from ``x0`` (default: the previous solution, the origin at first).
 
-        Ctrl-C in the main thread, with the handler of Python, ends the solve with the status
-        ``INTERRUPTED``; an exception of another handler is raised when the core has stopped.
+        ``x0`` is clipped into the box. If it violates the affine constraints a
+        Phase I LP, run by the same engine, finds a feasible start.
+
+        Returns
+        -------
+        Result
+            Its arrays are read-only views of the solver's buffers, valid until
+            the next ``solve()``; use :meth:`Result.copy` to keep them.
         """
         t0 = perf_counter()
         if x0 is not None:
@@ -364,18 +562,51 @@ class NativeSolver:
         return result
 
     # ------------------------------------------------------------------ derivatives
-    def derivative(self, **data: Any) -> Derivative:
-        """Return the change of the solution with the data (:meth:`nppro.Solver.derivative`)."""
+    def derivative(
+        self,
+        *,
+        f: ArrayLike | None = None,
+        lb: ArrayLike | None = None,
+        ub: ArrayLike | None = None,
+        lbA: ArrayLike | None = None,
+        ubA: ArrayLike | None = None,
+        H: ArrayLike | None = None,
+        A: ArrayLike | None = None,
+        d: ArrayLike | None = None,
+        lbC: ArrayLike | None = None,
+        ubC: ArrayLike | None = None,
+        wC: ArrayLike | None = None,
+    ) -> Derivative:
+        """Return the first-order change of the solution for a change of the data.
+
+        Each argument is the change of that data (``None``: none). One solve with the face
+        factor of the last :meth:`solve`. ``d`` is the target of least squares, ``lbC`` and
+        ``ubC`` the ranges of soft least squares and ``wC`` the largest forces of its rows; there
+        ``H`` is not data. For many parameters
+        and one scalar use :meth:`gradient`, which also says where the derivative exists and
+        what raises.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from nppro import Problem, Solver
+        >>> solver = Solver(Problem(np.eye(2), [-2.0, -0.5], ub=1.0))
+        >>> solver.solve().x.tolist()
+        [1.0, 0.5]
+        >>> solver.derivative(f=[0.1, 0.1], ub=[0.2, 0.2]).x.tolist()
+        [0.2, -0.1]
+        """
         self._check_derivative()
+        data = {
+            "f": f, "lb": lb, "ub": ub, "lbA": lbA, "ubA": ubA, "H": H, "A": A, "d": d, "lbC": lbC,
+            "ubC": ubC, "wC": wC,
+        }  # fmt: skip
         given = {name: value for name, value in data.items() if value is not None}
         n, m, mc = self._n, self._m, self._mc
         shapes: dict[str, tuple[int, ...]] = {
             "f": (n,), "lb": (n,), "ub": (n,), "lbA": (m,), "ubA": (m,), "H": (n, n), "A": (m, n),
             "d": (mc,), "lbC": (mc,), "ubC": (mc,), "wC": (mc,),
         }  # fmt: skip
-        unknown = given.keys() - shapes.keys()
-        if unknown:
-            raise TypeError(f"derivative() got an unexpected keyword argument {min(unknown)!r}")
         if "H" in given and self._fit:
             raise ValueError("H is not data of a least-squares problem")
         if "d" in given and (self._soft or not self._fit):
@@ -389,7 +620,38 @@ class NativeSolver:
         return Derivative(*self._core.derivative(_data(**changes)))
 
     def gradient(self, v: ArrayLike) -> Gradient:
-        """Return the gradient of a scalar of ``x`` (:meth:`nppro.Solver.gradient`)."""
+        """Gradient of a scalar ``L(x*)`` with respect to all data, from ``v = ∂L/∂x*``.
+
+        ``x*`` is the solution of the last :meth:`solve` as a function of ``H, f, A`` and the
+        bounds (for least squares ``C`` and ``d``, or ``lbC``, ``ubC`` and ``wC``, in place of
+        ``H``).
+        One solve with the face factor that the solver holds, however many data there are
+        (reverse mode): a fraction of the solve itself, for tuning a controller or training
+        through a QP.
+
+        The derivative is that of the final working set. It exists where that set stays the
+        same for small changes; where an active constraint has a zero multiplier, or a soft row
+        lies exactly at the end of its range or where its force reaches the limit, it is one of
+        the one-sided derivatives.
+
+        Raises
+        ------
+        ValueError
+            If the last solve did not end optimal or the data changed since, if ``v`` asks for a
+            part of the solution that is not unique, or if the problem is presolved or has rows
+            added later.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from nppro import Problem, Solver
+        >>> solver = Solver(Problem(np.eye(2), [-2.0, -0.5], ub=1.0))
+        >>> solver.solve().x.tolist()
+        [1.0, 0.5]
+        >>> g = solver.gradient([1.0, 1.0])  # L = x[0] + x[1]
+        >>> g.f.tolist(), g.ub.tolist()
+        ([0.0, -1.0], [1.0, 0.0])
+        """
         self._check_derivative()
         weight = np.ascontiguousarray(_checks.change(v, "v", (self._n,)), dtype=self._dtype)
         f, lb, ub, lbA, ubA, d, lbC, ubC, wC, force = self._core.gradient(weight)

@@ -10,6 +10,7 @@ import pytest
 import nppro
 from inside import engine_run
 from nppro import CsrMatrix, Options, Problem, Solver, Status, presolve
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import face
 from nppro.core.workspace import NF, K
 from nppro.testing import random_qp
@@ -164,7 +165,7 @@ def test_a_fork_keeps_its_own_h_and_checkpoints_know_a() -> None:
 # ------------------------------------------------------------------ low rank
 @pytest.mark.parametrize("seed", range(8))
 def test_the_face_factor_follows_the_change_of_h(seed: int) -> None:
-    solver, rng = Solver(Problem(**_data(seed))), np.random.default_rng(seed)
+    solver, rng = ReferenceSolver(Problem(**_data(seed))), np.random.default_rng(seed)
     solver.solve()
     w = engine_run(solver).w
     nF, kk = int(w.cnt[NF]), int(w.cnt[K])
@@ -230,7 +231,7 @@ def test_from_semidefinite_to_definite() -> None:
 
 def test_a_singular_change_is_refused_by_the_factor() -> None:
     """``change_metric`` refuses a downdate that would lose the factor's digits."""
-    solver = Solver(Problem(np.eye(3), [-1.0, 0.0, 0.0]), Options(scaling=False))
+    solver = ReferenceSolver(Problem(np.eye(3), [-1.0, 0.0, 0.0]), Options(scaling=False))
     solver.solve()
     v = np.array([1.0, 0.0, 0.0, 0.0])
     assert face.change_metric(engine_run(solver).w, v, -1.0) == face.BREAKDOWN
@@ -239,9 +240,9 @@ def test_a_singular_change_is_refused_by_the_factor() -> None:
 def test_a_column_major_matrix_is_held_row_major() -> None:
     problem, _ = random_qp(60, 20, seed=4)  # large enough for a sparse plan to be considered
     H, A = np.asarray(problem.H), np.asarray(problem.A)
-    x = Solver(problem).solve().x.copy()
+    x = ReferenceSolver(problem).solve().x.copy()
     for order in ("C", "F"):
-        solver = Solver(
+        solver = ReferenceSolver(
             Problem(np.array(H, order=order), problem.f, np.array(A, order=order), problem.lb,
                     problem.ub, problem.lbA, problem.ubA)
         )  # fmt: skip

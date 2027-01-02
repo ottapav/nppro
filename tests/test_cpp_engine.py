@@ -17,7 +17,7 @@ import pytest
 
 from cpp_core import EACH, Draw, _copies, call, check, library, metrics, require_build
 from nppro import Options, Problem
-from nppro.convex.api import Solver
+from nppro.convex._reference import ReferenceSolver as Solver
 from nppro.convex.problem import sparse_copy
 from nppro.core import driver, penalty, prox, refinement, rules, soft, start, workspace, wset
 from nppro.core.arrays import DType

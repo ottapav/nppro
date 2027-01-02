@@ -9,6 +9,7 @@ import pytest
 
 from inside import engine_run
 from nppro import Options, Problem, Solver, Status, presolve
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import face
 from nppro.core.soft import PUSHED
 from nppro.testing import sparse_copy
@@ -40,8 +41,9 @@ def _solve(data: dict[str, Any], **kw: Any) -> Solver:
     return solver
 
 
-def _x(solver: Solver) -> dict[str, np.ndarray]:
-    return {k: getattr(engine_run(solver), f"{k}_out").copy() for k in ("x", "lam_x", "lam_A")}
+def _x(data: dict[str, Any]) -> dict[str, np.ndarray]:
+    r = _solve(data).solve()
+    return {"x": r.x, "lam_x": r.lam_x, "lam_A": r.lam_A}
 
 
 def _direction(data: dict[str, Any], seed: int) -> dict[str, Any]:
@@ -68,7 +70,7 @@ def test_derivative_matches_finite_differences(seed: int, semidefinite: bool) ->
     solver = _solve(data)
     got = solver.derivative(**change)
     t = 1e-6
-    plus, minus = (_x(_solve(_moved(data, change, s * t))) for s in (1.0, -1.0))
+    plus, minus = (_x(_moved(data, change, s * t)) for s in (1.0, -1.0))
     for name, atol in (("x", 1e-6), ("lam_x", 1e-5), ("lam_A", 1e-5)):
         want = (plus[name] - minus[name]) / (2 * t)
         scale = 1.0 + np.abs(want).max()
@@ -157,7 +159,9 @@ def test_soft_fits_match_finite_differences(seed: int, constrained: bool, robust
     data = _soft_data(seed, constrained, robust)
     change = _soft_direction(data, seed)
     solver, v = _solve(data), np.random.default_rng(seed).normal(size=6)
-    fitted = solver._soft
+    inside = ReferenceSolver(Problem(**data))
+    inside.solve()
+    fitted = inside._soft
     assert fitted is not None
     assert 0 < np.count_nonzero(fitted.active) < 30
     assert robust == np.any(fitted.active == PUSHED)
@@ -165,7 +169,7 @@ def test_soft_fits_match_finite_differences(seed: int, constrained: bool, robust
     # forward: all data but C at once, with the multipliers
     moving = {k: d for k, d in change.items() if k != "C"}
     got = solver.derivative(**moving)
-    ends = [_x(_solve({**data, **_moved({k: data[k] for k in moving}, moving, s * t)}))
+    ends = [_x({**data, **_moved({k: data[k] for k in moving}, moving, s * t)})
             for s in (1.0, -1.0)]  # fmt: skip
     for name, atol in (("x", 1e-6), ("lam_x", 1e-5), ("lam_A", 1e-5)):
         want = (ends[0][name] - ends[1][name]) / (2 * t)
@@ -176,7 +180,7 @@ def test_soft_fits_match_finite_differences(seed: int, constrained: bool, robust
     assert g.d is None
     for name, step in change.items():
         if name == "C":
-            xs = [_x(_solve({**data, "C": data["C"] + s * t * step}))["x"] for s in (1.0, -1.0)]
+            xs = [_x({**data, "C": data["C"] + s * t * step})["x"] for s in (1.0, -1.0)]
             want = v @ (xs[0] - xs[1]) / (2 * t)
             assert np.sum(g.C * step) == pytest.approx(want, rel=1e-4, abs=1e-5)
         else:
@@ -212,7 +216,7 @@ def test_an_ill_conditioned_soft_fit_whose_factor_was_dropped(scale: float) -> N
     u, _, vt = np.linalg.svd(rng.normal(size=(40, 5)), full_matrices=False)
     C = scale * (u * np.geomspace(1.0, 1e-5, 5)) @ vt
     y = 10.0 * rng.normal(size=40)
-    solver = Solver(Problem(None, np.zeros(5), C=C, lbC=y - 0.1, ubC=y + 0.1))
+    solver = ReferenceSolver(Problem(None, np.zeros(5), C=C, lbC=y - 0.1, ubC=y + 0.1))
     assert solver.solve().status is Status.OPTIMAL
     fitted = solver._soft
     assert fitted is not None

@@ -18,6 +18,7 @@ from nppro import (
     solve_lp,
     solve_qp,
 )
+from nppro.convex._reference import ReferenceSolver
 from nppro.core import settings
 from nppro.testing import random_psd_qp, random_qp, random_unbounded_psd_qp
 
@@ -55,7 +56,7 @@ def test_passes_along_a_flat_direction_are_extrapolated(
     # the extrapolation the loop needs a thousand passes to reach x₁ = 1000
     problem = Problem(np.diag([1.0, 0.0]), [0.0, -1.0], lb=[-5.0, 0.0], ub=[5.0, 1000.0])
     one_weight(1.0)
-    r = Solver(problem, Options(scaling=False)).solve()
+    r = ReferenceSolver(problem, Options(scaling=False)).solve()
     assert r.status is Status.OPTIMAL
     np.testing.assert_allclose(r.x, [0.0, 1000.0], atol=1e-9)
     assert r.outer_iterations <= 8
@@ -150,7 +151,7 @@ def test_a_larger_proximal_weight_gives_the_same_answer(
     objs = []
     for rho in (1e-5, 1e-4, 1e-3):
         one_weight(rho)
-        r = Solver(problem).solve()
+        r = ReferenceSolver(problem).solve()
         assert r.status is Status.OPTIMAL
         objs.append(r.objective)
     np.testing.assert_allclose(objs, planted.objective, rtol=1e-6, atol=1e-6)
@@ -197,9 +198,9 @@ def test_passes_along_a_weakly_curved_direction_are_extrapolated(
     # (thousands of passes at ρ = 1e-4); the extrapolation goes to the minimum along the
     # direction of the pass instead. Unscaled: scaling would equilibrate the curvature to 1
     problem = Problem(np.diag([1.0, 1e-7]), [-1.0, -5e-7], lb=-10.0, ub=10.0)
-    small = Solver(problem, Options(scaling=False)).solve().copy()
+    small = ReferenceSolver(problem, Options(scaling=False)).solve().copy()
     one_weight(1e-4)
-    large = Solver(problem, Options(max_iter=100000, scaling=False)).solve()
+    large = ReferenceSolver(problem, Options(max_iter=100000, scaling=False)).solve()
     assert small.status is Status.OPTIMAL and large.status is Status.OPTIMAL
     assert small.outer_iterations < 50 and large.outer_iterations < 50
     # x2 is resolved only to the tolerance divided by its curvature 1e-7
@@ -234,12 +235,12 @@ def test_slow_passes_shrink_the_proximal_weight(
     seed: int, one_weight: Callable[[float], None]
 ) -> None:
     problem = weakly_curved_qp(seed)  # unscaled: scaling would change the curvatures
-    solver = Solver(problem, Options(scaling=False))
+    solver = ReferenceSolver(problem, Options(scaling=False))
     shrunk = solver.solve().copy()
     # the next solve starts from the first weight again (the factor is rebuilt)
     again = solver.solve().copy()
     one_weight(1e-6)
-    fixed = Solver(problem, Options(scaling=False, max_iter=100000)).solve()
+    fixed = ReferenceSolver(problem, Options(scaling=False, max_iter=100000)).solve()
     assert shrunk.status is Status.OPTIMAL and fixed.status is Status.OPTIMAL
     assert 2 * shrunk.outer_iterations < fixed.outer_iterations
     assert shrunk.objective == pytest.approx(fixed.objective, abs=1e-8)
@@ -260,7 +261,7 @@ def test_a_badly_conditioned_definite_hessian_is_solved_directly() -> None:
 def test_the_weights_of_the_attempts(dtype: type[np.floating]) -> None:
     def weights(h: np.ndarray) -> tuple[float, float, float]:
         problem = Problem(h, [0.0, 0.0], lb=-1.0, ub=1.0, dtype=dtype)
-        return engine_run(Solver(problem, Options(scaling=False))).weights
+        return engine_run(ReferenceSolver(problem, Options(scaling=False))).weights
 
     definite, semidefinite = np.diag([2.0, 1.0]), np.diag([2.0, 0.0])
     direct, small, safe = weights(definite)  # a direct solve, then two proximal restarts

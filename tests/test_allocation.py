@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from inside import allocations, compiled_only, engine_run
+from inside import allocations, compiled_only
 from nppro import Options, Problem, Result, Solver, Status, presolve
 from nppro.core import presolve_map
 from nppro.testing import (
@@ -57,7 +57,7 @@ def soft(seed: int) -> Problem:
 
 
 def passes(solver: Solver, result: Result) -> int:
-    return engine_run(solver).counts.passes
+    return result.outer_iterations
 
 
 def iterations(solver: Solver, result: Result) -> int:

@@ -46,15 +46,16 @@ def load(path: str) -> Any:
 
 def run(path: str, profiled: bool) -> dict[str, Any]:
     """Solve ``REPS`` times from scratch; the median time and (with timers) the breakdown."""
-    from nppro import Options, Solver
+    from nppro import Options
+    from nppro.convex._reference import ReferenceSolver
     from nppro.core.profile import N_PARTS, PROFILE_PARTS
 
     problem = load(path)
     opts = Options()
-    Solver(problem, opts).solve()  # compile
+    ReferenceSolver(problem, opts).solve()  # compile
     times, profs, result = [], [], None
     for _ in range(REPS):
-        s = Solver(problem, opts)
+        s = ReferenceSolver(problem, opts)
         t0 = time.perf_counter()
         result = s.solve()
         times.append(time.perf_counter() - t0)

@@ -189,11 +189,11 @@ Every problem goes through one engine and one set of kernels (which parts each p
 - **One workspace.** All arrays are views of three buffers (float, int32, int8) allocated
   once by `Solver`. Their size is known before setup: for n = m = 1000 the workspace is
   33 MB in float64 (17 MB in float32), and `Solver.estimate_footprint`, which also counts the
-  scaled copy of `H` and the outputs, gives 42 MB (21 MB). `solve()` allocates
+  scaled copy of `H`, the outputs and the scratch of the set-up, gives 47 MB (26 MB). `solve()` allocates
   no arrays inside the engine: the C library calls no function that allocates, and a test
   checks it.
-- **C++ core, thin Python shell.** The core is C++17 functions over arrays. The Python classes own
-  the arrays and make one call per solve, so there is no per-iteration Python overhead. The
+- **C++ core, thin Python shell.** The complete solver is C++17, the same for Python and C. Python checks the
+  data, hands them over and shows the result, so there is no per-iteration Python overhead. The
   modules of `nppro.core` are the reference of the C++ code: the same functions in Python, one
   file for one, with the same results to the last bit ([more](cpp-port.md)).
 - **Warm start.** `update()` overwrites `f`, the bounds or a least-squares target in place and

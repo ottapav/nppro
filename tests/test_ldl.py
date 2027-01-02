@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
-from nppro import Options, Problem, Solver, Status, kkt_residuals
+from nppro import Options, Problem, Status, kkt_residuals
+from nppro.convex._reference import ReferenceSolver as Solver
 from nppro.core import data, ldl
 from nppro.core.arrays import FloatArray
 
