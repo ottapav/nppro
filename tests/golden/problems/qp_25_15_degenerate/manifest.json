@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_25_15_degenerate",
-  "nppro": "2.1.0",
+  "nppro": "2.2.0",
   "n": 25,
   "m": 15,
   "dtype": "float64",
@@ -19,7 +19,7 @@
     "ws": "ws.bin"
   },
   "status": "OPTIMAL",
-  "objective": -176.82436031656292,
+  "objective": -176.8243603165629,
   "iterations": 11,
   "phase1_iterations": 3,
   "updates": 14,

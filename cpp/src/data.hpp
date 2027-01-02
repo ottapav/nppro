@@ -196,7 +196,8 @@ template <class E, class T>
 void add_scaled_rows(const Matrix<E>& A, const std::int32_t* rows, const T* y, Index count,
                      Index ncols, T* out) {
   kernels::add_scaled_rows(
-      read_only(A), [rows](Index q) { return Index{rows[q]}; }, y, count, ncols, out);
+      read_only(A), [rows](Index q) { return Index{rows[q]}; }, [y](Index q) { return y[q]; },
+      count, ncols, out);
 }
 
 // -------------------------------------------------------------------------- the accessors, CSR

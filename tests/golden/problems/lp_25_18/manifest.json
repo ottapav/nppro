@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "lp_25_18",
-  "nppro": "2.1.0",
+  "nppro": "2.2.0",
   "n": 25,
   "m": 18,
   "dtype": "float64",
@@ -18,14 +18,14 @@
     "ws": "ws.bin"
   },
   "status": "OPTIMAL",
-  "objective": -7.332590986444959,
+  "objective": -7.332590986444961,
   "iterations": 33,
   "phase1_iterations": 10,
   "updates": 48,
   "refactorizations": 6,
   "stats": {
     "releases": 7,
-    "zero_steps": 4,
+    "zero_steps": 5,
     "degenerate_points": 0,
     "virtual_steps": 0,
     "prediction_solves": 0,

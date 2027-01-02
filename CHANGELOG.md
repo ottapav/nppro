@@ -13,6 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0 any minor
   solve, as at a degenerate point. Warm solves after a large change of `f` need 15 to 40 % fewer Newton solves.
 - The line search of the prediction no longer looks at every row at each of its events. Cold solves with many rows and few
   variables take less time: 0.6 at 20 variables and 5000 rows, 0.7 to 0.75 at 50 and 2000.
+- Back substitution takes four rows at a time, like the other kernels of the core, and needs 0.4 to 0.8 of its time. Warm
+  solves of model predictive control take 4 to 14 % less. The last digits of a result can differ.
 - **Python runs the complete solver of the C library.** The set-up, new data and the result were a second implementation in
   Python. `solve_qp` for 5 variables and 5 rows takes 43 instead of 151 µs, a warm solve with a new `f` 9 instead of 16 µs,
   and 20 variables with 40 rows 84 instead of 216 µs. Large problems take the same. Results, statuses and messages are the same,

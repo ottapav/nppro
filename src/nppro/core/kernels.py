@@ -112,13 +112,37 @@ def scattered(k: int) -> float:
 def trsv_unit(M: FloatArray, n: int, b: FloatArray) -> None:
     """Solve ``U x = b`` in place, ``U`` the unit upper triangle of ``M[:n,:n]``.
 
-    Back substitution, row dot form; the diagonal of ``M`` holds ``D`` and is not read.
+    Back substitution, four rows at a time from the last: first the columns behind the four, then
+    the four among themselves. The rows left over come first, where they are short. The diagonal
+    of ``M`` holds ``D`` and is not read.
     """
-    for i in range(n - 1, -1, -1):
-        s = b[i]
+    i = n - 1
+    while i >= n - n % 4:
+        s = 0.0
         for j in range(i + 1, n):
-            s -= M[i, j] * b[j]
-        b[i] = s
+            s += M[i, j] * b[j]
+        b[i] = b[i] - s
+        i -= 1
+    i -= 3
+    while i >= 0:
+        s0 = 0.0
+        s1 = 0.0
+        s2 = 0.0
+        s3 = 0.0
+        for j in range(i + 4, n):
+            bj = b[j]
+            s0 += M[i, j] * bj
+            s1 += M[i + 1, j] * bj
+            s2 += M[i + 2, j] * bj
+            s3 += M[i + 3, j] * bj
+        b[i + 3] = b[i + 3] - s3
+        s2 = s2 + M[i + 2, i + 3] * b[i + 3]
+        b[i + 2] = b[i + 2] - s2
+        s1 = s1 + M[i + 1, i + 3] * b[i + 3] + M[i + 1, i + 2] * b[i + 2]
+        b[i + 1] = b[i + 1] - s1
+        s0 = s0 + M[i, i + 3] * b[i + 3] + M[i, i + 2] * b[i + 2] + M[i, i + 1] * b[i + 1]
+        b[i] = b[i] - s0
+        i -= 4
 
 
 @jit_entry
@@ -214,6 +238,19 @@ def gemv(M: FloatArray, x: FloatArray, ncols: int, out: FloatArray) -> None:
         for i in range(xs.shape[0]):
             s += r[i] * xs[i]
         out[j2] = s
+
+
+@jit
+def gemv_sub(M: FloatArray, x: FloatArray, ncols: int, out: FloatArray) -> None:
+    """``out[j] -= Σ_{i<ncols} M[j, i] x[i]`` for every row ``j`` of ``M``.
+
+    The reference takes one row at a time: the sums are independent, so the bits are the same.
+    """
+    for j in range(M.shape[0]):
+        s = 0.0
+        for i in range(ncols):
+            s += M[j, i] * x[i]
+        out[j] = out[j] - s
 
 
 @jit
@@ -353,11 +390,9 @@ def trmv_unit(L: FloatArray, x: FloatArray, out: FloatArray) -> None:
 
 @jit
 def trmv_unit_t_add(L: FloatArray, y: FloatArray, out: FloatArray) -> None:
-    """``out += Lᵀ y``, ``L`` as in :func:`trmv_unit`; rows with ``y[q] = 0`` skipped."""
+    """``out += Lᵀ y``, ``L`` as in :func:`trmv_unit`."""
     for q in range(L.shape[0]):
         yq = y[q]
-        if yq == 0.0:
-            continue
         out[q] += yq
         row = L[q, :q]
         acc = out[:q]

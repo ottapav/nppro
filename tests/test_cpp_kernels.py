@@ -61,6 +61,7 @@ def _cases(rng: np.random.Generator, dtype: DType) -> dict[str, tuple[Any, ...]]
         "gemv_x": (W, n, p, draw(p), draw(n)),
         "gemv": (draw(m, n), draw(n), n, draw(m)),
         "gemv_t_add": (draw(m, n), y, n, draw(n)),
+        "gemv_sub": (draw(m, n), draw(n), n, draw(m)),
         "dyadic_delete": (W, k, n, W, n, n + p),  # one matrix twice, as in the solver
         "trmv_unit": (L, draw(n), draw(n)),
         "trmv_unit_t_add": (L, draw(n), draw(n)),

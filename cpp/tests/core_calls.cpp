@@ -30,6 +30,7 @@ bool call_kernels(const char* name, CoreArgs& a) {
   if (is("gemv_xt")) return run<In, Index, Index, V, T*>(a, CALL(k::gemv_xt));
   if (is("gemv_x")) return run<In, Index, Index, V, T*>(a, CALL(k::gemv_x));
   if (is("gemv")) return run<In, V, Index, T*>(a, CALL(k::gemv));
+  if (is("gemv_sub")) return run<In, V, Index, T*>(a, CALL(k::gemv_sub));
   if (is("gemv_t_add")) return run<In, V, Index, T*>(a, CALL(k::gemv_t_add));
   if (is("dyadic_delete")) {
     return run<Out, Index, Index, Out, Index, Index>(a, CALL(k::dyadic_delete));

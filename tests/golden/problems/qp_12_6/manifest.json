@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "qp_12_6",
-  "nppro": "2.1.0",
+  "nppro": "2.2.0",
   "n": 12,
   "m": 6,
   "dtype": "float64",
@@ -19,7 +19,7 @@
     "ws": "ws.bin"
   },
   "status": "OPTIMAL",
-  "objective": -384.0112462116055,
+  "objective": -384.0112462116054,
   "iterations": 10,
   "phase1_iterations": 11,
   "updates": 15,

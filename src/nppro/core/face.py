@@ -1207,20 +1207,11 @@ def _project(
 
 @jit
 def _backward(W: FloatArray, d: FloatArray, t: FloatArray, nF: int, kk: int, hm: bool) -> None:
-    """Pass 3 over ``W``: ``d = U⁻¹(d̃ − Xt)`` (back substitution, row dot form, unit diagonal)."""
+    """Pass 3 over ``W``: ``d = U⁻¹(d̃ − Xt)``."""
     n1 = W.shape[0]
-    for i in range(nF - 1, -1, -1):
-        s = d[i]
-        if kk > 0:
-            xt = 0.0
-            xi = W[i, n1 : n1 + kk]
-            for q in range(xi.shape[0]):
-                xt += xi[q] * t[q]
-            s -= xt
-        if hm:
-            for j in range(i + 1, nF):
-                s -= W[i, j] * d[j]
-        d[i] = s
+    kernels.gemv_sub(W[:nF, n1 : n1 + kk], t, kk, d)
+    if hm:
+        kernels.trsv_unit(W, nF, d)
 
 
 @jit

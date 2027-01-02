@@ -162,14 +162,9 @@ void block_y(const A_& A, Matrix<const T> W, Matrix<T> zb, const std::int32_t* p
 // cb = U_S^-T cb
 template <class T>
 void us_solve_t(Matrix<const T> RS, Matrix<T> cb, Index K0, Index b) {
-  for (Index q = 0; q < K0; ++q) {
-    const T* NPPRO_RESTRICT cq = cb[q];
-    for (Index q2 = q + 1; q2 < K0; ++q2) {
-      const T v = RS[q][q2];
-      if (v == T(0)) continue;
-      T* NPPRO_RESTRICT to = cb[q2];
-      for (Index c = 0; c < b; ++c) to[c] -= v * cq[c];
-    }
+  const auto row = [](Index q) { return q; };
+  for (Index q = 1; q < K0; ++q) {
+    kernels::add_scaled_rows(read_only(cb), row, [&](Index p) { return -RS[p][q]; }, q, b, cb[q]);
   }
 }
 
@@ -310,14 +305,11 @@ void x_solve(Matrix<const T> RS, Matrix<T> cb, Index K0, Index b) {
     const double inv = 1.0 / wide(RS[q][q]);
     for (Index c = 0; c < b; ++c) cb[q][c] = static_cast<T>(wide(cb[q][c]) * inv);
   }
-  for (Index q = K0 - 1; q >= 0; --q) {
-    T* NPPRO_RESTRICT cq = cb[q];
-    for (Index q2 = q + 1; q2 < K0; ++q2) {
-      const T v = RS[q][q2];
-      if (v == T(0)) continue;
-      const T* NPPRO_RESTRICT c2 = cb[q2];
-      for (Index c = 0; c < b; ++c) cq[c] -= v * c2[c];
-    }
+  for (Index q = K0 - 2; q >= 0; --q) {
+    const Index next = q + 1;
+    kernels::add_scaled_rows(
+        read_only(cb), [&](Index p) { return next + p; }, [&](Index p) { return -RS[q][next + p]; },
+        K0 - next, b, cb[q]);
   }
 }
 
@@ -325,13 +317,9 @@ void x_solve(Matrix<const T> RS, Matrix<T> cb, Index K0, Index b) {
 template <class T>
 void x_subtract(Matrix<const T> W, Matrix<T> rb, Matrix<const T> cb, Index K0, Index b, Index nF) {
   for (Index r = 0; r < nF; ++r) {
-    T* NPPRO_RESTRICT rr = rb[r];
     const T* x = W[r] + W.rows;
-    for (Index q = 0; q < K0; ++q) {
-      if (x[q] == T(0)) continue;
-      const T* NPPRO_RESTRICT cq = cb[q];
-      for (Index c = 0; c < b; ++c) rr[c] -= x[q] * cq[c];
-    }
+    kernels::add_scaled_rows(
+        cb, [](Index q) { return q; }, [&](Index q) { return -x[q]; }, K0, b, rb[r]);
   }
 }
 
@@ -896,13 +884,7 @@ void project(Matrix<const T> W, const T* ww, const T* NPPRO_RESTRICT lam, T* d, 
   for (; i + 3 < nF; i += 4) {  // four independent sums, each in its order
     const T *x0 = W[i] + n1, *x1 = W[i + 1] + n1, *x2 = W[i + 2] + n1, *x3 = W[i + 3] + n1;
     double s[4] = {0.0, 0.0, 0.0, 0.0};
-    for (Index q = 0; q < kk; ++q) {
-      const T lq = lam[q];
-      s[0] += wide(x0[q] * lq);
-      s[1] += wide(x1[q] * lq);
-      s[2] += wide(x2[q] * lq);
-      s[3] += wide(x3[q] * lq);
-    }
+    kernels::add_four_sums(x0, x1, x2, x3, lam, kk, s);
     for (Index c = 0; c < 4; ++c) {
       s[c] = wide(ww[i + c]) - s[c];
       d[i + c] = static_cast<T>(s[c]);
@@ -929,17 +911,8 @@ void project(Matrix<const T> W, const T* ww, const T* NPPRO_RESTRICT lam, T* d, 
 // Third pass: d = U^-1 (d - X t).
 template <class T>
 void backward(Matrix<const T> W, T* d, const T* t, Index nF, Index kk, bool hm) {
-  for (Index i = nF - 1; i >= 0; --i) {
-    const T* row = W[i];
-    const T* x = row + W.rows;
-    double xt = 0.0;
-    for (Index q = 0; q < kk; ++q) xt += wide(x[q] * t[q]);
-    double s = kk > 0 ? wide(d[i]) - xt : wide(d[i]);
-    if (hm) {
-      for (Index j = i + 1; j < nF; ++j) s -= wide(row[j] * d[j]);
-    }
-    d[i] = static_cast<T>(s);
-  }
+  kernels::gemv_sub(Matrix<const T>{W.data + W.rows, nF, kk, W.ld}, t, kk, d);
+  if (hm) kernels::trsv_unit(W, nF, d);
 }
 
 // The multipliers of the rows in the factor for the gradient -w.w on the free variables, into
